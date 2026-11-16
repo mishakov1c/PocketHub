@@ -14,6 +14,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE active = 1")
     suspend fun getActive(): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders WHERE id = :id")
+    suspend fun getById(id: String): ReminderEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(item: ReminderEntity)
 

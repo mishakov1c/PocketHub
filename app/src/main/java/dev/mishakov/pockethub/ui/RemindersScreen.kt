@@ -1,12 +1,14 @@
 package dev.mishakov.pockethub.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -47,9 +49,11 @@ import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
-import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler, permissionRevision: Int) {
@@ -68,6 +72,28 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            snackbar.showSnackbar("Запись сохранена, но не удалось обновить расписание")
+        }
+    }
+
+    suspend fun changeAndReschedule(change: suspend () -> Unit): Boolean =
+        withContext(NonCancellable) {
+            // Finishing a committed edit must not depend on the dialog/activity
+            // still being alive. Never wait for a snackbar in this context.
+            change()
+            try {
+                scheduler.reconcile()
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("PocketHubReminder", "Unable to update schedule after mutation", error)
+                false
+            }
+        }
+
+    fun warnIfNotScheduled(success: Boolean) {
+        if (!success) scope.launch {
             snackbar.showSnackbar("Запись сохранена, но не удалось обновить расписание")
         }
     }
@@ -113,8 +139,9 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
                         onToggle = { active ->
                             scope.launch {
                                 try {
-                                    repository.setActive(item.id, active)
-                                    rescheduleWithWarning()
+                                    warnIfNotScheduled(changeAndReschedule {
+                                        repository.setActive(item.id, active)
+                                    })
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
@@ -133,10 +160,9 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
             initial = editing,
             onDismiss = { editorOpen = false },
             onSave = { item ->
-                repository.save(item)
+                val scheduled = changeAndReschedule { repository.save(item) }
                 editorOpen = false
-                // Launch outside the dialog's coroutine, which is disposed on close.
-                scope.launch { rescheduleWithWarning() }
+                warnIfNotScheduled(scheduled)
             }
         )
     }
@@ -157,9 +183,9 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
                     deleteError = null
                     scope.launch {
                         try {
-                            repository.delete(item.id)
+                            val scheduled = changeAndReschedule { repository.delete(item.id) }
                             deleting = null
-                            rescheduleWithWarning()
+                            warnIfNotScheduled(scheduled)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -203,6 +229,10 @@ private fun PermissionCard(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
                         android.content.pm.PackageManager.PERMISSION_GRANTED
+                        && (permissionAttempt == 0 ||
+                            (context as? Activity)?.shouldShowRequestPermissionRationale(
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != false)
                     ) {
                         notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
@@ -242,11 +272,16 @@ private fun ReminderRow(
 ) {
     val rule = RepeatRule.fromKey(item.repeat)
     val original = ReminderDates.parseStorage(item.dueLocal)
-    val now = LocalDateTime.now()
+    val now = ZonedDateTime.now()
     val surrounding = original?.let { ReminderRecurrence.around(it, rule, item.hourInterval, now) }
     val overdue = item.active && surrounding?.latestDue != null &&
         ReminderRecurrence.isUnseen(item.lastHandledLocal, surrounding.latestDue)
-    val next = surrounding?.nextDue
+    val next = surrounding?.nextDue?.let { upcoming ->
+        val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
+        if (handled != null && !upcoming.isAfter(handled)) {
+            ReminderRecurrence.around(original, rule, item.hourInterval, handled).nextDue
+        } else upcoming
+    }
 
     val repeatLabel = if (rule == RepeatRule.HOURLY && item.hourInterval != null) {
         "Каждые " + item.hourInterval + " ч"

@@ -7,13 +7,18 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import dev.mishakov.pockethub.data.ReminderDao
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -24,11 +29,14 @@ import kotlinx.coroutines.withContext
  */
 class ReminderScheduler(
     private val context: Context,
-    private val dao: ReminderDao
+    private val dao: ReminderDao,
+    private val clock: Clock = Clock.systemUTC(),
+    private val deliver: (ReminderEntity, LocalDateTime) -> Unit = { item, slot ->
+        ReminderNotifications.show(context, item, slot)
+    }
 ) {
     companion object {
         const val ACTION_ALARM = "dev.mishakov.pockethub.action.REMINDER_ALARM"
-        private val lock = Mutex()
     }
 
     private val manager: AlarmManager = context.getSystemService(AlarmManager::class.java)
@@ -39,49 +47,72 @@ class ReminderScheduler(
     fun canNotify(): Boolean = ReminderNotifications.isAllowed(context)
 
     suspend fun reconcile() = withContext(Dispatchers.IO) {
-        lock.withLock {
-            ReminderNotifications.createChannel(context)
-            val now = LocalDateTime.now()
-            val canPost = canNotify()
+        ReminderRepository.mutationLock.withLock {
+            // Keep a retry armed if reading/writing Room or this coroutine fails.
+            // In particular, a failed one-time delivery has no "next" recurrence.
+            var next: Instant? = clock.instant().plusSeconds(60)
+            try {
+                ReminderNotifications.createChannel(context)
+                val now = clock.instant().atZone(ZoneId.systemDefault())
+                val canPost = canNotify()
 
-            for (item in dao.getActive()) {
-                val anchor = ReminderDates.parseStorage(item.dueLocal) ?: continue
-                val rule = RepeatRule.fromKey(item.repeat)
-                val latest = ReminderRecurrence.around(anchor, rule, item.hourInterval, now).latestDue
+                for (item in dao.getActive()) {
+                    val anchor = ReminderDates.parseStorage(item.dueLocal) ?: continue
+                    val rule = RepeatRule.fromKey(item.repeat)
+                    val latest = ReminderRecurrence.around(anchor, rule, item.hourInterval, now).latestDue
 
-                // A series of missed repeats produces one alert for the most recent
-                // occurrence, not one notification for every missed interval.
-                if (canPost && latest != null &&
-                    ReminderRecurrence.isUnseen(item.lastHandledLocal, latest)
-                ) {
-                    val slot = ReminderDates.formatStorage(latest)
-                    try {
-                        // Post first: a failed NotificationManager call must not consume the slot.
-                        ReminderNotifications.show(context, item, latest)
-                        dao.markHandled(item.id, item.dueLocal, slot)
-                    } catch (error: SecurityException) {
-                        Log.w("PocketHubReminder", "Notification permission changed", error)
-                    } catch (error: RuntimeException) {
-                        Log.e("PocketHubReminder", "Cannot deliver reminder", error)
+                    // A series of missed repeats produces one alert for the most recent
+                    // occurrence, not one notification for every missed interval.
+                    if (canPost && latest != null &&
+                        ReminderRecurrence.isUnseen(item.lastHandledLocal, latest)
+                    ) {
+                        val slot = ReminderDates.formatStorage(latest)
+                        try {
+                            // Post first: a failed NotificationManager call must not consume the slot.
+                            deliver(item, latest)
+                            dao.markHandled(item.id, item.dueLocal, slot)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: SecurityException) {
+                            Log.w("PocketHubReminder", "Notification permission changed", error)
+                        } catch (error: RuntimeException) {
+                            Log.e("PocketHubReminder", "Cannot deliver reminder", error)
+                        }
                     }
                 }
-            }
 
-            // Query again: once-only reminders may have become inactive above.
-            val next = dao.getActive().mapNotNull { item ->
-                val anchor = ReminderDates.parseStorage(item.dueLocal) ?: return@mapNotNull null
-                ReminderRecurrence.around(
-                    anchor,
-                    RepeatRule.fromKey(item.repeat),
-                    item.hourInterval,
-                    LocalDateTime.now()
-                ).nextDue
-            }.minOrNull()
-            scheduleNext(next)
+                // Query again: once-only reminders may have become inactive above.
+                val remaining = dao.getActive()
+                val planningNow = clock.instant().atZone(ZoneId.systemDefault())
+                next = remaining.mapNotNull { item ->
+                    val anchor = ReminderDates.parseStorage(item.dueLocal) ?: return@mapNotNull null
+                    val rule = RepeatRule.fromKey(item.repeat)
+                    val range = ReminderRecurrence.around(anchor, rule, item.hourInterval, planningNow)
+                    var upcoming = range.nextDue
+                    val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
+                    // A clock rollback must not schedule an already handled local slot
+                    // in the past (which would otherwise wake us every second).
+                    if (upcoming != null && handled != null && !upcoming.isAfter(handled)) {
+                        upcoming = ReminderRecurrence.around(anchor, rule, item.hourInterval, handled).nextDue
+                    }
+                    val future = upcoming?.atZone(planningNow.zone)?.toInstant()
+                    if (canPost && range.latestDue?.let {
+                            ReminderRecurrence.isUnseen(item.lastHandledLocal, it)
+                        } == true
+                    ) {
+                        // Also covers an occurrence becoming due while the first pass
+                        // was running. Do not silently advance to the next period.
+                        val retry = planningNow.toInstant().plusSeconds(60)
+                        if (future == null || retry.isBefore(future)) retry else future
+                    } else future
+                }.minOrNull()
+            } finally {
+                withContext(NonCancellable) { scheduleNext(next) }
+            }
         }
     }
 
-    private fun scheduleNext(next: LocalDateTime?) {
+    private fun scheduleNext(next: Instant?) {
         val pending = PendingIntent.getBroadcast(
             context,
             1,
@@ -91,8 +122,7 @@ class ReminderScheduler(
         manager.cancel(pending)
         if (next == null) return
 
-        val timeMillis = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            .coerceAtLeast(System.currentTimeMillis() + 1000L)
+        val timeMillis = next.toEpochMilli().coerceAtLeast(clock.millis() + 1000L)
 
         if (canScheduleExactly()) {
             try {

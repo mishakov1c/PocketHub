@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.model
 
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,11 +61,13 @@ class ReminderRecurrenceTest {
 
     @Test fun invalidHourlyIntervalIsNotScheduled() {
         val a = date("2026-11-16T09:00:00")
-        val around = ReminderRecurrence.around(a, RepeatRule.HOURLY, 0, date("2026-11-17T09:00:00"))
-        assertNull(around.latestDue)
-        assertNull(around.nextDue)
-        val future = ReminderRecurrence.around(a, RepeatRule.HOURLY, 0, date("2026-11-15T09:00:00"))
-        assertNull(future.nextDue)
+        listOf(null, -1, 0, 25).forEach { hours ->
+            val around = ReminderRecurrence.around(a, RepeatRule.HOURLY, hours, date("2026-11-17T09:00:00"))
+            assertNull(around.latestDue)
+            assertNull(around.nextDue)
+            val future = ReminderRecurrence.around(a, RepeatRule.HOURLY, hours, date("2026-11-15T09:00:00"))
+            assertNull(future.nextDue)
+        }
     }
 
     @Test fun deliveredSlotCannotRepeatOrRewind() {
@@ -74,5 +77,33 @@ class ReminderRecurrenceTest {
         assertFalse(ReminderRecurrence.isUnseen("2026-11-16T13:00:00", slot))
         assertFalse(ReminderRecurrence.isUnseen("2026-11-16T15:00:00", slot))
         assertTrue(ReminderRecurrence.isUnseen("corrupted-date", slot))
+    }
+
+    @Test fun allHourlyIntervalsStayAnchoredAcrossYearBoundary() {
+        val anchor = date("2026-12-31T23:15:00")
+        for (hours in 1..24) {
+            val range = ReminderRecurrence.around(
+                anchor, RepeatRule.HOURLY, hours, anchor.plusHours(hours * 100L).plusMinutes(42)
+            )
+            assertEquals(anchor.plusHours(hours * 100L), range.latestDue)
+            assertEquals(anchor.plusHours(hours * 101L), range.nextDue)
+        }
+    }
+
+    @Test fun missingSpringClockTimeIsNotDeliveredBeforeItsAlarmInstant() {
+        val anchor = date("2026-03-07T02:30:00")
+        val now = ZonedDateTime.parse("2026-03-08T03:00:00-04:00[America/New_York]")
+        val range = ReminderRecurrence.around(anchor, RepeatRule.DAILY, null, now)
+        assertEquals(anchor, range.latestDue)
+        assertEquals(date("2026-03-08T02:30:00"), range.nextDue)
+        assertEquals(now.toInstant().plusSeconds(1800), range.nextDue!!.atZone(now.zone).toInstant())
+    }
+
+    @Test fun autumnClockRollbackDoesNotHideAnAlreadyDueLocalSlot() {
+        val anchor = date("2026-10-31T01:30:00")
+        val secondOneTen = ZonedDateTime.parse("2026-11-01T01:10:00-05:00[America/New_York]")
+        val range = ReminderRecurrence.around(anchor, RepeatRule.DAILY, null, secondOneTen)
+        assertEquals(date("2026-11-01T01:30:00"), range.latestDue)
+        assertEquals(date("2026-11-02T01:30:00"), range.nextDue)
     }
 }

@@ -9,7 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Test
 
-// Repository contract only. Real SQLite migration and alarms require device tests.
+// Repository contract only; SQLite and Android scheduling have separate Robolectric tests.
 class ReminderRepositoryTest {
     private val dao = RecordingDao()
     private val repository = ReminderRepository(dao)
@@ -49,6 +49,22 @@ class ReminderRepositoryTest {
         assertEquals(reminder.id, dao.deleted)
     }
 
+    @Test fun anOpenEditorCannotEraseDeliveryOrReactivateAHandledReminder() = runBlocking {
+        val draft = reminder.copy(active = true, repeat = "once")
+        dao.items.value = listOf(draft.copy(active = false, lastHandledLocal = draft.dueLocal))
+        repository.save(draft.copy(title = "Edited after delivery"))
+        assertEquals(false, dao.saved?.active)
+        assertEquals(draft.dueLocal, dao.saved?.lastHandledLocal)
+        assertEquals("Edited after delivery", dao.saved?.title)
+    }
+
+    @Test fun changingScheduleClearsTheOldDeliveryMarker() = runBlocking {
+        dao.items.value = listOf(reminder.copy(lastHandledLocal = reminder.dueLocal))
+        repository.save(reminder.copy(hourInterval = 2, repeat = "hourly"))
+        assertEquals(null, dao.saved?.lastHandledLocal)
+        assertEquals(2, dao.saved?.hourInterval)
+    }
+
     @Test fun writeFailuresReachTheCaller() = runBlocking {
         val failure = IOException("Storage unavailable")
         dao.failure = failure
@@ -76,6 +92,8 @@ class ReminderRepositoryTest {
 
         override fun observeAll() = items
         override suspend fun getActive(): List<ReminderEntity> = items.value.filter { it.active }
+        override suspend fun getById(id: String): ReminderEntity? =
+            saved?.takeIf { it.id == id } ?: items.value.firstOrNull { it.id == id }
         override suspend fun markHandled(id: String, dueLocal: String, slot: String): Int = 0
 
         override suspend fun save(item: ReminderEntity) {

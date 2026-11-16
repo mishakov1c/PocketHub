@@ -36,7 +36,7 @@ class ReminderDatesTest {
     @Test
     fun oneTimeDailyAndWeeklyDoNotHaveCalendarAnchors() {
         val date = LocalDateTime.of(2026, 11, 16, 10, 0)
-        listOf(RepeatRule.ONCE, RepeatRule.DAILY, RepeatRule.WEEKLY).forEach { rule ->
+        listOf(RepeatRule.ONCE, RepeatRule.HOURLY, RepeatRule.DAILY, RepeatRule.WEEKLY).forEach { rule ->
             assertNull(ReminderDates.repeatDay(rule, date))
             assertNull(ReminderDates.repeatMonth(rule, date))
         }
@@ -44,7 +44,7 @@ class ReminderDatesTest {
 
     @Test
     fun allRepeatKeysRoundTripAndUnknownKeyFallsBackToOnce() {
-        assertEquals(listOf("once", "daily", "weekly", "monthly", "yearly"), RepeatRule.entries.map { it.key })
+        assertEquals(listOf("once", "hourly", "daily", "weekly", "monthly", "yearly"), RepeatRule.entries.map { it.key })
         RepeatRule.entries.forEach { rule ->
             assertEquals(rule, RepeatRule.fromKey(rule.key))
         }

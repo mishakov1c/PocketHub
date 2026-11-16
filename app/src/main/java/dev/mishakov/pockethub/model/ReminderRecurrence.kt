@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.model
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 data class SurroundingOccurrences(
@@ -18,6 +19,25 @@ data class SurroundingOccurrences(
  * default time-zone conversion when the next system alarm is scheduled.
  */
 object ReminderRecurrence {
+    // During a DST overlap the first occurrence of a local time is used, just
+    // like atZone when setting the alarm. In a gap atZone shifts it forward.
+    // Compare instants as well as local time so a resumed app uses the same rule.
+    fun around(
+        anchor: LocalDateTime,
+        rule: RepeatRule,
+        hourInterval: Int?,
+        now: ZonedDateTime
+    ): SurroundingOccurrences {
+        var range = around(anchor, rule, hourInterval, now.toLocalDateTime())
+        while (range.nextDue?.atZone(now.zone)?.toInstant()?.let { !it.isAfter(now.toInstant()) } == true) {
+            range = around(anchor, rule, hourInterval, requireNotNull(range.nextDue))
+        }
+        while (range.latestDue?.atZone(now.zone)?.toInstant()?.isAfter(now.toInstant()) == true) {
+            range = around(anchor, rule, hourInterval, requireNotNull(range.latestDue).minusNanos(1))
+        }
+        return range
+    }
+
     fun around(
         anchor: LocalDateTime,
         rule: RepeatRule,
