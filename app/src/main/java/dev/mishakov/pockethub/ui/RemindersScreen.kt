@@ -1,5 +1,14 @@
 package dev.mishakov.pockethub.ui
 
+import android.Manifest
+import android.app.AlarmManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -22,23 +32,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
+import dev.mishakov.pockethub.notifications.ReminderScheduler
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun RemindersScreen(repository: ReminderRepository) {
+fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler, permissionRevision: Int) {
     val reminders by repository.reminders.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -48,13 +62,20 @@ fun RemindersScreen(repository: ReminderRepository) {
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
+    suspend fun rescheduleWithWarning() {
+        try {
+            scheduler.reconcile()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            snackbar.showSnackbar("Запись сохранена, но не удалось обновить расписание")
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                editing = null
-                editorOpen = true
-            }) {
+            FloatingActionButton(onClick = { editing = null; editorOpen = true }) {
                 Text("+", style = MaterialTheme.typography.headlineMedium)
             }
         }
@@ -66,27 +87,18 @@ fun RemindersScreen(repository: ReminderRepository) {
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "PocketHub",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Text("PocketHub", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text("Напоминания", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Напоминания сохраняются на этом устройстве. Уведомления добавим следующим этапом.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    PermissionCard(scheduler, permissionRevision) {
+                        scope.launch { rescheduleWithWarning() }
+                    }
                 }
             }
 
             if (reminders.isEmpty()) {
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                        Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Список пуст", style = MaterialTheme.typography.titleLarge)
                             Text("Нажмите +, чтобы создать первое напоминание.")
                         }
@@ -102,6 +114,7 @@ fun RemindersScreen(repository: ReminderRepository) {
                             scope.launch {
                                 try {
                                     repository.setActive(item.id, active)
+                                    rescheduleWithWarning()
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
@@ -122,6 +135,8 @@ fun RemindersScreen(repository: ReminderRepository) {
             onSave = { item ->
                 repository.save(item)
                 editorOpen = false
+                // Launch outside the dialog's coroutine, which is disposed on close.
+                scope.launch { rescheduleWithWarning() }
             }
         )
     }
@@ -133,9 +148,7 @@ fun RemindersScreen(repository: ReminderRepository) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("«" + item.title + "» будет удалено с этого устройства.")
-                    deleteError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
+                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
@@ -146,6 +159,7 @@ fun RemindersScreen(repository: ReminderRepository) {
                         try {
                             repository.delete(item.id)
                             deleting = null
+                            rescheduleWithWarning()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -164,14 +178,79 @@ fun RemindersScreen(repository: ReminderRepository) {
 }
 
 @Composable
+private fun PermissionCard(
+    scheduler: ReminderScheduler,
+    permissionRevision: Int,
+    onAllowed: () -> Unit
+) {
+    val context = LocalContext.current
+    var permissionAttempt by remember { mutableIntStateOf(0) }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permissionAttempt++; onAllowed() }
+
+    // Permission revision changes when returning from Android Settings.
+    val notificationsAllowed = remember(permissionRevision, permissionAttempt) { scheduler.canNotify() }
+    val exactAllowed = remember(permissionRevision) { scheduler.canScheduleExactly() }
+    if (notificationsAllowed && exactAllowed) return
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!notificationsAllowed) {
+                Text("Уведомления отключены", style = MaterialTheme.typography.titleMedium)
+                Text("Для срабатывания напоминаний разрешите уведомления PocketHub.")
+                OutlinedButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null))
+                        )
+                    }
+                }) { Text("Разрешить уведомления") }
+            }
+            if (!exactAllowed) {
+                Text("Точное время недоступно", style = MaterialTheme.typography.titleMedium)
+                Text("Пока точные будильники запрещены, уведомления могут приходить с задержкой.")
+                OutlinedButton(onClick = {
+                    val exactIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.fromParts("package", context.packageName, null))
+                    try {
+                        context.startActivity(exactIntent)
+                    } catch (_: ActivityNotFoundException) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null))
+                        )
+                    }
+                }) { Text("Разрешить точное расписание") }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReminderRow(
     item: ReminderEntity,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onToggle: (Boolean) -> Unit
 ) {
-    val isOverdue = item.active && ReminderDates.parseStorage(item.dueLocal)
-        ?.isBefore(LocalDateTime.now()) == true
+    val rule = RepeatRule.fromKey(item.repeat)
+    val original = ReminderDates.parseStorage(item.dueLocal)
+    val now = LocalDateTime.now()
+    val surrounding = original?.let { ReminderRecurrence.around(it, rule, item.hourInterval, now) }
+    val overdue = item.active && surrounding?.latestDue != null &&
+        ReminderRecurrence.isUnseen(item.lastHandledLocal, surrounding.latestDue)
+    val next = surrounding?.nextDue
+
+    val repeatLabel = if (rule == RepeatRule.HOURLY && item.hourInterval != null) {
+        "Каждые " + item.hourInterval + " ч"
+    } else rule.title
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,19 +262,22 @@ private fun ReminderRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.title, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        ReminderDates.formatDisplay(item.dueLocal),
+                        when {
+                            !item.active -> "Назначено: " + ReminderDates.formatDisplay(item.dueLocal)
+                            next != null -> "Следующее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(next))
+                            else -> ReminderDates.formatDisplay(item.dueLocal)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        RepeatRule.fromKey(item.repeat).title + when {
+                        repeatLabel + when {
                             !item.active -> " · Выключено"
-                            isOverdue -> " · Время прошло"
+                            overdue -> " · Ожидает уведомления"
                             else -> ""
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isOverdue) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(checked = item.active, onCheckedChange = onToggle)

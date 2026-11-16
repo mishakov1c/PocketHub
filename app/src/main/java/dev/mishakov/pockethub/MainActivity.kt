@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +12,7 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.ui.RemindersScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -33,7 +35,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         permissionRevision.intValue++
-        // Also checks for late reminders after the phone was powered off or idle.
-        lifecycleScope.launch { scheduler.reconcile() }
+        lifecycleScope.launch {
+            try {
+                scheduler.reconcile()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("PocketHubReminder", "Unable to reconcile on resume", error)
+            }
+        }
     }
 }

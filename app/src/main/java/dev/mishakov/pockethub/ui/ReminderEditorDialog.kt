@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -25,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.model.ReminderDates
@@ -53,6 +55,9 @@ fun ReminderEditorDialog(
     var repeat by remember(initial?.id) {
         mutableStateOf(RepeatRule.fromKey(initial?.repeat ?: "once"))
     }
+    var hourlyText by remember(initial?.id) {
+        mutableStateOf((initial?.hourInterval ?: 2).toString())
+    }
     var dropdownOpen by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -70,11 +75,11 @@ fun ReminderEditorDialog(
                     value = title,
                     onValueChange = { if (it.length <= 120) { title = it; error = null } },
                     label = { Text("Название") },
-                    placeholder = { Text("Например, тренировка") },
+                    placeholder = { Text("Например, пить воду") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-                Text("Дата и время", style = MaterialTheme.typography.labelLarge)
+                Text("Дата и время первого срабатывания", style = MaterialTheme.typography.labelLarge)
 
                 OutlinedButton(
                     enabled = !saving,
@@ -89,9 +94,7 @@ fun ReminderEditorDialog(
                             due.year, due.monthValue - 1, due.dayOfMonth
                         ).show()
                     }
-                ) {
-                    Text(due.toLocalDate().format(DateTimeFormatter.ofPattern("dd.MM.yyyy")))
-                }
+                ) { Text(due.toLocalDate().format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))) }
 
                 OutlinedButton(
                     enabled = !saving,
@@ -106,9 +109,7 @@ fun ReminderEditorDialog(
                             due.hour, due.minute, true
                         ).show()
                     }
-                ) {
-                    Text(due.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm")))
-                }
+                ) { Text(due.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))) }
 
                 Text("Повтор", style = MaterialTheme.typography.labelLarge)
                 Box {
@@ -116,28 +117,40 @@ fun ReminderEditorDialog(
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { dropdownOpen = true }
-                    ) {
-                        Text(repeat.title)
-                    }
-                    DropdownMenu(
-                        expanded = dropdownOpen,
-                        onDismissRequest = { dropdownOpen = false }
-                    ) {
+                    ) { Text(repeat.title) }
+                    DropdownMenu(expanded = dropdownOpen, onDismissRequest = { dropdownOpen = false }) {
                         RepeatRule.entries.forEach { rule ->
                             DropdownMenuItem(
                                 text = { Text(rule.title) },
-                                onClick = {
-                                    repeat = rule
-                                    dropdownOpen = false
-                                }
+                                onClick = { repeat = rule; dropdownOpen = false; error = null }
                             )
                         }
                     }
                 }
 
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (repeat == RepeatRule.HOURLY) {
+                    OutlinedTextField(
+                        enabled = !saving,
+                        value = hourlyText,
+                        onValueChange = {
+                            if (it.length <= 2 && it.all(Char::isDigit)) {
+                                hourlyText = it
+                                error = null
+                            }
+                        },
+                        label = { Text("Интервал (от 1 до 24 часов)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Text(
+                        "Пока без тихих часов: уведомления будут приходить и ночью.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
@@ -145,20 +158,30 @@ fun ReminderEditorDialog(
                 enabled = !saving,
                 onClick = {
                     val normalizedTitle = title.trim()
+                    val hours = if (repeat == RepeatRule.HOURLY) hourlyText.toIntOrNull() else null
+                    val newDueLocal = ReminderDates.formatStorage(due)
+                    val scheduleChanged = initial == null ||
+                        newDueLocal != initial.dueLocal ||
+                        repeat.key != initial.repeat ||
+                        hours != initial.hourInterval
+
                     when {
                         normalizedTitle.isEmpty() -> error = "Введите название"
-                        !due.isAfter(LocalDateTime.now()) &&
-                            (initial == null || ReminderDates.formatStorage(due) != initial.dueLocal) ->
+                        repeat == RepeatRule.HOURLY && (hours == null || hours !in 1..24) ->
+                            error = "Укажите интервал от 1 до 24 часов"
+                        scheduleChanged && !due.isAfter(LocalDateTime.now()) ->
                             error = "Выберите будущую дату и время"
                         else -> {
                             val item = ReminderEntity(
                                 id = initial?.id ?: UUID.randomUUID().toString(),
                                 title = normalizedTitle,
-                                dueLocal = ReminderDates.formatStorage(due),
+                                dueLocal = newDueLocal,
                                 repeat = repeat.key,
                                 active = initial?.active ?: true,
                                 repeatDay = ReminderDates.repeatDay(repeat, due),
-                                repeatMonth = ReminderDates.repeatMonth(repeat, due)
+                                repeatMonth = ReminderDates.repeatMonth(repeat, due),
+                                hourInterval = hours,
+                                lastHandledLocal = if (scheduleChanged) null else initial?.lastHandledLocal
                             )
                             saving = true
                             scope.launch {

@@ -9,7 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Test
 
-// Tests the repository contract, not Room's SQLite implementation.
+// Repository contract only. Real SQLite migration and alarms require device tests.
 class ReminderRepositoryTest {
     private val dao = RecordingDao()
     private val repository = ReminderRepository(dao)
@@ -23,14 +23,12 @@ class ReminderRepositoryTest {
         repeatMonth = 2
     )
 
-    @Test
-    fun observedRemindersComeFromDao() = runBlocking {
+    @Test fun observedRemindersComeFromDao() = runBlocking {
         dao.items.value = listOf(reminder)
         assertEquals(listOf(reminder), repository.reminders.first())
     }
 
-    @Test
-    fun savePassesIdActiveFlagAndCalendarAnchorsUnchanged() = runBlocking {
+    @Test fun savePassesIdActiveFlagAndCalendarAnchorsUnchanged() = runBlocking {
         repository.save(reminder)
         assertEquals(reminder, dao.saved)
         val edited = reminder.copy(title = "Edited", dueLocal = "2028-02-29T10:30:00")
@@ -39,22 +37,19 @@ class ReminderRepositoryTest {
         assertEquals("stable-id", dao.saved?.id)
     }
 
-    @Test
-    fun togglePassesBothStatesAndTheSameId() = runBlocking {
+    @Test fun togglePassesBothStatesAndTheSameId() = runBlocking {
         repository.setActive(reminder.id, true)
         assertEquals(reminder.id to true, dao.toggled)
         repository.setActive(reminder.id, false)
         assertEquals(reminder.id to false, dao.toggled)
     }
 
-    @Test
-    fun deletePassesTheRequestedId() = runBlocking {
+    @Test fun deletePassesTheRequestedId() = runBlocking {
         repository.delete(reminder.id)
         assertEquals(reminder.id, dao.deleted)
     }
 
-    @Test
-    fun writeFailuresReachTheCaller() = runBlocking {
+    @Test fun writeFailuresReachTheCaller() = runBlocking {
         val failure = IOException("Storage unavailable")
         dao.failure = failure
         val operations: List<suspend () -> Unit> = listOf(
@@ -80,6 +75,8 @@ class ReminderRepositoryTest {
         var failure: IOException? = null
 
         override fun observeAll() = items
+        override suspend fun getActive(): List<ReminderEntity> = items.value.filter { it.active }
+        override suspend fun markHandled(id: String, dueLocal: String, slot: String): Int = 0
 
         override suspend fun save(item: ReminderEntity) {
             failure?.let { throw it }
