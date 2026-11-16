@@ -63,6 +63,8 @@ class ReminderRecurrenceTest {
         val around = ReminderRecurrence.around(a, RepeatRule.HOURLY, 0, date("2026-11-17T09:00:00"))
         assertNull(around.latestDue)
         assertNull(around.nextDue)
+        val future = ReminderRecurrence.around(a, RepeatRule.HOURLY, 0, date("2026-11-15T09:00:00"))
+        assertNull(future.nextDue)
     }
 
     @Test fun deliveredSlotCannotRepeatOrRewind() {
@@ -71,5 +73,6 @@ class ReminderRecurrenceTest {
         assertTrue(ReminderRecurrence.isUnseen("2026-11-16T11:00:00", slot))
         assertFalse(ReminderRecurrence.isUnseen("2026-11-16T13:00:00", slot))
         assertFalse(ReminderRecurrence.isUnseen("2026-11-16T15:00:00", slot))
+        assertTrue(ReminderRecurrence.isUnseen("corrupted-date", slot))
     }
 }
