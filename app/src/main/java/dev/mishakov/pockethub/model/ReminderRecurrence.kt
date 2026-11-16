@@ -24,11 +24,11 @@ object ReminderRecurrence {
         hourInterval: Int?,
         now: LocalDateTime
     ): SurroundingOccurrences {
-        if (anchor.isAfter(now)) return SurroundingOccurrences(null, anchor)
-        if (rule == RepeatRule.ONCE) return SurroundingOccurrences(anchor, null)
         if (rule == RepeatRule.HOURLY && (hourInterval == null || hourInterval !in 1..24)) {
             return SurroundingOccurrences(null, null)
         }
+        if (anchor.isAfter(now)) return SurroundingOccurrences(null, anchor)
+        if (rule == RepeatRule.ONCE) return SurroundingOccurrences(anchor, null)
 
         val index = when (rule) {
             RepeatRule.HOURLY -> ChronoUnit.MINUTES.between(anchor, now) / (hourInterval!! * 60L)
@@ -76,7 +76,8 @@ object ReminderRecurrence {
         return SurroundingOccurrences(latest, next)
     }
 
-    fun isUnseen(lastHandledLocal: String?, slot: LocalDateTime): Boolean =
-        lastHandledLocal == null ||
-            (ReminderDates.parseStorage(lastHandledLocal)?.isBefore(slot) == true)
+    fun isUnseen(lastHandledLocal: String?, slot: LocalDateTime): Boolean {
+        val last = lastHandledLocal?.let(ReminderDates::parseStorage) ?: return true
+        return last.isBefore(slot)
+    }
 }
