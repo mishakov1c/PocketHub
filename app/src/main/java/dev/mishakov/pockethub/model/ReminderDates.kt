@@ -8,6 +8,7 @@ import java.util.Locale
 
 enum class RepeatRule(val key: String, val title: String) {
     ONCE("once", "Без повтора"),
+    HOURLY("hourly", "Каждые N часов"),
     DAILY("daily", "Ежедневно"),
     WEEKLY("weekly", "Еженедельно"),
     MONTHLY("monthly", "Ежемесячно"),
@@ -19,7 +20,8 @@ enum class RepeatRule(val key: String, val title: String) {
 }
 
 object ReminderDates {
-    private val storage = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
+    private val storage = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss", Locale.ROOT)
+        .withResolverStyle(ResolverStyle.STRICT)
     private val display = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("ru-RU"))
 
     fun formatStorage(date: LocalDateTime): String =
@@ -35,7 +37,6 @@ object ReminderDates {
     fun formatDisplay(value: String): String =
         parseStorage(value)?.format(display) ?: "Некорректная дата"
 
-    // Preserve the original anchors for 31st-of-month and leap-day recurrences.
     fun repeatDay(rule: RepeatRule, date: LocalDateTime): Int? =
         if (rule == RepeatRule.MONTHLY || rule == RepeatRule.YEARLY) date.dayOfMonth else null
 

@@ -1,6 +1,6 @@
 package dev.mishakov.pockethub.data
 
-class ReminderRepository(private val dao: ReminderDao) {
+class ReminderRepository(val dao: ReminderDao) {
     val reminders = dao.observeAll()
     suspend fun save(item: ReminderEntity) = dao.save(item)
     suspend fun setActive(id: String, active: Boolean) = dao.setActive(id, active)

@@ -3,8 +3,8 @@ package dev.mishakov.pockethub.data
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-// The fields match AppShelf's reminder JSON names for future mapping.
-// dueLocal is local wall-clock time; cross-device timezone rules are not yet defined.
+// dueLocal is the original local wall-clock anchor; never shift it after delivery.
+// hourInterval: 1..24 for "hourly"; lastHandledLocal: last scheduled occurrence delivered.
 @Entity(tableName = "reminders")
 data class ReminderEntity(
     @PrimaryKey val id: String,
@@ -13,5 +13,7 @@ data class ReminderEntity(
     val repeat: String,
     val active: Boolean,
     val repeatDay: Int?,
-    val repeatMonth: Int?
+    val repeatMonth: Int?,
+    val hourInterval: Int? = null,
+    val lastHandledLocal: String? = null
 )
