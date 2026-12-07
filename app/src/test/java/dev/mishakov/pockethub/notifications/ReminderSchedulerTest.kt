@@ -78,6 +78,23 @@ class ReminderSchedulerTest {
 
     private fun nextAlarm() = shadowOf(alarms).scheduledAlarms.single()
 
+    @Test fun diagnosticTraceSeparatesAlarmSchedulingFromDeliveryOnResume() = runBlocking {
+        dao.save(item.copy(dueLocal = "2026-11-16T15:00:00", repeat = "once", hourInterval = null))
+        val scheduler = ReminderScheduler(app, dao, clock)
+        scheduler.reconcile("ui-change")
+        var journal = ReminderDiagnostics.read(app)
+        assertTrue(journal.contains("RECONCILE_REQUEST source=ui-change"))
+        assertTrue(journal.contains("ALARM_SET mode="))
+        assertFalse(journal.contains("NOTIFY_REQUEST id=${item.id}"))
+        clock.value = Instant.parse("2026-11-16T15:03:00Z")
+        scheduler.reconcile("activity-resume")
+        journal = ReminderDiagnostics.read(app)
+        assertTrue(journal.contains("DELIVERY_CALL id=${item.id} slot=2026-11-16T15:00:00 source=activity-resume"))
+        assertTrue(journal.contains("NOTIFY_RETURNED id=${item.id}"))
+        assertTrue(journal.contains("DB_HANDLED id=${item.id} slot=2026-11-16T15:00:00 changed=1"))
+        assertFalse(journal.contains(item.title))
+    }
+
     @Test fun missedRepeatsCollapseAndConcurrentReconciliationDoesNotDuplicate() = runBlocking {
         dao.save(item)
         val scheduler = scheduler()

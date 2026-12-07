@@ -65,10 +65,11 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
     var deleting by remember { mutableStateOf<ReminderEntity?>(null) }
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
 
     suspend fun rescheduleWithWarning() {
         try {
-            scheduler.reconcile()
+            scheduler.reconcile("ui-permission")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -82,7 +83,7 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
             // still being alive. Never wait for a snackbar in this context.
             change()
             try {
-                scheduler.reconcile()
+                scheduler.reconcile("ui-change")
                 true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -115,6 +116,9 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("PocketHub", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text("Напоминания", style = MaterialTheme.typography.headlineMedium)
+                    TextButton(onClick = { diagnosticsOpen = true }) {
+                        Text("Диагностика уведомлений")
+                    }
                     PermissionCard(scheduler, permissionRevision) {
                         scope.launch { rescheduleWithWarning() }
                     }
@@ -153,6 +157,10 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
                 }
             }
         }
+    }
+
+    if (diagnosticsOpen) {
+        ReminderDiagnosticsDialog(onDismiss = { diagnosticsOpen = false })
     }
 
     if (editorOpen) {

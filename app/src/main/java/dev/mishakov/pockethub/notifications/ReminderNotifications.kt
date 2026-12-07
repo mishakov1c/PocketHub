@@ -41,7 +41,10 @@ object ReminderNotifications {
     }
 
     fun show(context: Context, item: ReminderEntity, occurrence: LocalDateTime) {
-        if (!isAllowed(context)) throw SecurityException("Reminder notifications are disabled")
+        if (!isAllowed(context)) {
+            ReminderDiagnostics.record(context, "NOTIFY_BLOCKED id=${item.id}")
+            throw SecurityException("Reminder notifications are disabled")
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         val tag = "reminder:" + item.id
         val slot = ReminderDates.formatStorage(occurrence)
@@ -50,7 +53,10 @@ object ReminderNotifications {
         if (manager.activeNotifications.any {
                 it.tag == tag && it.notification.extras.getString(EXTRA_OCCURRENCE) == slot
             }
-        ) return
+        ) {
+            ReminderDiagnostics.record(context, "NOTIFY_ALREADY_VISIBLE id=${item.id} slot=$slot")
+            return
+        }
         // The same item tag replaces any existing visible notification from that reminder.
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -69,6 +75,8 @@ object ReminderNotifications {
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .build()
+        ReminderDiagnostics.record(context, "NOTIFY_REQUEST id=${item.id} slot=$slot channel=$CHANNEL_ID")
         manager.notify(tag, 0, notification)
+        ReminderDiagnostics.record(context, "NOTIFY_RETURNED id=${item.id} slot=$slot")
     }
 }
