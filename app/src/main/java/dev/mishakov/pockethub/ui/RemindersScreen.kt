@@ -160,7 +160,7 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
     }
 
     if (diagnosticsOpen) {
-        ReminderDiagnosticsDialog(onDismiss = { diagnosticsOpen = false })
+        ReminderDiagnosticsDialog(scheduler, onDismiss = { diagnosticsOpen = false })
     }
 
     if (editorOpen) {

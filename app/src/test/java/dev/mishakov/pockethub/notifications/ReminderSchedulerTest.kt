@@ -60,6 +60,7 @@ class ReminderSchedulerTest {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
         app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ReminderDeliveryMechanism.select(app, ReminderDeliveryMechanism.EXACT_ALLOW_WHILE_IDLE)
         database = Room.inMemoryDatabaseBuilder(app, ReminderDatabase::class.java).build()
         dao = database.reminderDao()
         alarms = app.getSystemService(AlarmManager::class.java)
@@ -93,6 +94,25 @@ class ReminderSchedulerTest {
         assertTrue(journal.contains("NOTIFY_RETURNED id=${item.id}"))
         assertTrue(journal.contains("DB_HANDLED id=${item.id} slot=2026-11-16T15:00:00 changed=1"))
         assertFalse(journal.contains(item.title))
+    }
+
+    @Test fun deliveryMechanismCanBeSwitchedWithoutRebuildAndIsRecordedInJournal() = runBlocking {
+        dao.save(item.copy(dueLocal = "2026-11-16T15:00:00", repeat = "once", hourInterval = null))
+
+        ReminderDeliveryMechanism.select(app, ReminderDeliveryMechanism.ALARM_CLOCK)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        scheduler().reconcile("mechanism-switch")
+        var journal = ReminderDiagnostics.read(app)
+        assertTrue(journal.contains("ALARM_SET_REQUEST mechanism=alarmClock"))
+        assertTrue(journal.contains("ALARM_SET mode=alarmClock"))
+        assertEquals(Instant.parse("2026-11-16T15:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+
+        ReminderDeliveryMechanism.select(app, ReminderDeliveryMechanism.EXACT_ALLOW_WHILE_IDLE)
+        scheduler().reconcile("mechanism-switch")
+        journal = ReminderDiagnostics.read(app)
+        assertTrue(journal.contains("ALARM_SET_REQUEST mechanism=exact"))
+        assertTrue(journal.contains("ALARM_SET mode=exact"))
+        assertEquals(ShadowAlarmManager.WINDOW_EXACT, nextAlarm().windowLengthMs)
     }
 
     @Test fun missedRepeatsCollapseAndConcurrentReconciliationDoesNotDuplicate() = runBlocking {

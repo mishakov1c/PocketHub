@@ -33,20 +33,23 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.mishakov.pockethub.notifications.ReminderDeliveryMechanism
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
+import dev.mishakov.pockethub.notifications.ReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun ReminderDiagnosticsDialog(onDismiss: () -> Unit) {
+fun ReminderDiagnosticsDialog(scheduler: ReminderScheduler, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf<ReminderDiagnostics.Snapshot?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
+    var mechanism by remember { mutableStateOf(ReminderDeliveryMechanism.current(context)) }
     LaunchedEffect(revision) {
         snapshot = withContext(Dispatchers.IO) { ReminderDiagnostics.snapshot(context) }
     }
@@ -62,6 +65,36 @@ fun ReminderDiagnosticsDialog(onDismiss: () -> Unit) {
             ) {
                 Text("Диагностика уведомлений", style = MaterialTheme.typography.titleLarge)
                 Text("Копируется только конец журнала. Полный журнал можно отправить файлом.")
+                Text("Механизм доставки (A/B): ${mechanism.title}", style = MaterialTheme.typography.titleSmall)
+                ReminderDeliveryMechanism.entries.forEach { entry ->
+                    OutlinedButton(
+                        enabled = !busy && entry != mechanism,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            ReminderDeliveryMechanism.select(context, entry)
+                            mechanism = entry
+                            busy = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { scheduler.reconcile("mechanism-switch") }
+                                    revision++
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "Не удалось обновить расписание",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (entry == mechanism) "• ${entry.title} (активен)" else entry.title)
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         enabled = snapshot != null && !busy,

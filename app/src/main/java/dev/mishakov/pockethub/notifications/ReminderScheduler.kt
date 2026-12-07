@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import dev.mishakov.pockethub.MainActivity
 import dev.mishakov.pockethub.data.ReminderDao
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -152,14 +153,29 @@ class ReminderScheduler(
 
         val timeMillis = next.toEpochMilli().coerceAtLeast(clock.millis() + 1000L)
 
+        val mechanism = ReminderDeliveryMechanism.current(context)
         val exact = canScheduleExactly()
         ReminderDiagnostics.record(
             context,
-            "ALARM_SET_REQUEST epochMs=$timeMillis local=${Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault())} " +
+            "ALARM_SET_REQUEST mechanism=${mechanism.key} epochMs=$timeMillis " +
+                "local=${Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault())} " +
                 "exact=$exact type=RTC_WAKEUP action=$ACTION_ALARM"
         )
         if (exact) {
             try {
+                if (mechanism == ReminderDeliveryMechanism.ALARM_CLOCK) {
+                    // The show intent opens PocketHub from the system "next alarm"
+                    // indicator and keeps the alarm visible on the lock screen.
+                    val showIntent = PendingIntent.getActivity(
+                        context,
+                        2,
+                        Intent(context, MainActivity::class.java),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    manager.setAlarmClock(AlarmManager.AlarmClockInfo(timeMillis, showIntent), pending)
+                    ReminderDiagnostics.record(context, "ALARM_SET mode=alarmClock epochMs=$timeMillis")
+                    return
+                }
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pending)
                 ReminderDiagnostics.record(context, "ALARM_SET mode=exact epochMs=$timeMillis")
                 return
