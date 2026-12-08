@@ -4,9 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -77,9 +80,12 @@ internal fun HomeScreen(
                         )
                     }
                     if (maxWidth >= 348.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                            reminders(Modifier.weight(1f))
-                            timers(Modifier.weight(1f))
+                        Row(
+                            Modifier.height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+                        ) {
+                            reminders(Modifier.weight(1f).fillMaxHeight())
+                            timers(Modifier.weight(1f).fillMaxHeight())
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {

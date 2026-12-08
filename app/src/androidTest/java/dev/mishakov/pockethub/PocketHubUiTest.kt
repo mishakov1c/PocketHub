@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
+import android.view.Choreographer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -39,6 +40,8 @@ import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.timers.TimerService
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -169,7 +172,16 @@ class PocketHubUiTest {
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
         compose.waitForIdle()
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // Compose semantics can settle before Android presents the updated window.
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val presented = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { presented.countDown() }
+            }
+        }
+        check(presented.await(5, TimeUnit.SECONDS))
+        val automation = instrumentation.uiAutomation
         val screenshot = requireNotNull(automation.takeScreenshot())
         val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
         try {
