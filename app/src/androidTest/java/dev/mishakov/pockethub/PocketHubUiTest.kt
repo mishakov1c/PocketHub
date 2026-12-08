@@ -122,6 +122,7 @@ class PocketHubUiTest {
         val second = reminderTitles[1]
 
         row(first).performTouchInput { swipeLeft() }
+        compose.onAllNodesWithContentDescription("Изменить").assertCountEquals(1)
         compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(1)
         capture("reminders-swipe")
         row(first).performTouchInput { swipeRight(startX = left + 10f, endX = centerX) }
@@ -323,8 +324,9 @@ class PocketHubUiTest {
             assertEquals("daily", saved?.repeat)
             assertEquals(false, saved?.active)
 
-            row(title).performTouchInput { swipeLeft() }
-            compose.onNodeWithContentDescription("Изменить").performClick()
+            val card = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Изменить" }
+            compose.runOnIdle { assertTrue(edit.action()) }
             compose.onNodeWithText("Редактирование").assertIsDisplayed()
             compose.onNodeWithTag("reminder-title").performTextClearance()
             compose.onNodeWithTag("reminder-title").performTextInput(edited)
