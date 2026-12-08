@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -33,13 +33,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubColors
 import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
-import kotlin.math.roundToInt
 
 @Composable
 internal fun ReminderSwipeCard(
@@ -48,10 +46,11 @@ internal fun ReminderSwipeCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
+    content: @Composable (Boolean) -> Unit
 ) {
     val actionWidth = 56.dp
-    val revealWidth = with(LocalDensity.current) { (actionWidth * 2).toPx() }
+    val density = LocalDensity.current
+    val revealWidth = with(density) { (actionWidth * 2).toPx() }
     var dragging by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val settledOffset by animateFloatAsState(
@@ -62,6 +61,7 @@ internal fun ReminderSwipeCard(
     val currentOffset by rememberUpdatedState(settledOffset)
     val currentRevealed by rememberUpdatedState(revealed)
     val changeReveal by rememberUpdatedState(onRevealChange)
+    val exposed = -(if (dragging) dragOffset else settledOffset)
     Box(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).pointerInput(revealWidth) {
             detectHorizontalDragGestures(
@@ -109,14 +109,15 @@ internal fun ReminderSwipeCard(
         }
         HubCard(
             Modifier.fillMaxWidth()
-                .offset { IntOffset((if (dragging) dragOffset else settledOffset).roundToInt(), 0) }
+                .padding(end = with(density) { exposed.toDp() })
                 .semantics(mergeDescendants = true) {
                     customActions = listOf(
                         CustomAccessibilityAction("Изменить") { onEdit(); true },
                         CustomAccessibilityAction("Удалить") { onDelete(); true }
                     )
                 },
-            content = content
-        )
+        ) {
+            content(exposed > revealWidth * 0.35f)
+        }
     }
 }

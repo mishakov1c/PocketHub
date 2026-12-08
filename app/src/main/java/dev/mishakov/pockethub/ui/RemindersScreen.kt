@@ -233,8 +233,8 @@ fun RemindersScreen(
                         },
                         onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
-                    ) {
-                        ReminderRow(item, onToggle = { active ->
+                    ) { compact ->
+                        ReminderRow(item, compact, onToggle = { active ->
                             revealedId = null
                             scope.launch {
                                 try {
@@ -357,6 +357,7 @@ private fun PermissionCard(
 @Composable
 private fun ReminderRow(
     item: ReminderEntity,
+    compact: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
     val rule = RepeatRule.fromKey(item.repeat)
@@ -382,7 +383,7 @@ private fun ReminderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HubIconTile(HubIcon.CALENDAR)
+        if (!compact) HubIconTile(HubIcon.CALENDAR)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
             Text(
