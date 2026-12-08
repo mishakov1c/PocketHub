@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -309,12 +310,16 @@ class PocketHubUiTest {
             compose.onNodeWithContentDescription("Добавить напоминание").performClick()
             compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
             compose.onNodeWithTag("reminder-title").performTextInput(displayTitle)
-            compose.onNodeWithText("Повтор").performClick()
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            compose.onNodeWithText("Повтор").performScrollTo().performClick()
             compose.onNodeWithText("Ежедневно").performClick()
             capture("05-reminder-editor")
             compose.onNodeWithTag("reminder-title").performTextClearance()
             compose.onNodeWithTag("reminder-title").performTextInput(title)
-            compose.onNodeWithContentDescription("Активно").assertIsOn().performClick()
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            val active = compose.onNodeWithContentDescription("Активно")
+            active.performScrollTo().assertIsDisplayed().assertIsOn().performClick()
+            active.assertIsOff()
             activity.recreate()
             compose.onNodeWithTag("reminder-title").assertTextEquals(title)
             compose.onNodeWithContentDescription("Активно").assertIsOff()
@@ -330,6 +335,7 @@ class PocketHubUiTest {
             compose.onNodeWithText("Редактирование").assertIsDisplayed()
             compose.onNodeWithTag("reminder-title").performTextClearance()
             compose.onNodeWithTag("reminder-title").performTextInput(edited)
+            compose.onNodeWithTag("reminder-title").performImeAction()
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.onNodeWithText("Уйти без сохранения?").assertIsDisplayed()
             compose.onNodeWithText("Продолжить редактирование").performClick()
