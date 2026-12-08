@@ -1,23 +1,31 @@
 package dev.mishakov.pockethub
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.lifecycleScope
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
-import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.navigation.NavigationState
+import dev.mishakov.pockethub.navigation.PocketHubDestination
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
-import dev.mishakov.pockethub.ui.RemindersScreen
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.ui.PocketHubNavHost
+import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Set by reminder notifications so a tap opens the reminders tool, not Home. */
+        const val EXTRA_OPEN_REMINDERS = "dev.mishakov.pockethub.OPEN_REMINDERS"
+    }
+
     private lateinit var scheduler: ReminderScheduler
+    private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,10 +35,26 @@ class MainActivity : ComponentActivity() {
         scheduler = ReminderScheduler(applicationContext, dao)
         val repository = ReminderRepository(dao)
 
+        val navigation = NavigationState(initialDestination(intent))
+        this.navigation = navigation
+
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                RemindersScreen(repository, scheduler, permissionRevision.intValue)
+            PocketHubTheme {
+                PocketHubNavHost(
+                    navigation = navigation,
+                    repository = repository,
+                    scheduler = scheduler,
+                    permissionRevision = permissionRevision.intValue
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false)) {
+            navigation?.openFromExternal(PocketHubDestination.Reminders)
         }
     }
 
@@ -54,4 +78,11 @@ class MainActivity : ComponentActivity() {
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()
     }
+
+    private fun initialDestination(intent: Intent?): PocketHubDestination =
+        if (intent?.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) == true) {
+            PocketHubDestination.Reminders
+        } else {
+            PocketHubDestination.Home
+        }
 }

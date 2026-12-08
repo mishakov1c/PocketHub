@@ -56,7 +56,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler, permissionRevision: Int) {
+fun RemindersScreen(
+    repository: ReminderRepository,
+    scheduler: ReminderScheduler,
+    permissionRevision: Int,
+    onBack: () -> Unit
+) {
     val reminders by repository.reminders.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -114,7 +119,7 @@ fun RemindersScreen(repository: ReminderRepository, scheduler: ReminderScheduler
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("PocketHub", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    TextButton(onClick = onBack) { Text("← Назад") }
                     Text("Напоминания", style = MaterialTheme.typography.headlineMedium)
                     TextButton(onClick = { diagnosticsOpen = true }) {
                         Text("Диагностика уведомлений")
