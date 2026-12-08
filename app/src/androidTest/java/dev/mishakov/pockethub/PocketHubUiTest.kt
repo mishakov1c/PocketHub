@@ -334,6 +334,7 @@ class PocketHubUiTest {
         val displayTitle = "Выпить лекарство"
         val title = "$displayTitle · UI"
         val edited = "Выпить лекарство после завтрака · UI"
+        val reminderCard = SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithText("Напоминания").performClick()
         try {
@@ -354,12 +355,13 @@ class PocketHubUiTest {
             compose.onNodeWithTag("reminder-title").assertTextEquals(title)
             compose.onNodeWithContentDescription("Активно").assertIsOff()
             compose.onNodeWithText("Сохранить").performScrollTo().performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            val savedCard = hasText(title) and reminderCard
+            compose.waitUntil(5_000) { compose.onAllNodes(savedCard).fetchSemanticsNodes().isNotEmpty() }
             val saved = runBlocking { remindersDaoRow(title) }
             assertEquals("daily", saved?.repeat)
             assertEquals(false, saved?.active)
 
-            val card = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val card = compose.onNode(savedCard)
             val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Изменить" }
             compose.runOnIdle { assertTrue(edit.action()) }
             compose.onNodeWithText("Редактирование").assertIsDisplayed()
@@ -372,7 +374,8 @@ class PocketHubUiTest {
             compose.onNodeWithTag("reminder-title").assertTextEquals(edited)
             compose.onNodeWithContentDescription("Активно").assertIsOff().performScrollTo().performClick()
             compose.onNodeWithText("Сохранить").performScrollTo().performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText(edited)).fetchSemanticsNodes().isNotEmpty() }
+            val editedCard = hasText(edited) and reminderCard
+            compose.waitUntil(5_000) { compose.onAllNodes(editedCard).fetchSemanticsNodes().isNotEmpty() }
             val changed = runBlocking { remindersDaoRow(edited) }
             assertEquals(saved?.id, changed?.id)
             assertEquals(saved?.dueLocal, changed?.dueLocal)
