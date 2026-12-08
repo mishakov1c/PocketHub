@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -25,13 +24,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.timer.TabataPreset
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
+import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerSession
-import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.timers.TimerService
+import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.launch
 
 private const val STANDARD_ID = "@standard"
@@ -52,19 +53,20 @@ fun TabataScreen(
     val selectedPreset = presets.firstOrNull { it.id == selectedId }
     val selectedConfig = selectedPreset?.config ?: TabataConfig()
 
-    var prepare by remember(selectedId) { mutableStateOf(selectedConfig.prepareSeconds.toString()) }
-    var work by remember(selectedId) { mutableStateOf(selectedConfig.workSeconds.toString()) }
-    var rest by remember(selectedId) { mutableStateOf(selectedConfig.restSeconds.toString()) }
-    var rounds by remember(selectedId) { mutableStateOf(selectedConfig.rounds.toString()) }
-    var cycles by remember(selectedId) { mutableStateOf(selectedConfig.cycles.toString()) }
-    var cycleRest by remember(selectedId) { mutableStateOf(selectedConfig.cycleRestSeconds.toString()) }
-    var namesText by remember(selectedId) {
+    var prepare by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.prepareSeconds.toString()) }
+    var work by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.workSeconds.toString()) }
+    var rest by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.restSeconds.toString()) }
+    var rounds by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.rounds.toString()) }
+    var cycles by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.cycles.toString()) }
+    var cycleRest by remember(selectedId, selectedConfig) { mutableStateOf(selectedConfig.cycleRestSeconds.toString()) }
+    var namesText by remember(selectedId, selectedConfig) {
         mutableStateOf(selectedConfig.roundNames?.joinToString("\n").orEmpty())
     }
     var error by remember { mutableStateOf<String?>(null) }
     var presetsOpen by remember { mutableStateOf(false) }
     var saveDialogOpen by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
+    var saveError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<TabataPreset?>(null) }
 
     fun parsedConfig(): TabataConfig? {
@@ -82,79 +84,62 @@ fun TabataScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HubSpacing.page),
+        verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
     ) {
         TimerCard {
-            Text("Табата", style = MaterialTheme.typography.titleLarge)
-            if (session == null || session.status == TimerStatus.FINISHED) {
-                BigTimerText(formatRemaining(
-                    if (selectedConfig.prepareSeconds > 0) selectedConfig.prepareSeconds * 1000L
-                    else selectedConfig.workSeconds * 1000L
-                ))
+            val preview = parsedConfig() ?: selectedConfig
+            val currentConfig = (session?.config as? TimerConfig.Tabata)?.values ?: preview
+            val prepares = preview.prepareSeconds > 0
+            TimerFace(
+                session, nowElapsedMs,
+                (if (prepares) preview.prepareSeconds else preview.workSeconds) * 1000L,
+                if (prepares) TimerPhase.PREPARE else TimerPhase.WORK,
+                if (prepares) "Подготовка" else "Работа"
+            ) {
                 Text(
-                    if (selectedConfig.prepareSeconds > 0) "Подготовка · далее работа"
-                    else "Работа · раунд 1 из ${selectedConfig.rounds}",
-                    style = MaterialTheme.typography.titleMedium
+                    "Раунд ${session?.round ?: 1}/${currentConfig.rounds} · Цикл ${session?.cycle ?: 1}/${currentConfig.cycles}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
                 )
-                Text(
-                    "Проверьте интервалы и нажмите «Старт».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                val tabata = (session.config as? TimerConfig.Tabata)?.values
-                BigTimerText(formatRemaining(session.remainingMs(nowElapsedMs)))
-                PhaseProgress(session.progress(nowElapsedMs))
-                Text(session.phaseTitle(), style = MaterialTheme.typography.titleMedium)
-                RowLabeled("Раунд", session.round.toString() + " из " + (tabata?.rounds ?: 0))
-                RowLabeled("Цикл", session.cycle.toString() + " из " + (tabata?.cycles ?: 0))
-                session.currentLabel()?.let { Text("Упражнение: $it", style = MaterialTheme.typography.bodyMedium) }
-                session.nextLabel()?.let { Text("Далее: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (session.status == TimerStatus.PAUSED) {
-                    Text("Пауза", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                session?.currentLabel()?.let {
+                    Text(it, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                }
+                val next = session?.nextLabel() ?: when {
+                    session == null -> currentConfig.nameForWorkRound(1)
+                    session.phase == TimerPhase.WORK && session.round < currentConfig.rounds ->
+                        currentConfig.nameForWorkRound(session.round + 1)
+                    session.phase == TimerPhase.WORK && session.cycle < currentConfig.cycles ->
+                        currentConfig.nameForWorkRound(1)
+                    else -> null
+                }
+                next?.let {
+                    Text("Далее: $it", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                if (session == null) {
-                    Button(
-                        onClick = {
-                            val config = parsedConfig()
-                            if (config == null) {
-                                error = "Проверьте интервалы: подготовка 0–3599 с, работа/отдых/циклы 1–3599 с, раунды 1–64, циклы 1–32, названия до 60 символов"
-                            } else {
-                                error = null
-                                TimerService.start(context, TimerConfig.Tabata(config))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Старт") }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            when (session.status) {
-                                TimerStatus.RUNNING -> TimerService.pause(context, session.kind)
-                                TimerStatus.PAUSED -> TimerService.resume(context, session.kind)
-                                else -> Unit
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(if (session.status == TimerStatus.PAUSED) "Продолжить" else "Пауза") }
-                    OutlinedButton(
-                        onClick = { TimerService.reset(context, session.kind) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Сброс") }
-                }
-            }
+            TimerControls(
+                session,
+                onStart = {
+                    val config = parsedConfig()
+                    if (config == null) {
+                        error = "Подготовка: 0–3599 с; работа и отдых: 1–3599 с; раунды: 1–64; циклы: 1–32; названия до 60 символов"
+                    } else {
+                        error = null
+                        TimerService.start(context, TimerConfig.Tabata(config))
+                    }
+                },
+                onToggle = { session?.let { toggleTimer(context, it) } },
+                onReset = { session?.let { TimerService.reset(context, it.kind) } }
+            )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
 
         TimerCard {
-            Text("Пресеты", style = MaterialTheme.typography.titleMedium)
+            Text("Пресет", style = MaterialTheme.typography.titleMedium)
             Box {
                 OutlinedButton(onClick = { presetsOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Пресет: " + (selectedPreset?.name ?: "Стандартная табата"))
+                    Text(selectedPreset?.name ?: "Стандартная табата", textAlign = TextAlign.Center)
                 }
                 DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
                     DropdownMenuItem(
@@ -172,7 +157,8 @@ fun TabataScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
-                        saveName = if (selectedPreset != null) selectedPreset.name else ""
+                        saveName = selectedPreset?.name.orEmpty()
+                        saveError = null
                         saveDialogOpen = true
                     },
                     modifier = Modifier.weight(1f)
@@ -183,39 +169,29 @@ fun TabataScreen(
                     modifier = Modifier.weight(1f)
                 ) { Text("Удалить") }
             }
-            Text(
-                "«Стандартная табата» защищена. Пользовательский пресет можно перезаписать: выберите его и сохраните под тем же именем.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         TimerCard {
-            Text("Интервалы следующего запуска", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NumberField("Подготовка, с", prepare, onValueChange = { prepare = it; error = null }, modifier = Modifier.weight(1f))
-                NumberField("Работа, с", work, onValueChange = { work = it; error = null }, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NumberField("Отдых, с", rest, onValueChange = { rest = it; error = null }, modifier = Modifier.weight(1f))
-                NumberField("Отдых между циклами, с", cycleRest, onValueChange = { cycleRest = it; error = null }, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NumberField("Раунды", rounds, onValueChange = { rounds = it; error = null }, modifier = Modifier.weight(1f))
-                NumberField("Циклы", cycles, onValueChange = { cycles = it; error = null }, modifier = Modifier.weight(1f))
-            }
+            Text("Следующий запуск", style = MaterialTheme.typography.titleMedium)
+            IntervalFields(
+                { NumberField("Подготовка, с", prepare, onValueChange = { prepare = it; error = null }, modifier = it) },
+                { NumberField("Работа, с", work, onValueChange = { work = it; error = null }, modifier = it) }
+            )
+            IntervalFields(
+                { NumberField("Отдых, с", rest, onValueChange = { rest = it; error = null }, modifier = it) },
+                { NumberField("Между циклами, с", cycleRest, onValueChange = { cycleRest = it; error = null }, modifier = it) }
+            )
+            IntervalFields(
+                { NumberField("Раунды", rounds, onValueChange = { rounds = it; error = null }, modifier = it) },
+                { NumberField("Циклы", cycles, onValueChange = { cycles = it; error = null }, modifier = it) }
+            )
             OutlinedTextField(
                 value = namesText,
                 onValueChange = { namesText = it; error = null },
-                label = { Text("Названия упражнений (по одному в строке, необязательно)") },
+                label = { Text("Упражнения (по одному в строке)") },
                 minLines = 2,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                "Названия повторяются в каждом цикле; во время работы показывается текущее, во время отдыха — следующее. Без названий табата работает как обычно.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedButton(
                 onClick = {
@@ -224,12 +200,15 @@ fun TabataScreen(
                         error = "Проверьте интервалы и названия"
                     } else {
                         error = null
-                        scope.launch { onSavePreset(selectedPreset?.id, saveNameFor(selectedPreset), config)?.let { selectedId = it } }
+                        selectedPreset?.let { preset ->
+                            scope.launch { onSavePreset(preset.id, preset.name, config) }
+                        }
                     }
                 },
                 enabled = selectedPreset != null,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Перезаписать выбранный пресет") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
 
@@ -241,16 +220,15 @@ fun TabataScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = saveName,
-                        onValueChange = { if (it.length <= NAME_LIMIT) saveName = it },
+                        onValueChange = {
+                            if (it.length <= NAME_LIMIT) saveName = it
+                            saveError = null
+                        },
                         label = { Text("Название пресета") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text(
-                        "Название до $NAME_LIMIT символов, не «@standard» и не «Табата».",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
@@ -259,10 +237,10 @@ fun TabataScreen(
                         val name = saveName.trim()
                         val config = parsedConfig()
                         when {
-                            name.isEmpty() || name.length > NAME_LIMIT -> error = "Введите название пресета"
+                            name.isEmpty() || name.length > NAME_LIMIT -> saveError = "Введите название пресета"
                             name.equals("@standard", ignoreCase = true) || name.equals("Табата", ignoreCase = true) ->
-                                error = "Это имя зарезервировано"
-                            config == null -> error = "Проверьте интервалы"
+                                saveError = "Это имя зарезервировано"
+                            config == null -> saveError = "Проверьте интервалы и названия"
                             else -> {
                                 saveDialogOpen = false
                                 error = null
@@ -295,5 +273,3 @@ fun TabataScreen(
         )
     }
 }
-
-private fun saveNameFor(preset: TabataPreset?): String = preset?.name ?: ""

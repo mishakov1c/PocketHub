@@ -10,19 +10,29 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -32,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +52,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -49,6 +66,10 @@ import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.ui.theme.HubHeader
+import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -71,6 +92,10 @@ fun RemindersScreen(
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
+    var revealedId by remember { mutableStateOf<String?>(null) }
+    val reminderCoordinates = remember { mutableMapOf<String, LayoutCoordinates>() }
+    var screenCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    BackHandler(enabled = revealedId != null) { revealedId = null }
 
     suspend fun rescheduleWithWarning() {
         try {
@@ -105,28 +130,49 @@ fun RemindersScreen(
     }
 
     Scaffold(
+        modifier = Modifier.onGloballyPositioned { screenCoordinates = it }.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val coordinates = screenCoordinates
+                val id = revealedId
+                val bounds = reminderCoordinates[id]?.takeIf { it.isAttached }?.boundsInRoot()
+                val outside = coordinates?.takeIf { it.isAttached }?.localToRoot(down.position)
+                    ?.let { bounds?.contains(it) != true } ?: false
+                if (id != null && outside &&
+                    waitForUpOrCancellation(PointerEventPass.Initial) != null && revealedId == id
+                ) {
+                    revealedId = null
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                )
+            ) {
+                HubHeader("Напоминания", onBack = { if (revealedId != null) revealedId = null else onBack() }) {
+                    IconButton(onClick = { revealedId = null; diagnosticsOpen = true }) {
+                        OutlineIcon(HubIcon.INFO, "Диагностика уведомлений")
+                    }
+                }
+            }
+        },
         floatingActionButton = {
-            FloatingActionButton(onClick = { editing = null; editorOpen = true }) {
-                Text("+", style = MaterialTheme.typography.headlineMedium)
+            FloatingActionButton(onClick = { revealedId = null; editing = null; editorOpen = true }) {
+                OutlineIcon(HubIcon.ADD, "Добавить напоминание")
             }
         }
     ) { insets ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().padding(insets).testTag("reminder-list"),
+            contentPadding = PaddingValues(start = HubSpacing.page, end = HubSpacing.page, top = HubSpacing.gap, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = onBack) { Text("← Назад") }
-                    Text("Напоминания", style = MaterialTheme.typography.headlineMedium)
-                    TextButton(onClick = { diagnosticsOpen = true }) {
-                        Text("Диагностика уведомлений")
-                    }
-                    PermissionCard(scheduler, permissionRevision) {
-                        scope.launch { rescheduleWithWarning() }
-                    }
+                PermissionCard(scheduler, permissionRevision) {
+                    scope.launch { rescheduleWithWarning() }
                 }
             }
 
@@ -141,11 +187,23 @@ fun RemindersScreen(
                 }
             } else {
                 items(reminders, key = { it.id }) { item ->
-                    ReminderRow(
-                        item = item,
-                        onEdit = { editing = item; editorOpen = true },
-                        onDelete = { deleteError = null; deleting = item },
-                        onToggle = { active ->
+                    DisposableEffect(item.id) {
+                        onDispose { reminderCoordinates.remove(item.id) }
+                    }
+                    ReminderSwipeCard(
+                        revealed = revealedId == item.id,
+                        onRevealChange = { open ->
+                            if (open) revealedId = item.id
+                            else if (revealedId == item.id) revealedId = null
+                        },
+                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                            reminderCoordinates[item.id] = coordinates
+                        },
+                        onEdit = { revealedId = null; editing = item; editorOpen = true },
+                        onDelete = { revealedId = null; deleteError = null; deleting = item }
+                    ) {
+                        ReminderRow(item, onToggle = { active ->
+                            revealedId = null
                             scope.launch {
                                 try {
                                     warnIfNotScheduled(changeAndReschedule {
@@ -157,8 +215,8 @@ fun RemindersScreen(
                                     snackbar.showSnackbar("Не удалось изменить напоминание")
                                 }
                             }
-                        }
-                    )
+                        })
+                    }
                 }
             }
         }
@@ -279,8 +337,6 @@ private fun PermissionCard(
 @Composable
 private fun ReminderRow(
     item: ReminderEntity,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
     onToggle: (Boolean) -> Unit
 ) {
     val rule = RepeatRule.fromKey(item.repeat)
@@ -300,40 +356,32 @@ private fun ReminderRow(
         "Каждые " + item.hourInterval + " ч"
     } else rule.title
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(item.title, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        when {
-                            !item.active -> "Назначено: " + ReminderDates.formatDisplay(item.dueLocal)
-                            next != null -> "Следующее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(next))
-                            else -> ReminderDates.formatDisplay(item.dueLocal)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        repeatLabel + when {
-                            !item.active -> " · Выключено"
-                            overdue -> " · Ожидает уведомления"
-                            else -> ""
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(checked = item.active, onCheckedChange = onToggle)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onEdit) { Text("Изменить") }
-                TextButton(onClick = onDelete) { Text("Удалить") }
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.card, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(item.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                when {
+                    !item.active -> "Назначено: " + ReminderDates.formatDisplay(item.dueLocal)
+                    next != null -> "Следующее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(next))
+                    else -> ReminderDates.formatDisplay(item.dueLocal)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                repeatLabel + when {
+                    !item.active -> " · Выключено"
+                    overdue -> " · Ожидает уведомления"
+                    else -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        Switch(checked = item.active, onCheckedChange = onToggle)
     }
 }

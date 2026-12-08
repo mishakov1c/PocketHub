@@ -6,8 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -22,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubHeader
+import dev.mishakov.pockethub.ui.theme.HubSpacing
 
 @Composable
 fun SettingsScreen(
@@ -40,19 +44,13 @@ fun SettingsScreen(
 
     Scaffold { insets ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onBack) { Text("← Назад") }
-                Text("Настройки", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp))
-            }
+            HubHeader("Настройки", onBack)
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+                Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
                     Text("Модули", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -93,8 +91,8 @@ fun SettingsScreen(
                 }
             }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page).padding(bottom = HubSpacing.page)) {
+                Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("О приложении", style = MaterialTheme.typography.titleMedium)
                     Text("PocketHub $versionName", style = MaterialTheme.typography.bodyMedium)
                     Text(

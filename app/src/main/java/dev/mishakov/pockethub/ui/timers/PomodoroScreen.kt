@@ -2,12 +2,10 @@ package dev.mishakov.pockethub.ui.timers
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -18,14 +16,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerSession
-import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.timers.TimerService
 import androidx.compose.ui.platform.LocalContext
+import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.launch
 
 @Composable
@@ -55,89 +53,52 @@ fun PomodoroScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HubSpacing.page),
+        verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
     ) {
         TimerCard {
-            Text("Помодоро", style = MaterialTheme.typography.titleLarge)
-            if (session == null || session.status == TimerStatus.FINISHED) {
-                BigTimerText(formatRemaining(settings.workMinutes * 60_000L))
-                Text("Работа · интервал 1 из ${settings.intervalsBeforeLongBreak}")
+            val preview = parsedConfig() ?: settings
+            val currentConfig = (session?.config as? TimerConfig.Pomodoro)?.values ?: preview
+            TimerFace(session, nowElapsedMs, preview.workMinutes * 60_000L, TimerPhase.WORK, "Работа") {
                 Text(
-                    "Настройте интервалы и нажмите «Старт».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "Интервал ${session?.round ?: 1} из ${currentConfig.intervalsBeforeLongBreak}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
                 )
-            } else {
-                BigTimerText(formatRemaining(session.remainingMs(nowElapsedMs)))
-                PhaseProgress(session.progress(nowElapsedMs))
-                Text(session.phaseTitle(), style = MaterialTheme.typography.titleMedium)
-                RowLabeled(
-                    "Интервал",
-                    session.round.toString() + " из " +
-                        (session.config as? TimerConfig.Pomodoro)?.values?.intervalsBeforeLongBreak.orZero()
-                )
-                RowLabeled("Завершено работ", session.completedWorkPhases.toString())
-                if (session.status == TimerStatus.PAUSED) {
-                    Text("Пауза", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                if (session == null) {
-                    Button(
-                        onClick = {
-                            val config = parsedConfig()
-                            if (config == null) {
-                                error = "Проверьте интервалы: работа 1–240, перерывы 1–120, работ до длинного 1–12"
-                            } else {
-                                error = null
-                                scope.launch { onSaveSettings(config) }
-                                TimerService.start(context, TimerConfig.Pomodoro(config))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Старт") }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            when (session.status) {
-                                TimerStatus.RUNNING -> TimerService.pause(context, session.kind)
-                                TimerStatus.PAUSED -> TimerService.resume(context, session.kind)
-                                else -> Unit
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(if (session.status == TimerStatus.PAUSED) "Продолжить" else "Пауза") }
-                    OutlinedButton(
-                        onClick = { TimerService.reset(context, session.kind) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Сброс") }
-                }
-            }
+            TimerControls(
+                session,
+                onStart = {
+                    val config = parsedConfig()
+                    if (config == null) {
+                        error = "Работа: 1–240 мин, перерывы: 1–120 мин, интервалов: 1–12"
+                    } else {
+                        error = null
+                        scope.launch { onSaveSettings(config) }
+                        TimerService.start(context, TimerConfig.Pomodoro(config))
+                    }
+                },
+                onToggle = { session?.let { toggleTimer(context, it) } },
+                onReset = { session?.let { TimerService.reset(context, it.kind) } }
+            )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
 
         TimerCard {
-            Text("Настройки следующего запуска", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NumberField("Работа, мин", work, onValueChange = { work = it; error = null }, modifier = Modifier.weight(1f))
-                NumberField("Короткий, мин", shortBreak, onValueChange = { shortBreak = it; error = null }, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                NumberField("Длинный, мин", longBreak, onValueChange = { longBreak = it; error = null }, modifier = Modifier.weight(1f))
-                NumberField("Работ до длинного", intervals, onValueChange = { intervals = it; error = null }, modifier = Modifier.weight(1f))
-            }
-            Text(
-                "Изменения сохраняются и применятся к следующему запуску; текущий сеанс не меняется.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text("Следующий запуск", style = MaterialTheme.typography.titleMedium)
+            IntervalFields(
+                { NumberField("Работа, мин", work, onValueChange = { work = it; error = null }, modifier = it) },
+                { NumberField("Короткий, мин", shortBreak, onValueChange = { shortBreak = it; error = null }, modifier = it) }
+            )
+            IntervalFields(
+                { NumberField("Длинный, мин", longBreak, onValueChange = { longBreak = it; error = null }, modifier = it) },
+                { NumberField("Работ до длинного", intervals, onValueChange = { intervals = it; error = null }, modifier = it) }
             )
             OutlinedButton(
                 onClick = {
                     val config = parsedConfig()
                     if (config == null) {
-                        error = "Проверьте интервалы: работа 1–240, перерывы 1–120, работ до длинного 1–12"
+                        error = "Работа: 1–240 мин, перерывы: 1–120 мин, интервалов: 1–12"
                     } else {
                         error = null
                         scope.launch { onSaveSettings(config) }
@@ -145,8 +106,7 @@ fun PomodoroScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Сохранить настройки") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
-
-private fun Int?.orZero(): String = (this ?: 0).toString()

@@ -24,6 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +49,10 @@ class TimerService : Service() {
         const val ACTION_STOP_ALL = "dev.mishakov.pockethub.timer.STOP_ALL"
         const val EXTRA_KIND = "kind"
         const val EXTRA_CONFIG = "config"
+
+        // UI feedback only. Completed sessions are still removed from Room.
+        private val completedSessions = MutableStateFlow<Map<TimerKind, TimerSession>>(emptyMap())
+        internal val completions = completedSessions.asStateFlow()
 
         fun sync(context: Context) = command(context, ACTION_SYNC)
 
@@ -135,6 +142,7 @@ class TimerService : Service() {
                     nowWallMs = System.currentTimeMillis()
                 )
                 repository.saveSession(session)
+                completedSessions.update { it - kind }
             }
             ACTION_PAUSE -> withSession(kindId) { session ->
                 repository.saveSession(TimerEngine.pause(session, SystemClock.elapsedRealtime()))
@@ -147,6 +155,7 @@ class TimerService : Service() {
             }
             ACTION_STOP_ALL -> {
                 repository.clearSessions()
+                completedSessions.value = emptyMap()
                 scheduler.cancel()
                 TimerNotifications.cancelAll(this)
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -192,6 +201,7 @@ class TimerService : Service() {
                     if (updated.status == TimerStatus.FINISHED) {
                         repository.deleteSession(updated.id)
                         finished += updated
+                        completedSessions.update { it + (updated.kind to updated) }
                     } else {
                         repository.saveSession(updated)
                         active += updated

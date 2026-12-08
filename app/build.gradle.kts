@@ -12,8 +12,9 @@ android {
         applicationId = "dev.mishakov.pockethub"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.5.0-dev"
+        versionCode = 5
+        versionName = "0.6.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -41,4 +42,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
