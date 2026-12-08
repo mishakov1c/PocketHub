@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,11 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
+import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerSession
-import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubDivider
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.launch
 
@@ -33,7 +35,7 @@ private enum class PomodoroField { WORK, SHORT, LONG, INTERVALS }
 fun PomodoroScreen(
     session: TimerSession?,
     settings: PomodoroConfig,
-    nowElapsedMs: Long,
+    clock: LongState,
     onSaveSettings: suspend (PomodoroConfig) -> Unit
 ) {
     val context = LocalContext.current
@@ -50,11 +52,12 @@ fun PomodoroScreen(
     val activeConfig = (session?.config as? TimerConfig.Pomodoro)?.values
     val shown = activeConfig ?: config
     val intervals = shown.intervalsBeforeLongBreak.coerceAtLeast(1)
-    val shownRound = when {
-        session == null -> 1
-        session.phase == TimerPhase.WORK -> session.round
-        else -> session.completedWorkPhases.coerceAtLeast(1)
-    }.coerceIn(1, intervals)
+    val completed = session?.completedWorkPhases ?: 0
+    val shownRound = if (session?.phase == TimerPhase.WORK || session == null) {
+        completed % intervals + 1
+    } else {
+        (completed.coerceAtLeast(1) - 1) % intervals + 1
+    }
     val active = session?.isActive == true
 
     Column(
@@ -63,15 +66,18 @@ fun PomodoroScreen(
         verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
     ) {
         TimerRing(
+            kind = TimerKind.POMODORO,
             session = session,
-            nowElapsedMs = nowElapsedMs,
-            idleRemainingMs = (if (active) config.workMinutes else shown.workMinutes) * 60_000L,
-            idlePhase = TimerPhase.WORK,
+            clock = clock,
+            idleRemainingMs = shown.workMinutes * 60_000L,
             idleTitle = "Работа",
-            detail = "Интервал $shownRound из $intervals"
+            detail = "Интервал $shownRound из $intervals",
+            intervalDots = intervals,
+            completedDots = if (session?.phase == TimerPhase.LONG_REST) intervals else completed % intervals
         )
 
         TimerControls(
+            kind = TimerKind.POMODORO,
             session = session,
             onStart = {
                 TimerService.start(context, TimerConfig.Pomodoro(config))
@@ -82,35 +88,36 @@ fun PomodoroScreen(
 
         TimerSettingsCard {
             TimerSettingRow(
-                icon = HubIcon.BRIEFCASE,
+                icon = HubIcon.TIMER,
                 title = "Работа",
                 value = "${config.workMinutes} мин",
                 onClick = { editing = PomodoroField.WORK }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.COFFEE,
                 title = "Короткий перерыв",
                 value = "${config.shortBreakMinutes} мин",
                 onClick = { editing = PomodoroField.SHORT }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.COFFEE,
                 title = "Длинный перерыв",
                 value = "${config.longBreakMinutes} мин",
                 onClick = { editing = PomodoroField.LONG }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.REPEAT,
                 title = "Работ до длинного",
                 value = config.intervalsBeforeLongBreak.toString(),
                 onClick = { editing = PomodoroField.INTERVALS }
             )
-            Text(
-                if (active) "Изменения применятся к следующему запуску" else "Интервалы следующего запуска",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = HubSpacing.card, vertical = 4.dp)
-            )
+        }
+        if (active && shown != config) {
+            Text("Изменения применятся к следующему запуску", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 

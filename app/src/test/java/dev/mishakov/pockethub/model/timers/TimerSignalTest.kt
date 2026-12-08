@@ -63,80 +63,92 @@ class TimerSignalTest {
 
     @Test
     fun onlyAGenuinelyFreshBoundaryIsAnnounced() {
-        assertTrue(TimerSignals.isFreshBoundary(10_000L, 10_000L))
-        assertTrue(TimerSignals.isFreshBoundary(10_000L, 15_000L))
-        assertFalse(TimerSignals.isFreshBoundary(10_000L, 15_001L))
-        assertFalse(TimerSignals.isFreshBoundary(10_000L, 9_999L))
-        assertFalse(TimerSignals.isFreshBoundary(null, 10_000L))
+        assertTrue(TimerSignals.isDue(10_000L, 10_000L))
+        assertTrue(TimerSignals.isDue(10_000L, 10_200L))
+        assertFalse(TimerSignals.isDue(10_000L, 10_201L))
+        assertFalse(TimerSignals.isDue(10_000L, 9_999L))
     }
 
     @Test
     fun warningsAreTabataOnly() {
         assertTrue(TimerSignals.supportsWarnings(TimerKind.TABATA))
         assertFalse(TimerSignals.supportsWarnings(TimerKind.POMODORO))
-        val pomodoroSession = start(pomodoro)
-        assertNull(TimerSignals.warningTriggerAt(pomodoroSession, 1_000L))
+        assertTrue(TimerSignals.warningTimes(start(pomodoro)).isEmpty())
     }
 
     @Test
-    fun warningIsArmedThreeSecondsBeforeTheBoundary() {
+    fun warningsAreAtThreeTwoAndOneSecondsBeforeTheBoundary() {
         val session = start(tabata)
-        // Prepare lasts 10 s from t=1000: boundary at 11_000.
-        assertEquals(8_000L, TimerSignals.warningTriggerAt(session, 1_000L))
-        // At the warning moment itself the trigger is no longer in the future.
-        assertNull(TimerSignals.warningTriggerAt(session, 8_000L))
-        // A phase shorter than four seconds has no room for 3-2-1.
-        val work = TimerEngine.advance(session, session.phaseEndsAtElapsedMs, 0L).session
-        assertNull(TimerSignals.warningTriggerAt(work, work.phaseEndsAtElapsedMs - 3_000L))
-        assertNull(TimerSignals.warningTriggerAt(work, work.phaseEndsAtElapsedMs - 3_999L))
-        assertEquals(
-            work.phaseEndsAtElapsedMs - 3_000L,
-            TimerSignals.warningTriggerAt(work, work.phaseEndsAtElapsedMs - 4_000L)
-        )
+        val times = TimerSignals.warningTimes(session)
+        assertEquals(listOf(8_000L, 9_000L, 10_000L), times)
+        for ((index, at) in times.withIndex()) {
+            assertEquals(at, TimerAlarmPlanner.nextEventAt(session, at - 1L, true))
+            assertEquals(1_000L * (3 - index), session.remainingMs(at))
+        }
+        assertEquals(11_000L, TimerAlarmPlanner.nextEventAt(session, 10_000L, true))
     }
 
     @Test
-    fun warningDelaysStayAlignedWithTheRealBoundary() {
-        assertEquals(listOf(0L, 1_000L, 2_000L), TimerSignals.warningDelaysMs(3_000L))
-        assertEquals(listOf(0L, 1_150L, 2_150L), TimerSignals.warningDelaysMs(3_150L))
-        assertTrue(TimerSignals.warningDelaysMs(2_399L).isEmpty())
-        assertTrue(TimerSignals.warningDelaysMs(3_401L).isEmpty())
+    fun lateWakeDoesNotShiftTheNextCueOrReplayThePreviousOne() {
+        val session = start(tabata)
+        assertTrue(TimerSignals.warningTimes(session).none { TimerSignals.isDue(it, 8_550L) })
+        assertEquals(9_000L, TimerAlarmPlanner.nextEventAt(session, 8_550L, true))
+        assertEquals(10_000L, TimerAlarmPlanner.nextEventAt(session, 9_180L, true))
     }
 
     @Test
-    fun warningWindowRejectsLateDelivery() {
-        assertTrue(TimerSignals.isWarningWindow(2_400L))
-        assertTrue(TimerSignals.isWarningWindow(3_400L))
-        assertFalse(TimerSignals.isWarningWindow(2_399L))
-        assertFalse(TimerSignals.isWarningWindow(3_401L))
-        assertFalse(TimerSignals.isWarningWindow(0L))
+    fun liveMuteChangesOnlyTheCueSchedule() {
+        val session = start(tabata)
+        assertEquals(9_000L, TimerAlarmPlanner.nextEventAt(session, 8_500L, true))
+        assertEquals(11_000L, TimerAlarmPlanner.nextEventAt(session, 8_500L, false))
+        assertEquals(10_000L, TimerAlarmPlanner.nextEventAt(session, 9_500L, true))
+        assertEquals(1_500L, session.remainingMs(9_500L))
     }
 
     @Test
-    fun plannerChoosesEarliestOfWarningAndBoundaries() {
-        val tabataSession = start(tabata)
-        val pomodoroSession = start(pomodoro, at = 2_000L)
-        // Tabata warning at 8_000 is earlier than its boundary (11_000) and the Pomodoro boundary (62_000).
-        val plan = TimerAlarmPlanner.next(
-            listOf(tabataSession, pomodoroSession),
-            1_000L,
-            setOf(tabataSession.id)
-        )
-        assertEquals(TimerWakeKind.WARNING, plan?.kind)
-        assertEquals(8_000L, plan?.triggerElapsedMs)
-
-        val boundaryOnly = TimerAlarmPlanner.next(
-            listOf(tabataSession, pomodoroSession),
-            1_000L,
-            emptySet()
-        )
-        assertEquals(TimerWakeKind.BOUNDARY, boundaryOnly?.kind)
-        assertEquals(tabataSession.phaseEndsAtElapsedMs, boundaryOnly?.triggerElapsedMs)
+    fun backgroundWakePrecedesWarningAndKeepsBoundaryRecovery() {
+        val session = start(tabata)
+        val sessions = listOf(session, start(pomodoro, 2_000L))
+        val enabled = TimerSignals::supportsWarnings
+        assertEquals(TimerWakePlan(TimerKind.TABATA, 7_000L), TimerAlarmPlanner.next(sessions, 1_000L, enabled))
+        assertNull(TimerAlarmPlanner.awakeUntil(sessions, 6_999L, enabled))
+        assertEquals(11_000L, TimerAlarmPlanner.awakeUntil(sessions, 7_000L, enabled))
+        assertEquals(TimerWakePlan(TimerKind.TABATA, 11_000L), TimerAlarmPlanner.next(sessions, 7_000L, enabled))
+        assertEquals(TimerWakePlan(TimerKind.TABATA, 10_000L), TimerAlarmPlanner.next(sessions, 1_000L) { false })
     }
 
     @Test
     fun pausedSessionsAreNeverPlanned() {
         val session = TimerEngine.pause(start(tabata), 2_000L)
-        assertNull(TimerAlarmPlanner.next(listOf(session), 2_000L, setOf(session.id)))
+        assertNull(TimerAlarmPlanner.next(listOf(session), 2_000L) { true })
+        assertNull(TimerAlarmPlanner.nextEventAt(session, 2_000L, true))
+    }
+
+    @Test
+    fun displayAndRingUseTheSameDeadlineOnBothSidesOfATransition() {
+        val initial = start(tabata)
+        val work = initial.atTime(initial.phaseEndsAtElapsedMs)
+        val boundary = work.phaseEndsAtElapsedMs
+        assertEquals(1L, work.atTime(boundary - 1).remainingMs(boundary - 1))
+        val rest = work.atTime(boundary)
+        assertEquals(TimerPhase.REST, rest.phase)
+        assertEquals(10_000L, rest.remainingMs(boundary))
+        assertEquals(9_000L, rest.remainingMs(boundary + 1_000L))
+        assertEquals(8_000L, rest.remainingMs(boundary + 2_000L))
+        assertEquals(0.05f, rest.progress(boundary + 500L), 0.0001f)
+        assertEquals(0.20f, rest.progress(boundary + 2_000L), 0.0001f)
+        assertEquals(boundary + 10_000L, rest.phaseEndsAtElapsedMs)
+    }
+
+    @Test
+    fun resumingOneTimerMovesOnlyItsOwnDeadline() {
+        val tabataSession = start(tabata)
+        val pomodoroSession = start(pomodoro)
+        val paused = TimerEngine.pause(tabataSession, 4_400L)
+        assertEquals(6_600L, paused.remainingMs(6_900L))
+        val resumed = TimerEngine.resume(paused, 6_900L)
+        assertEquals(13_500L, resumed.phaseEndsAtElapsedMs)
+        assertEquals(listOf(10_500L, 11_500L, 12_500L), TimerSignals.warningTimes(resumed))
+        assertEquals(61_000L, pomodoroSession.atTime(6_900L).phaseEndsAtElapsedMs)
     }
 }

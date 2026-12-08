@@ -41,7 +41,7 @@ object TimerNotifications {
     fun showActive(context: Context, sessions: List<TimerSession>, nowElapsedMs: Long, nowWallMs: Long) {
         val active = sessions.filter { it.isActive }
         if (active.isEmpty()) return
-        val nearest = active.minBy { it.phaseEndsAtElapsedMs }
+        val nearest = active.filter { it.isRunning }.minByOrNull { it.phaseEndsAtElapsedMs } ?: active.first()
         val endWall = nowWallMs + nearest.remainingMs(nowElapsedMs)
         val others = active.filter { it.id != nearest.id }
 
@@ -49,12 +49,17 @@ object TimerNotifications {
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(titleOf(nearest))
             .setContentText(buildString {
-                append("до ").append(timeFormat.format(Instant.ofEpochMilli(endWall).atZone(ZoneId.systemDefault())))
+                if (nearest.isRunning) {
+                    append("до ").append(timeFormat.format(Instant.ofEpochMilli(endWall).atZone(ZoneId.systemDefault())))
+                } else {
+                    append("Пауза")
+                }
                 others.forEach { append(" · ").append(shortOf(it)) }
             })
             .setWhen(endWall)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(true)
+            .setShowWhen(nearest.isRunning)
+            .setUsesChronometer(nearest.isRunning)
+            .setChronometerCountDown(nearest.isRunning)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_STOPWATCH)

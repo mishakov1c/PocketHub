@@ -2,7 +2,6 @@ package dev.mishakov.pockethub.ui
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlarmManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -23,22 +22,22 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +59,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -66,11 +68,18 @@ import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubIconTile
 import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.HubSwitch
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import java.time.ZonedDateTime
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -83,11 +92,12 @@ fun RemindersScreen(
     permissionRevision: Int,
     onBack: () -> Unit
 ) {
-    val reminders by repository.reminders.collectAsState(initial = emptyList())
+    val rows by repository.reminders.collectAsState(initial = null)
+    val reminders = rows.orEmpty()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var editorOpen by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<ReminderEntity?>(null) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<ReminderEntity?>(null) }
     var deleteInProgress by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
@@ -95,6 +105,7 @@ fun RemindersScreen(
     var revealedId by remember { mutableStateOf<String?>(null) }
     val reminderCoordinates = remember { mutableMapOf<String, LayoutCoordinates>() }
     var screenCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val listState = rememberLazyListState()
     BackHandler(enabled = revealedId != null) { revealedId = null }
 
     suspend fun rescheduleWithWarning() {
@@ -109,7 +120,7 @@ fun RemindersScreen(
 
     suspend fun changeAndReschedule(change: suspend () -> Unit): Boolean =
         withContext(NonCancellable) {
-            // Finishing a committed edit must not depend on the dialog/activity
+            // Finishing a committed edit must not depend on the editor/activity
             // still being alive. Never wait for a snackbar in this context.
             change()
             try {
@@ -127,6 +138,31 @@ fun RemindersScreen(
         if (!success) scope.launch {
             snackbar.showSnackbar("Запись сохранена, но не удалось обновить расписание")
         }
+    }
+
+    if (editorOpen) {
+        val id = editingId
+        val initial = reminders.firstOrNull { it.id == id }
+        if (id == null || initial != null) {
+            ReminderEditorScreen(
+                initial = initial,
+                onClose = { editorOpen = false },
+                onSave = { item, activityChanged ->
+                    val scheduled = changeAndReschedule { repository.save(item, activeChanged = activityChanged) }
+                    editorOpen = false
+                    warnIfNotScheduled(scheduled)
+                }
+            )
+        } else {
+            BackHandler { editorOpen = false }
+            Scaffold { padding ->
+                Column(Modifier.fillMaxSize().padding(padding)) {
+                    HubHeader("Редактирование", onBack = { editorOpen = false })
+                    if (rows != null) Text("Напоминание не найдено", Modifier.padding(HubSpacing.page))
+                }
+            }
+        }
+        return
     }
 
     Scaffold(
@@ -154,20 +190,19 @@ fun RemindersScreen(
             ) {
                 HubHeader("Напоминания", onBack = { if (revealedId != null) revealedId = null else onBack() }) {
                     IconButton(onClick = { revealedId = null; diagnosticsOpen = true }) {
-                        OutlineIcon(HubIcon.INFO, "Диагностика уведомлений")
+                        OutlineIcon(HubIcon.INFO, "Диагностика уведомлений", color = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp)
+                    }
+                    IconButton(onClick = { revealedId = null; editingId = null; editorOpen = true }) {
+                        OutlineIcon(HubIcon.ADD, "Добавить напоминание")
                     }
                 }
-            }
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { revealedId = null; editing = null; editorOpen = true }) {
-                OutlineIcon(HubIcon.ADD, "Добавить напоминание")
             }
         }
     ) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(insets).testTag("reminder-list"),
-            contentPadding = PaddingValues(start = HubSpacing.page, end = HubSpacing.page, top = HubSpacing.gap, bottom = 96.dp),
+            state = listState,
+            contentPadding = PaddingValues(start = HubSpacing.page, end = HubSpacing.page, top = HubSpacing.gap, bottom = HubSpacing.page),
             verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
         ) {
             item {
@@ -176,13 +211,10 @@ fun RemindersScreen(
                 }
             }
 
-            if (reminders.isEmpty()) {
+            if (rows != null && reminders.isEmpty()) {
                 item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Список пуст", style = MaterialTheme.typography.titleLarge)
-                            Text("Нажмите +, чтобы создать первое напоминание.")
-                        }
+                    HubCard(modifier = Modifier.fillMaxWidth()) {
+                        Text("Нажмите +, чтобы создать первое напоминание.", Modifier.padding(HubSpacing.card))
                     }
                 }
             } else {
@@ -199,7 +231,7 @@ fun RemindersScreen(
                         modifier = Modifier.onGloballyPositioned { coordinates ->
                             reminderCoordinates[item.id] = coordinates
                         },
-                        onEdit = { revealedId = null; editing = item; editorOpen = true },
+                        onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
                     ) {
                         ReminderRow(item, onToggle = { active ->
@@ -224,18 +256,6 @@ fun RemindersScreen(
 
     if (diagnosticsOpen) {
         ReminderDiagnosticsDialog(scheduler, onDismiss = { diagnosticsOpen = false })
-    }
-
-    if (editorOpen) {
-        ReminderEditorDialog(
-            initial = editing,
-            onDismiss = { editorOpen = false },
-            onSave = { item ->
-                val scheduled = changeAndReschedule { repository.save(item) }
-                editorOpen = false
-                warnIfNotScheduled(scheduled)
-            }
-        )
     }
 
     deleting?.let { item ->
@@ -357,31 +377,39 @@ private fun ReminderRow(
     } else rule.title
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.card, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 86.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(item.title, style = MaterialTheme.typography.titleMedium)
+        HubIconTile(HubIcon.CALENDAR)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                when {
-                    !item.active -> "Назначено: " + ReminderDates.formatDisplay(item.dueLocal)
-                    next != null -> "Следующее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(next))
-                    else -> ReminderDates.formatDisplay(item.dueLocal)
-                },
+                (if (item.active) next ?: original else original)?.let { shortWhen(it, now.toLocalDate()) }
+                    ?: ReminderDates.formatDisplay(item.dueLocal),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                repeatLabel + when {
-                    !item.active -> " · Выключено"
-                    overdue -> " · Ожидает уведомления"
-                    else -> ""
-                },
+                repeatLabel + if (overdue) " · Ожидает уведомления" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = item.active, onCheckedChange = onToggle)
+        HubSwitch(item.active, onToggle, Modifier.semantics { contentDescription = "Активно: ${item.title}" })
     }
+}
+
+private val shortDate = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru-RU"))
+private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru-RU"))
+private val reminderTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+private fun shortWhen(dateTime: LocalDateTime, today: LocalDate): String {
+    val day = when (dateTime.toLocalDate()) {
+        today -> "Сегодня"
+        today.plusDays(1) -> "Завтра"
+        else -> dateTime.format(if (dateTime.year == today.year) shortDate else longDate)
+    }
+    return "$day · ${dateTime.format(reminderTime)}"
 }

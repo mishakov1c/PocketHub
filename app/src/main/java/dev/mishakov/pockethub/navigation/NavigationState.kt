@@ -16,6 +16,21 @@ sealed interface PocketHubDestination {
  * the navigation surface is small and must stay easy to extend module by module.
  */
 class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home) {
+    companion object {
+        fun restore(saved: List<String>): NavigationState = NavigationState().apply {
+            saved.mapNotNull { key ->
+                when {
+                    key == "home" -> PocketHubDestination.Home
+                    key == "reminders" -> PocketHubDestination.Reminders
+                    key == "settings" -> PocketHubDestination.Settings
+                    key.startsWith("timers/") -> TimerKind.entries.firstOrNull { it.id == key.substringAfter("/") }
+                        ?.let { PocketHubDestination.Timers(it) }
+                    else -> null
+                }
+            }.forEach(::navigate)
+        }
+    }
+
     private val stack = mutableStateListOf<PocketHubDestination>().apply {
         // A notification opens its tool on top of Home, so back always returns
         // to the main screen instead of leaving the app.
@@ -26,6 +41,15 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
     val current: PocketHubDestination get() = stack.last()
     val canGoBack: Boolean get() = stack.size > 1
     val depth: Int get() = stack.size
+
+    fun snapshot(): ArrayList<String> = ArrayList(stack.drop(1).map { destination ->
+        when (destination) {
+            PocketHubDestination.Home -> "home"
+            PocketHubDestination.Reminders -> "reminders"
+            PocketHubDestination.Settings -> "settings"
+            is PocketHubDestination.Timers -> "timers/${destination.tab.id}"
+        }
+    })
 
     fun navigate(destination: PocketHubDestination) {
         if (stack.last() != destination) stack.add(destination)

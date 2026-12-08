@@ -65,6 +65,14 @@ class ReminderRepositoryTest {
         assertEquals(2, dao.saved?.hourInterval)
     }
 
+    @Test fun explicitlyChangingActivityInEditorPreservesSameScheduleHistory() = runBlocking {
+        val current = reminder.copy(active = true, lastHandledLocal = reminder.dueLocal)
+        dao.items.value = listOf(current)
+        repository.save(current.copy(active = false), activeChanged = true)
+        assertEquals(false, dao.saved?.active)
+        assertEquals(current.lastHandledLocal, dao.saved?.lastHandledLocal)
+    }
+
     @Test fun writeFailuresReachTheCaller() = runBlocking {
         val failure = IOException("Storage unavailable")
         dao.failure = failure

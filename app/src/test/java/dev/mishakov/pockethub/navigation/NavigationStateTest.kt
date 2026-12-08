@@ -98,4 +98,15 @@ class NavigationStateTest {
         state.back()
         assertEquals(PocketHubDestination.Home, state.current)
     }
+
+    @Test
+    fun recreatingActivityRestoresTheStackAndTimerTab() {
+        val original = NavigationState(PocketHubDestination.Reminders)
+        val tabata = PocketHubDestination.Timers(TimerKind.TABATA)
+        original.navigate(tabata)
+        val restored = NavigationState.restore(original.snapshot())
+        assertEquals(tabata, restored.current)
+        assertTrue(restored.back())
+        assertEquals(PocketHubDestination.Reminders, restored.current)
+    }
 }

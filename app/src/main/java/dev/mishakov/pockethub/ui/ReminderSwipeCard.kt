@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubColors
 import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import kotlin.math.roundToInt
@@ -81,7 +83,6 @@ internal fun ReminderSwipeCard(
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
             if (revealed || dragging || settledOffset < -0.5f) {
                 Row(horizontalArrangement = Arrangement.End) {
-                    val colors = MaterialTheme.colorScheme
                     listOf(
                         Triple(HubIcon.EDIT, "Изменить", onEdit),
                         Triple(HubIcon.DELETE, "Удалить", onDelete)
@@ -89,7 +90,7 @@ internal fun ReminderSwipeCard(
                         val delete = icon == HubIcon.DELETE
                         Box(
                             Modifier.width(actionWidth).fillMaxHeight().heightIn(min = 48.dp)
-                                .background(if (delete) colors.errorContainer else colors.primaryContainer)
+                                .background(if (delete) HubColors.destructiveAction else HubColors.action)
                                 .then(if (revealed && !dragging) {
                                     Modifier.clickable(role = Role.Button, onClick = action)
                                 } else {
@@ -99,7 +100,7 @@ internal fun ReminderSwipeCard(
                         ) {
                             OutlineIcon(
                                 icon, label,
-                                if (delete) colors.onErrorContainer else colors.onPrimaryContainer
+                                Color.White
                             )
                         }
                     }

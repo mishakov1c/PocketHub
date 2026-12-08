@@ -11,14 +11,14 @@ class ReminderRepository(val dao: ReminderDao) {
     }
 
     val reminders = dao.observeAll()
-    suspend fun save(item: ReminderEntity) = mutationLock.withLock {
+    suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) = mutationLock.withLock {
         val current = dao.getById(item.id)
         val sameSchedule = current != null &&
             current.dueLocal == item.dueLocal && current.repeat == item.repeat &&
             current.hourInterval == item.hourInterval
         dao.save(
             if (current == null) item else item.copy(
-                active = current.active,
+                active = if (activeChanged) item.active else current.active,
                 lastHandledLocal = if (sameSchedule) current.lastHandledLocal else null
             )
         )

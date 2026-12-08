@@ -38,6 +38,13 @@ data class TimerSession(
         return (1f - remainingMs(nowElapsedMs).toFloat() / phaseDurationMs.toFloat()).coerceIn(0f, 1f)
     }
 
+    fun atTime(nowElapsedMs: Long): TimerSession =
+        if (isRunning && nowElapsedMs >= phaseEndsAtElapsedMs) {
+            TimerEngine.advance(this, nowElapsedMs, startedWallMs).session
+        } else {
+            this
+        }
+
     /** Named exercise for the current work round, if the preset defines names. */
     fun currentLabel(): String? {
         val config = (config as? TimerConfig.Tabata)?.values ?: return null

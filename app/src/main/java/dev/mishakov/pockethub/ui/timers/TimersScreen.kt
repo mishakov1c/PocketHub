@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -14,14 +14,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -35,15 +39,18 @@ import dev.mishakov.pockethub.model.timers.TimerCue
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSignalSettings
 import dev.mishakov.pockethub.timers.TimerFeedback
+import dev.mishakov.pockethub.timers.TimerAudio
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.HubIconToggle
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Timers screen. The UI never owns timer state: it renders persisted sessions and
+ * Timers screen. The UI renders the service snapshot and
  * sends commands to [dev.mishakov.pockethub.timers.TimerService]. Sound and
  * vibration are per-timer preferences and are applied immediately.
  */
@@ -57,25 +64,30 @@ fun TimersScreen(
     val scope = rememberCoroutineScope()
     val signalStore = remember(context) { TimerSignalStore.get(context) }
     val signalSettings by signalStore.settings.collectAsState()
-    val sessions by repository.sessions.collectAsState(initial = emptyList())
+    val savedSessions by repository.sessions.collectAsState(initial = emptyList())
+    val liveSessions by TimerService.sessions.collectAsState()
     val completions by TimerService.completions.collectAsState()
     val pomodoroSettings by repository.pomodoroSettings.collectAsState(initial = PomodoroConfig())
     val presets by repository.tabataPresets.collectAsState(initial = emptyList())
+    LaunchedEffect(context) { withContext(Dispatchers.IO) { runCatching { TimerAudio.preload(context.applicationContext) } } }
 
-    var tab by remember(initialTab) { mutableIntStateOf(if (initialTab == TimerKind.TABATA) 1 else 0) }
+    var tab by rememberSaveable(initialTab) { mutableIntStateOf(if (initialTab == TimerKind.TABATA) 1 else 0) }
     val kind = if (tab == 0) TimerKind.POMODORO else TimerKind.TABATA
     val settings = signalSettings[kind] ?: TimerSignalSettings()
-    val session = sessions.firstOrNull { it.kind == kind } ?: completions[kind]
-    val nowElapsed by rememberTimerClock(session?.isRunning == true)
+    val snapshot = (liveSessions ?: savedSessions).firstOrNull { it.kind == kind } ?: completions[kind]
+    val clock = rememberTimerClock(listOfNotNull(snapshot))
+    val session by remember(snapshot, clock) { derivedStateOf { snapshot?.atTime(clock.longValue) } }
 
     fun setSound(enabled: Boolean) {
         signalStore.setSoundEnabled(kind, enabled)
-        if (enabled) {
-            TimerFeedback.play(
-                context,
-                TimerCue.REST_START,
-                TimerSignalSettings(soundEnabled = true, vibrationEnabled = false)
-            )
+        if (enabled) scope.launch(Dispatchers.IO) {
+            if (signalStore.settingsFor(kind).soundEnabled) {
+                TimerFeedback.play(
+                    context,
+                    TimerCue.REST_START,
+                    TimerSignalSettings(soundEnabled = true, vibrationEnabled = false)
+                )
+            }
         }
         if (session?.isRunning == true) TimerService.sync(context)
     }
@@ -110,13 +122,13 @@ fun TimersScreen(
                 0 -> PomodoroScreen(
                     session = session,
                     settings = pomodoroSettings,
-                    nowElapsedMs = nowElapsed,
+                    clock = clock,
                     onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } }
                 )
                 else -> TabataScreen(
                     session = session,
                     presets = presets,
-                    nowElapsedMs = nowElapsed,
+                    clock = clock,
                     onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
                     onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } }
                 )
@@ -127,41 +139,40 @@ fun TimersScreen(
 
 @Composable
 private fun TimerTabs(selected: Int, onSelect: (Int) -> Unit) {
+    val shape = MaterialTheme.shapes.medium
     Row(
-        modifier = Modifier.fillMaxWidth().selectableGroup().padding(horizontal = HubSpacing.gap),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)
+            .background(MaterialTheme.colorScheme.surface, shape).padding(3.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TabButton("Помодоро", selected == 0, "timer-tab-pomodoro", Modifier.weight(1f)) { onSelect(0) }
-        TabButton("Табата", selected == 1, "timer-tab-tabata", Modifier.weight(1f)) { onSelect(1) }
+        TabButton(TimerKind.POMODORO, selected == 0, "timer-tab-pomodoro", Modifier.weight(1f)) { onSelect(0) }
+        TabButton(TimerKind.TABATA, selected == 1, "timer-tab-tabata", Modifier.weight(1f)) { onSelect(1) }
     }
 }
 
 @Composable
 private fun TabButton(
-    text: String,
+    kind: TimerKind,
     selected: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
+    val color = if (kind == TimerKind.TABATA) MaterialTheme.colorScheme.secondary else timerAccent(kind)
+    Box(
         modifier = modifier
             .testTag(tag)
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (selected) color.copy(alpha = 0.15f) else androidx.compose.ui.graphics.Color.Transparent)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(top = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .heightIn(min = 40.dp)
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
-            text,
+            kind.title,
             style = MaterialTheme.typography.titleSmall,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+            color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

@@ -1,15 +1,12 @@
 package dev.mishakov.pockethub.ui.home
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,30 +14,38 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.model.timers.TabataConfig
+import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSession
 import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubColors
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubIconTile
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
+import dev.mishakov.pockethub.ui.timers.TimerGlyph
 import dev.mishakov.pockethub.ui.timers.TimerToggleButton
-import dev.mishakov.pockethub.ui.timers.formatRemaining
-import dev.mishakov.pockethub.ui.timers.phaseColor
+import dev.mishakov.pockethub.ui.timers.rememberRemainingText
+import dev.mishakov.pockethub.ui.timers.rememberProgressFrames
 import dev.mishakov.pockethub.ui.timers.rememberTimerClock
+import dev.mishakov.pockethub.ui.timers.timerAccent
 import dev.mishakov.pockethub.ui.timers.title
 
 @Composable
@@ -53,56 +58,45 @@ internal fun HomeScreen(
     onToggleTimer: (TimerSession) -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val activeTimers = if (timersEnabled) sessions.filter { it.isActive } else emptyList()
-    val nowElapsed by rememberTimerClock(activeTimers.any { it.isRunning })
+    val activeTimers = remember(sessions, timersEnabled) {
+        if (timersEnabled) sessions.filter { it.isActive }.sortedBy { it.kind } else emptyList()
+    }
+    val clock = rememberTimerClock(activeTimers)
+    val frames = rememberProgressFrames(activeTimers.any { it.isRunning })
     Scaffold { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
             HubHeader("PocketHub") {
                 IconButton(onClick = onOpenSettings) { OutlineIcon(HubIcon.SETTINGS, "Настройки") }
             }
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(HubSpacing.page),
-                verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+                verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
             ) {
-                BoxWithConstraints {
-                    val reminders: @Composable (Modifier) -> Unit = { modifier ->
-                        ModuleTile(
-                            "Напоминания", HubIcon.BELL,
-                            activeReminderCount?.let { "Активных: $it" } ?: "Расписание и уведомления",
-                            modifier, onOpenReminders
-                        )
-                    }
-                    val timers: @Composable (Modifier) -> Unit = { modifier ->
-                        ModuleTile(
-                            "Таймеры", HubIcon.TIMER,
-                            when {
-                                !timersEnabled -> "Выключены · настройки"
-                                activeTimers.isNotEmpty() -> "Активных: ${activeTimers.size}"
-                                else -> "Помодоро и Табата"
-                            },
-                            modifier,
-                            if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
-                        )
-                    }
-                    if (maxWidth >= 348.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
-                        Row(
-                            Modifier.height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
-                        ) {
-                            reminders(Modifier.weight(1f).fillMaxHeight())
-                            timers(Modifier.weight(1f).fillMaxHeight())
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                            reminders(Modifier.fillMaxWidth())
-                            timers(Modifier.fillMaxWidth())
-                        }
-                    }
-                }
+                ModuleTile(
+                    "Напоминания", HubIcon.BELL,
+                    activeReminderCount?.let { "Активных: $it" } ?: "Расписание и уведомления",
+                    highlighted = (activeReminderCount ?: 0) > 0,
+                    onClick = onOpenReminders
+                )
+                ModuleTile(
+                    "Таймеры", HubIcon.TIMER,
+                    when {
+                        !timersEnabled -> "Выключены"
+                        activeTimers.isNotEmpty() -> "Активных: ${activeTimers.size}"
+                        else -> "Помодоро и Табата"
+                    },
+                    highlighted = activeTimers.isNotEmpty(),
+                    onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
+                )
                 if (activeTimers.isNotEmpty()) {
-                    Text("Активные таймеры", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Активные таймеры",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = 7.dp, bottom = 2.dp)
+                    )
                     activeTimers.forEach { session ->
-                        ActiveTimerCard(session, nowElapsed, { onOpenTimers(session.kind) }, { onToggleTimer(session) })
+                        ActiveTimerCard(session, clock, frames, { onOpenTimers(session.kind) }, { onToggleTimer(session) })
                     }
                 }
             }
@@ -111,72 +105,81 @@ internal fun HomeScreen(
 }
 
 @Composable
-private fun ModuleTile(title: String, icon: HubIcon, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    HubCard(modifier) {
-        Column(
-            Modifier.clickable(onClick = onClick).heightIn(min = 108.dp).padding(HubSpacing.card),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+private fun ModuleTile(
+    title: String,
+    icon: HubIcon,
+    subtitle: String,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    HubCard(
+        Modifier.fillMaxWidth(), bordered = highlighted,
+        borderColor = colors.primary.copy(alpha = 0.65f)
+    ) {
+        Row(
+            Modifier.clickable(onClick = onClick).heightIn(min = 82.dp).padding(HubSpacing.card),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    OutlineIcon(icon, size = 22.dp, color = MaterialTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.weight(1f))
-                OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HubIconTile(icon)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            Spacer(Modifier.height(6.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
+            OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun ActiveTimerCard(session: TimerSession, nowElapsed: Long, onOpen: () -> Unit, onToggle: () -> Unit) {
-    val color = phaseColor(session.phase, session.status)
-    HubCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.clickable(onClick = onOpen).padding(start = HubSpacing.card, top = 10.dp, bottom = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+private fun ActiveTimerCard(
+    snapshot: TimerSession,
+    clock: LongState,
+    frames: LongState,
+    onOpen: () -> Unit,
+    onToggle: () -> Unit
+) {
+    val session by remember(snapshot, clock) { derivedStateOf { snapshot.atTime(clock.longValue) } }
+    if (!session.isActive) return
+    val time = rememberRemainingText(session, clock)
+    val color = if (session.kind == TimerKind.POMODORO) HubColors.tomato else timerAccent(session.kind)
+    val colors = MaterialTheme.colorScheme
+    val tabata = (session.config as? TimerConfig.Tabata)?.values
+    HubCard(Modifier.fillMaxWidth(), bordered = true) {
+        Column(
+            Modifier.clickable(onClick = onOpen).padding(horizontal = HubSpacing.card, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(color.copy(alpha = 0.16f), CircleShape),
+                    Modifier.size(46.dp).background(color.copy(alpha = 0.12f), MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
-                    OutlineIcon(
-                        dev.mishakov.pockethub.ui.timers.phaseIcon(session.phase, session.status),
-                        size = 20.dp,
-                        color = color
-                    )
+                    TimerGlyph(session.kind, 38.dp)
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(session.kind.title, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "${session.phaseTitle()}${if (session.isRunning) "" else " · Пауза"} · ${formatRemaining(session.remainingMs(nowElapsed))}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = color
+                        "${if (session.isRunning) session.phaseTitle() else "Пауза"} · $time",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant
                     )
+                    if (tabata != null) {
+                        Text(roundAndCycle(session, tabata), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
                 }
-                Box(Modifier.padding(end = 4.dp)) {
-                    dev.mishakov.pockethub.ui.timers.TimerToggleButton(session, onToggle)
-                }
+                TimerToggleButton(session, onToggle)
             }
-            LinearProgressIndicator(
-                progress = { session.progress(nowElapsed) },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = HubSpacing.card),
-                color = color
-            )
+            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                val radius = CornerRadius(size.height / 2f)
+                drawRoundRect(color.copy(alpha = 0.25f), cornerRadius = radius)
+                val width = size.width * session.progress(maxOf(clock.longValue, frames.longValue))
+                if (width > 0f) drawRoundRect(color, size = Size(width, size.height), cornerRadius = radius)
+            }
         }
     }
 }
+
+private fun roundAndCycle(session: TimerSession, values: TabataConfig): String =
+    "Раунд ${session.round}/${values.rounds} · Цикл ${session.cycle}/${values.cycles}"

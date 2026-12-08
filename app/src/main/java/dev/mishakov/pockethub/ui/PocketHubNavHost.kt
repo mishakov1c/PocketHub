@@ -37,7 +37,9 @@ fun PocketHubNavHost(
     var timersEnabled by remember {
         mutableStateOf(PocketHubModule.isEnabled(context, PocketHubModule.TIMERS))
     }
-    val timerSessions by timerRepository.sessions.collectAsState(initial = emptyList())
+    val savedTimerSessions by timerRepository.sessions.collectAsState(initial = emptyList())
+    val liveTimerSessions by TimerService.sessions.collectAsState()
+    val timerSessions = liveTimerSessions ?: savedTimerSessions
 
     BackHandler(enabled = navigation.canGoBack) { navigation.back() }
 

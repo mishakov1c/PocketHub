@@ -3,11 +3,21 @@ package dev.mishakov.pockethub.ui.theme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -18,15 +28,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 
 internal enum class HubIcon(outline: String) {
     BACK("M19 12H5m7-7-7 7 7 7"),
@@ -34,6 +48,8 @@ internal enum class HubIcon(outline: String) {
     SETTINGS("M10 3h4l.7 2.7 2 .9 2.5-.8 2 3.4-2 1.9v1.8l2 1.9-2 3.4-2.5-.8-2 .9L14 21h-4l-.7-2.7-2-.9-2.5.8-2-3.4 2-1.9v-1.8l-2-1.9 2-3.4 2.5.8 2-.9ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
     BELL("M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"),
     TIMER("M21 13a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 1h6m3 4 2-2m-8 6v4l3 2"),
+    CLOCK("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"),
+    CALENDAR("M3 6h18v14H3zM7 3v5m10-5v5M3 10h18M7 14h.1m4 0h.1m4 0h.1m-8 3h.1m4 0h.1"),
     HOURGLASS("M7 3h10M7 21h10M8 3v4l4 4 4-4V3M8 21v-4l4-4 4 4v4"),
     DUMBBELL("M6.5 7v10M4 9v6m13.5-8v10M20 9v6M8.5 7v10m7-10v10M8.5 12h7"),
     COFFEE("M5 9h11v3.5A4.5 4.5 0 0 1 11.5 17H9.5A4.5 4.5 0 0 1 5 12.5V9Zm11 .8h1.8a2.2 2.2 0 0 1 0 4.4H16M4 21h13"),
@@ -43,7 +59,7 @@ internal enum class HubIcon(outline: String) {
     LIST("M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"),
     BOOKMARK("M6 3h12v18l-6-4-6 4Z"),
     PAUSE("M9 5v14m6-14v14"),
-    PLAY("M8 5l12 7-12 7Z"),
+    PLAY("M8 4l13 8-13 8Z"),
     RESET("M3 11a9 9 0 1 1 2 7M3 5v6h6"),
     EDIT("M4 16l12-12 4 4L8 20H4Zm10-10 4 4"),
     DELETE("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"),
@@ -70,20 +86,28 @@ internal fun OutlineIcon(
     }
     Canvas(Modifier.size(size).then(semantics)) {
         scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) {
-            drawPath(icon.path, color, style = Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            when (icon) {
+                HubIcon.PLAY -> drawPath(icon.path, color)
+                HubIcon.PAUSE -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
+                else -> drawPath(icon.path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
 }
 
 @Composable
 internal fun HubHeader(title: String, onBack: (() -> Unit)? = null, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.gap), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         if (onBack != null) IconButton(onClick = onBack) { OutlineIcon(HubIcon.BACK, "Назад") }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
             maxLines = 1,
-            modifier = Modifier.weight(1f).padding(start = if (onBack == null) HubSpacing.gap else 0.dp)
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = if (onBack == null) 8.dp else 2.dp)
         )
         action()
     }
@@ -93,20 +117,20 @@ internal fun HubHeader(title: String, onBack: (() -> Unit)? = null, action: @Com
 internal fun HubCard(
     modifier: Modifier = Modifier,
     bordered: Boolean = false,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     content: @Composable () -> Unit
 ) {
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = if (bordered) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        border = if (bordered) BorderStroke(1.dp, borderColor) else null,
         content = content
     )
 }
 
 /**
- * Header icon toggle with a clearly readable on/off state: a filled tonal circle
- * when enabled and a plain outline when disabled.
+ * Small tonal controls sit inside a full-size touch target.
  */
 @Composable
 internal fun HubIconToggle(
@@ -119,20 +143,130 @@ internal fun HubIconToggle(
 ) {
     IconButton(
         onClick = onClick,
-        modifier = if (enabled) {
-            Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-        } else {
-            Modifier
-        }
     ) {
-        OutlineIcon(
-            if (enabled) iconOn else iconOff,
-            description = if (enabled) descriptionOn else descriptionOff,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
+        val colors = MaterialTheme.colorScheme
+        Box(
+            Modifier.size(38.dp).background(
+                if (enabled) colors.primaryContainer else colors.surface,
+                CircleShape
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            OutlineIcon(
+                if (enabled) iconOn else iconOff,
+                description = if (enabled) descriptionOn else descriptionOff,
+                color = if (enabled) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                size = 22.dp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun HubIconTile(
+    icon: HubIcon,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onPrimaryContainer
+) {
+    Box(
+        modifier.size(48.dp).background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.medium),
+        contentAlignment = Alignment.Center
+    ) {
+        OutlineIcon(icon, color = color, size = 27.dp)
+    }
+}
+
+@Composable
+internal fun HubDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = HubSpacing.card),
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+    )
+}
+
+@Composable
+internal fun HubPreferenceRow(
+    icon: HubIcon,
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    subtitle: String? = null
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = HubSpacing.card, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlineIcon(icon, color = if (enabled) colors.onPrimaryContainer else colors.onSurfaceVariant)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+        }
+        Text(
+            value, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+            modifier = Modifier.weight(0.62f), textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis
         )
+        Spacer(Modifier.width(5.dp))
+        OutlineIcon(HubIcon.CHEVRON, color = colors.onSurfaceVariant, size = 17.dp)
+    }
+}
+
+@Composable
+internal fun HubSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.size(48.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.size(width = 42.dp, height = 26.dp)
+                .background(if (checked) HubColors.action else colors.surfaceVariant, CircleShape)
+                .padding(3.dp)
+        ) {
+            Box(
+                Modifier.align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
+                    .size(20.dp)
+                    .background(if (checked) Color(0xFFE8F2FF) else colors.onSurfaceVariant, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun HubActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = HubColors.action,
+    shape: Shape = RoundedCornerShape(18.dp),
+    leading: HubIcon? = null
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        shape = shape,
+        color = if (enabled) color else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (enabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            leading?.let { OutlineIcon(it, size = 22.dp); Spacer(Modifier.width(9.dp)) }
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }

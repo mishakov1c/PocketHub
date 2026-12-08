@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         /** Set by timer notifications: open the timers tool, optionally on a tab. */
         const val EXTRA_OPEN_TIMERS = "dev.mishakov.pockethub.OPEN_TIMERS"
         const val EXTRA_TIMERS_TAB = "dev.mishakov.pockethub.TIMERS_TAB"
+        private const val NAVIGATION_STATE = "pockethub.navigation"
     }
 
     private lateinit var scheduler: ReminderScheduler
@@ -47,7 +48,8 @@ class MainActivity : ComponentActivity() {
         val repository = ReminderRepository(dao)
         timerRepository = TimerRepository(database.timerDao())
 
-        val navigation = NavigationState(initialDestination(intent))
+        val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
+            ?.let { NavigationState.restore(it) } ?: NavigationState(initialDestination(intent))
         this.navigation = navigation
 
         setContent {
@@ -104,6 +106,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putStringArrayList(NAVIGATION_STATE, navigation?.snapshot())
+        super.onSaveInstanceState(outState)
     }
 
     private fun initialDestination(intent: Intent?): PocketHubDestination = when {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
 import androidx.compose.ui.geometry.Offset
@@ -11,11 +12,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -32,22 +38,27 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.lifecycle.Lifecycle
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
+import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerEngine
 import dev.mishakov.pockethub.model.timers.TimerKind
+import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.timers.TimerService
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -75,7 +86,16 @@ class PocketHubUiTest {
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        if (Build.VERSION.SDK_INT >= 31 && screenshotsEnabled()) {
+            val permission = instrumentation.uiAutomation.executeShellCommand(
+                "appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow"
+            )
+            ParcelFileDescriptor.AutoCloseInputStream(permission).bufferedReader().use { it.readText() }
+        }
         timersInitiallyEnabled = PocketHubModule.isEnabled(context, PocketHubModule.TIMERS)
+        runBlocking {
+            listOf("ui-tabata-fixture", "ui-mockup-pomodoro", "ui-mockup-tabata").forEach { timers.deleteSession(it) }
+        }
     }
 
     @After
@@ -161,6 +181,7 @@ class PocketHubUiTest {
             capture("home")
             compose.onNodeWithContentDescription(pause).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(resume).fetchSemanticsNodes().size == 1 }
+            compose.waitUntil(5_000) { runBlocking { timers.sessionNow(kind)?.status } == TimerStatus.PAUSED }
             val paused = runBlocking { timers.sessionNow(kind) }
             assertEquals(TimerStatus.PAUSED, paused?.status)
 
@@ -173,6 +194,7 @@ class PocketHubUiTest {
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.onNodeWithContentDescription(resume).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(pause).fetchSemanticsNodes().size == 1 }
+            compose.waitUntil(5_000) { runBlocking { timers.sessionNow(kind)?.status } == TimerStatus.RUNNING }
             assertEquals(TimerStatus.RUNNING, runBlocking { timers.sessionNow(kind)?.status })
         } finally {
             TimerService.reset(context, kind)
@@ -228,10 +250,157 @@ class PocketHubUiTest {
     fun tabataRingShowsPhaseTimeRoundAndCycle() {
         launchTimers()
         compose.onNodeWithTag("timer-tab-tabata").performClick()
-        compose.onNodeWithText("Раунд 1/8 · Цикл 1/1").assertIsDisplayed()
+        val details = compose.onNodeWithText("Раунд 1/8 · Цикл 1/1")
+        compose.waitUntil(5_000) { details.isDisplayed() }
+        details.assertIsDisplayed()
         compose.onNodeWithText("00:10").assertExists()
         compose.onNodeWithTag("setting-Подготовка").assertExists()
         capture("tabata-ring")
+    }
+
+    @Test
+    fun tabataAdvancesInBackgroundWhilePomodoroKeepsItsDeadline() {
+        launchTimers()
+        val signals = TimerSignalStore.get(context)
+        val tabata = TimerKind.TABATA
+        val pomodoro = TimerKind.POMODORO
+        try {
+            TimerService.start(context, TimerConfig.Pomodoro(PomodoroConfig(workMinutes = 1)))
+            TimerService.start(
+                context,
+                TimerConfig.Tabata(TabataConfig(prepareSeconds = 0, workSeconds = 7, restSeconds = 10, rounds = 2))
+            )
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().size } == 2 }
+            val initial = runBlocking { timers.sessionsNow().associateBy { it.kind } }
+            val firstEnd = initial.getValue(tabata).phaseEndsAtElapsedMs
+            val pomodoroEnd = initial.getValue(pomodoro).phaseEndsAtElapsedMs
+            signals.setSoundEnabled(tabata, false)
+            assertTrue(signals.settingsFor(pomodoro).soundEnabled)
+            assertTrue(signals.settingsFor(tabata).vibrationEnabled)
+            TimerService.sync(context)
+            activity.moveToState(Lifecycle.State.CREATED)
+
+            val timeout = firstEnd + 4_000L
+            var resting = runBlocking { timers.sessionNow(tabata) }
+            while (resting?.phase != TimerPhase.REST && SystemClock.elapsedRealtime() < timeout) {
+                SystemClock.sleep(20L)
+                resting = runBlocking { timers.sessionNow(tabata) }
+            }
+            assertEquals(TimerPhase.REST, resting?.phase)
+            assertEquals(firstEnd, resting?.phaseStartedElapsedMs)
+            assertEquals(firstEnd + 10_000L, resting?.phaseEndsAtElapsedMs)
+            assertEquals(pomodoroEnd, runBlocking { timers.sessionNow(pomodoro)?.phaseEndsAtElapsedMs })
+        } finally {
+            activity.moveToState(Lifecycle.State.RESUMED)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
+    @Test
+    fun reminderEditorCreatesEditsAndProtectsUnsavedChanges() {
+        val displayTitle = "Выпить лекарство"
+        val title = "$displayTitle · UI"
+        val edited = "Выпить лекарство после завтрака · UI"
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+        try {
+            compose.onNodeWithContentDescription("Добавить напоминание").performClick()
+            compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-title").performTextInput(displayTitle)
+            compose.onNodeWithText("Повтор").performClick()
+            compose.onNodeWithText("Ежедневно").performClick()
+            capture("05-reminder-editor")
+            compose.onNodeWithTag("reminder-title").performTextClearance()
+            compose.onNodeWithTag("reminder-title").performTextInput(title)
+            compose.onNodeWithContentDescription("Активно").assertIsOn().performClick()
+            activity.recreate()
+            compose.onNodeWithTag("reminder-title").assertTextEquals(title)
+            compose.onNodeWithContentDescription("Активно").assertIsOff()
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            val saved = runBlocking { remindersDaoRow(title) }
+            assertEquals("daily", saved?.repeat)
+            assertEquals(false, saved?.active)
+
+            row(title).performTouchInput { swipeLeft() }
+            compose.onNodeWithContentDescription("Изменить").performClick()
+            compose.onNodeWithText("Редактирование").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-title").performTextClearance()
+            compose.onNodeWithTag("reminder-title").performTextInput(edited)
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Уйти без сохранения?").assertIsDisplayed()
+            compose.onNodeWithText("Продолжить редактирование").performClick()
+            compose.onNodeWithTag("reminder-title").assertTextEquals(edited)
+            compose.onNodeWithContentDescription("Активно").assertIsOff().performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(edited)).fetchSemanticsNodes().isNotEmpty() }
+            val changed = runBlocking { remindersDaoRow(edited) }
+            assertEquals(saved?.id, changed?.id)
+            assertEquals(saved?.dueLocal, changed?.dueLocal)
+            assertEquals(true, changed?.active)
+        } finally {
+            runBlocking {
+                listOf(title, edited).forEach { value -> remindersDaoRow(value)?.let { reminders.delete(it.id) } }
+            }
+        }
+    }
+
+    @Test
+    fun captureActiveTimerAndReminderScreens() {
+        if (!screenshotsEnabled()) return
+        val titles = listOf("Выпить лекарство", "Купить продукты", "Поздравить маму", "Прогулка с детьми", "Проверить почту")
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        val now = SystemClock.elapsedRealtime()
+        val wall = System.currentTimeMillis()
+        runBlocking {
+            timers.saveSession(TimerEngine.start(
+                "ui-mockup-pomodoro", TimerConfig.Pomodoro(PomodoroConfig()), now - 78_000L, wall - 78_000L
+            ))
+            timers.saveSession(TimerEngine.start(
+                "ui-mockup-tabata",
+                TimerConfig.Tabata(TabataConfig(prepareSeconds = 0, workSeconds = 90)),
+                now - 25_000L,
+                wall - 25_000L
+            ))
+            titles.forEachIndexed { index, title ->
+                reminders.save(
+                    ReminderEntity(
+                        id = "ui-mockup-reminder-$index",
+                        title = title,
+                        dueLocal = ReminderDates.formatStorage(LocalDate.now().plusDays(1L + index)
+                            .atTime(listOf(9, 18, 10, 13, 9)[index], 0)),
+                        repeat = if (index == 0) "daily" else "once",
+                        active = index != 2,
+                        repeatDay = null,
+                        repeatMonth = null
+                    )
+                )
+            }
+        }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Активные таймеры")).fetchSemanticsNodes().isNotEmpty() }
+            capture("01-home")
+            compose.onNodeWithText("Помодоро").performClick()
+            compose.onNodeWithTag("timer-tab-pomodoro").assertIsSelected()
+            compose.waitUntil(5_000) { compose.onNodeWithText("Интервал 1 из 4").isDisplayed() }
+            capture("02-pomodoro")
+            compose.onNodeWithTag("timer-tab-tabata").performClick()
+            compose.waitUntil(5_000) { compose.onNodeWithText("Раунд 1/8 · Цикл 1/1").isDisplayed() }
+            capture("03-tabata")
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Напоминания").performClick()
+            val card = titles[3]
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(card))
+            row(card).performTouchInput { swipeLeft() }
+            compose.onNodeWithContentDescription("Удалить").assertIsDisplayed()
+            capture("04-reminders")
+        } finally {
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+            runBlocking { titles.indices.forEach { reminders.delete("ui-mockup-reminder-$it") } }
+        }
     }
 
     private fun launchTimers() {
@@ -245,16 +414,24 @@ class PocketHubUiTest {
 
     private fun row(title: String) = compose.onNodeWithText(title)
 
+    private suspend fun remindersDaoRow(title: String) = reminders.reminders.first().firstOrNull { it.title == title }
+
+    private fun screenshotsEnabled() = InstrumentationRegistry.getArguments().getString("captureScreenshots") == "true"
+
     private fun capture(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
+        if (!screenshotsEnabled()) return
         compose.waitForIdle()
-        // Compose semantics can settle before Android presents the updated window.
+        // Compose semantics can settle well before the emulator compositor presents the screen.
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val presented = CountDownLatch(1)
         instrumentation.runOnMainSync {
-            Choreographer.getInstance().postFrameCallback {
-                Choreographer.getInstance().postFrameCallback { presented.countDown() }
-            }
+            val choreographer = Choreographer.getInstance()
+            choreographer.postFrameCallback(object : Choreographer.FrameCallback {
+                private var frames = 0
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (++frames == 8) presented.countDown() else choreographer.postFrameCallback(this)
+                }
+            })
         }
         check(presented.await(5, TimeUnit.SECONDS))
         val automation = instrumentation.uiAutomation

@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +33,12 @@ import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.timer.TabataPreset
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
+import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerSession
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubDivider
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import kotlinx.coroutines.launch
@@ -50,7 +53,7 @@ private enum class TabataField { PREPARE, WORK, REST, CYCLE_REST, ROUNDS, CYCLES
 fun TabataScreen(
     session: TimerSession?,
     presets: List<TabataPreset>,
-    nowElapsedMs: Long,
+    clock: LongState,
     onSavePreset: suspend (id: String?, name: String, config: TabataConfig) -> String?,
     onDeletePreset: suspend (String) -> Unit
 ) {
@@ -80,10 +83,10 @@ fun TabataScreen(
         verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
     ) {
         TimerRing(
+            kind = TimerKind.TABATA,
             session = session,
-            nowElapsedMs = nowElapsedMs,
+            clock = clock,
             idleRemainingMs = (if (draft.prepareSeconds > 0) draft.prepareSeconds else draft.workSeconds) * 1000L,
-            idlePhase = if (draft.prepareSeconds > 0) TimerPhase.PREPARE else TimerPhase.WORK,
             idleTitle = if (draft.prepareSeconds > 0) "Подготовка" else "Работа",
             detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles"
         )
@@ -91,6 +94,7 @@ fun TabataScreen(
         ExerciseLine(session, draft)
 
         TimerControls(
+            kind = TimerKind.TABATA,
             session = session,
             onStart = {
                 if (draft.isValid) TimerService.start(context, TimerConfig.Tabata(draft))
@@ -101,48 +105,54 @@ fun TabataScreen(
 
         TimerSettingsCard {
             TimerSettingRow(
-                icon = HubIcon.BOOKMARK,
-                title = "Пресет",
-                value = selectedPreset?.name ?: STANDARD_NAME,
-                subtitle = if (selectedPreset == null) "Защищённый стандарт" else "Пользовательский",
-                onClick = { presetDialogOpen = true }
-            )
-            TimerSettingRow(
-                icon = HubIcon.HOURGLASS,
-                title = "Подготовка",
-                value = "${draft.prepareSeconds} с",
-                onClick = { editing = TabataField.PREPARE }
-            )
-            TimerSettingRow(
-                icon = HubIcon.DUMBBELL,
+                icon = HubIcon.TIMER,
                 title = "Работа",
                 value = "${draft.workSeconds} с",
                 onClick = { editing = TabataField.WORK }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.COFFEE,
                 title = "Отдых",
                 value = "${draft.restSeconds} с",
                 onClick = { editing = TabataField.REST }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.REPEAT,
-                title = "Между циклами",
-                value = "${draft.cycleRestSeconds} с",
-                onClick = { editing = TabataField.CYCLE_REST }
-            )
-            TimerSettingRow(
-                icon = HubIcon.LIST,
                 title = "Раунды",
                 value = draft.rounds.toString(),
                 onClick = { editing = TabataField.ROUNDS }
             )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.REPEAT,
                 title = "Циклы",
                 value = draft.cycles.toString(),
                 onClick = { editing = TabataField.CYCLES }
             )
+            HubDivider()
+            TimerSettingRow(
+                icon = HubIcon.HOURGLASS,
+                title = "Подготовка",
+                value = "${draft.prepareSeconds} с",
+                onClick = { editing = TabataField.PREPARE }
+            )
+            HubDivider()
+            TimerSettingRow(
+                icon = HubIcon.COFFEE,
+                title = "Между циклами",
+                value = "${draft.cycleRestSeconds} с",
+                onClick = { editing = TabataField.CYCLE_REST }
+            )
+            HubDivider()
+            TimerSettingRow(
+                icon = HubIcon.BOOKMARK,
+                title = "Пресет",
+                value = selectedPreset?.name ?: STANDARD_NAME,
+                onClick = { presetDialogOpen = true }
+            )
+            HubDivider()
             TimerSettingRow(
                 icon = HubIcon.LIST,
                 title = "Упражнения",
