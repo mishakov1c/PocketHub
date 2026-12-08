@@ -261,6 +261,36 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun tabataExerciseListCanBeEditedAndReadDuringWork() {
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        try {
+            compose.onNodeWithTag("setting-Подготовка").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextClearance()
+            compose.onNode(hasSetTextAction()).performTextInput("0")
+            compose.onNodeWithText("Сохранить").performClick()
+
+            compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
+            val editor = compose.onNodeWithTag("tabata-exercise-names")
+            editor.performTextInput("Приседания\nПланка")
+            editor.assertTextEquals("Приседания\nПланка")
+            capture("06-tabata-exercise-editor")
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
+
+            compose.onNodeWithText("Приседания").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Старт").performScrollTo().performClick()
+            val next = compose.onNodeWithText("Планка")
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Планка")).fetchSemanticsNodes().isNotEmpty() }
+            next.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Приседания").assertIsDisplayed()
+            capture("07-tabata-named-exercises")
+        } finally {
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
+    @Test
     fun tabataAdvancesInBackgroundWhilePomodoroKeepsItsDeadline() {
         launchTimers()
         val signals = TimerSignalStore.get(context)

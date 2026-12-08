@@ -403,47 +403,6 @@ internal fun NumberSettingDialog(
 }
 
 @Composable
-internal fun NamesSettingDialog(
-    initial: List<String>?,
-    onDismiss: () -> Unit,
-    onConfirm: (List<String>?) -> Unit
-) {
-    var text by remember { mutableStateOf(initial.orEmpty().joinToString("\n")) }
-    val names = text.lines().map(String::trim).filter(String::isNotEmpty)
-    val tooLong = names.firstOrNull { it.length > 60 }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Упражнения") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(1200) },
-                    label = { Text("По одному названию в строке") },
-                    minLines = 3,
-                    maxLines = 6,
-                    isError = tooLong != null,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    tooLong?.let { "Название длиннее 60 символов: «${it.take(30)}…»" }
-                        ?: "Пустое поле — табата без названий.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (tooLong != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = tooLong == null,
-                onClick = { onConfirm(names.ifEmpty { null }) }
-            ) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-}
-
-@Composable
 internal fun TimerInfoLine(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),

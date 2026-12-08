@@ -38,8 +38,13 @@ data class TabataConfig(
         get() = prepareSeconds in 0..3599 && workSeconds in 1..3599 &&
             restSeconds in 1..3599 && rounds in 1..64 && cycles in 1..32 &&
             cycleRestSeconds in 1..3599 &&
-            (roundNames == null || (roundNames.isNotEmpty() && roundNames.size <= 64 &&
-                roundNames.all { it.isNotBlank() && it.length <= 60 && it.none(Char::isISOControl) }))
+            (roundNames == null || (roundNames.isNotEmpty() && roundNames.size <= MAX_ROUND_NAMES &&
+                roundNames.all { it.isNotBlank() && it.length <= MAX_ROUND_NAME_LENGTH && it.none(Char::isISOControl) }))
+
+    companion object {
+        const val MAX_ROUND_NAMES = 64
+        const val MAX_ROUND_NAME_LENGTH = 60
+    }
 
     fun nameForWorkRound(round: Int): String? {
         val names = roundNames ?: return null

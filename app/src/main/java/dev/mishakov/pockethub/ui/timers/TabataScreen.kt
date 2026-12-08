@@ -27,14 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.timer.TabataPreset
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
-import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerSession
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.theme.HubIcon
@@ -91,8 +89,6 @@ fun TabataScreen(
             detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles"
         )
 
-        ExerciseLine(session, draft)
-
         TimerControls(
             kind = TimerKind.TABATA,
             session = session,
@@ -102,6 +98,8 @@ fun TabataScreen(
             onToggle = { session?.let { toggleTimer(context, it) } },
             onReset = { session?.let { TimerService.reset(context, it.kind) } }
         )
+
+        TabataExerciseNames(session, shown)
 
         TimerSettingsCard {
             TimerSettingRow(
@@ -219,7 +217,7 @@ fun TabataScreen(
             onDismiss = { editing = null },
             onConfirm = { draft = draft.copy(cycles = it); editing = null }
         )
-        TabataField.NAMES -> NamesSettingDialog(
+        TabataField.NAMES -> TabataExerciseEditor(
             initial = draft.roundNames,
             onDismiss = { editing = null },
             onConfirm = { draft = draft.copy(roundNames = it); editing = null }
@@ -351,43 +349,6 @@ fun TabataScreen(
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }
         )
-    }
-}
-
-@Composable
-private fun ExerciseLine(session: TimerSession?, draft: TabataConfig) {
-    val current = session?.currentLabel()
-    val next = session?.nextLabel() ?: when {
-        session == null -> draft.nameForWorkRound(1)
-        session.phase == TimerPhase.WORK && session.round < draft.rounds -> draft.nameForWorkRound(session.round + 1)
-        session.phase == TimerPhase.WORK && session.cycle < draft.cycles -> draft.nameForWorkRound(1)
-        else -> null
-    }
-    if (current == null && next == null) return
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        current?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        next?.let {
-            Text(
-                "Далее: $it",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 
