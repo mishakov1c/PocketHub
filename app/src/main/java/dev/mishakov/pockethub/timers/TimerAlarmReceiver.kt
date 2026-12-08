@@ -19,6 +19,7 @@ class TimerAlarmReceiver : BroadcastReceiver() {
             return
         }
         try {
+            Log.i("PocketHubTimer", "ALARM action=$action")
             TimerService.sync(context)
         } catch (error: Exception) {
             // On Android 12+ a background start may be refused when there is no

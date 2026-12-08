@@ -115,7 +115,7 @@ internal fun ReminderSwipeCard(
                         CustomAccessibilityAction("Удалить") { onDelete(); true }
                     )
                 },
-            content
+            content = content
         )
     }
 }

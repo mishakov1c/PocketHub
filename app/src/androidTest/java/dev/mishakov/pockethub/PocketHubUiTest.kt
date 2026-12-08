@@ -13,6 +13,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -21,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -32,6 +36,8 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.data.timer.TimerSignalStore
+import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerEngine
@@ -76,7 +82,14 @@ class PocketHubUiTest {
     fun cleanUp() {
         if (::activity.isInitialized) activity.close()
         PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, timersInitiallyEnabled)
+        TimerSignalStore.get(context).apply {
+            TimerKind.entries.forEach {
+                setSoundEnabled(it, true)
+                setVibrationEnabled(it, true)
+            }
+        }
         runBlocking {
+            timers.clearSessions()
             reminderTitles.indices.forEach { reminders.delete("ui-fixture-$it") }
         }
     }
@@ -152,10 +165,10 @@ class PocketHubUiTest {
             assertEquals(TimerStatus.PAUSED, paused?.status)
 
             compose.onNodeWithText("Табата").performClick()
-            compose.onNodeWithText("Табата").assertIsSelected()
+            compose.onNodeWithTag("timer-tab-tabata").assertIsSelected()
             capture("tabata")
-            compose.onNodeWithText("Помодоро").performClick()
-            compose.onNodeWithText("Помодоро").assertIsSelected()
+            compose.onNodeWithTag("timer-tab-pomodoro").performClick()
+            compose.onNodeWithTag("timer-tab-pomodoro").assertIsSelected()
             capture("pomodoro")
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.onNodeWithContentDescription(resume).performClick()
@@ -164,6 +177,69 @@ class PocketHubUiTest {
         } finally {
             TimerService.reset(context, kind)
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(kind) == null } }
+        }
+    }
+
+    @Test
+    fun soundAndVibrationTogglesAreIndependentPerTimer() {
+        launchTimers()
+        compose.onNodeWithContentDescription("Выключить звук").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Включить звук").fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithContentDescription("Выключить вибрацию").assertExists()
+        capture("pomodoro-signals")
+
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        compose.onNodeWithContentDescription("Выключить звук").assertExists()
+        compose.onNodeWithContentDescription("Выключить вибрацию").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Включить вибрацию").fetchSemanticsNodes().size == 1
+        }
+        capture("tabata-signals")
+
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithText("Таймеры").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("timer-tab-pomodoro")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Включить звук").assertExists()
+        compose.onNodeWithContentDescription("Выключить вибрацию").assertExists()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        compose.onNodeWithContentDescription("Выключить звук").assertExists()
+        compose.onNodeWithContentDescription("Включить вибрацию").assertExists()
+    }
+
+    @Test
+    fun pomodoroWorkIsEditedInACompactRowDialog() {
+        launchTimers()
+        compose.onNodeWithTag("setting-Работа").performClick()
+        compose.onNodeWithText("Допустимо: 1–240").assertIsDisplayed()
+        capture("pomodoro-setting-dialog")
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("30")
+        compose.onNodeWithText("Сохранить").performClick()
+        compose.waitUntil(5_000) { runBlocking { timers.pomodoroSettingsNow().workMinutes } == 30 }
+        compose.onNodeWithText("30 мин").assertExists()
+        runBlocking { timers.savePomodoroSettings(PomodoroConfig()) }
+    }
+
+    @Test
+    fun tabataRingShowsPhaseTimeRoundAndCycle() {
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        compose.onNodeWithText("Раунд 1/8 · Цикл 1/1").assertIsDisplayed()
+        compose.onNodeWithText("00:10").assertExists()
+        compose.onNodeWithTag("setting-Подготовка").assertExists()
+        capture("tabata-ring")
+    }
+
+    private fun launchTimers() {
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Таймеры").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("timer-tab-pomodoro")).fetchSemanticsNodes().isNotEmpty()
         }
     }
 

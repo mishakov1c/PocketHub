@@ -1,18 +1,23 @@
 package dev.mishakov.pockethub.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -109,12 +114,30 @@ internal fun HomeScreen(
 private fun ModuleTile(title: String, icon: HubIcon, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
     HubCard(modifier) {
         Column(
-            Modifier.clickable(onClick = onClick).heightIn(min = 104.dp).padding(HubSpacing.card),
-            verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+            Modifier.clickable(onClick = onClick).heightIn(min = 108.dp).padding(HubSpacing.card),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            OutlineIcon(icon, color = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlineIcon(icon, size = 22.dp, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.weight(1f))
+                OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -123,24 +146,37 @@ private fun ModuleTile(title: String, icon: HubIcon, subtitle: String, modifier:
 private fun ActiveTimerCard(session: TimerSession, nowElapsed: Long, onOpen: () -> Unit, onToggle: () -> Unit) {
     val color = phaseColor(session.phase, session.status)
     HubCard(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(
-                Modifier.weight(1f).clickable(onClick = onOpen).padding(HubSpacing.card),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(session.kind.title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${session.phaseTitle()}${if (session.isRunning) "" else " · Пауза"} · ${formatRemaining(session.remainingMs(nowElapsed))}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = color
-                )
-                LinearProgressIndicator(
-                    progress = { session.progress(nowElapsed) },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = color
-                )
+        Column(Modifier.clickable(onClick = onOpen).padding(start = HubSpacing.card, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(color.copy(alpha = 0.16f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlineIcon(
+                        dev.mishakov.pockethub.ui.timers.phaseIcon(session.phase, session.status),
+                        size = 20.dp,
+                        color = color
+                    )
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(session.kind.title, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "${session.phaseTitle()}${if (session.isRunning) "" else " · Пауза"} · ${formatRemaining(session.remainingMs(nowElapsed))}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = color
+                    )
+                }
+                Box(Modifier.padding(end = 4.dp)) {
+                    dev.mishakov.pockethub.ui.timers.TimerToggleButton(session, onToggle)
+                }
             }
-            TimerToggleButton(session, onToggle)
+            LinearProgressIndicator(
+                progress = { session.progress(nowElapsed) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = HubSpacing.card),
+                color = color
+            )
         }
     }
 }

@@ -4,26 +4,34 @@ import android.app.Notification
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.timer.PreferencesPlaybackStore
 import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.data.timer.TimerSignalGate
+import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerConfigCodec
+import dev.mishakov.pockethub.model.timers.TimerCue
 import dev.mishakov.pockethub.model.timers.TimerEngine
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSession
+import dev.mishakov.pockethub.model.timers.TimerSignalSettings
+import dev.mishakov.pockethub.model.timers.TimerSignals
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -35,9 +43,11 @@ import kotlinx.coroutines.sync.withLock
  * Single foreground service for both timers. It owns all timer state: the UI only
  * renders the stored sessions and sends commands.
  *
- * The service never ticks every second. The phase boundary is armed with one
- * [TimerScheduler] alarm; the notification uses a system chronometer, so there is
- * no periodic background work while the screen is off.
+ * The service never ticks every second. The next phase boundary (or a Tabata
+ * 3-2-1 lead alarm) is armed with one [TimerScheduler] alarm; the notification
+ * uses a system chronometer, so there is no periodic background work while the
+ * screen is off. The three warning beeps hold a partial wakelock for a few
+ * seconds only.
  */
 class TimerService : Service() {
     companion object {
@@ -92,12 +102,19 @@ class TimerService : Service() {
     private val mutex = Mutex()
     private lateinit var repository: TimerRepository
     private lateinit var scheduler: TimerScheduler
+    private lateinit var signalStore: TimerSignalStore
+    private lateinit var gate: TimerSignalGate
+    private var warningJob: Job? = null
+    private var warningWakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         TimerNotifications.createChannel(this)
         repository = TimerRepository(ReminderDatabase.getInstance(applicationContext).timerDao())
         scheduler = TimerScheduler(applicationContext)
+        signalStore = TimerSignalStore.get(applicationContext)
+        gate = TimerSignalGate(PreferencesPlaybackStore(applicationContext))
+        TimerAudio.preload(applicationContext)
         startForeground(TimerNotifications.ACTIVE_NOTIFICATION_ID, placeholder())
     }
 
@@ -123,6 +140,7 @@ class TimerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        cancelWarnings()
         scope.cancel()
         super.onDestroy()
     }
@@ -130,6 +148,7 @@ class TimerService : Service() {
     private suspend fun handle(action: String, kindId: String?, configEncoded: String?) {
         when (action) {
             ACTION_START -> {
+                cancelWarnings()
                 if (!PocketHubModule.isEnabled(this, PocketHubModule.TIMERS)) return
                 val kind = TimerKind.entries.firstOrNull { it.id == kindId } ?: return
                 val config = TimerConfigCodec.decode(configEncoded ?: "") ?: return
@@ -143,27 +162,47 @@ class TimerService : Service() {
                 )
                 repository.saveSession(session)
                 completedSessions.update { it - kind }
+                Log.i("PocketHubTimer", "START kind=${kind.id} id=${session.id} phase=${session.phase}")
+                Log.i("PocketHubTimer", "START_CONFIG ${configEncoded ?: ""}")
             }
-            ACTION_PAUSE -> withSession(kindId) { session ->
-                repository.saveSession(TimerEngine.pause(session, SystemClock.elapsedRealtime()))
+            ACTION_PAUSE -> {
+                cancelWarnings()
+                withSession(kindId) { session ->
+                    repository.saveSession(TimerEngine.pause(session, SystemClock.elapsedRealtime()))
+                }
             }
-            ACTION_RESUME -> withSession(kindId) { session ->
-                repository.saveSession(TimerEngine.resume(session, SystemClock.elapsedRealtime()))
+            ACTION_RESUME -> {
+                cancelWarnings()
+                withSession(kindId) { session ->
+                    repository.saveSession(TimerEngine.resume(session, SystemClock.elapsedRealtime()))
+                }
             }
-            ACTION_RESET -> withSession(kindId) { session ->
-                repository.deleteSession(session.id)
+            ACTION_RESET -> {
+                cancelWarnings()
+                withSession(kindId) { session ->
+                    repository.deleteSession(session.id)
+                }
             }
             ACTION_STOP_ALL -> {
+                cancelWarnings()
                 repository.clearSessions()
                 completedSessions.value = emptyMap()
                 scheduler.cancel()
+                gate.reset()
                 TimerNotifications.cancelAll(this)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
             }
         }
-        reconcile()
+        // A settings change can mute feedback while the lead alarm is already
+        // playing its beeps; stop that sequence immediately.
+        if (action == ACTION_SYNC && warningJob?.isActive == true &&
+            warningSession()?.let { !signalStore.settingsFor(it.kind).hasFeedback } == true
+        ) {
+            cancelWarnings()
+        }
+        reconcileAndSchedule()
     }
 
     private suspend fun withSession(kindId: String?, block: suspend (TimerSession) -> Unit) {
@@ -173,16 +212,16 @@ class TimerService : Service() {
     }
 
     /**
-     * Brings persisted sessions to the current instant, applies silent catch-up,
-     * emits at most one feedback sound and re-arms the boundary alarm.
+     * Applies silent catch-up, emits at most one cue per crossed boundary, starts
+     * a Tabata 3-2-1 sequence when due and re-arms the single wake-up alarm.
      */
-    private suspend fun reconcile() {
+    private suspend fun reconcileAndSchedule() {
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowWall = System.currentTimeMillis()
         val active = mutableListOf<TimerSession>()
         val finished = mutableListOf<TimerSession>()
         val interrupted = mutableListOf<TimerKind>()
-        var recentTransition = false
+        val playback = mutableListOf<Pair<TimerKind, TimerCue>>()
 
         for (session in repository.sessionsNow()) {
             if (!TimerEngine.isAnchorValid(session.startedWallMs, session.startedElapsedMs, nowWall, nowElapsed)) {
@@ -194,17 +233,35 @@ class TimerService : Service() {
             }
             if (session.status == TimerStatus.RUNNING) {
                 val advance = TimerEngine.advance(session, nowElapsed, nowWall)
+                val updated = advance.session
                 if (advance.transitions > 0) {
-                    val last = advance.lastTransitionElapsedMs
-                    recentTransition = recentTransition || (last != null && nowElapsed - last <= 5_000L)
-                    val updated = advance.session
-                    if (updated.status == TimerStatus.FINISHED) {
+                    val finishedNow = updated.status == TimerStatus.FINISHED
+                    if (finishedNow) {
                         repository.deleteSession(updated.id)
-                        finished += updated
                         completedSessions.update { it + (updated.kind to updated) }
+                        finished += updated
+                        cancelWarningsFor(updated.kind)
                     } else {
                         repository.saveSession(updated)
                         active += updated
+                    }
+                    val boundary = advance.lastTransitionElapsedMs
+                    if (TimerSignals.isFreshBoundary(boundary, nowElapsed) && boundary != null) {
+                        val settings = signalStore.settingsFor(updated.kind)
+                        val cue = TimerSignals.transitionCue(updated.phase, finishedNow)
+                        if (cue != null && settings.hasFeedback) {
+                            val key = TimerSignalGate.key(session.id, boundary)
+                            if (gate.claim(key)) {
+                                playback += updated.kind to cue
+                                Log.i(
+                                    "PocketHubTimer",
+                                    "TRANSITION kind=${updated.kind.id} ${session.phase}->${updated.phase} " +
+                                        "boundary=$boundary cue=${cue.name}"
+                                )
+                            }
+                        }
+                    } else if (boundary != null) {
+                        Log.i("PocketHubTimer", "TRANSITION_STALE boundary=$boundary now=$nowElapsed")
                     }
                 } else {
                     active += session
@@ -214,21 +271,123 @@ class TimerService : Service() {
             }
         }
 
-        if (recentTransition) {
-            if (finished.isNotEmpty()) TimerFeedback.completed(this) else TimerFeedback.transition(this)
+        // Completion is the most important cue; play transitions first so the
+        // finish signal is not masked by a phase start.
+        playback.sortedBy { it.second == TimerCue.COMPLETE }.forEach { (kind, cue) ->
+            TimerFeedback.play(this, cue, signalStore.settingsFor(kind))
         }
+
         finished.forEach { TimerNotifications.showCompleted(this, it, nowWall) }
         TimerNotifications.showInterrupted(this, interrupted)
 
+        startWarningsIfDue(active, nowElapsed)
+
         if (active.isEmpty()) {
+            cancelWarnings()
             scheduler.cancel()
             TimerNotifications.cancelActive(this)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {
             TimerNotifications.showActive(this, active, nowElapsed, nowWall)
-            scheduler.scheduleNext(active, nowElapsed, nowWall)
+            val warningIds = active
+                .filter { it.kind == TimerKind.TABATA && signalStore.settingsFor(it.kind).hasFeedback }
+                .map { it.id }
+                .toSet()
+            scheduler.scheduleNext(active, nowElapsed, nowWall, warningIds)
         }
+    }
+
+    private suspend fun startWarningsIfDue(active: List<TimerSession>, nowElapsedMs: Long) {
+        if (warningJob?.isActive == true) return
+        for (session in active) {
+            if (!session.isRunning || !TimerSignals.supportsWarnings(session.kind)) continue
+            val settings = signalStore.settingsFor(session.kind)
+            if (!settings.hasFeedback) continue
+            val remaining = session.phaseEndsAtElapsedMs - nowElapsedMs
+            if (!TimerSignals.isWarningWindow(remaining)) {
+                Log.i("PocketHubTimer", "WARN_SKIP id=${session.id} remaining=$remaining")
+                continue
+            }
+            val startKey = TimerSignalGate.key(session.id, session.phaseEndsAtElapsedMs, "warn-start")
+            if (!gate.claim(startKey)) continue
+            launchWarnings(session, remaining, settings)
+            return
+        }
+    }
+
+    private fun launchWarnings(session: TimerSession, remainingMs: Long, settings: TimerSignalSettings) {
+        val delays = TimerSignals.warningDelaysMs(remainingMs)
+        if (delays.isEmpty()) return
+        warningKind = session.kind
+        Log.i(
+            "PocketHubTimer",
+            "WARN_START kind=${session.kind.id} remaining=$remainingMs sound=${settings.soundEnabled} " +
+                "vibration=${settings.vibrationEnabled}"
+        )
+        warningJob = scope.launch {
+            val wakeLock = try {
+                getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketHubTimer:warn")
+                    ?.apply { acquire(5_000L) }
+            } catch (error: Exception) {
+                Log.w("PocketHubTimer", "Cannot acquire warning wakelock", error)
+                null
+            }
+            warningWakeLock = wakeLock
+            try {
+                delays.forEachIndexed { index, delayMs ->
+                    if (delayMs > 0) delay(delayMs)
+                    val current = repository.sessionNow(session.kind) ?: return@launch
+                    if (current.id != session.id ||
+                        current.status != TimerStatus.RUNNING ||
+                        current.phaseEndsAtElapsedMs != session.phaseEndsAtElapsedMs
+                    ) {
+                        return@launch
+                    }
+                    if (SystemClock.elapsedRealtime() >= current.phaseEndsAtElapsedMs) return@launch
+                    val live = signalStore.settingsFor(session.kind)
+                    if (!live.hasFeedback) return@launch
+                    val key = TimerSignalGate.key(
+                        session.id,
+                        session.phaseEndsAtElapsedMs,
+                        "warn-$index"
+                    )
+                    if (gate.claim(key)) {
+                        TimerFeedback.play(this@TimerService, TimerCue.WARN, live)
+                    }
+                }
+            } finally {
+                try {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                } catch (_: Exception) {
+                }
+                if (warningWakeLock === wakeLock) warningWakeLock = null
+                warningKind = null
+            }
+        }
+    }
+
+    private suspend fun warningSession(): TimerSession? {
+        val kind = warningKind ?: return null
+        return repository.sessionNow(kind)
+    }
+
+    private var warningKind: TimerKind? = null
+
+    private fun cancelWarningsFor(kind: TimerKind) {
+        if (warningKind == kind) cancelWarnings()
+    }
+
+    private fun cancelWarnings() {
+        warningJob?.cancel()
+        warningJob = null
+        warningKind = null
+        try {
+            if (warningWakeLock?.isHeld == true) warningWakeLock?.release()
+        } catch (_: Exception) {
+        }
+        warningWakeLock = null
     }
 
     private fun placeholder(): Notification =
