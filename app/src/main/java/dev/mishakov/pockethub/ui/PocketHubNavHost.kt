@@ -2,16 +2,20 @@ package dev.mishakov.pockethub.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.model.timers.TimerSession
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
@@ -24,6 +28,7 @@ import dev.mishakov.pockethub.ui.timers.TimersScreen
 fun PocketHubNavHost(
     navigation: NavigationState,
     repository: ReminderRepository,
+    timerRepository: TimerRepository,
     scheduler: ReminderScheduler,
     permissionRevision: Int
 ) {
@@ -31,15 +36,17 @@ fun PocketHubNavHost(
     var timersEnabled by remember {
         mutableStateOf(PocketHubModule.isEnabled(context, PocketHubModule.TIMERS))
     }
+    val timerSessions by timerRepository.sessions.collectAsState(initial = emptyList())
 
     BackHandler(enabled = navigation.canGoBack) { navigation.back() }
 
-    when (navigation.current) {
+    when (val current = navigation.current) {
         PocketHubDestination.Home -> HomeScreen(
             remindersEnabled = PocketHubModule.isEnabled(context, PocketHubModule.REMINDERS),
             timersEnabled = timersEnabled,
+            timersSummary = timerSessions.firstOrNull()?.let { summaryOf(it) },
             onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },
-            onOpenTimers = { navigation.navigate(PocketHubDestination.Timers) },
+            onOpenTimers = { navigation.navigate(PocketHubDestination.Timers()) },
             onOpenSettings = { navigation.navigate(PocketHubDestination.Settings) }
         )
 
@@ -50,15 +57,26 @@ fun PocketHubNavHost(
             onBack = { navigation.back() }
         )
 
-        PocketHubDestination.Timers -> TimersScreen(onBack = { navigation.back() })
+        is PocketHubDestination.Timers -> TimersScreen(
+            repository = timerRepository,
+            initialTab = current.tab,
+            onBack = { navigation.back() }
+        )
 
         PocketHubDestination.Settings -> SettingsScreen(
             onBack = { navigation.back() },
             timersEnabled = timersEnabled,
+            activeTimerCount = timerSessions.size,
             onTimersEnabledChange = { enabled ->
+                if (!enabled) TimerService.stopAll(context)
                 PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, enabled)
                 timersEnabled = PocketHubModule.isEnabled(context, PocketHubModule.TIMERS)
             }
         )
     }
+}
+
+private fun summaryOf(session: TimerSession): String {
+    val prefix = if (session.kind == dev.mishakov.pockethub.model.timers.TimerKind.POMODORO) "Помодоро" else "Табата"
+    return prefix + " · " + session.phaseTitle()
 }

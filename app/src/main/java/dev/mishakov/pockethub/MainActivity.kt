@@ -9,10 +9,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.lifecycleScope
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.PocketHubNavHost
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import kotlinx.coroutines.CancellationException
@@ -22,18 +25,25 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Set by reminder notifications so a tap opens the reminders tool, not Home. */
         const val EXTRA_OPEN_REMINDERS = "dev.mishakov.pockethub.OPEN_REMINDERS"
+
+        /** Set by timer notifications: open the timers tool, optionally on a tab. */
+        const val EXTRA_OPEN_TIMERS = "dev.mishakov.pockethub.OPEN_TIMERS"
+        const val EXTRA_TIMERS_TAB = "dev.mishakov.pockethub.TIMERS_TAB"
     }
 
     private lateinit var scheduler: ReminderScheduler
+    private lateinit var timerRepository: TimerRepository
     private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ReminderDiagnostics.record(applicationContext, "ACTIVITY_CREATE")
-        val dao = ReminderDatabase.getInstance(applicationContext).reminderDao()
+        val database = ReminderDatabase.getInstance(applicationContext)
+        val dao = database.reminderDao()
         scheduler = ReminderScheduler(applicationContext, dao)
         val repository = ReminderRepository(dao)
+        timerRepository = TimerRepository(database.timerDao())
 
         val navigation = NavigationState(initialDestination(intent))
         this.navigation = navigation
@@ -43,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 PocketHubNavHost(
                     navigation = navigation,
                     repository = repository,
+                    timerRepository = timerRepository,
                     scheduler = scheduler,
                     permissionRevision = permissionRevision.intValue
                 )
@@ -53,8 +64,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false)) {
-            navigation?.openFromExternal(PocketHubDestination.Reminders)
+        when {
+            intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) ->
+                navigation?.openFromExternal(PocketHubDestination.Reminders)
+            intent.getBooleanExtra(EXTRA_OPEN_TIMERS, false) ->
+                navigation?.openFromExternal(PocketHubDestination.Timers(timersTab(intent)))
         }
     }
 
@@ -71,6 +85,17 @@ class MainActivity : ComponentActivity() {
                 ReminderDiagnostics.record(applicationContext, "ACTIVITY_RECONCILE_ERROR", error)
                 Log.e("PocketHubReminder", "Unable to reconcile on resume", error)
             }
+            // Restore timers after boot or process death; the service invalidates
+            // sessions whose monotonic anchor is no longer valid.
+            try {
+                if (timerRepository.sessionsNow().isNotEmpty()) {
+                    TimerService.sync(applicationContext)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PocketHubTimer", "Unable to sync timers on resume", error)
+            }
         }
     }
 
@@ -79,10 +104,15 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun initialDestination(intent: Intent?): PocketHubDestination =
-        if (intent?.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) == true) {
-            PocketHubDestination.Reminders
-        } else {
-            PocketHubDestination.Home
-        }
+    private fun initialDestination(intent: Intent?): PocketHubDestination = when {
+        intent == null -> PocketHubDestination.Home
+        intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) -> PocketHubDestination.Reminders
+        intent.getBooleanExtra(EXTRA_OPEN_TIMERS, false) -> PocketHubDestination.Timers(timersTab(intent))
+        else -> PocketHubDestination.Home
+    }
+
+    private fun timersTab(intent: Intent): TimerKind {
+        val tab = intent.getStringExtra(EXTRA_TIMERS_TAB)
+        return TimerKind.entries.firstOrNull { it.id == tab } ?: TimerKind.POMODORO
+    }
 }

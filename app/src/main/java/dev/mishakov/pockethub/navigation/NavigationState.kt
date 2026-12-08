@@ -1,12 +1,13 @@
 package dev.mishakov.pockethub.navigation
 
 import androidx.compose.runtime.mutableStateListOf
+import dev.mishakov.pockethub.model.timers.TimerKind
 
 /** Destinations of the in-app navigation. A new built-in module adds one entry here. */
 sealed interface PocketHubDestination {
     data object Home : PocketHubDestination
     data object Reminders : PocketHubDestination
-    data object Timers : PocketHubDestination
+    data class Timers(val tab: TimerKind = TimerKind.POMODORO) : PocketHubDestination
     data object Settings : PocketHubDestination
 }
 
@@ -30,10 +31,16 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
         if (stack.last() != destination) stack.add(destination)
     }
 
+    /**
+     * External entry points (notifications) must not pile up duplicate screens:
+     * an already open destination is brought to the top instead of being pushed again.
+     */
     fun openFromExternal(destination: PocketHubDestination) {
-        if (stack.last() == destination) return
-        // An external entry point (notification) starts the tool on top of Home
-        // so the regular back gesture returns to the main screen.
+        val existing = stack.indexOf(destination)
+        if (existing >= 0) {
+            while (stack.size > existing + 1) stack.removeAt(stack.lastIndex)
+            return
+        }
         stack.add(destination)
     }
 

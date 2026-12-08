@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.navigation
 
+import dev.mishakov.pockethub.model.timers.TimerKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,8 +29,8 @@ class NavigationStateTest {
     @Test
     fun repeatedNavigationDoesNotGrowTheStack() {
         val state = NavigationState()
-        state.navigate(PocketHubDestination.Timers)
-        state.navigate(PocketHubDestination.Timers)
+        state.navigate(PocketHubDestination.Timers())
+        state.navigate(PocketHubDestination.Timers())
         assertEquals(2, state.depth)
     }
 
@@ -39,6 +40,18 @@ class NavigationStateTest {
         assertEquals(PocketHubDestination.Reminders, state.current)
         assertTrue(state.back())
         assertEquals(PocketHubDestination.Home, state.current)
+    }
+
+    @Test
+    fun timersDestinationCarriesTheTab() {
+        val pomodoro = PocketHubDestination.Timers(TimerKind.POMODORO)
+        val tabata = PocketHubDestination.Timers(TimerKind.TABATA)
+        assertTrue(pomodoro != tabata)
+
+        val state = NavigationState()
+        state.openFromExternal(tabata)
+        assertEquals(tabata, state.current)
+        assertEquals(2, state.depth)
     }
 
     @Test
@@ -57,6 +70,21 @@ class NavigationStateTest {
         state.openFromExternal(PocketHubDestination.Reminders)
         state.openFromExternal(PocketHubDestination.Reminders)
         assertEquals(2, state.depth)
+    }
+
+    @Test
+    fun externalEntryBringsAnAlreadyOpenScreenToTheTopWithoutDuplicates() {
+        val state = NavigationState()
+        state.navigate(PocketHubDestination.Reminders)
+        state.navigate(PocketHubDestination.Timers())
+        state.navigate(PocketHubDestination.Settings)
+        assertEquals(4, state.depth)
+
+        state.openFromExternal(PocketHubDestination.Reminders)
+        assertEquals(PocketHubDestination.Reminders, state.current)
+        assertEquals(2, state.depth)
+        assertTrue(state.back())
+        assertEquals(PocketHubDestination.Home, state.current)
     }
 
     @Test

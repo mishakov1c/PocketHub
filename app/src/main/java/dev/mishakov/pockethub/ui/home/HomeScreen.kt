@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 fun HomeScreen(
     remindersEnabled: Boolean,
     timersEnabled: Boolean,
+    timersSummary: String?,
     onOpenReminders: () -> Unit,
     onOpenTimers: () -> Unit,
     onOpenSettings: () -> Unit
@@ -62,7 +63,7 @@ fun HomeScreen(
                 if (timersEnabled) {
                     ModuleTile(
                         title = "Таймеры",
-                        description = "Помодоро и табата",
+                        description = timersSummary ?: "Помодоро и табата",
                         modifier = Modifier.weight(1f),
                         onClick = onOpenTimers
                     )

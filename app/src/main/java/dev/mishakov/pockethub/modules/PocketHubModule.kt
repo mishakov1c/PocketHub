@@ -18,7 +18,9 @@ enum class PocketHubModule(val id: String, val title: String, val core: Boolean)
 
         fun isEnabled(context: Context, module: PocketHubModule): Boolean {
             if (module.core) return true
-            return preferences(context).getBoolean(KEY_PREFIX + module.id, true)
+            // Non-core modules are disabled for new profiles; an explicit saved
+            // choice of the user always wins.
+            return preferences(context).getBoolean(KEY_PREFIX + module.id, false)
         }
 
         fun setEnabled(context: Context, module: PocketHubModule, enabled: Boolean) {

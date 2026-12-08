@@ -7,17 +7,58 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import dev.mishakov.pockethub.data.timer.PomodoroSettingsEntity
+import dev.mishakov.pockethub.data.timer.TabataPresetEntity
+import dev.mishakov.pockethub.data.timer.TimerDao
+import dev.mishakov.pockethub.data.timer.TimerSessionEntity
 
-@Database(entities = [ReminderEntity::class], version = 2, exportSchema = false)
+@Database(
+    entities = [
+        ReminderEntity::class,
+        TimerSessionEntity::class,
+        PomodoroSettingsEntity::class,
+        TabataPresetEntity::class
+    ],
+    version = 3,
+    exportSchema = false
+)
 abstract class ReminderDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
+    abstract fun timerDao(): TimerDao
 
     companion object {
-        // Migration preserves all user's reminders created in the previous version.
+        // Migration preserves all user's reminders created in version 1.
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE reminders ADD COLUMN hourInterval INTEGER")
                 connection.execSQL("ALTER TABLE reminders ADD COLUMN lastHandledLocal TEXT")
+            }
+        }
+
+        // Adds timer tables only; reminders and their diagnostics stay untouched.
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `timer_sessions` (" +
+                        "`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `status` TEXT NOT NULL, " +
+                        "`phase` TEXT NOT NULL, `phaseStartedElapsedMs` INTEGER NOT NULL, " +
+                        "`phaseDurationMs` INTEGER NOT NULL, `remainingAtPauseMs` INTEGER NOT NULL, " +
+                        "`round` INTEGER NOT NULL, `cycle` INTEGER NOT NULL, " +
+                        "`completedWorkPhases` INTEGER NOT NULL, `config` TEXT NOT NULL, " +
+                        "`startedWallMs` INTEGER NOT NULL, `startedElapsedMs` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `pomodoro_settings` (" +
+                        "`id` INTEGER NOT NULL, `workMinutes` INTEGER NOT NULL, " +
+                        "`shortMinutes` INTEGER NOT NULL, `longMinutes` INTEGER NOT NULL, " +
+                        "`intervalsBeforeLong` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tabata_presets` (" +
+                        "`id` TEXT NOT NULL, `name` TEXT NOT NULL, `config` TEXT NOT NULL, " +
+                        "`createdAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
             }
         }
 
@@ -29,7 +70,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     context.applicationContext,
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }
