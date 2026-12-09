@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.mishakov.pockethub.model.timers.TabataConfig
+import dev.mishakov.pockethub.model.timers.repeatExerciseSequence
 import dev.mishakov.pockethub.model.timers.withoutTrailingEmptyRounds
 import dev.mishakov.pockethub.ui.theme.HubActionButton
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -133,9 +134,12 @@ internal fun TabataExerciseEditor(config: TabataConfig, onBack: () -> Unit, onSa
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     modifier = Modifier.weight(1f),
-                    enabled = names.first().isNotBlank(),
-                    onClick = { names = ArrayList(List(config.rounds) { names.first() }) }
-                ) { Text("Заполнить первым названием") }
+                    enabled = names.any(String::isNotBlank) && names.any(String::isBlank),
+                    onClick = {
+                        focus.clearFocus()
+                        names = ArrayList(names.repeatExerciseSequence())
+                    }
+                ) { Text("Повторить последовательность") }
                 TextButton(
                     enabled = names.any(String::isNotBlank) || (keepOverflow && overflow.isNotEmpty()),
                     onClick = { confirmClear = true }

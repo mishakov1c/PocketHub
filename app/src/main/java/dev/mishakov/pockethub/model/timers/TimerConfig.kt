@@ -64,6 +64,13 @@ data class TabataConfig(
 internal fun List<String>?.withoutTrailingEmptyRounds(): List<String>? =
     this?.dropLastWhile(String::isEmpty)?.ifEmpty { null }
 
+internal fun List<String>.repeatExerciseSequence(): List<String> {
+    val sequence = filter(String::isNotBlank)
+    if (sequence.isEmpty() || sequence.size == size) return this
+    var next = 0
+    return map { name -> if (name.isBlank()) sequence[next++ % sequence.size] else name }
+}
+
 sealed interface TimerConfig {
     val kind: TimerKind
 

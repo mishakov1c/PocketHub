@@ -1,0 +1,224 @@
+package dev.mishakov.pockethub.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.room.withTransaction
+import dev.mishakov.pockethub.data.timer.ExerciseNameSize
+import dev.mishakov.pockethub.data.timer.PomodoroSettingsEntity
+import dev.mishakov.pockethub.data.timer.TabataPresetEntity
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.RepeatRule
+import dev.mishakov.pockethub.model.timers.PomodoroConfig
+import dev.mishakov.pockethub.model.timers.TimerConfig
+import dev.mishakov.pockethub.model.timers.TimerConfigCodec
+import dev.mishakov.pockethub.notifications.ReminderDeliveryMechanism
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class PocketHubBackup(context: Context, private val database: ReminderDatabase) {
+    private val app = context.applicationContext
+
+    suspend fun export(): ByteArray = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val timers = database.timerDao()
+            val reminderRows = database.reminderDao().getAllForBackup()
+            val presets = timers.getTabataPresetsForBackup()
+            val preferences = JSONObject()
+            preferenceKeys.forEach { (file, keys) ->
+                val values = preferences(file).all.filterKeys { it in keys }
+                preferences.put(file, JSONObject(values))
+            }
+            JSONObject()
+                .put("format", format)
+                .put("version", 1)
+                .put("reminders", JSONArray(reminderRows.map { it.toJson() }))
+                .put("tabata_presets", JSONArray(presets.map { it.toJson() }))
+                .put("pomodoro_settings", timers.getPomodoroSettings()?.toJson() ?: JSONObject.NULL)
+                .put("preferences", preferences)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+                .also { require(it.size <= maxBytes) }
+        }
+    }
+
+    suspend fun restore(backup: BackupContents): Unit = withContext(Dispatchers.IO + NonCancellable) {
+        ReminderRepository.mutationLock.withLock {
+            val undoPreferences = mutableListOf<Pair<SharedPreferences, Map<String, Any?>>>()
+            try {
+                database.withTransaction {
+                    val reminderDao = database.reminderDao()
+                    val timerDao = database.timerDao()
+                    if (timerDao.getSessions().isNotEmpty()) throw BackupConflict()
+                    backup.reminders.forEach {
+                        val existing = reminderDao.getById(it.id)
+                        if (existing != null && existing != it) throw BackupConflict()
+                        reminderDao.save(it)
+                    }
+                    backup.presets.forEach {
+                        val existing = timerDao.getTabataPreset(it.id)
+                        if (existing != null && existing != it) throw BackupConflict()
+                        timerDao.saveTabataPreset(it)
+                    }
+                    backup.pomodoro?.let {
+                        val existing = timerDao.getPomodoroSettings()
+                        if (existing != null && existing != it) throw BackupConflict()
+                        timerDao.savePomodoroSettings(it)
+                    }
+                    backup.preferences.forEach { (file, incoming) ->
+                        val target = preferences(file)
+                        val old = target.all
+                        if (incoming.any { (key, value) -> key in old && old[key] != value }) {
+                            throw BackupConflict()
+                        }
+                        undoPreferences += target to incoming.keys.associateWith { old[it] }
+                        check(target.write(incoming))
+                    }
+                }
+            } catch (failure: Exception) {
+                undoPreferences.asReversed().forEach { (target, values) ->
+                    if (!target.write(values)) failure.addSuppressed(IllegalStateException("Preference rollback failed"))
+                }
+                throw failure
+            }
+        }
+    }
+
+    private fun preferences(file: String): SharedPreferences = app.getSharedPreferences(file, Context.MODE_PRIVATE)
+
+    companion object {
+        private const val format = "pockethub-backup"
+        private const val maxBytes = 8 * 1024 * 1024
+        private val preferenceKeys = mapOf(
+            "tabata_settings" to setOf("config", "preset", "exercise_name_size"),
+            "pockethub-modules" to setOf("enabled-timers"),
+            "pockethub-timer-signals" to setOf(
+                "tabata-sound", "tabata-vibration", "pomodoro-sound", "pomodoro-vibration"
+            ),
+            "pockethub-timer-keep-on" to setOf("tabata", "pomodoro"),
+            "pockethub-diagnostic" to setOf("delivery-mechanism")
+        )
+
+        fun read(input: InputStream): BackupContents {
+            val bytes = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(bytes.size() + count <= maxBytes)
+                bytes.write(buffer, 0, count)
+            }
+            val root = JSONObject(bytes.toString(Charsets.UTF_8.name()))
+            require(root.string("format") == format && root.integer("version") == 1)
+            val reminders = root.getJSONArray("reminders").mapObjects { readReminder(it) }
+            val presets = root.getJSONArray("tabata_presets").mapObjects { readPreset(it) }
+            require(reminders.map { it.id }.toSet().size == reminders.size)
+            require(presets.map { it.id }.toSet().size == presets.size)
+            val pomodoro = root.get("pomodoro_settings").takeUnless { it == JSONObject.NULL }
+                ?.let { readPomodoro(it as JSONObject) }
+            val preferences = root.getJSONObject("preferences")
+            val settings = preferences.keys().asSequence().associateWith { file ->
+                val entries = preferences.getJSONObject(file)
+                val keys = requireNotNull(preferenceKeys[file])
+                entries.keys().asSequence().associateWith { key ->
+                    require(key in keys)
+                    entries.get(key).also { validatePreference(key, it) }
+                }
+            }
+            return BackupContents(reminders, presets, pomodoro, settings)
+        }
+
+        private fun readReminder(row: JSONObject) = ReminderEntity(
+            id = row.string("id"),
+            title = row.string("title"),
+            dueLocal = row.string("dueLocal"),
+            repeat = row.string("repeat"),
+            active = row.get("active") as Boolean,
+            repeatDay = row.optionalInt("repeatDay"),
+            repeatMonth = row.optionalInt("repeatMonth"),
+            hourInterval = row.optionalInt("hourInterval"),
+            lastHandledLocal = row.get("lastHandledLocal").takeUnless { it == JSONObject.NULL } as String?
+        ).also { item ->
+            require(item.id.isNotBlank() && item.title.isNotBlank())
+            require(ReminderDates.parseStorage(item.dueLocal) != null)
+            require(item.lastHandledLocal == null || ReminderDates.parseStorage(item.lastHandledLocal) != null)
+            require(RepeatRule.entries.any { it.key == item.repeat })
+            require(item.repeatDay == null || item.repeatDay in 1..31)
+            require(item.repeatMonth == null || item.repeatMonth in 1..12)
+            require(item.repeat != RepeatRule.HOURLY.key || item.hourInterval in 1..24)
+        }
+
+        private fun readPreset(row: JSONObject) = TabataPresetEntity(
+            row.string("id"), row.string("name"), row.string("config"), row.long("createdAtMs")
+        ).also { require(it.id.isNotBlank() && it.name.isNotBlank() && TimerConfigCodec.decode(it.config) is TimerConfig.Tabata) }
+
+        private fun readPomodoro(row: JSONObject) = PomodoroSettingsEntity(
+            row.integer("id"), row.integer("workMinutes"), row.integer("shortMinutes"),
+            row.integer("longMinutes"), row.integer("intervalsBeforeLong")
+        ).also {
+            require(it.id == 1 && PomodoroConfig(it.workMinutes, it.shortMinutes, it.longMinutes, it.intervalsBeforeLong).isValid)
+        }
+
+        private fun validatePreference(key: String, value: Any) {
+            val valid = when (key) {
+                "config" -> value is String && TimerConfigCodec.decode(value) is TimerConfig.Tabata
+                "preset" -> value is String && value.isNotBlank()
+                "exercise_name_size" -> ExerciseNameSize.entries.any { it.key == value }
+                "delivery-mechanism" -> ReminderDeliveryMechanism.entries.any { it.key == value }
+                else -> value is Boolean
+            }
+            require(valid)
+        }
+
+        private fun JSONObject.string(key: String): String = get(key) as String
+        private fun JSONObject.integer(key: String): Int = get(key) as Int
+        private fun JSONObject.optionalInt(key: String): Int? = get(key).takeUnless { it == JSONObject.NULL } as Int?
+        private fun JSONObject.long(key: String): Long = when (val number = get(key)) {
+            is Int -> number.toLong()
+            is Long -> number
+            else -> error("Expected an integer")
+        }
+
+        private fun <T> JSONArray.mapObjects(read: (JSONObject) -> T): List<T> =
+            List(length()) { index -> read(getJSONObject(index)) }
+
+        private fun SharedPreferences.write(values: Map<String, Any?>): Boolean {
+            val editor = edit()
+            values.forEach { (key, value) ->
+                when (value) {
+                    null -> editor.remove(key)
+                    is String -> editor.putString(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    else -> error("Unsupported preference")
+                }
+            }
+            return editor.commit()
+        }
+
+        private fun ReminderEntity.toJson() = JSONObject()
+            .put("id", id).put("title", title).put("dueLocal", dueLocal).put("repeat", repeat).put("active", active)
+            .put("repeatDay", repeatDay ?: JSONObject.NULL).put("repeatMonth", repeatMonth ?: JSONObject.NULL)
+            .put("hourInterval", hourInterval ?: JSONObject.NULL).put("lastHandledLocal", lastHandledLocal ?: JSONObject.NULL)
+
+        private fun TabataPresetEntity.toJson() = JSONObject()
+            .put("id", id).put("name", name).put("config", config).put("createdAtMs", createdAtMs)
+
+        private fun PomodoroSettingsEntity.toJson() = JSONObject()
+            .put("id", id).put("workMinutes", workMinutes).put("shortMinutes", shortMinutes)
+            .put("longMinutes", longMinutes).put("intervalsBeforeLong", intervalsBeforeLong)
+    }
+}
+
+internal data class BackupContents(
+    val reminders: List<ReminderEntity>,
+    val presets: List<TabataPresetEntity>,
+    val pomodoro: PomodoroSettingsEntity?,
+    val preferences: Map<String, Map<String, Any>>
+)
+
+internal class BackupConflict : IllegalStateException()

@@ -7,6 +7,12 @@ import dev.mishakov.pockethub.model.timers.TimerConfigCodec
 
 internal const val STANDARD_TABATA_ID = "@standard"
 
+internal enum class ExerciseNameSize(val key: String, val title: String, val scale: Float) {
+    NORMAL("normal", "Обычный", 1f),
+    LARGE("large", "Крупный", 1.25f),
+    MAXIMUM("maximum", "Максимальный", 1.5f)
+}
+
 internal data class TabataSettings(
     val presetId: String = STANDARD_TABATA_ID,
     val config: TabataConfig = TabataConfig()
@@ -27,5 +33,13 @@ internal class TabataSettingsStore(context: Context) {
             .putString("preset", settings.presetId)
             .putString("config", TimerConfigCodec.encode(TimerConfig.Tabata(settings.config)))
             .apply()
+    }
+
+    fun nameSize(): ExerciseNameSize =
+        ExerciseNameSize.entries.firstOrNull { it.key == preferences.getString("exercise_name_size", null) }
+            ?: ExerciseNameSize.NORMAL
+
+    fun saveNameSize(size: ExerciseNameSize) {
+        preferences.edit().putString("exercise_name_size", size.key).apply()
     }
 }

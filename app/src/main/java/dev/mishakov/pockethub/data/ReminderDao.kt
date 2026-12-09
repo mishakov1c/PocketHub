@@ -11,6 +11,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY active DESC, dueLocal ASC, title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<ReminderEntity>>
 
+    @Query("SELECT * FROM reminders ORDER BY id")
+    suspend fun getAllForBackup(): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE active = 1")
     suspend fun getActive(): List<ReminderEntity>
 

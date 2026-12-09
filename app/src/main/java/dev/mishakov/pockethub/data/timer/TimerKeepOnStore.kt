@@ -22,6 +22,8 @@ class TimerKeepOnStore internal constructor(context: Context) {
 
     fun enabledFor(kind: TimerKind): Boolean = state.value[kind] ?: defaultFor(kind)
 
+    internal fun reload() { state.value = readAll() }
+
     fun setEnabled(kind: TimerKind, enabled: Boolean) {
         preferences.edit().putBoolean(kind.id, enabled).apply()
         state.update { it + (kind to enabled) }

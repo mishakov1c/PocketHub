@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,9 +35,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.mishakov.pockethub.data.timer.ExerciseNameSize
 import dev.mishakov.pockethub.data.timer.STANDARD_TABATA_ID
 import dev.mishakov.pockethub.data.timer.TabataPreset
 import dev.mishakov.pockethub.data.timer.TabataSettings
+import dev.mishakov.pockethub.data.timer.TabataSettingsStore
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
@@ -68,6 +72,9 @@ internal fun TabataScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val nameSizeStore = remember(context) { TabataSettingsStore(context) }
+    var nameSize by remember(nameSizeStore) { mutableStateOf(nameSizeStore.nameSize()) }
+    var choosingNameSize by rememberSaveable { mutableStateOf(false) }
 
     val selectedId = settings.presetId
     val selectedPreset = presets.firstOrNull { it.id == selectedId }
@@ -103,6 +110,7 @@ internal fun TabataScreen(
             detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
             exercise = if (wide) null else session?.currentLabel() ?: nextExercise,
             nextExercise = !wide && nextExercise != null,
+            exerciseScale = nameSize.scale,
             wide = wide
         )
     }
@@ -127,6 +135,8 @@ internal fun TabataScreen(
             onEdit = { editing = it },
             onOpenPreset = { presetDialogOpen = true },
             onOpenExercises = onOpenExercises,
+            nameSize = nameSize,
+            onChooseNameSize = { choosingNameSize = true },
             onSaveChanges = {
                 selectedPreset?.let { preset ->
                     scope.launch { onSavePreset(preset.id, preset.name, draft) }
@@ -155,7 +165,7 @@ internal fun TabataScreen(
                     .testTag("timer-side-panel"),
                 verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
             ) {
-                if (active) session.let { session -> WideExercisePanel(session, shown) }
+                if (active) session.let { session -> WideExercisePanel(session, nameSize) }
                 if (active) {
                     CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
                 } else {
@@ -171,8 +181,33 @@ internal fun TabataScreen(
         ) {
             ringBlock()
             controlsBlock()
+            session?.followingWorkLabel()?.let { following ->
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val base = (maxWidth.value * 0.09f).coerceIn(18f, 39f)
+                    ExerciseCard("Далее", following, (base * nameSize.scale).sp, "tabata-portrait-next")
+                }
+            }
             settingsBlock()
         }
+    }
+
+    if (choosingNameSize) {
+        AlertDialog(
+            onDismissRequest = { choosingNameSize = false },
+            title = { Text("Размер названий упражнений") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ExerciseNameSize.entries.forEach { size ->
+                        PresetChoice(size.title, selected = nameSize == size) {
+                            nameSizeStore.saveNameSize(size)
+                            nameSize = size
+                            choosingNameSize = false
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingNameSize = false }) { Text("Закрыть") } }
+        )
     }
 
     when (editing) {
@@ -366,6 +401,8 @@ private fun TabataSettingsBlock(
     onEdit: (TabataField) -> Unit,
     onOpenPreset: () -> Unit,
     onOpenExercises: () -> Unit,
+    nameSize: ExerciseNameSize,
+    onChooseNameSize: () -> Unit,
     onSaveChanges: () -> Unit,
     onSaveAs: () -> Unit,
     wrapInCard: Boolean = true
@@ -425,6 +462,13 @@ private fun TabataSettingsBlock(
             title = "Упражнения",
             value = namesSummary(draft.roundNames.orEmpty().take(draft.rounds).count(String::isNotBlank)),
             onClick = onOpenExercises
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.SLIDERS,
+            title = "Размер названий упражнений",
+            value = nameSize.title,
+            onClick = onChooseNameSize
         )
         val changed = selectedPreset != null && selectedPreset.config != draft
         if (changed || selectedPreset == null) {

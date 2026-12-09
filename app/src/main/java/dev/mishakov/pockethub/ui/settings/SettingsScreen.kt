@@ -32,7 +32,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     timersEnabled: Boolean,
     activeTimerCount: Int,
-    onTimersEnabledChange: (Boolean) -> Unit
+    onTimersEnabledChange: (Boolean) -> Unit,
+    onDataRestored: () -> Unit
 ) {
     val context = LocalContext.current
     val versionName = remember {
@@ -90,6 +91,8 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            BackupPanel(onDataRestored)
 
             HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page).padding(bottom = HubSpacing.page)) {
                 Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {

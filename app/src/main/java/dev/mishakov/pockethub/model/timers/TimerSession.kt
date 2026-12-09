@@ -62,6 +62,17 @@ data class TimerSession(
         }
     }
 
+    /** The next position while working, without skipping unnamed rounds. */
+    fun followingWorkLabel(): String? {
+        val config = (config as? TimerConfig.Tabata)?.values ?: return null
+        if (phase != TimerPhase.WORK) return null
+        return when {
+            round < config.rounds -> config.nameForWorkRound(round + 1)
+            cycle < config.cycles -> config.nameForWorkRound(1)
+            else -> null
+        }
+    }
+
     fun phaseTitle(): String = when (phase) {
         TimerPhase.PREPARE -> "Подготовка"
         TimerPhase.WORK -> "Работа"

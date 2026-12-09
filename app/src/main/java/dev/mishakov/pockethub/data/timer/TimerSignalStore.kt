@@ -26,6 +26,8 @@ class TimerSignalStore internal constructor(context: Context) {
 
     fun all(): Map<TimerKind, TimerSignalSettings> = state.value
 
+    internal fun reload() { state.value = readAll() }
+
     fun setSoundEnabled(kind: TimerKind, enabled: Boolean) =
         update(kind) { copy(soundEnabled = enabled) }
 

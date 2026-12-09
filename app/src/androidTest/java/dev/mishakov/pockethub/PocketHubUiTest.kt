@@ -55,6 +55,7 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.data.timer.ExerciseNameSize
 import dev.mishakov.pockethub.data.timer.TabataSettings
 import dev.mishakov.pockethub.data.timer.TabataSettingsStore
 import dev.mishakov.pockethub.data.timer.TabataPresetEntity
@@ -378,10 +379,12 @@ class PocketHubUiTest {
         assertExercise(2, "Приседания")
 
         first.performScrollTo().performClick().performTextInput("Мост")
-        compose.onNodeWithText("Заполнить первым названием").performScrollTo().performClick()
-        assertExercise(2, "Мост")
+        val repeat = compose.onNodeWithText("Повторить последовательность").performScrollTo()
+        repeat.assertIsNotEnabled()
         compose.onNodeWithContentDescription("Очистить раунд 2").performScrollTo().performClick()
         assertExercise(2, "")
+        repeat.performScrollTo().performClick()
+        assertExercise(2, "Мост")
         compose.onNodeWithText("Очистить все").performScrollTo().performClick()
         compose.onNodeWithText("Очистить все названия?").assertIsDisplayed()
         compose.onNodeWithText("Очистить").performClick()
@@ -453,7 +456,9 @@ class PocketHubUiTest {
             compose.onNodeWithText("Сохранить").performClick()
             assertEquals("Мост", TabataSettingsStore(context).load().config.nameForWorkRound(2))
             assertEquals(TimerConfig.Tabata(config), runBlocking { timers.sessionNow(TimerKind.TABATA)?.config })
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText("Далее")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(15_000) {
+                runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.REST }
+            }
             compose.onNodeWithTag("timer-ring").performScrollTo()
             exercise.assertTextEquals("Планка")
             compose.onNodeWithText("Далее").assertIsDisplayed()
@@ -531,6 +536,74 @@ class PocketHubUiTest {
             compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
             resetWindow()
         }
+    }
+
+    @Test
+    fun exerciseNameSizesPersistAndFitOnPhoneAndTablet() {
+        val store = TabataSettingsStore(context)
+        val previous = store.nameSize()
+        val longName = "Планка с попеременным подъёмом рук и медленным выдохом"
+        store.saveNameSize(ExerciseNameSize.NORMAL)
+        store.save(TabataSettings(config = TabataConfig(
+            prepareSeconds = 0, workSeconds = 600, rounds = 2, roundNames = listOf("Мост", longName)
+        )))
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        try {
+            compose.onNodeWithText("Старт").performScrollTo().performClick()
+            compose.waitUntil(10_000) { hasNode("tabata-ring-exercise") }
+            assertExerciseSizes(wide = false, longName = longName)
+            activity.recreate()
+            val setting = compose.onNodeWithTag("setting-Размер названий упражнений")
+            setting.performScrollTo().assertTextEquals("Размер названий упражнений", "Максимальный")
+
+            rotateLandscape()
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            assertExerciseSizes(wide = true, longName = longName)
+            useTabletWindow()
+            compose.waitUntil(15_000) {
+                var height = 0
+                activity.onActivity { height = it.resources.configuration.screenHeightDp }
+                height >= 700
+            }
+            assertExerciseSizes(wide = true, longName = longName)
+            rotatePortrait()
+            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
+            assertExerciseSizes(wide = false, longName = longName)
+        } finally {
+            store.saveNameSize(previous)
+            rotatePortrait()
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+            resetWindow()
+        }
+    }
+
+    private fun assertExerciseSizes(wide: Boolean, longName: String) {
+        val settingTag = "setting-Размер названий упражнений"
+        if (wide && !hasNode(settingTag)) {
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
+        }
+        val sizes = ExerciseNameSize.entries.map { size ->
+            compose.onNodeWithTag(settingTag).performScrollTo().performClick()
+            compose.onNodeWithText(size.title).performClick()
+            val current = if (wide) "tabata-wide-current" else "tabata-ring-exercise"
+            val next = if (wide) "tabata-wide-next" else "tabata-portrait-next"
+            val currentLayout = exerciseLayout(current, "Мост")
+            val nextLayout = exerciseLayout(next, longName)
+            assertTrue(!nextLayout.hasVisualOverflow && nextLayout.lineCount <= 2)
+            assertTrue(!currentLayout.hasVisualOverflow)
+            currentLayout.layoutInput.style.fontSize.value
+        }
+        assertTrue("$sizes did not grow", sizes.zipWithNext().all { (before, after) -> after > before })
+    }
+
+    private fun exerciseLayout(tag: String, text: String): TextLayoutResult {
+        val node = compose.onNodeWithTag(tag).performScrollTo().assertTextEquals(text)
+        val layout = mutableListOf<TextLayoutResult>()
+        val measure = node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+        compose.runOnIdle { assertTrue(measure.action!!.invoke(layout)) }
+        return layout.single()
     }
 
     @Test

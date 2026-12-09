@@ -22,8 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -200,6 +199,7 @@ internal fun TimerRing(
     completedDots: Int = 0,
     exercise: String? = null,
     nextExercise: Boolean = false,
+    exerciseScale: Float = 1f,
     wide: Boolean = false
 ) {
     val status = session?.status
@@ -279,23 +279,11 @@ internal fun TimerRing(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val nameSize = fitFont(42f, d * 0.092f)
-                    BasicText(
+                    ExerciseName(
                         exercise,
-                        modifier = Modifier.testTag("tabata-ring-exercise"),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = nameSize,
-                            lineHeight = nameSize * 1.12f,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        ),
-                        maxLines = 3,
-                        autoSize = TextAutoSize.StepBased(
-                            minFontSize = (nameSize.value * 0.45f).sp,
-                            maxFontSize = nameSize,
-                            stepSize = 1.sp
-                        )
+                        fitFont(42f, d * 0.092f) * exerciseScale,
+                        Modifier.heightIn(max = diameter * 0.37f).testTag("tabata-ring-exercise"),
+                        TextAlign.Center
                     )
                 }
                 Text(

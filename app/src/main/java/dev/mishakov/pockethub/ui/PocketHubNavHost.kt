@@ -6,6 +6,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -20,6 +21,7 @@ import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Central navigation surface. Built-in modules plug in as one more destination
@@ -34,6 +36,7 @@ fun PocketHubNavHost(
     permissionRevision: Int
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var timersEnabled by remember {
         mutableStateOf(PocketHubModule.isEnabled(context, PocketHubModule.TIMERS))
     }
@@ -77,6 +80,10 @@ fun PocketHubNavHost(
             onBack = { navigation.back() },
             timersEnabled = timersEnabled,
             activeTimerCount = timerSessions.size,
+            onDataRestored = {
+                timersEnabled = PocketHubModule.isEnabled(context, PocketHubModule.TIMERS)
+                scope.launch { scheduler.reconcile("data-import") }
+            },
             onTimersEnabledChange = { enabled ->
                 if (!enabled) TimerService.stopAll(context)
                 PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, enabled)

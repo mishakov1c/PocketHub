@@ -41,6 +41,9 @@ interface TimerDao {
     @Query("SELECT * FROM tabata_presets ORDER BY createdAtMs ASC")
     fun observeTabataPresets(): Flow<List<TabataPresetEntity>>
 
+    @Query("SELECT * FROM tabata_presets ORDER BY id")
+    suspend fun getTabataPresetsForBackup(): List<TabataPresetEntity>
+
     @Query("SELECT * FROM tabata_presets WHERE id = :id")
     suspend fun getTabataPreset(id: String): TabataPresetEntity?
 

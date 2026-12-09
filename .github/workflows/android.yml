@@ -2,12 +2,18 @@ name: Android CI
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_beta:
+        description: 'Опубликовать 0.12.0-beta.1 после всех проверок'
+        type: boolean
+        default: false
 
 jobs:
   debug-build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +54,15 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Fetch the original 0.11.0-dev APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/legacy
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/16265114894/zip > build/legacy/original.zip
+          echo '47d04f96006875a3ec2bf4dccbc04e8f0b2b8f9e17ce6b10d90223e3a203bed4  build/legacy/original.zip' | sha256sum --check
+          unzip -q build/legacy/original.zip -d build/legacy
+
       - name: Run Compose UI tests on Android 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -59,17 +74,29 @@ jobs:
             adb shell cmd uimode night yes
             adb shell settings put secure show_ime_with_hard_keyboard 1
             gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/ build/ui-screenshots
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
             adb shell wm density 360
-            adb shell am instrument -w -e captureScreenshots true -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot' dev.mishakov.pockethub.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
+            adb shell am instrument -w -e captureScreenshots true -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
             grep -F 'OK (2 tests)' build/compact-ui-tests.txt
             mkdir -p build/ui-screenshots/320x640-dp
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/06-tabata-exercise-editor.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/06a-tabata-exercise-editor-keyboard.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/07-tabata-named-exercises.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/08-tabata-next-exercise.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/06-tabata-exercise-editor.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/06a-tabata-exercise-editor-keyboard.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/07-tabata-named-exercises.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/08-tabata-next-exercise.png build/ui-screenshots/320x640-dp/
+            adb shell wm size reset
+            adb shell wm density reset
+            python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
+            python3 tools/export_dev_data.py build/legacy/before.json
+            adb shell pm clear dev.mishakov.pockethub.release.dev
+            adb shell mkdir -p /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files
+            adb push build/legacy/before.json /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/transfer-fixture.json
+            adb shell am instrument -w -e legacyTransfer true -e class dev.mishakov.pockethub.DevDataTransferTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/legacy-transfer-test.txt
+            cat build/legacy-transfer-test.txt
+            grep -F 'OK (1 test)' build/legacy-transfer-test.txt
+            python3 tools/export_dev_data.py build/legacy/after.json
+            cmp build/legacy/before.json build/legacy/after.json
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -78,6 +105,7 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
+            build/legacy-transfer-test.txt
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
@@ -86,3 +114,78 @@ jobs:
           name: PocketHub-ui-screenshots
           path: build/ui-screenshots/
           if-no-files-found: ignore
+
+      - name: Build the release candidate
+        if: inputs.publish_beta
+        run: gradle :app:assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish_beta
+        with:
+          name: PocketHub-beta-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-beta:
+    if: inputs.publish_beta && github.ref == 'refs/heads/feature/android-reminder-notifications'
+    needs: debug-build
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    permissions:
+      contents: write
+    concurrency:
+      group: pockethub-beta-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PocketHub-beta-unsigned
+          path: candidate
+      - uses: android-actions/setup-android@v4
+      - name: Install APK signing tools
+        run: sdkmanager 'build-tools;36.0.0'
+
+      - name: Sign and verify the beta
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/pockethub.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out PocketHub-0.12.0-beta.1.apk "$RUNNER_TEMP/pockethub-aligned.apk"
+          certificate=$("$tools/apksigner" verify --print-certs PocketHub-0.12.0-beta.1.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$certificate" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-0.12.0-beta.1.apk > "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='11' versionName='0.12.0-beta.1'" "$RUNNER_TEMP/pockethub-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
+          echo "Сертификат SHA-256: $certificate"
+
+      - name: Publish and verify GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.12.0-beta.1
+          file=PocketHub-0.12.0-beta.1.apk
+          gh release create "$tag" "$file" --target "$GITHUB_SHA" --title 'PocketHub 0.12.0-beta.1' \
+            --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.1.md
+          gh release download "$tag" --pattern "$file" --dir draft-download
+          cmp "$file" "draft-download/$file"
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
+          mkdir downloaded
+          gh release download "$tag" --pattern "$file" --dir downloaded
+          cmp "$file" "downloaded/$file"
+
