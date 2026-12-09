@@ -198,7 +198,11 @@ internal fun TabataScreen(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     ExerciseNameSize.entries.forEach { size ->
-                        PresetChoice(size.title, selected = nameSize == size) {
+                        PresetChoice(
+                            size.title,
+                            selected = nameSize == size,
+                            modifier = Modifier.testTag("exercise-size-${size.key}")
+                        ) {
                             nameSizeStore.saveNameSize(size)
                             nameSize = size
                             choosingNameSize = false
@@ -495,9 +499,9 @@ private fun TabataSettingsBlock(
 }
 
 @Composable
-private fun PresetChoice(name: String, selected: Boolean, onClick: () -> Unit) {
+private fun PresetChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         OutlineIcon(

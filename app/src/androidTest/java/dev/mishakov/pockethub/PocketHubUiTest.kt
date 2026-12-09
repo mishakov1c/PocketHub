@@ -586,7 +586,7 @@ class PocketHubUiTest {
         }
         val sizes = ExerciseNameSize.entries.map { size ->
             compose.onNodeWithTag(settingTag).performScrollTo().performClick()
-            compose.onNodeWithText(size.title).performClick()
+            compose.onNodeWithTag("exercise-size-${size.key}").performClick()
             val current = if (wide) "tabata-wide-current" else "tabata-ring-exercise"
             val next = if (wide) "tabata-wide-next" else "tabata-portrait-next"
             val currentLayout = exerciseLayout(current, "Мост")
