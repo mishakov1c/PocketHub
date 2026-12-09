@@ -6,6 +6,8 @@ import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.timer.ExerciseNameSize
 import dev.mishakov.pockethub.data.timer.PomodoroSettingsEntity
 import dev.mishakov.pockethub.data.timer.TabataPresetEntity
+import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
+import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
@@ -29,10 +31,10 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             val timers = database.timerDao()
             val reminderRows = database.reminderDao().getAllForBackup()
             val presets = timers.getTabataPresetsForBackup()
-            val preferences = JSONObject()
+            val preferenceJson = JSONObject()
             preferenceKeys.forEach { (file, keys) ->
                 val values = preferences(file).all.filterKeys { it in keys }
-                preferences.put(file, JSONObject(values))
+                preferenceJson.put(file, JSONObject(values))
             }
             JSONObject()
                 .put("format", format)
@@ -40,7 +42,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                 .put("reminders", JSONArray(reminderRows.map { it.toJson() }))
                 .put("tabata_presets", JSONArray(presets.map { it.toJson() }))
                 .put("pomodoro_settings", timers.getPomodoroSettings()?.toJson() ?: JSONObject.NULL)
-                .put("preferences", preferences)
+                .put("preferences", preferenceJson)
                 .toString()
                 .toByteArray(Charsets.UTF_8)
                 .also { require(it.size <= maxBytes) }
@@ -87,6 +89,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                 throw failure
             }
         }
+        TimerSignalStore.get(app).reload()
+        TimerKeepOnStore.get(app).reload()
     }
 
     private fun preferences(file: String): SharedPreferences = app.getSharedPreferences(file, Context.MODE_PRIVATE)

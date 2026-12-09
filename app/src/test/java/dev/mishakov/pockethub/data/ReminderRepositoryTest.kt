@@ -99,6 +99,7 @@ class ReminderRepositoryTest {
         var failure: IOException? = null
 
         override fun observeAll() = items
+        override suspend fun getAllForBackup(): List<ReminderEntity> = items.value.sortedBy { it.id }
         override suspend fun getActive(): List<ReminderEntity> = items.value.filter { it.active }
         override suspend fun getById(id: String): ReminderEntity? =
             saved?.takeIf { it.id == id } ?: items.value.firstOrNull { it.id == id }

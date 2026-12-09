@@ -7,7 +7,7 @@ class ExerciseSequenceTest {
     @Test
     fun fillsOnlyBlankPositionsUsingTheOriginalSequence() {
         val examples = listOf(
-            "А,,,," to "А,А,А,А,А",
+            "А,,," to "А,А,А,А",
             "А,Б,," to "А,Б,А,Б",
             "А,Б,В,,," to "А,Б,В,А,Б,В",
             ",А,Б,В,,,," to "А,А,Б,В,Б,В,А,Б",

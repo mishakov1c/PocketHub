@@ -90,8 +90,8 @@ jobs:
             python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
             python3 tools/export_dev_data.py build/legacy/before.json
             adb shell pm clear dev.mishakov.pockethub.release.dev
-            adb shell mkdir -p /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files
-            adb push build/legacy/before.json /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/transfer-fixture.json
+            adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p files
+            adb shell -T "run-as dev.mishakov.pockethub.release.dev sh -c 'cat > files/transfer-fixture.json'" < build/legacy/before.json
             adb shell am instrument -w -e legacyTransfer true -e class dev.mishakov.pockethub.DevDataTransferTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/legacy-transfer-test.txt
             cat build/legacy-transfer-test.txt
             grep -F 'OK (1 test)' build/legacy-transfer-test.txt

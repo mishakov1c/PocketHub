@@ -28,8 +28,8 @@ class DevDataTransferTest {
         val instrument = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("legacyTransfer") == "true")
         val context = instrument.targetContext
-        val file = File(context.getExternalFilesDir(null), "transfer-fixture.json")
-        val contents = file.inputStream().use(PocketHubBackup::read)
+        val file = File(context.filesDir, "transfer-fixture.json")
+        val contents = file.inputStream().use { PocketHubBackup.read(it) }
         val database = ReminderDatabase.getInstance(context)
         val backup = PocketHubBackup(context, database)
         backup.restore(contents)
@@ -47,7 +47,7 @@ class DevDataTransferTest {
         assertEquals(ReminderDeliveryMechanism.ALARM_CLOCK, ReminderDeliveryMechanism.current(context))
 
         backup.restore(contents)
-        val replay = backup.export().inputStream().use(PocketHubBackup::read)
+        val replay = backup.export().inputStream().use { PocketHubBackup.read(it) }
         assertEquals(contents.copy(reminders = contents.reminders.sortedBy { it.id }),
             replay.copy(reminders = replay.reminders.sortedBy { it.id }))
 

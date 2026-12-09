@@ -80,7 +80,7 @@ internal fun ExerciseName(
             lineHeight = TextUnit.Unspecified
         ),
         maxLines = 2,
-        autoSize = TextAutoSize.StepBased(minFontSize = (size.value * 0.17f).sp, maxFontSize = size)
+        autoSize = TextAutoSize.StepBased(minFontSize = minOf(1f, size.value * 0.17f).sp, maxFontSize = size)
     )
 }
 

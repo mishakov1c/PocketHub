@@ -23,8 +23,6 @@ import dev.mishakov.pockethub.data.BackupConflict
 import dev.mishakov.pockethub.data.BackupContents
 import dev.mishakov.pockethub.data.PocketHubBackup
 import dev.mishakov.pockethub.data.ReminderDatabase
-import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
-import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.CancellationException
@@ -106,8 +104,6 @@ internal fun BackupPanel(onRestored: () -> Unit) {
                         busy = true
                         try {
                             backup.restore(contents)
-                            TimerSignalStore.get(context).reload()
-                            TimerKeepOnStore.get(context).reload()
                             onRestored()
                             message = "Импорт завершён. Сверьте напоминания, пресеты и настройки."
                         } catch (cancelled: CancellationException) {
