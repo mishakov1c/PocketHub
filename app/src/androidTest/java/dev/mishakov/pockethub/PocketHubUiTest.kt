@@ -585,6 +585,7 @@ class PocketHubUiTest {
             capture("03-tabata")
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.onNodeWithText("Напоминания").performClick()
+            compose.waitUntil(10_000) { row(titles.first()).isDisplayed() }
             val card = titles[3]
             compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(card))
             row(card).performTouchInput { swipeLeft() }

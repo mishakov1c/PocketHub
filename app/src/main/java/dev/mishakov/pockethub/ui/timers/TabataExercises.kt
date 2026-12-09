@@ -109,7 +109,7 @@ internal fun TabataExerciseEditor(config: TabataConfig, onBack: () -> Unit, onSa
     }
 
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
         HubHeader("Упражнения", onBack = close)
         Column(
             Modifier.weight(1f).onGloballyPositioned {

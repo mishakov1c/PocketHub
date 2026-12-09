@@ -13,6 +13,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,14 +92,16 @@ fun TimersScreen(
     }
 
     if (exercisesOpen) {
-        TabataExerciseEditor(
-            config = tabataSettings.config,
-            onBack = { exercisesOpen = false },
-            onSave = {
-                saveTabataSettings(tabataSettings.copy(config = tabataSettings.config.copy(roundNames = it)))
-                exercisesOpen = false
-            }
-        )
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            TabataExerciseEditor(
+                config = tabataSettings.config,
+                onBack = { exercisesOpen = false },
+                onSave = {
+                    saveTabataSettings(tabataSettings.copy(config = tabataSettings.config.copy(roundNames = it)))
+                    exercisesOpen = false
+                }
+            )
+        }
         return
     }
 
