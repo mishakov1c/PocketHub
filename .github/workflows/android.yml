@@ -73,6 +73,19 @@ jobs:
           script: |
             adb shell cmd uimode night yes
             adb shell settings put secure show_ime_with_hard_keyboard 1
+            gradle :app:assembleDebugAndroidTest --no-daemon
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
+            python3 tools/export_dev_data.py build/legacy/before.json
+            adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p files
+            adb shell -T "run-as dev.mishakov.pockethub.release.dev sh -c 'cat > files/transfer-fixture.json'" < build/legacy/before.json
+            adb shell am instrument -w -e legacyTransfer true -e class dev.mishakov.pockethub.DevDataTransferTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/legacy-transfer-test.txt
+            cat build/legacy-transfer-test.txt
+            grep -F 'OK (1 test)' build/legacy-transfer-test.txt
+            python3 tools/export_dev_data.py build/legacy/after.json
+            cmp build/legacy/before.json build/legacy/after.json
+            adb shell pm clear dev.mishakov.pockethub.release.dev
             gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
@@ -85,18 +98,6 @@ jobs:
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/06a-tabata-exercise-editor-keyboard.png build/ui-screenshots/320x640-dp/
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/07-tabata-named-exercises.png build/ui-screenshots/320x640-dp/
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/08-tabata-next-exercise.png build/ui-screenshots/320x640-dp/
-            adb shell wm size reset
-            adb shell wm density reset
-            python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
-            python3 tools/export_dev_data.py build/legacy/before.json
-            adb shell pm clear dev.mishakov.pockethub.release.dev
-            adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p files
-            adb shell -T "run-as dev.mishakov.pockethub.release.dev sh -c 'cat > files/transfer-fixture.json'" < build/legacy/before.json
-            adb shell am instrument -w -e legacyTransfer true -e class dev.mishakov.pockethub.DevDataTransferTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/legacy-transfer-test.txt
-            cat build/legacy-transfer-test.txt
-            grep -F 'OK (1 test)' build/legacy-transfer-test.txt
-            python3 tools/export_dev_data.py build/legacy/after.json
-            cmp build/legacy/before.json build/legacy/after.json
 
       - uses: actions/upload-artifact@v4
         if: always()

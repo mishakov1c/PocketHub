@@ -593,7 +593,7 @@ class PocketHubUiTest {
             val nextLayout = exerciseLayout(next, longName)
             assertTrue(!nextLayout.hasVisualOverflow && nextLayout.lineCount <= 2)
             assertTrue(!currentLayout.hasVisualOverflow)
-            currentLayout.layoutInput.style.fontSize.value
+            currentLayout.getLineRight(0) - currentLayout.getLineLeft(0)
         }
         assertTrue("$sizes did not grow", sizes.zipWithNext().all { (before, after) -> after > before })
     }

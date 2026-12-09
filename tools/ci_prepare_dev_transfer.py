@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 from xml.etree import ElementTree as ET
 
 from export_dev_data import PACKAGE, DATABASE, adb, snapshot
@@ -22,6 +23,17 @@ def main():
     old_apk = sys.argv[1]
     adb("install", old_apk)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    deadline = time.monotonic() + 15
+    while True:
+        result = subprocess.run(
+            ["adb", "shell", "run-as", PACKAGE, "ls", DATABASE],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        if result.returncode == 0:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The original APK did not initialize its database")
+        time.sleep(0.25)
     adb("shell", "am", "force-stop", PACKAGE)
     files = snapshot()
     positions = base64.b64encode("Мост\n\nПланка".encode()).decode()
