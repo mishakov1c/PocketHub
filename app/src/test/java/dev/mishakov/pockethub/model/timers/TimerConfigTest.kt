@@ -34,7 +34,7 @@ class TimerConfigTest {
     @Test
     fun namesWithSemicolonsAndUnicodeSurviveTheCodec() {
         // One name per line in the editor: names never contain line breaks.
-        val names = listOf("Жим; лёжа", "Тяга блока", "«Планка»")
+        val names = listOf("Жим; лёжа", "", "«Планка»", "")
         val config = TimerConfig.Tabata(TabataConfig(roundNames = names))
         val decoded = TimerConfigCodec.decode(TimerConfigCodec.encode(config)) as TimerConfig.Tabata
         assertEquals(names, decoded.values.roundNames)
@@ -43,7 +43,7 @@ class TimerConfigTest {
     @Test
     fun namesWithLineBreaksAreRejectedByValidation() {
         assertFalse(TabataConfig(roundNames = listOf("Жим\nлёжа")).isValid)
-        assertFalse(TabataConfig(roundNames = listOf("")).isValid)
+        assertTrue(TabataConfig(roundNames = listOf("")).isValid)
     }
 
     @Test
@@ -69,13 +69,27 @@ class TimerConfigTest {
     }
 
     @Test
-    fun roundNamesRepeatEveryCycleAndNextNameFollowsCurrentRound() {
-        val config = TabataConfig(rounds = 5, roundNames = listOf("A", "B", "C"))
+    fun sparseExerciseNamesStayInTheirRounds() {
+        val config = TabataConfig(rounds = 5, roundNames = listOf("A", "", "C"))
         assertEquals("A", config.nameForWorkRound(1))
+        assertNull(config.nameForWorkRound(2))
         assertEquals("C", config.nameForWorkRound(3))
-        assertEquals("B", config.nameForWorkRound(5))
-        assertEquals("B", config.nameForNextRound(1))
-        assertEquals("A", config.nameForNextRound(3))
-        assertEquals(null, TabataConfig().nameForWorkRound(1))
+        assertNull(config.nameForWorkRound(5))
+        assertNull(config.nameForWorkRound(0))
+    }
+
+    @Test
+    fun roundCountChangesKeepIndicesAndIdentifyNamesThatWouldBeLost() {
+        val config = TabataConfig(rounds = 4, roundNames = listOf("A", "", "C"))
+        val enlarged = config.withRoundCount(5)
+        assertEquals(config.roundNames, enlarged.roundNames)
+        assertNull(enlarged.nameForWorkRound(5))
+        assertEquals(0, config.namesLostByReducingRounds(3))
+        assertEquals(1, config.namesLostByReducingRounds(2))
+        assertEquals(listOf("A"), config.withRoundCount(2).roundNames)
+
+        val legacyOverflow = config.copy(rounds = 1)
+        assertNull(legacyOverflow.nameForWorkRound(3))
+        assertEquals("C", legacyOverflow.withRoundCount(3).nameForWorkRound(3))
     }
 }

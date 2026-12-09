@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import dev.mishakov.pockethub.data.timer.TabataPreset
+import dev.mishakov.pockethub.data.timer.TabataSettings
+import dev.mishakov.pockethub.data.timer.TabataSettingsStore
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
@@ -69,6 +72,10 @@ fun TimersScreen(
     val completions by TimerService.completions.collectAsState()
     val pomodoroSettings by repository.pomodoroSettings.collectAsState(initial = PomodoroConfig())
     val presets by repository.tabataPresets.collectAsState(initial = emptyList())
+    val tabataStore = remember(context) { TabataSettingsStore(context) }
+    var tabataSettings by remember(tabataStore) { mutableStateOf(tabataStore.load()) }
+    var exercisesOpen by rememberSaveable { mutableStateOf(false) }
+    val tabataScroll = rememberScrollState()
     LaunchedEffect(context) { withContext(Dispatchers.IO) { runCatching { TimerAudio.preload(context.applicationContext) } } }
 
     var tab by rememberSaveable(initialTab) { mutableIntStateOf(if (initialTab == TimerKind.TABATA) 1 else 0) }
@@ -77,6 +84,23 @@ fun TimersScreen(
     val snapshot = (liveSessions ?: savedSessions).firstOrNull { it.kind == kind } ?: completions[kind]
     val clock = rememberTimerClock(listOfNotNull(snapshot))
     val session by remember(snapshot, clock) { derivedStateOf { snapshot?.atTime(clock.longValue) } }
+
+    fun saveTabataSettings(settings: TabataSettings) {
+        tabataStore.save(settings)
+        tabataSettings = settings
+    }
+
+    if (exercisesOpen) {
+        TabataExerciseEditor(
+            config = tabataSettings.config,
+            onBack = { exercisesOpen = false },
+            onSave = {
+                saveTabataSettings(tabataSettings.copy(config = tabataSettings.config.copy(roundNames = it)))
+                exercisesOpen = false
+            }
+        )
+        return
+    }
 
     fun setSound(enabled: Boolean) {
         signalStore.setSoundEnabled(kind, enabled)
@@ -129,6 +153,10 @@ fun TimersScreen(
                     session = session,
                     presets = presets,
                     clock = clock,
+                    scrollState = tabataScroll,
+                    settings = tabataSettings,
+                    onSettingsChange = ::saveTabataSettings,
+                    onOpenExercises = { exercisesOpen = true },
                     onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
                     onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } }
                 )

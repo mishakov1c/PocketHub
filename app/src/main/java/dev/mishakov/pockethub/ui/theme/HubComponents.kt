@@ -57,6 +57,8 @@ internal enum class HubIcon(outline: String) {
     CHECK("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
     BRIEFCASE("M3 8h18v11H3zM9 8V5h6v3M3 12h18"),
     LIST("M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"),
+    DRAG("M5 7h14M5 12h14M5 17h14"),
+    CLOSE("M6 6l12 12M18 6 6 18"),
     BOOKMARK("M6 3h12v18l-6-4-6 4Z"),
     PAUSE("M9 5v14m6-14v14"),
     PLAY("M8 4l13 8-13 8Z"),

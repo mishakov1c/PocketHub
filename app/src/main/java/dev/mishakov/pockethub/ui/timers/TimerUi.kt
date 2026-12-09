@@ -165,7 +165,9 @@ internal fun TimerRing(
     idleTitle: String,
     detail: String,
     intervalDots: Int = 0,
-    completedDots: Int = 0
+    completedDots: Int = 0,
+    exercise: String? = null,
+    nextExercise: Boolean = false
 ) {
     val status = session?.status
     val color = timerAccent(kind)
@@ -174,15 +176,19 @@ internal fun TimerRing(
     val highlight = if (kind == TimerKind.TABATA) Color(0xFFBB90FF) else Color(0xFF7DBBFF)
     val time = rememberRemainingText(session, clock, idleRemainingMs)
     val title = when (status) {
-        TimerStatus.PAUSED -> "Пауза"
+        TimerStatus.PAUSED -> if (exercise == null) "Пауза" else "Пауза · ${session.phaseTitle()}"
         TimerStatus.FINISHED -> "Завершено"
         else -> session?.phaseTitle() ?: idleTitle
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("timer-ring"), contentAlignment = Alignment.Center) {
         val diameter = minOf(maxWidth, 316.dp)
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val timeSize = (diameter.value * 0.205f).coerceAtMost(64f) / fontScale
+        val timeSize = if (exercise == null) {
+            (diameter.value * 0.205f).coerceAtMost(64f) / fontScale
+        } else {
+            (diameter.value * 0.178f).coerceAtMost(54f) / fontScale
+        }
         Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
                 val strokeWidth = 13.dp.toPx()
@@ -208,19 +214,41 @@ internal fun TimerRing(
                 }
             }
             Column(
-                modifier = Modifier.padding(horizontal = 34.dp),
+                modifier = Modifier.padding(horizontal = if (exercise == null) 34.dp else 25.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                TimerGlyph(kind, 46.dp)
+                if (exercise == null) TimerGlyph(kind, 46.dp)
                 Text(
                     title,
+                    modifier = Modifier.testTag("timer-ring-phase"),
                     style = MaterialTheme.typography.titleMedium,
                     color = labelColor,
-                    maxLines = 1,
+                    maxLines = if (exercise == null) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                if (exercise != null) {
+                    if (nextExercise) {
+                        Text(
+                            "Далее",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    val nameSize = (diameter.value * 0.093f).coerceIn(24f, 28f)
+                    Text(
+                        exercise,
+                        modifier = Modifier.testTag("tabata-ring-exercise"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontSize = nameSize.sp,
+                        lineHeight = (nameSize * 1.12f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Text(
                     time,
                     fontSize = timeSize.sp,

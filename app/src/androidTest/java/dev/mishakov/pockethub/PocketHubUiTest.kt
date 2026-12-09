@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.Choreographer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -33,9 +34,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -44,6 +49,9 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
+import dev.mishakov.pockethub.data.timer.TabataSettings
+import dev.mishakov.pockethub.data.timer.TabataSettingsStore
+import dev.mishakov.pockethub.data.timer.TabataPresetEntity
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.ReminderDates
@@ -78,6 +86,7 @@ class PocketHubUiTest {
     private val reminders get() = ReminderRepository(database.reminderDao())
     private val timers get() = TimerRepository(database.timerDao())
     private lateinit var activity: ActivityScenario<MainActivity>
+    private lateinit var initialTabataSettings: TabataSettings
     private var timersInitiallyEnabled = false
     private val reminderTitles = (1..10).map { "UI тест · $it" }
 
@@ -94,6 +103,8 @@ class PocketHubUiTest {
             ParcelFileDescriptor.AutoCloseInputStream(permission).bufferedReader().use { it.readText() }
         }
         timersInitiallyEnabled = PocketHubModule.isEnabled(context, PocketHubModule.TIMERS)
+        initialTabataSettings = TabataSettingsStore(context).load()
+        TabataSettingsStore(context).save(TabataSettings())
         runBlocking {
             listOf("ui-tabata-fixture", "ui-mockup-pomodoro", "ui-mockup-tabata").forEach { timers.deleteSession(it) }
         }
@@ -102,6 +113,7 @@ class PocketHubUiTest {
     @After
     fun cleanUp() {
         if (::activity.isInitialized) activity.close()
+        TabataSettingsStore(context).save(initialTabataSettings)
         PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, timersInitiallyEnabled)
         TimerSignalStore.get(context).apply {
             TimerKind.entries.forEach {
@@ -256,38 +268,176 @@ class PocketHubUiTest {
         compose.waitUntil(5_000) { details.isDisplayed() }
         details.assertIsDisplayed()
         compose.onNodeWithText("00:10").assertExists()
+        compose.onNodeWithTag("tabata-ring-exercise").assertDoesNotExist()
         compose.onNodeWithTag("setting-Подготовка").assertExists()
         capture("tabata-ring")
     }
 
     @Test
-    fun tabataExerciseListCanBeEditedAndReadDuringWork() {
+    fun tabataExerciseEditorReordersProtectsAndPersistsSparseNames() {
+        TabataSettingsStore(context).save(TabataSettings(config = TabataConfig(rounds = 3)))
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        openExercises()
+        val first = compose.onNodeWithTag("tabata-exercise-1")
+        val third = compose.onNodeWithTag("tabata-exercise-3")
+        first.performScrollTo().performClick().performTextInput("Приседания")
+        third.performScrollTo().performClick().performTextInput("Планка")
+        var keyboardTop = 0
+        compose.waitUntil(5_000) {
+            activity.onActivity { screen ->
+                val root = screen.window.decorView
+                val insets = ViewCompat.getRootWindowInsets(root)
+                if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+                    keyboardTop = root.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                }
+            }
+            keyboardTop > 0
+        }
+        val saveButton = compose.onNodeWithText("Сохранить").assertIsDisplayed()
+        assertTrue(saveButton.fetchSemanticsNode().boundsInWindow.bottom <= keyboardTop)
+        capture("06a-tabata-exercise-editor-keyboard")
+
+        activity.recreate()
+        assertExercise(3, "Планка")
+        capture("06-tabata-exercise-editor")
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithText("Выйти без сохранения?").assertIsDisplayed()
+        compose.onNodeWithText("Отмена").performClick()
+        val handle = compose.onNodeWithTag("tabata-drag-1").performScrollTo()
+        val secondHandle = compose.onNodeWithTag("tabata-drag-2")
+        val distance = secondHandle.fetchSemanticsNode().positionInRoot.y - handle.fetchSemanticsNode().positionInRoot.y
+        handle.performTouchInput { swipe(center, center + Offset(0f, distance)) }
+        assertExercise(1, "")
+        assertExercise(2, "Приседания")
+        assertExercise(3, "Планка")
+        compose.onNodeWithText("Сохранить").performClick()
+
+        activity.close()
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        openExercises()
+        assertExercise(1, "")
+        assertExercise(2, "Приседания")
+        assertExercise(3, "Планка")
+        compose.onNodeWithContentDescription("Назад").performClick()
+
+        setRoundCount(4)
+        openExercises()
+        assertExercise(3, "Планка")
+        assertExercise(4, "")
+        compose.onNodeWithContentDescription("Назад").performClick()
+        setRoundCount(2)
+        compose.onNodeWithText("Уменьшить число раундов?").assertIsDisplayed()
+        compose.onNodeWithText("Отмена").performClick()
+        openExercises()
+        assertExercise(3, "Планка")
+        compose.onNodeWithContentDescription("Назад").performClick()
+        setRoundCount(2)
+        compose.onNodeWithText("Уменьшить").performClick()
+        openExercises()
+        compose.onNodeWithTag("tabata-exercise-3").assertDoesNotExist()
+        assertExercise(2, "Приседания")
+
+        first.performScrollTo().performClick().performTextInput("Мост")
+        compose.onNodeWithText("Заполнить первым названием").performScrollTo().performClick()
+        assertExercise(2, "Мост")
+        compose.onNodeWithContentDescription("Очистить раунд 2").performScrollTo().performClick()
+        assertExercise(2, "")
+        compose.onNodeWithText("Очистить все").performScrollTo().performClick()
+        compose.onNodeWithText("Очистить все названия?").assertIsDisplayed()
+        compose.onNodeWithText("Очистить").performClick()
+        assertExercise(1, "")
+        compose.onNodeWithText("Сохранить").performClick()
+        assertEquals(null, TabataSettingsStore(context).load().config.roundNames)
+    }
+
+    @Test
+    fun legacyPresetSelectionSurvivesRestartAndStandardRemainsProtected() {
+        val preset = TabataPresetEntity("ui-legacy-tabata", "Legacy Tabata", "T;8;44;11;3;2;60;QQpC", 1L)
+        runBlocking { database.timerDao().saveTabataPreset(preset) }
+        try {
+            launchTimers()
+            compose.onNodeWithTag("timer-tab-tabata").performClick()
+            compose.onNodeWithTag("setting-Пресет").performScrollTo().performClick()
+            compose.onNodeWithText(preset.name).performClick()
+            openExercises()
+            assertExercise(1, "A")
+            assertExercise(2, "B")
+            assertExercise(3, "A")
+            compose.onNodeWithContentDescription("Назад").performClick()
+
+            activity.close()
+            launchTimers()
+            compose.onNodeWithTag("timer-tab-tabata").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(preset.name)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(preset.name).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("setting-Пресет").performScrollTo().performClick()
+            compose.onNodeWithText("Стандартная табата").performClick()
+            assertEquals(TabataSettings(), TabataSettingsStore(context).load())
+            assertEquals(preset, runBlocking {
+                database.timerDao().observeTabataPresets().first().single { it.id == preset.id }
+            })
+        } finally {
+            runBlocking { timers.deleteTabataPreset(preset.id) }
+        }
+    }
+
+    @Test
+    fun tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot() {
+        val longName = "Приседания с гантелями"
+        val config = TabataConfig(prepareSeconds = 0, workSeconds = 10, restSeconds = 60, rounds = 3,
+            roundNames = listOf(longName, "Планка"))
+        TabataSettingsStore(context).save(TabataSettings(config = config))
         launchTimers()
         compose.onNodeWithTag("timer-tab-tabata").performClick()
         try {
-            compose.onNodeWithTag("setting-Подготовка").performScrollTo().performClick()
-            compose.onNode(hasSetTextAction()).performTextClearance()
-            compose.onNode(hasSetTextAction()).performTextInput("0")
-            compose.onNodeWithText("Сохранить").performClick()
-
-            compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
-            val editor = compose.onNodeWithTag("tabata-exercise-names")
-            editor.performTextInput("Приседания\nПланка")
-            editor.assertTextEquals("Приседания\nПланка")
-            capture("06-tabata-exercise-editor")
-            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
-
-            compose.onNodeWithText("Приседания").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Старт").performScrollTo().performClick()
-            val next = compose.onNodeWithText("Планка")
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Планка")).fetchSemanticsNodes().isNotEmpty() }
-            next.performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText("Приседания").assertIsDisplayed()
+            val exercise = compose.onNodeWithTag("tabata-ring-exercise")
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("tabata-ring-exercise")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("timer-ring").performScrollTo()
+            exercise.assertTextEquals(longName)
+            compose.onNodeWithText("Раунд 1/3 · Цикл 1/1").assertIsDisplayed()
+            val layout = mutableListOf<TextLayoutResult>()
+            val nameLayout = exercise.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+            compose.runOnIdle { assertTrue(nameLayout.action!!.invoke(layout)) }
+            assertEquals(2, layout.single().lineCount)
+            assertTrue(!layout.single().hasVisualOverflow)
+            assertTrue(exercise.fetchSemanticsNode().boundsInRoot.bottom <
+                compose.onNodeWithContentDescription("Осталось", substring = true).fetchSemanticsNode().boundsInRoot.top)
             capture("07-tabata-named-exercises")
+
+            openExercises()
+            compose.onNodeWithTag("tabata-exercise-2").performScrollTo().performClick().performTextClearance()
+            compose.onNodeWithTag("tabata-exercise-2").performTextInput("Мост")
+            compose.onNodeWithText("Сохранить").performClick()
+            assertEquals("Мост", TabataSettingsStore(context).load().config.nameForWorkRound(2))
+            assertEquals(TimerConfig.Tabata(config), runBlocking { timers.sessionNow(TimerKind.TABATA)?.config })
+            compose.waitUntil(15_000) { compose.onAllNodes(hasText("Далее")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("timer-ring").performScrollTo()
+            exercise.assertTextEquals("Планка")
+            compose.onNodeWithText("Далее").assertIsDisplayed()
+            compose.onNodeWithTag("timer-ring-phase").assertTextEquals("Отдых")
+            capture("08-tabata-next-exercise")
         } finally {
             TimerService.stopAll(context)
             compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
         }
+    }
+
+    private fun openExercises() = compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
+
+    private fun assertExercise(round: Int, name: String) {
+        val field = compose.onNodeWithTag("tabata-exercise-$round").performScrollTo()
+        assertEquals(name, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    private fun setRoundCount(rounds: Int) {
+        compose.onNodeWithTag("setting-Раунды").performScrollTo().performClick()
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextClearance()
+        field.performTextInput(rounds.toString())
+        compose.onNodeWithText("Сохранить").performClick()
     }
 
     @Test

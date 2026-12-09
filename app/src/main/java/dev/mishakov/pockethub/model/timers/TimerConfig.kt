@@ -39,21 +39,30 @@ data class TabataConfig(
             restSeconds in 1..3599 && rounds in 1..64 && cycles in 1..32 &&
             cycleRestSeconds in 1..3599 &&
             (roundNames == null || (roundNames.isNotEmpty() && roundNames.size <= MAX_ROUND_NAMES &&
-                roundNames.all { it.isNotBlank() && it.length <= MAX_ROUND_NAME_LENGTH && it.none(Char::isISOControl) }))
+                 roundNames.all { it.isEmpty() || isValidRoundName(it) }))
 
     companion object {
         const val MAX_ROUND_NAMES = 64
         const val MAX_ROUND_NAME_LENGTH = 60
+
+        fun isValidRoundName(name: String): Boolean =
+            name.isNotBlank() && name.length <= MAX_ROUND_NAME_LENGTH && name.none(Char::isISOControl)
     }
 
-    fun nameForWorkRound(round: Int): String? {
-        val names = roundNames ?: return null
-        if (names.isEmpty()) return null
-        return names[((round - 1).coerceAtLeast(0)) % names.size]
-    }
+    fun nameForWorkRound(round: Int): String? =
+        if (round in 1..rounds) roundNames?.getOrNull(round - 1)?.takeIf(String::isNotBlank) else null
 
-    fun nameForNextRound(round: Int): String? = nameForWorkRound(round + 1)
+    fun namesLostByReducingRounds(newCount: Int): Int =
+        if (newCount < rounds) roundNames.orEmpty().drop(newCount).count(String::isNotBlank) else 0
+
+    fun withRoundCount(newCount: Int): TabataConfig = copy(
+        rounds = newCount,
+        roundNames = if (newCount < rounds) roundNames?.take(newCount).withoutTrailingEmptyRounds() else roundNames
+    )
 }
+
+internal fun List<String>?.withoutTrailingEmptyRounds(): List<String>? =
+    this?.dropLastWhile(String::isEmpty)?.ifEmpty { null }
 
 sealed interface TimerConfig {
     val kind: TimerKind
@@ -87,7 +96,8 @@ object TimerConfigCodec {
             val names = c.roundNames?.joinToString("\n").let {
                 if (it == null) "" else Base64.getEncoder().encodeToString(it.toByteArray(Charsets.UTF_8))
             }
-            "T;${c.prepareSeconds};${c.workSeconds};${c.restSeconds};${c.rounds};${c.cycles};${c.cycleRestSeconds};$names"
+            val type = if (c.roundNames == null) "T" else "TS"
+            "$type;${c.prepareSeconds};${c.workSeconds};${c.restSeconds};${c.rounds};${c.cycles};${c.cycleRestSeconds};$names"
         }
     }
 
@@ -105,18 +115,27 @@ object TimerConfigCodec {
                     )
                     if (!config.isValid) null else TimerConfig.Pomodoro(config)
                 }
-                "T" -> {
+                "T", "TS" -> {
                     if (parts.size != 8) return null
-                    val names = parts[7].takeIf { it.isNotEmpty() }?.let {
-                        String(Base64.getDecoder().decode(it), Charsets.UTF_8)
-                            .split('\n')
-                            .filter(String::isNotEmpty)
+                    val rounds = parts[4].toInt()
+                    if (rounds !in 1..TabataConfig.MAX_ROUND_NAMES) return null
+                    val names = parts[7].takeIf { it.isNotEmpty() || parts[0] == "TS" }?.let {
+                        val entries = String(Base64.getDecoder().decode(it), Charsets.UTF_8).split('\n')
+                        if (parts[0] == "T") {
+                            // The old decoder skipped empty lines and the old timer cycled short lists.
+                            // Keep longer lists intact, including entries beyond the configured rounds.
+                            val legacy = entries.filter(String::isNotEmpty)
+                            if (legacy.isEmpty()) return null
+                            List(maxOf(rounds, legacy.size)) { index -> legacy[index % legacy.size] }
+                        } else {
+                            entries
+                        }
                     }
                     val config = TabataConfig(
                         prepareSeconds = parts[1].toInt(),
                         workSeconds = parts[2].toInt(),
                         restSeconds = parts[3].toInt(),
-                        rounds = parts[4].toInt(),
+                        rounds = rounds,
                         cycles = parts[5].toInt(),
                         cycleRestSeconds = parts[6].toInt(),
                         roundNames = names

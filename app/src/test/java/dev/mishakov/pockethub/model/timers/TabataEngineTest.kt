@@ -69,20 +69,21 @@ class TabataEngineTest {
     @Test
     fun namedRoundsShowCurrentExerciseAndNextDuringRest() {
         val config = TimerConfig.Tabata(
-            TabataConfig(rounds = 3, cycles = 2, roundNames = listOf("Отжимания", "Приседания", "Планка"))
+            TabataConfig(rounds = 3, cycles = 2, roundNames = listOf("Отжимания", "", "Планка"))
         )
         val work1 = TimerEngine.advance(start(config), 10_000L, 0L).session
         assertEquals("Отжимания", work1.currentLabel())
 
         val rest1 = TimerEngine.advance(work1, 30_000L, 0L).session
-        assertEquals("Приседания", rest1.nextLabel())
+        assertEquals(null, rest1.nextLabel())
 
         val work2 = TimerEngine.advance(rest1, 40_000L, 0L).session
-        assertEquals("Приседания", work2.currentLabel())
+        assertEquals(null, work2.currentLabel())
 
         // After round 2 there is a normal rest, then round 3 starts at 70 s.
         val rest2 = TimerEngine.advance(work2, 60_000L, 0L).session
         assertEquals(TimerPhase.REST, rest2.phase)
+        assertEquals("Планка", rest2.nextLabel())
         val work3 = TimerEngine.advance(rest2, 70_000L, 0L).session
         assertEquals("Планка", work3.currentLabel())
 
@@ -90,6 +91,11 @@ class TabataEngineTest {
         val cycleRest = TimerEngine.advance(work3, 90_000L, 0L).session
         assertEquals(TimerPhase.CYCLE_REST, cycleRest.phase)
         assertEquals("Отжимания", cycleRest.nextLabel())
+        val cycleTwo = TimerEngine.advance(cycleRest, 150_000L, 0L).session
+        assertEquals(2, cycleTwo.cycle)
+        assertEquals("Отжимания", cycleTwo.currentLabel())
+        assertEquals(null, TimerEngine.advance(cycleTwo, 180_000L, 0L).session.currentLabel())
+        assertEquals("Планка", TimerEngine.advance(cycleTwo, 210_000L, 0L).session.currentLabel())
     }
 
     @Test

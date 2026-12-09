@@ -7,6 +7,8 @@ import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerEngine
+import dev.mishakov.pockethub.model.timers.TimerKind
+import java.util.Base64
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -47,11 +49,11 @@ class TimerRepositoryTest {
     }
 
     @Test fun tabataPresetsCanBeCreatedUpdatedAndDeleted() = runBlocking {
-        val id = repository.saveTabataPreset("Утро", TabataConfig(rounds = 4, roundNames = listOf("A", "B")))
+        val id = repository.saveTabataPreset("Утро", TabataConfig(rounds = 4, roundNames = listOf("A", "", "B")))
         var presets = repository.tabataPresets.first()
         assertEquals(1, presets.size)
         assertEquals("Утро", presets.first().name)
-        assertEquals(listOf("A", "B"), presets.first().config.roundNames)
+        assertEquals(listOf("A", "", "B"), presets.first().config.roundNames)
 
         repository.saveTabataPreset(id, "Утро 2", TabataConfig(rounds = 6))
         presets = repository.tabataPresets.first()
@@ -61,6 +63,25 @@ class TimerRepositoryTest {
 
         repository.deleteTabataPreset(id)
         assertTrue(repository.tabataPresets.first().isEmpty())
+    }
+
+    @Test fun loadsOldPresetsWithoutRewritingOrLosingEntries() = runBlocking {
+        fun encoded(text: String) = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+        val rows = listOf(
+            TabataPresetEntity("short", "Короткий список", "T;5;35;12;5;2;70;${encoded("А\n\nБ")}", 1L),
+            TabataPresetEntity("extra", "Запасные имена", "T;0;25;8;2;3;45;${encoded("А\nБ\nВ\nГ")}", 2L),
+            TabataPresetEntity("plain", "Без названий", "T;7;22;9;3;4;50;", 3L)
+        )
+        rows.forEach { database.timerDao().saveTabataPreset(it) }
+
+        val presets = repository.tabataPresets.first().associateBy { it.id }
+        assertEquals(rows.associate { it.id to it.name }, presets.mapValues { it.value.name })
+        assertEquals(TabataConfig(5, 35, 12, 5, 2, 70, listOf("А", "Б", "А", "Б", "А")),
+            presets.getValue("short").config)
+        assertEquals(TabataConfig(0, 25, 8, 2, 3, 45, listOf("А", "Б", "В", "Г")),
+            presets.getValue("extra").config)
+        assertEquals(TabataConfig(7, 22, 9, 3, 4, 50), presets.getValue("plain").config)
+        assertEquals(rows.toSet(), database.timerDao().observeTabataPresets().first().toSet())
     }
 
     @Test fun sessionsArePersistedAndMappedBack() = runBlocking {
@@ -79,6 +100,22 @@ class TimerRepositoryTest {
         repository.deleteSession(session.id)
         assertTrue(repository.sessionsNow().isEmpty())
         assertNull(repository.sessionNow(session.kind))
+    }
+
+    @Test fun oldActiveSnapshotKeepsItsShortListSemanticsWhenPresetsChange() = runBlocking {
+        database.timerDao().saveSession(
+            TimerSessionEntity(
+                id = "previous", kind = "tabata", status = "PAUSED", phase = "WORK",
+                phaseStartedElapsedMs = 51_000L, phaseDurationMs = 20_000L, remainingAtPauseMs = 7_000L,
+                round = 3, cycle = 1, completedWorkPhases = 2, config = "T;0;20;5;5;2;60;QQpC",
+                startedWallMs = 10_000L, startedElapsedMs = 1_000L
+            )
+        )
+        repository.saveTabataPreset("Revised", TabataConfig(rounds = 3, roundNames = listOf("New")))
+        val session = requireNotNull(repository.sessionNow(TimerKind.TABATA))
+        assertEquals("A", session.currentLabel())
+        assertEquals(7_000L, session.remainingMs(60_000L))
+        assertEquals(listOf("A", "B", "A", "B", "A"), (session.config as TimerConfig.Tabata).values.roundNames)
     }
 
     @Test fun unknownConfigRowsAreIgnoredInsteadOfCrashing() = runBlocking {
