@@ -1,7 +1,10 @@
 package dev.mishakov.pockethub.ui.timers
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -9,14 +12,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
@@ -32,11 +39,60 @@ import kotlinx.coroutines.launch
 private enum class PomodoroField { WORK, SHORT, LONG, INTERVALS }
 
 @Composable
+private fun PomodoroSettingsBlock(
+    config: PomodoroConfig,
+    active: Boolean,
+    shown: PomodoroConfig,
+    onEdit: (PomodoroField) -> Unit,
+    wrapInCard: Boolean = true
+) {
+    val rows: @Composable () -> Unit = {
+        TimerSettingRow(
+            icon = HubIcon.TIMER,
+            title = "Работа",
+            value = "${config.workMinutes} мин",
+            onClick = { onEdit(PomodoroField.WORK) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.COFFEE,
+            title = "Короткий перерыв",
+            value = "${config.shortBreakMinutes} мин",
+            onClick = { onEdit(PomodoroField.SHORT) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.COFFEE,
+            title = "Длинный перерыв",
+            value = "${config.longBreakMinutes} мин",
+            onClick = { onEdit(PomodoroField.LONG) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.REPEAT,
+            title = "Работ до длинного",
+            value = config.intervalsBeforeLongBreak.toString(),
+            onClick = { onEdit(PomodoroField.INTERVALS) }
+        )
+    }
+    if (active && shown != config) {
+        Text(
+            "Изменения применятся к следующему запуску",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+    if (wrapInCard) TimerSettingsCard(rows) else Column(Modifier.fillMaxWidth()) { rows() }
+}
+
+@Composable
 fun PomodoroScreen(
     session: TimerSession?,
     settings: PomodoroConfig,
     clock: LongState,
-    onSaveSettings: suspend (PomodoroConfig) -> Unit
+    onSaveSettings: suspend (PomodoroConfig) -> Unit,
+    wide: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -59,12 +115,10 @@ fun PomodoroScreen(
         (completed.coerceAtLeast(1) - 1) % intervals + 1
     }
     val active = session?.isActive == true
+    var settingsExpanded by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(active, wide) { settingsExpanded = !active }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
-        verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
-    ) {
+    val ringBlock: @Composable () -> Unit = {
         TimerRing(
             kind = TimerKind.POMODORO,
             session = session,
@@ -73,9 +127,12 @@ fun PomodoroScreen(
             idleTitle = "Работа",
             detail = "Интервал $shownRound из $intervals",
             intervalDots = intervals,
-            completedDots = if (session?.phase == TimerPhase.LONG_REST) intervals else completed % intervals
+            completedDots = if (session?.phase == TimerPhase.LONG_REST) intervals else completed % intervals,
+            wide = wide
         )
+    }
 
+    val controlsBlock: @Composable () -> Unit = {
         TimerControls(
             kind = TimerKind.POMODORO,
             session = session,
@@ -85,39 +142,42 @@ fun PomodoroScreen(
             onToggle = { session?.let { toggleTimer(context, it) } },
             onReset = { session?.let { TimerService.reset(context, it.kind) } }
         )
+    }
 
-        TimerSettingsCard {
-            TimerSettingRow(
-                icon = HubIcon.TIMER,
-                title = "Работа",
-                value = "${config.workMinutes} мин",
-                onClick = { editing = PomodoroField.WORK }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.COFFEE,
-                title = "Короткий перерыв",
-                value = "${config.shortBreakMinutes} мин",
-                onClick = { editing = PomodoroField.SHORT }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.COFFEE,
-                title = "Длинный перерыв",
-                value = "${config.longBreakMinutes} мин",
-                onClick = { editing = PomodoroField.LONG }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.REPEAT,
-                title = "Работ до длинного",
-                value = config.intervalsBeforeLongBreak.toString(),
-                onClick = { editing = PomodoroField.INTERVALS }
-            )
+    val settingsBlock: @Composable () -> Unit = {
+        PomodoroSettingsBlock(config, active, shown, onEdit = { editing = it }, wrapInCard = !wide)
+    }
+
+    if (wide) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+            horizontalArrangement = Arrangement.spacedBy(HubSpacing.card)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { ringBlock() }
+                controlsBlock()
+            }
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .testTag("timer-side-panel"),
+                verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+            ) {
+                if (active) {
+                    CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
+                } else {
+                    settingsBlock()
+                }
+            }
         }
-        if (active && shown != config) {
-            Text("Изменения применятся к следующему запуску", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+            verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+        ) {
+            ringBlock()
+            controlsBlock()
+            settingsBlock()
         }
     }
 

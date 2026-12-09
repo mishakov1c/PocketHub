@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -147,12 +148,16 @@ internal fun timerAccent(kind: TimerKind): Color =
     else if (LocalHubDark.current) HubColors.purple
     else MaterialTheme.colorScheme.secondary
 
+/** Brand artwork from `assets/icons`; prepared as transparent WebP with equal optical weight. */
 @Composable
 internal fun TimerGlyph(kind: TimerKind, size: Dp, modifier: Modifier = Modifier) {
     Image(
-        painter = painterResource(if (kind == TimerKind.POMODORO) R.drawable.ic_pomodoro else R.drawable.ic_tabata),
+        painter = painterResource(if (kind == TimerKind.POMODORO) R.drawable.timer_pomodoro else R.drawable.timer_tabata),
         contentDescription = null,
-        modifier = modifier.size(size)
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+            .size(width = if (kind == TimerKind.TABATA) size * 1.55f else size, height = size)
+            .testTag("timer-glyph-${kind.id}")
     )
 }
 
@@ -167,7 +172,8 @@ internal fun TimerRing(
     intervalDots: Int = 0,
     completedDots: Int = 0,
     exercise: String? = null,
-    nextExercise: Boolean = false
+    nextExercise: Boolean = false,
+    wide: Boolean = false
 ) {
     val status = session?.status
     val color = timerAccent(kind)
@@ -182,13 +188,13 @@ internal fun TimerRing(
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("timer-ring"), contentAlignment = Alignment.Center) {
-        val diameter = minOf(maxWidth, 316.dp)
+        val diameter = minOf(maxWidth, maxHeight, if (wide) 460.dp else 316.dp)
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val timeSize = if (exercise == null) {
-            (diameter.value * 0.205f).coerceAtMost(64f) / fontScale
-        } else {
-            (diameter.value * 0.178f).coerceAtMost(54f) / fontScale
-        }
+        val timeSize = when {
+            exercise != null -> (diameter.value * 0.178f).coerceAtMost(54f)
+            wide -> (diameter.value * 0.18f).coerceIn(48f, 80f)
+            else -> (diameter.value * 0.205f).coerceAtMost(64f)
+        } / fontScale
         Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
                 val strokeWidth = 13.dp.toPx()

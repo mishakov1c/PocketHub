@@ -3,11 +3,14 @@ package dev.mishakov.pockethub.ui.timers
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.timer.STANDARD_TABATA_ID
@@ -58,7 +63,8 @@ internal fun TabataScreen(
     onSettingsChange: (TabataSettings) -> Unit,
     onOpenExercises: () -> Unit,
     onSavePreset: suspend (id: String?, name: String, config: TabataConfig) -> String?,
-    onDeletePreset: suspend (String) -> Unit
+    onDeletePreset: suspend (String) -> Unit,
+    wide: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -75,6 +81,7 @@ internal fun TabataScreen(
     var saveName by remember { mutableStateOf("") }
     var saveError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<TabataPreset?>(null) }
+    var settingsExpanded by rememberSaveable { mutableStateOf(true) }
 
     val activeConfig = (session?.config as? TimerConfig.Tabata)?.values
     val shown = activeConfig ?: draft
@@ -83,12 +90,10 @@ internal fun TabataScreen(
     val shownRound = (session?.round ?: 1).coerceIn(1, rounds)
     val shownCycle = (session?.cycle ?: 1).coerceIn(1, cycles)
     val nextExercise = session?.nextLabel()
+    val active = session?.isActive == true
+    LaunchedEffect(active, wide) { settingsExpanded = !active }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(scrollState)
-            .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
-        verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
-    ) {
+    val ringBlock: @Composable () -> Unit = {
         TimerRing(
             kind = TimerKind.TABATA,
             session = session,
@@ -96,10 +101,13 @@ internal fun TabataScreen(
             idleRemainingMs = (if (draft.prepareSeconds > 0) draft.prepareSeconds else draft.workSeconds) * 1000L,
             idleTitle = if (draft.prepareSeconds > 0) "Подготовка" else "Работа",
             detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
-            exercise = session?.currentLabel() ?: nextExercise,
-            nextExercise = nextExercise != null
+            exercise = if (wide) null else session?.currentLabel() ?: nextExercise,
+            nextExercise = !wide && nextExercise != null,
+            wide = wide
         )
+    }
 
+    val controlsBlock: @Composable () -> Unit = {
         TimerControls(
             kind = TimerKind.TABATA,
             session = session,
@@ -109,89 +117,61 @@ internal fun TabataScreen(
             onToggle = { session?.let { toggleTimer(context, it) } },
             onReset = { session?.let { TimerService.reset(context, it.kind) } }
         )
+    }
 
-        TimerSettingsCard {
-            TimerSettingRow(
-                icon = HubIcon.TIMER,
-                title = "Работа",
-                value = "${draft.workSeconds} с",
-                onClick = { editing = TabataField.WORK }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.COFFEE,
-                title = "Отдых",
-                value = "${draft.restSeconds} с",
-                onClick = { editing = TabataField.REST }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.REPEAT,
-                title = "Раунды",
-                value = draft.rounds.toString(),
-                onClick = { editing = TabataField.ROUNDS }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.REPEAT,
-                title = "Циклы",
-                value = draft.cycles.toString(),
-                onClick = { editing = TabataField.CYCLES }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.HOURGLASS,
-                title = "Подготовка",
-                value = "${draft.prepareSeconds} с",
-                onClick = { editing = TabataField.PREPARE }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.COFFEE,
-                title = "Между циклами",
-                value = "${draft.cycleRestSeconds} с",
-                onClick = { editing = TabataField.CYCLE_REST }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.BOOKMARK,
-                title = "Пресет",
-                value = selectedPreset?.name ?: STANDARD_NAME,
-                onClick = { presetDialogOpen = true }
-            )
-            HubDivider()
-            TimerSettingRow(
-                icon = HubIcon.LIST,
-                title = "Упражнения",
-                value = namesSummary(draft.roundNames.orEmpty().take(draft.rounds).count(String::isNotBlank)),
-                onClick = onOpenExercises
-            )
-            val changed = selectedPreset != null && selectedPreset.config != draft
-            if (changed || selectedPreset == null) {
-                OutlinedButton(
-                    onClick = {
-                        if (selectedPreset == null) {
-                            saveName = ""
-                            saveError = null
-                            saveAsOpen = true
-                        } else {
-                            scope.launch {
-                                onSavePreset(selectedPreset.id, selectedPreset.name, draft)
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.card, vertical = 4.dp)
-                        .heightIn(min = 44.dp)
-                ) {
-                    Text(if (selectedPreset == null) "Сохранить как пресет…" else "Сохранить изменения в пресет")
+    val settingsBlock: @Composable () -> Unit = {
+        TabataSettingsBlock(
+            draft = draft,
+            selectedPreset = selectedPreset,
+            active = active,
+            onEdit = { editing = it },
+            onOpenPreset = { presetDialogOpen = true },
+            onOpenExercises = onOpenExercises,
+            onSaveChanges = {
+                selectedPreset?.let { preset ->
+                    scope.launch { onSavePreset(preset.id, preset.name, draft) }
+                }
+            },
+            onSaveAs = {
+                saveName = ""
+                saveError = null
+                saveAsOpen = true
+            },
+            wrapInCard = !wide
+        )
+    }
+
+    if (wide) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+            horizontalArrangement = Arrangement.spacedBy(HubSpacing.card)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { ringBlock() }
+                controlsBlock()
+            }
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .testTag("timer-side-panel"),
+                verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+            ) {
+                if (active) session.let { session -> WideExercisePanel(session, shown) }
+                if (active) {
+                    CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
+                } else {
+                    settingsBlock()
                 }
             }
-            Text(
-                if (session?.isActive == true) "Изменения применятся к следующему запуску" else "Параметры следующей тренировки",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = HubSpacing.card, vertical = 2.dp)
-            )
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(scrollState)
+                .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+            verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+        ) {
+            ringBlock()
+            controlsBlock()
+            settingsBlock()
         }
     }
 
@@ -371,6 +351,98 @@ internal fun TabataScreen(
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }
         )
+    }
+}
+
+@Composable
+private fun TabataSettingsBlock(
+    draft: TabataConfig,
+    selectedPreset: TabataPreset?,
+    active: Boolean,
+    onEdit: (TabataField) -> Unit,
+    onOpenPreset: () -> Unit,
+    onOpenExercises: () -> Unit,
+    onSaveChanges: () -> Unit,
+    onSaveAs: () -> Unit,
+    wrapInCard: Boolean = true
+) {
+    val rows: @Composable () -> Unit = {
+        TimerSettingRow(
+            icon = HubIcon.TIMER,
+            title = "Работа",
+            value = "${draft.workSeconds} с",
+            onClick = { onEdit(TabataField.WORK) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.COFFEE,
+            title = "Отдых",
+            value = "${draft.restSeconds} с",
+            onClick = { onEdit(TabataField.REST) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.REPEAT,
+            title = "Раунды",
+            value = draft.rounds.toString(),
+            onClick = { onEdit(TabataField.ROUNDS) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.REPEAT,
+            title = "Циклы",
+            value = draft.cycles.toString(),
+            onClick = { onEdit(TabataField.CYCLES) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.HOURGLASS,
+            title = "Подготовка",
+            value = "${draft.prepareSeconds} с",
+            onClick = { onEdit(TabataField.PREPARE) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.COFFEE,
+            title = "Между циклами",
+            value = "${draft.cycleRestSeconds} с",
+            onClick = { onEdit(TabataField.CYCLE_REST) }
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.BOOKMARK,
+            title = "Пресет",
+            value = selectedPreset?.name ?: STANDARD_NAME,
+            onClick = onOpenPreset
+        )
+        HubDivider()
+        TimerSettingRow(
+            icon = HubIcon.LIST,
+            title = "Упражнения",
+            value = namesSummary(draft.roundNames.orEmpty().take(draft.rounds).count(String::isNotBlank)),
+            onClick = onOpenExercises
+        )
+        val changed = selectedPreset != null && selectedPreset.config != draft
+        if (changed || selectedPreset == null) {
+            OutlinedButton(
+                onClick = if (selectedPreset == null) onSaveAs else onSaveChanges,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.card, vertical = 4.dp)
+                    .heightIn(min = 44.dp)
+            ) {
+                Text(if (selectedPreset == null) "Сохранить как пресет…" else "Сохранить изменения в пресет")
+            }
+        }
+        Text(
+            if (active) "Изменения применятся к следующему запуску" else "Параметры следующей тренировки",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = HubSpacing.card, vertical = 2.dp)
+        )
+    }
+    if (wrapInCard) {
+        TimerSettingsCard(rows)
+    } else {
+        Column(Modifier.fillMaxWidth()) { rows() }
     }
 }
 

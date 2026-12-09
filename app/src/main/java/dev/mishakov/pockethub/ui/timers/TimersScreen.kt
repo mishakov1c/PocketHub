@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.ui.timers
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -145,24 +146,29 @@ fun TimersScreen(
                 )
             }
             TimerTabs(selected = tab, onSelect = { tab = it })
-            when (tab) {
-                0 -> PomodoroScreen(
-                    session = session,
-                    settings = pomodoroSettings,
-                    clock = clock,
-                    onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } }
-                )
-                else -> TabataScreen(
-                    session = session,
-                    presets = presets,
-                    clock = clock,
-                    scrollState = tabataScroll,
-                    settings = tabataSettings,
-                    onSettingsChange = ::saveTabataSettings,
-                    onOpenExercises = { exercisesOpen = true },
-                    onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
-                    onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } }
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val wide = maxWidth >= 720.dp && maxHeight >= 560.dp
+                when (tab) {
+                    0 -> PomodoroScreen(
+                        session = session,
+                        settings = pomodoroSettings,
+                        clock = clock,
+                        onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } },
+                        wide = wide
+                    )
+                    else -> TabataScreen(
+                        session = session,
+                        presets = presets,
+                        clock = clock,
+                        scrollState = tabataScroll,
+                        settings = tabataSettings,
+                        onSettingsChange = ::saveTabataSettings,
+                        onOpenExercises = { exercisesOpen = true },
+                        onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
+                        onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } },
+                        wide = wide
+                    )
+                }
             }
         }
     }

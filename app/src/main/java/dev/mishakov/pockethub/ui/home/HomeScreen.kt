@@ -156,7 +156,7 @@ private fun ActiveTimerCard(
                     Modifier.size(46.dp).background(color.copy(alpha = 0.12f), MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
-                    TimerGlyph(session.kind, 38.dp)
+                    TimerGlyph(session.kind, 32.dp)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(session.kind.title, style = MaterialTheme.typography.titleSmall)
