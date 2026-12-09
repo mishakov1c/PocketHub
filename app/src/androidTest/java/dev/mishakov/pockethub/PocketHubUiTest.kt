@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -9,12 +10,15 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
+import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -54,6 +58,7 @@ import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.TabataSettings
 import dev.mishakov.pockethub.data.timer.TabataSettingsStore
 import dev.mishakov.pockethub.data.timer.TabataPresetEntity
+import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.ReminderDates
@@ -64,9 +69,11 @@ import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
+import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.timers.TimerService
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -118,6 +125,10 @@ class PocketHubUiTest {
         if (::activity.isInitialized) activity.close()
         TabataSettingsStore(context).save(initialTabataSettings)
         PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, timersInitiallyEnabled)
+        TimerKeepOnStore.get(context).apply {
+            setEnabled(TimerKind.TABATA, true)
+            setEnabled(TimerKind.POMODORO, false)
+        }
         TimerSignalStore.get(context).apply {
             TimerKind.entries.forEach {
                 setSoundEnabled(it, true)
@@ -253,13 +264,34 @@ class PocketHubUiTest {
     fun pomodoroWorkIsEditedInACompactRowDialog() {
         launchTimers()
         compose.onNodeWithTag("setting-Работа").performClick()
-        compose.onNodeWithText("Допустимо: 1–240").assertIsDisplayed()
+        compose.onNodeWithText("Допустимо: 1–240 мин").assertIsDisplayed()
+        assertTrue(!isImeVisible())
         capture("pomodoro-setting-dialog")
+
+        compose.onNodeWithTag("value-number").performClick()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
         compose.onNode(hasSetTextAction()).performTextClearance()
         compose.onNode(hasSetTextAction()).performTextInput("30")
         compose.onNodeWithText("Сохранить").performClick()
         compose.waitUntil(5_000) { runBlocking { timers.pomodoroSettingsNow().workMinutes } == 30 }
         compose.onNodeWithText("30 мин").assertExists()
+
+        compose.onNodeWithTag("setting-Работа").performClick()
+        val increase = compose.onNodeWithContentDescription("Увеличить")
+        increase.performClick()
+        compose.onNodeWithTag("value-number").assertTextEquals("31")
+        increase.performTouchInput { down(center) }
+        try {
+            compose.waitUntil(3_000) {
+                compose.onNodeWithTag("value-number").fetchSemanticsNode()
+                    .config[SemanticsProperties.Text].single().text.toInt() >= 34
+            }
+        } finally {
+            increase.performTouchInput { up() }
+        }
+        compose.onNodeWithTag("quick-45").performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").performClick()
+        compose.waitUntil(5_000) { runBlocking { timers.pomodoroSettingsNow().workMinutes } == 45 }
         runBlocking { timers.savePomodoroSettings(PomodoroConfig()) }
     }
 
@@ -413,7 +445,9 @@ class PocketHubUiTest {
                 compose.onNodeWithContentDescription("Осталось", substring = true).fetchSemanticsNode().boundsInRoot.top)
             capture("07-tabata-named-exercises")
 
+            assertTrue(windowKeepsScreenOn())
             openExercises()
+            compose.waitUntil(5_000) { !windowKeepsScreenOn() }
             compose.onNodeWithTag("tabata-exercise-2").performScrollTo().performClick().performTextClearance()
             compose.onNodeWithTag("tabata-exercise-2").performTextInput("Мост")
             compose.onNodeWithText("Сохранить").performClick()
@@ -433,10 +467,11 @@ class PocketHubUiTest {
 
     @Test
     fun wideLayoutShowsRingExercisesAndFoldingSettings() {
+        val nextExercise = "Планка с попеременным подъёмом рук и медленным выдохом"
         TabataSettingsStore(context).save(
             TabataSettings(config = TabataConfig(
                 prepareSeconds = 0, workSeconds = 30, restSeconds = 10, rounds = 2,
-                roundNames = listOf("Приседания", "Планка")
+                roundNames = listOf("Приседания", nextExercise)
             ))
         )
         useTabletWindow()
@@ -448,17 +483,27 @@ class PocketHubUiTest {
                 activity.onActivity { widthDp = it.resources.configuration.screenWidthDp }
                 widthDp >= 700
             }
+            // Portrait keeps the single column on every device.
+            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
+            compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
+            capture("09-tablet-portrait")
+
+            rotateLandscape()
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
-            capture("09-tablet-tabata-settings")
+            capture("10-tablet-tabata-settings")
 
             compose.onNodeWithText("Старт").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.WORK } }
             compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
-            compose.onNodeWithTag("tabata-wide-next").assertTextEquals("Планка")
+            val next = compose.onNodeWithTag("tabata-wide-next").assertTextEquals(nextExercise)
+            val layout = mutableListOf<TextLayoutResult>()
+            val measure = next.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+            compose.runOnIdle { assertTrue(measure.action!!.invoke(layout)) }
+            assertTrue(!layout.single().hasVisualOverflow)
             compose.onNodeWithTag("setting-Работа").assertDoesNotExist()
-            capture("10-tablet-tabata-work")
+            capture("12-tablet-tabata-work")
 
             compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
@@ -467,16 +512,19 @@ class PocketHubUiTest {
             assertTrue(ring.right <= panel.left + 1f)
 
             val before = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
-            rotateLandscape()
-            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
-            compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
-            assertEquals(before.phaseStartedElapsedMs,
-                requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
-            capture("12-tablet-tabata-landscape")
-
             compose.onNodeWithTag("timer-tab-pomodoro").performClick()
             compose.waitUntil(10_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
+            capture("13-tablet-pomodoro-landscape")
+            compose.onNodeWithTag("timer-tab-tabata").performClick()
+            compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            assertEquals(before.phaseStartedElapsedMs,
+                requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
+
+            rotatePortrait()
+            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
+            compose.onNodeWithTag("tabata-ring-exercise").assertExists()
+            capture("12a-tablet-tabata-work-portrait")
         } finally {
             rotatePortrait()
             TimerService.stopAll(context)
@@ -498,47 +546,73 @@ class PocketHubUiTest {
         launchTimers()
         compose.onNodeWithTag("timer-tab-tabata").performClick()
         try {
+            clearTimerLog()
             compose.onNodeWithText("Старт").performScrollTo().performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.WORK } }
             compose.waitUntil(5_000) { hasNode("tabata-ring-exercise") }
             val before = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
-            clearTimerLog()
-            val playsBefore = timerAudioPlays()
-            assertEquals(0, playsBefore)
+            compose.waitUntil(5_000) { timerAudioPlays() == 1 }
 
             rotateLandscape()
-            compose.waitUntil(15_000) { hasNode("tabata-ring-exercise") }
-            compose.onNodeWithTag("tabata-ring-exercise").assertTextEquals("Приседания")
+            // Landscape windows use the two-column layout on phones too.
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
             val after = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
             assertEquals(before.id, after.id)
             assertEquals(before.phase, after.phase)
             assertEquals(before.phaseStartedElapsedMs, after.phaseStartedElapsedMs)
             assertEquals(before.phaseDurationMs, after.phaseDurationMs)
-            assertEquals(0, timerAudioPlays())
+            assertEquals(1, timerAudioPlays())
+            capture("17-phone-tabata-landscape")
 
             rotatePortrait()
-            compose.waitUntil(15_000) { hasNode("tabata-ring-exercise") }
+            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
+            compose.onNodeWithTag("timer-ring").performScrollTo()
+            compose.onNodeWithTag("tabata-ring-exercise").assertTextEquals("Приседания")
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
+            assertPausedRotation(TimerKind.TABATA, ::rotateLandscape, wide = true)
+            rotatePortrait()
 
             TimerService.stopAll(context)
             compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+            clearTimerLog()
             TimerService.start(context, TimerConfig.Pomodoro(PomodoroConfig(workMinutes = 1)))
             compose.onNodeWithTag("timer-tab-pomodoro").performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.POMODORO) != null } }
             val pomodoroBefore = requireNotNull(runBlocking { timers.sessionNow(TimerKind.POMODORO) })
-            clearTimerLog()
+            compose.waitUntil(5_000) { timerAudioPlays() == 1 }
             rotateLandscape()
-            compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.POMODORO) != null } }
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
             val pomodoroAfter = requireNotNull(runBlocking { timers.sessionNow(TimerKind.POMODORO) })
             assertEquals(pomodoroBefore.id, pomodoroAfter.id)
+            assertEquals(pomodoroBefore.phase, pomodoroAfter.phase)
             assertEquals(pomodoroBefore.phaseStartedElapsedMs, pomodoroAfter.phaseStartedElapsedMs)
-            assertEquals(0, timerAudioPlays())
+            assertEquals(pomodoroBefore.phaseDurationMs, pomodoroAfter.phaseDurationMs)
+            assertEquals(1, timerAudioPlays())
+            capture("18-phone-pomodoro-landscape")
+            assertPausedRotation(TimerKind.POMODORO, ::rotatePortrait, wide = false)
         } finally {
             rotatePortrait()
             TimerService.stopAll(context)
             compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
         }
+    }
+
+    private fun assertPausedRotation(kind: TimerKind, rotate: () -> Unit, wide: Boolean) {
+        val pause = compose.onNodeWithText("Пауза")
+        if (wide) pause.performScrollTo()
+        pause.performClick()
+        compose.waitUntil(10_000) { runBlocking { timers.sessionNow(kind)?.status == TimerStatus.PAUSED } }
+        val paused = requireNotNull(runBlocking { timers.sessionNow(kind) })
+        val plays = timerAudioPlays()
+        rotate()
+        compose.waitUntil(15_000) { hasNode("timer-side-panel") == wide }
+        val resume = compose.onNodeWithText("Продолжить")
+        if (!wide) resume.performScrollTo()
+        resume.assertIsDisplayed()
+        assertEquals(paused, runBlocking { timers.sessionNow(kind) })
+        assertEquals(plays, timerAudioPlays())
     }
 
     @Test
@@ -547,6 +621,7 @@ class PocketHubUiTest {
         assertNotNull(context.getDrawable(R.drawable.ic_launcher_foreground))
         assertNotNull(context.getDrawable(R.drawable.timer_pomodoro))
         assertNotNull(context.getDrawable(R.drawable.timer_tabata))
+        assertNotNull(context.getDrawable(R.drawable.pockethub_logo))
         launchTimers()
         compose.onNodeWithTag("timer-glyph-pomodoro").performScrollTo().assertExists()
         compose.onNodeWithTag("timer-tab-tabata").performClick()
@@ -554,8 +629,201 @@ class PocketHubUiTest {
         capture("11-tabata-brand-icon")
     }
 
-    private fun hasNode(tag: String) =
-        compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+    @Test
+    fun homeShowsLogoAndOutlineTimerIcons() {
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithContentDescription("Логотип PocketHub").assertExists()
+        try {
+            TimerService.start(
+                context,
+                TimerConfig.Tabata(TabataConfig(prepareSeconds = 0, workSeconds = 120, restSeconds = 30))
+            )
+            compose.waitUntil(10_000) { hasNode("home-tabata-icon", useUnmergedTree = true) }
+            compose.onNodeWithTag("home-tabata-icon", useUnmergedTree = true).assertIsDisplayed()
+            capture("14-home-outline-icons")
+        } finally {
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
+    @Test
+    fun keepScreenOnFollowsRunningTimerAndItsSetting() {
+        val keepOn = TimerKeepOnStore.get(context)
+        // Agreed defaults: Tabata on, Pomodoro off.
+        assertTrue(keepOn.enabledFor(TimerKind.TABATA))
+        assertTrue(!keepOn.enabledFor(TimerKind.POMODORO))
+        TabataSettingsStore(context).save(
+            TabataSettings(config = TabataConfig(prepareSeconds = 0, workSeconds = 120, restSeconds = 30))
+        )
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        try {
+            compose.onNodeWithContentDescription("Не держать экран включённым").assertExists()
+            compose.onNodeWithText("Старт").performScrollTo().performClick()
+            compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.isRunning == true } }
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+
+            compose.onNodeWithContentDescription("Не держать экран включённым").performClick()
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            assertTrue(!TimerKeepOnStore.get(context).enabledFor(TimerKind.TABATA))
+            compose.onNodeWithContentDescription("Держать экран включённым").performClick()
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+
+            compose.onNodeWithText("Пауза").performScrollTo().performClick()
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            compose.onNodeWithText("Продолжить").performScrollTo().performClick()
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+
+            activity.moveToState(Lifecycle.State.CREATED)
+            assertTrue(!windowKeepsScreenOn())
+            activity.moveToState(Lifecycle.State.RESUMED)
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+            compose.onNodeWithTag("timer-tab-pomodoro").performClick()
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            compose.onNodeWithTag("timer-tab-tabata").performClick()
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+
+            // Leaving the timers screen clears the flag even while the timer runs.
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            TimerService.reset(context, TimerKind.TABATA)
+            compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA) == null } }
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 30, restSeconds = 1, rounds = 1
+            )))
+            compose.waitUntil(10_000) { hasNode("home-tabata-icon", useUnmergedTree = true) }
+            compose.onNodeWithText("Табата").performClick()
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+            compose.onNodeWithContentDescription("Сброс").performScrollTo().performClick()
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 3, restSeconds = 1, rounds = 1
+            )))
+            compose.waitUntil(10_000) { windowKeepsScreenOn() }
+            compose.waitUntil(10_000) { !windowKeepsScreenOn() }
+            compose.onNodeWithTag("timer-ring-phase").assertTextEquals("Завершено")
+        } finally {
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+            keepOn.setEnabled(TimerKind.TABATA, true)
+            keepOn.setEnabled(TimerKind.POMODORO, false)
+        }
+    }
+
+    @Test
+    fun durationPickersUseColumnsQuickValuesAndManualEntry() {
+        TabataSettingsStore(context).save(TabataSettings(config = TabataConfig(prepareSeconds = 10)))
+        launchTimers()
+        compose.onNodeWithTag("timer-tab-tabata").performClick()
+        try {
+            compose.onNodeWithTag("setting-Работа").performScrollTo().performClick()
+            compose.onNodeWithTag("duration-minutes").assertExists()
+            compose.onNodeWithTag("duration-seconds").assertExists()
+            assertTrue(!isImeVisible())
+            capture("15-duration-picker")
+
+            compose.onNodeWithTag("duration-minutes").performClick()
+            val minutes = compose.onNodeWithTag("duration-minutes")
+            minutes.performTextClearance()
+            minutes.performTextInput("1")
+            val seconds = compose.onNodeWithTag("duration-seconds")
+            seconds.performScrollTo().performClick()
+            seconds.performTextClearance()
+            compose.onNodeWithText("Сохранить").assertIsNotEnabled()
+            seconds.performTextInput("60")
+            compose.onNodeWithText("Сохранить").assertIsNotEnabled()
+            seconds.performTextClearance()
+            seconds.performTextInput("0")
+            compose.onNodeWithText("Сохранить").performClick()
+            compose.waitUntil(5_000) { TabataSettingsStore(context).load().config.workSeconds == 60 }
+            compose.onNodeWithTag("setting-Работа").assertTextEquals("Работа", "60 с")
+
+            compose.onNodeWithTag("setting-Подготовка").performScrollTo().performClick()
+            compose.onNodeWithTag("quick-0").performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить").performClick()
+            compose.waitUntil(5_000) { TabataSettingsStore(context).load().config.prepareSeconds == 0 }
+            compose.onNodeWithText("0 с").assertExists()
+
+            compose.onNodeWithTag("setting-Раунды").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Уменьшить").performClick()
+            compose.onNodeWithContentDescription("Уменьшить").performClick()
+            compose.onNodeWithTag("value-number").assertTextEquals("6")
+            compose.onNodeWithText("Сохранить").performClick()
+            compose.waitUntil(5_000) { TabataSettingsStore(context).load().config.rounds == 6 }
+        } finally {
+            TabataSettingsStore(context).save(TabataSettings())
+        }
+    }
+
+    @Test
+    fun reminderTimeWheelAndDateChoicesWorkInEditor() {
+        seedReminders()
+        openReminders()
+        compose.onNodeWithContentDescription("Добавить напоминание").performClick()
+        compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
+
+        compose.onNodeWithTag("setting-Время").performClick()
+        val selectedHour = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+            .fetchSemanticsNodes().single { it.config[SemanticsProperties.Selected] &&
+                it.config[SemanticsProperties.TestTag].startsWith("hour-wheel-item-") }
+        val hour = selectedHour.config[SemanticsProperties.TestTag].substringAfterLast('-').toInt()
+        val neighbor = if (hour == 23) 22 else hour + 1
+        compose.onNodeWithTag("hour-wheel-item-$neighbor").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("hour-wheel-item-$neighbor").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel").assertIsDisplayed()
+        compose.onNodeWithTag("time-manual-toggle").performClick()
+        val hourField = compose.onNodeWithTag("manual-hour")
+        assertEquals("%02d".format(neighbor), hourField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        hourField.performTextClearance()
+        hourField.performTextInput("24")
+        compose.onNodeWithText("Готово").assertIsNotEnabled()
+        hourField.performTextClearance()
+        hourField.performTextInput("9")
+        val minuteField = compose.onNodeWithTag("manual-minute")
+        minuteField.performTextClearance()
+        minuteField.performTextInput("41")
+        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithText("09:41").assertIsDisplayed()
+
+        compose.onNodeWithTag("setting-Дата").performClick()
+        compose.onNodeWithTag("date-today").assertExists()
+        compose.onNodeWithTag("date-tomorrow").assertExists()
+        compose.onNodeWithTag("date-calendar").assertExists()
+        compose.onNodeWithTag("date-tomorrow").performClick()
+        compose.onNodeWithTag("picked-date").assertTextEquals(
+            LocalDate.now().plusDays(1).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.forLanguageTag("ru-RU")))
+        )
+        compose.onNodeWithTag("date-today").performClick()
+        val today = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.forLanguageTag("ru-RU")))
+        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithText(today).assertExists()
+        capture("16-reminder-pickers")
+
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithText("Выйти без сохранения").performClick()
+    }
+
+    private fun hasNode(tag: String, useUnmergedTree: Boolean = false) =
+        compose.onAllNodes(hasTestTag(tag), useUnmergedTree).fetchSemanticsNodes().isNotEmpty()
+
+    private fun isImeVisible(): Boolean {
+        var visible = false
+        activity.onActivity { screen ->
+            visible = ViewCompat.getRootWindowInsets(screen.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        return visible || shell("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
+    }
+
+    private fun windowKeepsScreenOn(): Boolean {
+        var flag = false
+        activity.onActivity { screen ->
+            flag = (screen.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        }
+        return flag
+    }
 
     private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(
@@ -563,8 +831,8 @@ class PocketHubUiTest {
         ).bufferedReader().use { it.readText() }
 
     private fun useTabletWindow() {
-        shell("wm size 1600x2560")
-        shell("wm density 320")
+        shell("wm size 1200x2000")
+        shell("wm density 240")
     }
 
     private fun resetWindow() {
@@ -597,12 +865,10 @@ class PocketHubUiTest {
         ).use { it.readBytes() }
     }
 
-    private fun timerAudioPlays(): Int {
-        val text = ParcelFileDescriptor.AutoCloseInputStream(
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("logcat -d -s PocketHubTimer:I")
-        ).bufferedReader().use { it.readText() }
-        return Regex("AUDIO_PLAY").findAll(text).count()
-    }
+    private fun timerAudioPlays(): Int = timerAudioCues().size
+
+    private fun timerAudioCues(): List<String> = Regex("AUDIO_PLAY cue=([A-Z_]+)")
+        .findAll(shell("logcat -d -s PocketHubTimer:I")).map { it.groupValues[1] }.toList()
 
     private fun openExercises() = compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
 
@@ -613,9 +879,9 @@ class PocketHubUiTest {
 
     private fun setRoundCount(rounds: Int) {
         compose.onNodeWithTag("setting-Раунды").performScrollTo().performClick()
-        val field = compose.onNode(hasSetTextAction())
-        field.performTextClearance()
-        field.performTextInput(rounds.toString())
+        compose.onNodeWithTag("value-number").performClick()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput(rounds.toString())
         compose.onNodeWithText("Сохранить").performClick()
     }
 
@@ -652,6 +918,49 @@ class PocketHubUiTest {
             assertEquals(firstEnd + 10_000L, resting?.phaseEndsAtElapsedMs)
             assertEquals(pomodoroEnd, runBlocking { timers.sessionNow(pomodoro)?.phaseEndsAtElapsedMs })
         } finally {
+            activity.moveToState(Lifecycle.State.RESUMED)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
+    @Test
+    fun countdownAndTimerStartPlayWhileTwoRemindersAreDeliveredInBackground() {
+        launchTimers()
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        val ids = listOf("ui-simultaneous-1", "ui-simultaneous-2")
+        val now = LocalDateTime.now()
+        val nextMinute = now.plusMinutes(1).withSecond(0).withNano(0)
+        val due = ReminderDates.formatStorage(if (now.second > 50) nextMinute.plusMinutes(1) else nextMinute)
+        val scheduler = ReminderScheduler(context, database.reminderDao())
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !scheduler.canScheduleExactly()) {
+                shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+            }
+            assertTrue(scheduler.canScheduleExactly())
+            runBlocking {
+                ids.forEach { id ->
+                    reminders.save(ReminderEntity(id, id, due, "once", true, null, null))
+                }
+                scheduler.reconcile("ui-test")
+            }
+            clearTimerLog()
+            TimerService.start(context, TimerConfig.Pomodoro(PomodoroConfig(workMinutes = 1)))
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(prepareSeconds = 6, workSeconds = 120)))
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().size } == 2 }
+            activity.moveToState(Lifecycle.State.CREATED)
+            compose.waitUntil(12_000) { timerAudioPlays() >= 5 }
+            assertEquals(listOf("WORK_START", "WARN", "WARN", "WARN", "WORK_START"), timerAudioCues())
+            val tags = ids.map { "reminder:$it" }
+            compose.waitUntil(80_000) { notifications.activeNotifications.map { it.tag }.containsAll(tags) }
+            compose.waitUntil(70_000) {
+                runBlocking { timers.sessionNow(TimerKind.POMODORO)?.phase == TimerPhase.REST }
+            }
+            compose.waitUntil(5_000) { timerAudioCues().lastOrNull() == "REST_START" }
+        } finally {
+            runBlocking { ids.forEach { reminders.delete(it) } }
+            runBlocking { scheduler.reconcile("ui-test-cleanup") }
+            ids.forEach { notifications.cancel("reminder:$it", 0) }
             activity.moveToState(Lifecycle.State.RESUMED)
             TimerService.stopAll(context)
             compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }

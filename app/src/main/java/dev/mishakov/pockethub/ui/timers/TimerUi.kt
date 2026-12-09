@@ -1,7 +1,10 @@
 package dev.mishakov.pockethub.ui.timers
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.SystemClock
+import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,16 +22,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.derivedStateOf
@@ -39,8 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -49,22 +48,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.mishakov.pockethub.R
@@ -142,6 +139,36 @@ internal fun toggleTimer(context: Context, session: TimerSession) {
     }
 }
 
+/**
+ * Holds FLAG_KEEP_SCREEN_ON on the visible window while [active] is true. The flag is
+ * cleared on pause/finish/reset (caller stops passing true), on leaving this screen
+ * (disposal) and when the app goes to the background. No wakelock is used.
+ */
+@Composable
+internal fun KeepScreenOn(active: Boolean) {
+    val context = LocalContext.current
+    val window = remember(context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window
+    } ?: return
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(window, owner, active) {
+        if (!active) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, _ ->
+            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                window.addFlags(FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            window.clearFlags(FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
+
 @Composable
 internal fun timerAccent(kind: TimerKind): Color =
     if (kind == TimerKind.POMODORO) MaterialTheme.colorScheme.primary
@@ -188,16 +215,24 @@ internal fun TimerRing(
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("timer-ring"), contentAlignment = Alignment.Center) {
-        val diameter = minOf(maxWidth, maxHeight, if (wide) 460.dp else 316.dp)
-        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val diameter = minOf(maxWidth, maxHeight, if (wide) 540.dp else 460.dp)
+        if (diameter <= 0.dp) return@BoxWithConstraints
+        val density = LocalDensity.current
+        val d = diameter.value
+        val horizontalPadding = diameter * if (exercise == null) 0.09f else 0.075f
+        fun fitFont(nominal: Float, limit: Float) = with(density) {
+            minOf(nominal, limit.dp.toSp().value).sp
+        }
         val timeSize = when {
-            exercise != null -> (diameter.value * 0.178f).coerceAtMost(54f)
-            wide -> (diameter.value * 0.18f).coerceIn(48f, 80f)
-            else -> (diameter.value * 0.205f).coerceAtMost(64f)
-        } / fontScale
+            exercise != null -> fitFont(88f, d * 0.19f)
+            wide -> fitFont(120f, minOf(d * 0.33f, d * 1.43f / time.length))
+            else -> fitFont(100f, minOf(d * 0.23f, d * 1.43f / time.length))
+        }
+        val phaseSize = fitFont(if (wide) 32f else (d * 0.057f).coerceAtLeast(18f), d * 0.087f)
+        val detailSize = fitFont(if (wide) 24f else (d * 0.044f).coerceAtLeast(14f), d * 0.068f)
         Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
-                val strokeWidth = 13.dp.toPx()
+                val strokeWidth = minOf(13.dp, diameter * 0.065f).toPx()
                 val inset = strokeWidth / 2f
                 val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                 val radius = (size.minDimension - strokeWidth) / 2f
@@ -220,15 +255,17 @@ internal fun TimerRing(
                 }
             }
             Column(
-                modifier = Modifier.padding(horizontal = if (exercise == null) 34.dp else 25.dp),
+                modifier = Modifier.padding(horizontal = horizontalPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (exercise == null) TimerGlyph(kind, 46.dp)
+                TimerGlyph(kind, diameter * (if (exercise == null) 0.15f else 0.10f))
                 Text(
                     title,
                     modifier = Modifier.testTag("timer-ring-phase"),
                     style = MaterialTheme.typography.titleMedium,
+                    fontSize = phaseSize,
+                    lineHeight = phaseSize * 1.12f,
                     color = labelColor,
                     maxLines = if (exercise == null) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
@@ -242,23 +279,29 @@ internal fun TimerRing(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val nameSize = (diameter.value * 0.093f).coerceIn(24f, 28f)
-                    Text(
+                    val nameSize = fitFont(42f, d * 0.092f)
+                    BasicText(
                         exercise,
                         modifier = Modifier.testTag("tabata-ring-exercise"),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontSize = nameSize.sp,
-                        lineHeight = (nameSize * 1.12f).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = nameSize,
+                            lineHeight = nameSize * 1.12f,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        ),
+                        maxLines = 3,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = (nameSize.value * 0.45f).sp,
+                            maxFontSize = nameSize,
+                            stepSize = 1.sp
+                        )
                     )
                 }
                 Text(
                     time,
-                    fontSize = timeSize.sp,
-                    lineHeight = (timeSize * 1.05f).sp,
+                    fontSize = timeSize,
+                    lineHeight = timeSize * 1.05f,
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum", letterSpacing = 0.sp),
                     maxLines = 1,
@@ -269,21 +312,24 @@ internal fun TimerRing(
                 Text(
                     detail,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontSize = detailSize,
+                    lineHeight = detailSize * 1.15f,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (intervalDots > 0) {
+                    val dotStep = minOf(13.dp, diameter * 0.65f / intervalDots)
                     Row(
                         Modifier.padding(top = 4.dp).semantics {
                             contentDescription = "Выполнено интервалов: $completedDots из $intervalDots"
                         },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(dotStep * 0.46f)
                     ) {
                         repeat(intervalDots) { index ->
                             Box(
-                                Modifier.size(7.dp).background(
+                                Modifier.size(dotStep * 0.54f).background(
                                     if (index < completedDots) labelColor else color.copy(alpha = 0.29f),
                                     CircleShape
                                 )
@@ -373,67 +419,6 @@ internal fun TimerSettingRow(
     subtitle: String? = null
 ) {
     HubPreferenceRow(icon, title, value, onClick, Modifier.testTag("setting-$title"), enabled, subtitle)
-}
-
-@Composable
-internal fun NumberSettingDialog(
-    title: String,
-    initial: Int,
-    range: IntRange,
-    unit: String,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    var text by remember(initial) { mutableStateOf(initial.toString()) }
-    val parse = { text.toIntOrNull()?.takeIf { it in range } }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    fun submit() {
-        parse()?.let {
-            keyboard?.hide()
-            focusManager.clearFocus()
-            onConfirm(it)
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { input ->
-                            if (input.length <= 4 && input.all(Char::isDigit)) text = input
-                        },
-                        singleLine = true,
-                        isError = parse() == null,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                        modifier = Modifier.weight(1f).focusRequester(focus)
-                    )
-                    Text(unit, Modifier.padding(start = HubSpacing.gap), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(
-                    "Допустимо: ${range.first}–${range.last}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (parse() == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = parse() != null, onClick = { submit() }) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
 }
 
 @Composable

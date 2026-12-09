@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.timer.TabataSettings
 import dev.mishakov.pockethub.data.timer.TabataSettingsStore
+import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
@@ -78,14 +79,18 @@ fun TimersScreen(
     var tabataSettings by remember(tabataStore) { mutableStateOf(tabataStore.load()) }
     var exercisesOpen by rememberSaveable { mutableStateOf(false) }
     val tabataScroll = rememberScrollState()
+    val keepOnStore = remember(context) { TimerKeepOnStore.get(context) }
+    val keepOnSettings by keepOnStore.settings.collectAsState()
     LaunchedEffect(context) { withContext(Dispatchers.IO) { runCatching { TimerAudio.preload(context.applicationContext) } } }
 
     var tab by rememberSaveable(initialTab) { mutableIntStateOf(if (initialTab == TimerKind.TABATA) 1 else 0) }
     val kind = if (tab == 0) TimerKind.POMODORO else TimerKind.TABATA
     val settings = signalSettings[kind] ?: TimerSignalSettings()
+    val keepOnEnabled = keepOnSettings[kind] ?: TimerKeepOnStore.defaultFor(kind)
     val snapshot = (liveSessions ?: savedSessions).firstOrNull { it.kind == kind } ?: completions[kind]
     val clock = rememberTimerClock(listOfNotNull(snapshot))
     val session by remember(snapshot, clock) { derivedStateOf { snapshot?.atTime(clock.longValue) } }
+    KeepScreenOn(!exercisesOpen && session?.isRunning == true && keepOnEnabled)
 
     fun saveTabataSettings(settings: TabataSettings) {
         tabataStore.save(settings)
@@ -126,48 +131,58 @@ fun TimersScreen(
     }
 
     Scaffold { insets ->
-        Column(modifier = Modifier.fillMaxSize().padding(insets)) {
-            HubHeader("Таймеры", onBack) {
-                HubIconToggle(
-                    iconOn = HubIcon.VOLUME,
-                    iconOff = HubIcon.VOLUME_OFF,
-                    enabled = settings.soundEnabled,
-                    descriptionOn = "Выключить звук",
-                    descriptionOff = "Включить звук",
-                    onClick = { setSound(!settings.soundEnabled) }
-                )
-                HubIconToggle(
-                    iconOn = HubIcon.VIBRATE,
-                    iconOff = HubIcon.VIBRATE_OFF,
-                    enabled = settings.vibrationEnabled,
-                    descriptionOn = "Выключить вибрацию",
-                    descriptionOff = "Включить вибрацию",
-                    onClick = { setVibration(!settings.vibrationEnabled) }
-                )
-            }
-            TimerTabs(selected = tab, onSelect = { tab = it })
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val wide = maxWidth >= 720.dp && maxHeight >= 560.dp
-                when (tab) {
-                    0 -> PomodoroScreen(
-                        session = session,
-                        settings = pomodoroSettings,
-                        clock = clock,
-                        onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } },
-                        wide = wide
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth > maxHeight
+            Column(modifier = Modifier.fillMaxSize().padding(insets)) {
+                HubHeader("Таймеры", onBack) {
+                    HubIconToggle(
+                        iconOn = HubIcon.VOLUME,
+                        iconOff = HubIcon.VOLUME_OFF,
+                        enabled = settings.soundEnabled,
+                        descriptionOn = "Выключить звук",
+                        descriptionOff = "Включить звук",
+                        onClick = { setSound(!settings.soundEnabled) }
                     )
-                    else -> TabataScreen(
-                        session = session,
-                        presets = presets,
-                        clock = clock,
-                        scrollState = tabataScroll,
-                        settings = tabataSettings,
-                        onSettingsChange = ::saveTabataSettings,
-                        onOpenExercises = { exercisesOpen = true },
-                        onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
-                        onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } },
-                        wide = wide
+                    HubIconToggle(
+                        iconOn = HubIcon.VIBRATE,
+                        iconOff = HubIcon.VIBRATE_OFF,
+                        enabled = settings.vibrationEnabled,
+                        descriptionOn = "Выключить вибрацию",
+                        descriptionOff = "Включить вибрацию",
+                        onClick = { setVibration(!settings.vibrationEnabled) }
                     )
+                    HubIconToggle(
+                        iconOn = HubIcon.EYE,
+                        iconOff = HubIcon.EYE_OFF,
+                        enabled = keepOnEnabled,
+                        descriptionOn = "Не держать экран включённым",
+                        descriptionOff = "Держать экран включённым",
+                        onClick = { keepOnStore.setEnabled(kind, !keepOnEnabled) }
+                    )
+                }
+                TimerTabs(selected = tab, onSelect = { tab = it })
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    when (tab) {
+                        0 -> PomodoroScreen(
+                            session = session,
+                            settings = pomodoroSettings,
+                            clock = clock,
+                            onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } },
+                            wide = wide
+                        )
+                        else -> TabataScreen(
+                            session = session,
+                            presets = presets,
+                            clock = clock,
+                            scrollState = tabataScroll,
+                            settings = tabataSettings,
+                            onSettingsChange = ::saveTabataSettings,
+                            onOpenExercises = { exercisesOpen = true },
+                            onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
+                            onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } },
+                            wide = wide
+                        )
+                    }
                 }
             }
         }

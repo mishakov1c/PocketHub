@@ -176,27 +176,31 @@ internal fun TabataScreen(
     }
 
     when (editing) {
-        TabataField.PREPARE -> NumberSettingDialog(
-            "Подготовка", draft.prepareSeconds, 0..3599, "с",
+        TabataField.PREPARE -> DurationPickerDialog(
+            "Подготовка", draft.prepareSeconds, 0..3599,
+            quickValues = listOf(0, 5, 10, 15, 30),
             onDismiss = { editing = null },
             onConfirm = { updateDraft(draft.copy(prepareSeconds = it)); editing = null }
         )
-        TabataField.WORK -> NumberSettingDialog(
-            "Работа", draft.workSeconds, 1..3599, "с",
+        TabataField.WORK -> DurationPickerDialog(
+            "Работа", draft.workSeconds, 1..3599,
+            quickValues = listOf(15, 20, 30, 45, 60),
             onDismiss = { editing = null },
             onConfirm = { updateDraft(draft.copy(workSeconds = it)); editing = null }
         )
-        TabataField.REST -> NumberSettingDialog(
-            "Отдых", draft.restSeconds, 1..3599, "с",
+        TabataField.REST -> DurationPickerDialog(
+            "Отдых", draft.restSeconds, 1..3599,
+            quickValues = listOf(10, 15, 20, 30),
             onDismiss = { editing = null },
             onConfirm = { updateDraft(draft.copy(restSeconds = it)); editing = null }
         )
-        TabataField.CYCLE_REST -> NumberSettingDialog(
-            "Отдых между циклами", draft.cycleRestSeconds, 1..3599, "с",
+        TabataField.CYCLE_REST -> DurationPickerDialog(
+            "Отдых между циклами", draft.cycleRestSeconds, 1..3599,
+            quickValues = listOf(30, 60, 90, 120),
             onDismiss = { editing = null },
             onConfirm = { updateDraft(draft.copy(cycleRestSeconds = it)); editing = null }
         )
-        TabataField.ROUNDS -> NumberSettingDialog(
+        TabataField.ROUNDS -> ValuePickerDialog(
             "Раунды", draft.rounds, 1..64, "раундов",
             onDismiss = { editing = null },
             onConfirm = {
@@ -205,7 +209,7 @@ internal fun TabataScreen(
                 else updateDraft(draft.withRoundCount(it))
             }
         )
-        TabataField.CYCLES -> NumberSettingDialog(
+        TabataField.CYCLES -> ValuePickerDialog(
             "Циклы", draft.cycles, 1..32, "циклов",
             onDismiss = { editing = null },
             onConfirm = { updateDraft(draft.copy(cycles = it)); editing = null }

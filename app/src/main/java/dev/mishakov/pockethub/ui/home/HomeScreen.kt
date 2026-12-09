@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.ui.home
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
@@ -65,7 +69,13 @@ internal fun HomeScreen(
     val frames = rememberProgressFrames(activeTimers.any { it.isRunning })
     Scaffold { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
-            HubHeader("PocketHub") {
+            HubHeader("PocketHub", leading = {
+                Image(
+                    painter = painterResource(R.drawable.pockethub_logo),
+                    contentDescription = "Логотип PocketHub",
+                    modifier = Modifier.padding(start = 8.dp).size(38.dp)
+                )
+            }) {
                 IconButton(onClick = onOpenSettings) { OutlineIcon(HubIcon.SETTINGS, "Настройки") }
             }
             Column(
@@ -153,10 +163,16 @@ private fun ActiveTimerCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
-                    Modifier.size(46.dp).background(color.copy(alpha = 0.12f), MaterialTheme.shapes.medium),
+                    Modifier.size(46.dp).background(color.copy(alpha = 0.12f), MaterialTheme.shapes.medium)
+                        .testTag("home-${session.kind.id}-icon"),
                     contentAlignment = Alignment.Center
                 ) {
-                    TimerGlyph(session.kind, 32.dp)
+                    OutlineIcon(
+                        if (session.kind == TimerKind.POMODORO) HubIcon.POMODORO else HubIcon.TABATA,
+                        if (session.kind == TimerKind.POMODORO) "Иконка Помодоро" else "Иконка Табаты",
+                        size = 26.dp,
+                        color = color
+                    )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(session.kind.title, style = MaterialTheme.typography.titleSmall)

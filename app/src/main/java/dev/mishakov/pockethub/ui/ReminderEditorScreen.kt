@@ -1,7 +1,5 @@
 package dev.mishakov.pockethub.ui
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,6 +94,8 @@ internal fun ReminderEditorScreen(
     var active by rememberSaveable(initial?.id) { mutableStateOf(initialActive) }
     var confirmDiscard by rememberSaveable(initial?.id) { mutableStateOf(false) }
     var dropdownOpen by remember { mutableStateOf(false) }
+    var dateDialogOpen by remember { mutableStateOf(false) }
+    var timeDialogOpen by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -194,33 +194,15 @@ internal fun ReminderEditorScreen(
                             HubIcon.CALENDAR, "Дата",
                             due.format(if (due.year == LocalDateTime.now().year) dayMonth else dayMonthYear),
                             enabled = !saving,
-                            onClick = {
-                                focus.clearFocus()
-                                DatePickerDialog(
-                                    context,
-                                    { _, year, month, day ->
-                                        dueLocal = ReminderDates.formatStorage(LocalDateTime.of(year, month + 1, day, due.hour, due.minute))
-                                        error = null
-                                    },
-                                    due.year, due.monthValue - 1, due.dayOfMonth
-                                ).show()
-                            }
+                            onClick = { focus.clearFocus(); dateDialogOpen = true },
+                            modifier = Modifier.testTag("setting-Дата")
                         )
                         HubDivider()
                         HubPreferenceRow(
                             HubIcon.CLOCK, "Время", due.format(hoursMinutes),
                             enabled = !saving,
-                            onClick = {
-                                focus.clearFocus()
-                                TimePickerDialog(
-                                    context,
-                                    { _, hour, minute ->
-                                        dueLocal = ReminderDates.formatStorage(due.withHour(hour).withMinute(minute))
-                                        error = null
-                                    },
-                                    due.hour, due.minute, true
-                                ).show()
-                            }
+                            onClick = { focus.clearFocus(); timeDialogOpen = true },
+                            modifier = Modifier.testTag("setting-Время")
                         )
                         HubDivider()
                         Box {
@@ -283,6 +265,31 @@ internal fun ReminderEditorScreen(
                 )
             }
         }
+    }
+
+    if (dateDialogOpen) {
+        ReminderDateDialog(
+            initial = due,
+            onDismiss = { dateDialogOpen = false },
+            onConfirm = { picked ->
+                dueLocal = ReminderDates.formatStorage(picked)
+                error = null
+                dateDialogOpen = false
+            }
+        )
+    }
+
+    if (timeDialogOpen) {
+        ReminderTimeDialog(
+            initialHour = due.hour,
+            initialMinute = due.minute,
+            onDismiss = { timeDialogOpen = false },
+            onConfirm = { hour, minute ->
+                dueLocal = ReminderDates.formatStorage(due.withHour(hour).withMinute(minute))
+                error = null
+                timeDialogOpen = false
+            }
+        )
     }
 
     if (confirmDiscard) {

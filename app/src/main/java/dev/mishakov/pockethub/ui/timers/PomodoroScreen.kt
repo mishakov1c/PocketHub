@@ -182,31 +182,37 @@ fun PomodoroScreen(
     }
 
     when (editing) {
-        PomodoroField.WORK -> NumberSettingDialog(
+        PomodoroField.WORK -> ValuePickerDialog(
             title = "Работа",
             initial = config.workMinutes,
             range = 1..240,
             unit = "мин",
+            quickValues = listOf(15, 25, 30, 45, 50, 60),
+            quickLabel = { "$it" },
             onDismiss = { editing = null },
             onConfirm = { save(config.copy(workMinutes = it)); editing = null }
         )
-        PomodoroField.SHORT -> NumberSettingDialog(
+        PomodoroField.SHORT -> ValuePickerDialog(
             title = "Короткий перерыв",
             initial = config.shortBreakMinutes,
             range = 1..120,
             unit = "мин",
+            quickValues = listOf(5, 10, 15),
+            quickLabel = { "$it" },
             onDismiss = { editing = null },
             onConfirm = { save(config.copy(shortBreakMinutes = it)); editing = null }
         )
-        PomodoroField.LONG -> NumberSettingDialog(
+        PomodoroField.LONG -> ValuePickerDialog(
             title = "Длинный перерыв",
             initial = config.longBreakMinutes,
             range = 1..120,
             unit = "мин",
+            quickValues = listOf(15, 20, 30, 45),
+            quickLabel = { "$it" },
             onDismiss = { editing = null },
             onConfirm = { save(config.copy(longBreakMinutes = it)); editing = null }
         )
-        PomodoroField.INTERVALS -> NumberSettingDialog(
+        PomodoroField.INTERVALS -> ValuePickerDialog(
             title = "Работ до длинного перерыва",
             initial = config.intervalsBeforeLongBreak,
             range = 1..12,

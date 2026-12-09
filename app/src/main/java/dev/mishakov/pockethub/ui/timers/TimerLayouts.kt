@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.ui.timers
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mishakov.pockethub.model.timers.TabataConfig
@@ -43,72 +42,26 @@ internal fun WideExercisePanel(session: TimerSession, config: TabataConfig) {
         else -> session.nextLabel()
     }
     if (current == null && next == null) return
-    val primary = when (session.phase) {
-        TimerPhase.WORK -> current
-        else -> next
-    } ?: return
-    val secondary = if (session.phase == TimerPhase.WORK) next else null
-    val primaryLabel = if (session.phase == TimerPhase.WORK) "Сейчас" else "Далее"
-    HubCard(Modifier.fillMaxWidth().testTag("tabata-wide-exercises")) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("tabata-wide-exercises")) {
+        val currentSize = (maxWidth.value * 0.12f).coerceIn(22f, 52f)
+        val nextSize = (maxWidth.value * 0.09f).coerceIn(18f, 39f)
+        val showCurrent = session.phase == TimerPhase.WORK && current != null
         Column(
-            Modifier.padding(horizontal = HubSpacing.card, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
         ) {
-            Text(
-                "Упражнения",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                primaryLabel,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary
-            )
-            Text(
-                primary,
-                modifier = Modifier.testTag("tabata-wide-current"),
-                fontSize = 40.sp,
-                lineHeight = 44.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (secondary != null) {
-                Text(
-                    "Далее",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-                Text(
-                    secondary,
-                    modifier = Modifier.testTag("tabata-wide-next"),
-                    fontSize = 30.sp,
-                    lineHeight = 34.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else if (session.phase == TimerPhase.WORK) {
-                Text(
-                    if (session.round >= config.rounds && session.cycle >= config.cycles) {
-                        "Последний раунд тренировки"
-                    } else {
-                        "Следующее упражнение не задано"
-                    },
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            Text(
-                "Раунд ${session.round}/${config.rounds} · Цикл ${session.cycle}/${config.cycles}",
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Start,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            if (showCurrent) ExerciseCard("Сейчас", current, currentSize, "tabata-wide-current")
+            next?.let { ExerciseCard("Далее", it, if (showCurrent) nextSize else currentSize, "tabata-wide-next") }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseCard(label: String, exercise: String, size: Float, tag: String) {
+    HubCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+            Text(exercise, Modifier.testTag(tag), fontSize = size.sp, lineHeight = (size * 1.16f).sp,
+                fontWeight = FontWeight.SemiBold)
         }
     }
 }

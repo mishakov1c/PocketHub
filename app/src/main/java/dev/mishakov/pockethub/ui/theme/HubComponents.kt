@@ -55,7 +55,9 @@ internal enum class HubIcon(outline: String) {
     COFFEE("M5 9h11v3.5A4.5 4.5 0 0 1 11.5 17H9.5A4.5 4.5 0 0 1 5 12.5V9Zm11 .8h1.8a2.2 2.2 0 0 1 0 4.4H16M4 21h13"),
     REPEAT("M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"),
     CHECK("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
-    BRIEFCASE("M3 8h18v11H3zM9 8V5h6v3M3 12h18"),
+    MINUS("M5 12h14"),
+    UP("M6 14l6-6 6 6"),
+    DOWN("M6 10l6 6 6-6"),    BRIEFCASE("M3 8h18v11H3zM9 8V5h6v3M3 12h18"),
     LIST("M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"),
     DRAG("M5 7h14M5 12h14M5 17h14"),
     CLOSE("M6 6l12 12M18 6 6 18"),
@@ -71,6 +73,10 @@ internal enum class HubIcon(outline: String) {
     VOLUME_OFF("M4 9v6h4l5 4V5L8 9H4M16.5 9.5l5 5m0-5-5 5"),
     VIBRATE("M9 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM5.5 8v8m13-8v8"),
     VIBRATE_OFF("M9 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM5.5 8v2.5m0 3V16m13-8v2.5m0 3V16M4 4l16 16"),
+    EYE("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"),
+    EYE_OFF("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 4l16 16"),
+    POMODORO("M12 5a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 5c-1-1.8-3-2.6-5-2 .6 2 2 3.4 4 3.8M12 5c1-1.8 3-2.6 5-2-.6 2-2 3.4-4 3.8M12 5V3.5"),
+    TABATA("M7 9v6M4 10.5v3M17 9v6M20 10.5v3M7 12h10"),
     SLIDERS("M4 7h9m5 0h2M4 17h4m5 0h7M15 4v6M9 14v6");
 
     val path = PathParser().parsePathString(outline).toPath()
@@ -98,12 +104,18 @@ internal fun OutlineIcon(
 }
 
 @Composable
-internal fun HubHeader(title: String, onBack: (() -> Unit)? = null, action: @Composable () -> Unit = {}) {
+internal fun HubHeader(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    leading: @Composable () -> Unit = {},
+    action: @Composable () -> Unit = {}
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) IconButton(onClick = onBack) { OutlineIcon(HubIcon.BACK, "Назад") }
+        leading()
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
