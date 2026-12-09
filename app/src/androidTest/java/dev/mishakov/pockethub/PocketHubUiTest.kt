@@ -281,8 +281,10 @@ class PocketHubUiTest {
         openExercises()
         val first = compose.onNodeWithTag("tabata-exercise-1")
         val third = compose.onNodeWithTag("tabata-exercise-3")
-        first.performScrollTo().performClick().performTextInput("Приседания")
-        third.performScrollTo().performClick().performTextInput("Планка")
+        first.performScrollTo().performTouchInput { click() }
+        first.performTextInput("Приседания")
+        third.performScrollTo().performTouchInput { click() }
+        third.performTextInput("Планка")
         var keyboardTop = 0
         compose.waitUntil(5_000) {
             activity.onActivity { screen ->
@@ -297,6 +299,7 @@ class PocketHubUiTest {
         val saveButton = compose.onNodeWithText("Сохранить").assertIsDisplayed()
         assertTrue(saveButton.fetchSemanticsNode().boundsInWindow.bottom <= keyboardTop)
         capture("06a-tabata-exercise-editor-keyboard")
+        third.performImeAction()
 
         activity.recreate()
         assertExercise(3, "Планка")
