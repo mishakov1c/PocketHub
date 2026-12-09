@@ -54,6 +54,7 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          # The emulator action executes each line in a separate shell.
           script: |
             adb shell cmd uimode night yes
             adb shell settings put secure show_ime_with_hard_keyboard 1
@@ -61,15 +62,14 @@ jobs:
             adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
             adb shell wm density 360
-            test_class=dev.mishakov.pockethub.PocketHubUiTest
-            adb shell am instrument -w -e captureScreenshots true \
-              -e class "$test_class#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,$test_class#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot" \
-              dev.mishakov.pockethub.test/androidx.test.runner.AndroidJUnitRunner | tee build/compact-ui-tests.txt
+            adb shell am instrument -w -e captureScreenshots true -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot' dev.mishakov.pockethub.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
+            cat build/compact-ui-tests.txt
             grep -F 'OK (2 tests)' build/compact-ui-tests.txt
             mkdir -p build/ui-screenshots/320x640-dp
-            for file in 06-tabata-exercise-editor 06a-tabata-exercise-editor-keyboard 07-tabata-named-exercises 08-tabata-next-exercise; do
-              adb pull "/sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/$file.png" build/ui-screenshots/320x640-dp/
-            done
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/06-tabata-exercise-editor.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/06a-tabata-exercise-editor-keyboard.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/07-tabata-named-exercises.png build/ui-screenshots/320x640-dp/
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub/files/screenshots/08-tabata-next-exercise.png build/ui-screenshots/320x640-dp/
 
       - uses: actions/upload-artifact@v4
         if: always()
