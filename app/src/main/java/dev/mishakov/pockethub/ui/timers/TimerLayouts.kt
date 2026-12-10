@@ -82,7 +82,12 @@ internal fun ExerciseName(
     BoxWithConstraints(modifier = modifier) {
         // Measure with the actual available bounds, and recompute when the
         // selected size changes. Do not reuse an auto-size layout from a previous mode.
-        val bounds = constraints.copy(minWidth = 0, minHeight = 0)
+        // Use the same fixed width for measuring and rendering. A wrap-content
+        // BasicText can round its intrinsic width down and clip centered glyphs.
+        val bounds = constraints.copy(
+            minWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else 0,
+            minHeight = 0
+        )
         val fitted = remember(name, size, style, bounds, measurer) {
             fun fits(value: Float): Boolean = !measurer.measure(
                 text = name,
@@ -100,7 +105,12 @@ internal fun ExerciseName(
                 low.sp
             }
         }
-        BasicText(name, modifier = Modifier.testTag(tag), style = style.copy(fontSize = fitted), maxLines = 2)
+        BasicText(
+            name,
+            modifier = Modifier.fillMaxWidth().testTag(tag),
+            style = style.copy(fontSize = fitted),
+            maxLines = 2
+        )
     }
 }
 
