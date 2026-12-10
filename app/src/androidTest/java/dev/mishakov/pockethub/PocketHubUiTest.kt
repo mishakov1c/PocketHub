@@ -584,18 +584,26 @@ class PocketHubUiTest {
         if (wide && !hasNode(settingTag)) {
             compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
         }
+        val details = mutableListOf<String>()
         val sizes = ExerciseNameSize.entries.map { size ->
             compose.onNodeWithTag(settingTag).performScrollTo().performClick()
             compose.onNodeWithTag("exercise-size-${size.key}").performClick()
+            compose.onNodeWithTag(settingTag).performScrollTo()
+                .assertTextEquals("Размер названий упражнений", size.title)
             val current = if (wide) "tabata-wide-current" else "tabata-ring-exercise"
             val next = if (wide) "tabata-wide-next" else "tabata-portrait-next"
             val currentLayout = exerciseLayout(current, "Мост")
             val nextLayout = exerciseLayout(next, longName)
-            assertTrue(!nextLayout.hasVisualOverflow && nextLayout.lineCount <= 2)
-            assertTrue(!currentLayout.hasVisualOverflow)
-            currentLayout.getLineRight(0) - currentLayout.getLineLeft(0)
+            assertTrue("$size: next overflow ${nextLayout.hasVisualOverflow}, lines ${nextLayout.lineCount}",
+                !nextLayout.hasVisualOverflow && nextLayout.lineCount <= 2)
+            assertTrue("$size: current overflow", !currentLayout.hasVisualOverflow)
+            val fitted = currentLayout.layoutInput.style.fontSize.value
+            details += "${size.key}: ${fitted}sp, box ${currentLayout.size}, " +
+                "line ${currentLayout.getLineRight(0) - currentLayout.getLineLeft(0)}px, " +
+                "lines ${currentLayout.lineCount}"
+            fitted
         }
-        assertTrue("$sizes did not grow", sizes.zipWithNext().all { (before, after) -> after > before })
+        assertTrue("$details did not grow", sizes.zipWithNext().all { (before, after) -> after > before })
     }
 
     private fun exerciseLayout(tag: String, text: String): TextLayoutResult {
