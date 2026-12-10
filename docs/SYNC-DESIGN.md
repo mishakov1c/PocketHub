@@ -29,3 +29,6 @@ ReminderRepository serializes save, setActive and delete using a shared mutation
 Proposed migration 3→4 adds separate sync metadata and outbox tables, leaving existing reminder columns intact. Audit all DAO writers (including receivers and backup restore) before implementation. Local user changes and outbox writes must share a Room transaction, not just a mutex. Remote apply must not enqueue the same change again.
 Keep delivery bookkeeping device-local initially; decide explicitly whether once-only automatic deactivation propagates, since it can suppress another device's notification. No new completion field without a product decision. Existing active toggle and deletion are in scope.
 Timer tables already share the database but remain unchanged in the first migration. No destructive migration.
+
+## Approved backup transition
+Keep existing manual export/import during transition. After stable synchronization is verified, remove manual export/import from the UI. Do not implement a separate manual restore mechanism for sync. Reinstall and new devices recover through the connected cloud. During transition, existing imports must not silently bypass sync tracking. Preserve cloud data against accidental loss. Notification delivery policy remains undecided.
