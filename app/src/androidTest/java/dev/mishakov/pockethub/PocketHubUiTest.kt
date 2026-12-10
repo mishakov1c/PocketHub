@@ -587,7 +587,10 @@ class PocketHubUiTest {
         val details = mutableListOf<String>()
         val sizes = ExerciseNameSize.entries.map { size ->
             compose.onNodeWithTag(settingTag).performScrollTo().performClick()
-            compose.onNodeWithTag("exercise-size-${size.key}").performClick()
+            // The dialog content is scrollable: in landscape the last choice can start
+            // outside the visible area, and a blind click would hit the scrim instead.
+            compose.onNodeWithTag("exercise-size-${size.key}").performScrollTo().assertIsDisplayed()
+                .performClick()
             compose.onNodeWithTag(settingTag).performScrollTo()
                 .assertTextEquals("Размер названий упражнений", size.title)
             val current = if (wide) "tabata-wide-current" else "tabata-ring-exercise"
