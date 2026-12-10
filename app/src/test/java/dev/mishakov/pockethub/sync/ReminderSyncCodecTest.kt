@@ -19,7 +19,7 @@ class ReminderSyncCodecTest {
     }
 
     @Test fun nullableFieldsAndInactiveStateSurvive() {
-        val inactive = item.copy(active = false, hourInterval = null, lastHandledLocal = null)
+        val inactive = item.copy(active = false, repeat = "daily", hourInterval = null, lastHandledLocal = null)
         assertEquals(inactive, ReminderSyncCodec.decode(inactive.id, ReminderSyncCodec.encode(inactive)))
     }
 
@@ -31,5 +31,14 @@ class ReminderSyncCodecTest {
     @Test(expected = org.json.JSONException::class)
     fun missingRequiredFieldsRejected() {
         ReminderSyncCodec.decode("r1", "{\"id\":\"r1\"}")
+    }
+    @Test(expected = IllegalArgumentException::class)
+    fun invalidIntervalRejected() {
+        ReminderSyncCodec.decode(item.id, ReminderSyncCodec.encode(item.copy(hourInterval = 0)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun invalidDateRejected() {
+        ReminderSyncCodec.decode(item.id, ReminderSyncCodec.encode(item.copy(dueLocal = "invalid")))
     }
 }
