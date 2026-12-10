@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class SyncJournalTest {
     private fun database() = Room.inMemoryDatabaseBuilder(
-        RuntimeEnvironment.getApplication<android.app.Application>(), ReminderDatabase::class.java
+        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
     ).build()
 
     private val reminder = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
