@@ -5,11 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -21,11 +25,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
+import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubPreferenceRow
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.update.UpdateController
+import dev.mishakov.pockethub.data.timer.TimerSignalStore
+import dev.mishakov.pockethub.data.timer.TimerVolumeChannel
+import dev.mishakov.pockethub.timers.TimerAudio
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsScreen(
@@ -89,6 +104,7 @@ internal fun SettingsScreen(
                 }
             }
 
+            TimerVolumePreference()
             BackupPanel(onDataRestored)
 
             if (updates != null) UpdatePanel(updates, versionName, permissionRevision)
@@ -128,4 +144,44 @@ internal fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun TimerVolumePreference() {
+    val app = LocalContext.current.applicationContext
+    val store = remember(app) { TimerSignalStore.get(app) }
+    val scope = rememberCoroutineScope()
+    var channel by remember(store) { mutableStateOf(store.volumeChannel()) }
+    var open by remember { mutableStateOf(false) }
+
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        HubPreferenceRow(HubIcon.VOLUME, "Канал громкости таймеров", channel.title, { open = true },
+            modifier = Modifier.testTag("timer-volume-channel"))
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Канал громкости таймеров") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                TimerVolumeChannel.entries.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                            selected = channel == option, role = Role.RadioButton
+                        ) {
+                            store.setVolumeChannel(option)
+                            channel = option
+                            open = false
+                            scope.launch(Dispatchers.IO) { runCatching { TimerAudio.preload(app) } }
+                        },
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = channel == option, onClick = null)
+                        Text(option.title)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Отмена") } }
+    )
 }

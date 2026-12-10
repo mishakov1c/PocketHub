@@ -3,64 +3,91 @@ package dev.mishakov.pockethub.timers
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.SystemClock
 import android.util.Log
 import dev.mishakov.pockethub.R
+import dev.mishakov.pockethub.data.timer.TimerSignalStore
+import dev.mishakov.pockethub.data.timer.TimerVolumeChannel
 import dev.mishakov.pockethub.model.timers.TimerCue
 
 /**
- * Short timer cues are played from bundled PCM files through SoundPool on the
- * alarm usage. This replaced a ToneGenerator: a raw beep on the notification
- * stream was device-dependent and often inaudible, while an explicit
- * USAGE_ALARM stream is governed by the alarm volume and survives a muted
- * notification channel. No notification-channel sound is involved, so reminders
- * and their A/B delivery path are untouched.
+ * SoundPool audio attributes are immutable. Keep one pool per selected usage,
+ * and read the current preference for every cue, including service playback.
  */
 object TimerAudio {
     private const val TAG = "PocketHubTimer"
     private const val MAX_STREAMS = 4
 
-    private var pool: SoundPool? = null
-    private val samples = mutableMapOf<TimerCue, Int>()
-    private val loaded = mutableSetOf<Int>()
+    private val pools = mutableMapOf<TimerVolumeChannel, Samples>()
 
     fun preload(context: Context) {
-        ensurePool(context)
+        synchronized(this) { samplesFor(context) }
     }
 
     fun play(context: Context, cue: TimerCue) {
         synchronized(this) {
-            val soundPool = ensurePool(context)
-            val sample = samples[cue] ?: return
-            if (sample !in loaded) return
-            val stream = soundPool.play(sample, 1f, 1f, 1, 0, 1f)
-            if (stream == 0) Log.w(TAG, "AUDIO_PLAY_FAILED cue=${cue.name}")
-            else Log.i(TAG, "AUDIO_PLAY cue=${cue.name}")
+            samplesFor(context).play(cue)
         }
     }
 
-    private fun ensurePool(context: Context): SoundPool = synchronized(this) {
-        pool?.let { return it }
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val created = SoundPool.Builder()
-            .setMaxStreams(MAX_STREAMS)
-            .setAudioAttributes(attributes)
-            .build()
-        created.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status != 0) {
-                Log.w(TAG, "AUDIO_LOAD_FAILED sample=$sampleId status=$status")
-                return@setOnLoadCompleteListener
-            }
-            synchronized(this) { loaded += sampleId }
+    private fun samplesFor(context: Context): Samples {
+        val channel = TimerSignalStore.get(context).volumeChannel()
+        return pools.getOrPut(channel) { Samples(context, channel) }
+    }
+
+    private class Samples(context: Context, private val channel: TimerVolumeChannel) {
+        private val usage = when (channel) {
+            TimerVolumeChannel.ALARM -> AudioAttributes.USAGE_ALARM
+            TimerVolumeChannel.MEDIA -> AudioAttributes.USAGE_MEDIA
         }
-        samples[TimerCue.WARN] = created.load(context, R.raw.timer_warn, 1)
-        samples[TimerCue.WORK_START] = created.load(context, R.raw.timer_work_start, 1)
-        samples[TimerCue.REST_START] = created.load(context, R.raw.timer_rest_start, 1)
-        samples[TimerCue.CYCLE_REST_START] = created.load(context, R.raw.timer_cycle_start, 1)
-        samples[TimerCue.COMPLETE] = created.load(context, R.raw.timer_complete, 1)
-        pool = created
-        created
+        private val pool = SoundPool.Builder()
+            .setMaxStreams(MAX_STREAMS)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .build()
+        private val loaded = mutableSetOf<Int>()
+        private val failed = mutableSetOf<Int>()
+        private val pending = mutableMapOf<Int, Pair<TimerCue, Long>>()
+        private val samples: Map<TimerCue, Int>
+
+        init {
+            pool.setOnLoadCompleteListener { _, sampleId, status ->
+                synchronized(TimerAudio) {
+                    val request = pending.remove(sampleId)
+                    if (status != 0) {
+                        failed += sampleId
+                        Log.w(TAG, "AUDIO_LOAD_FAILED sample=$sampleId status=$status")
+                    } else {
+                        loaded += sampleId
+                        // A cold background service can request a cue while its sample
+                        // is still loading. Do not replay it late or after a channel change.
+                        if (request != null && SystemClock.elapsedRealtime() - request.second < 500 &&
+                            TimerSignalStore.get(context).volumeChannel() == channel
+                        ) playLoaded(sampleId, request.first)
+                    }
+                }
+            }
+            samples = mapOf(
+                TimerCue.WARN to pool.load(context, R.raw.timer_warn, 1),
+                TimerCue.WORK_START to pool.load(context, R.raw.timer_work_start, 1),
+                TimerCue.REST_START to pool.load(context, R.raw.timer_rest_start, 1),
+                TimerCue.CYCLE_REST_START to pool.load(context, R.raw.timer_cycle_start, 1),
+                TimerCue.COMPLETE to pool.load(context, R.raw.timer_complete, 1)
+            )
+        }
+
+        fun play(cue: TimerCue) {
+            val sample = samples.getValue(cue)
+            when {
+                sample in loaded -> playLoaded(sample, cue)
+                sample != 0 && sample !in failed -> pending[sample] = cue to SystemClock.elapsedRealtime()
+            }
+        }
+
+        private fun playLoaded(sample: Int, cue: TimerCue) {
+            val stream = pool.play(sample, 1f, 1f, 1, 0, 1f)
+            if (stream == 0) Log.w(TAG, "AUDIO_PLAY_FAILED cue=${cue.name}")
+            else Log.i(TAG, "AUDIO_PLAY cue=${cue.name} usage=$usage")
+        }
     }
 }

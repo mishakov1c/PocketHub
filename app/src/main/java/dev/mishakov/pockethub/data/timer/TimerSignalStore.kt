@@ -28,6 +28,14 @@ class TimerSignalStore internal constructor(context: Context) {
 
     internal fun reload() { state.value = readAll() }
 
+    internal fun volumeChannel(): TimerVolumeChannel =
+        TimerVolumeChannel.entries.firstOrNull { it.key == preferences.getString(VOLUME_CHANNEL, null) }
+            ?: TimerVolumeChannel.ALARM
+
+    internal fun setVolumeChannel(channel: TimerVolumeChannel) {
+        preferences.edit().putString(VOLUME_CHANNEL, channel.key).apply()
+    }
+
     fun setSoundEnabled(kind: TimerKind, enabled: Boolean) =
         update(kind) { copy(soundEnabled = enabled) }
 
@@ -58,6 +66,7 @@ class TimerSignalStore internal constructor(context: Context) {
         private const val FILE = "pockethub-timer-signals"
         private const val SOUND = "sound"
         private const val VIBRATION = "vibration"
+        private const val VOLUME_CHANNEL = "volume-channel"
 
         @Volatile private var instance: TimerSignalStore? = null
 
@@ -66,6 +75,11 @@ class TimerSignalStore internal constructor(context: Context) {
                 instance ?: TimerSignalStore(context).also { instance = it }
             }
     }
+}
+
+internal enum class TimerVolumeChannel(val key: String, val title: String) {
+    ALARM("alarm", "Будильник"),
+    MEDIA("media", "Мультимедиа")
 }
 
 /** Tiny abstraction so duplicate suppression is unit-testable without Android. */

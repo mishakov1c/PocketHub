@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -475,7 +476,7 @@ class PocketHubUiTest {
         val nextExercise = "Планка с попеременным подъёмом рук и медленным выдохом"
         TabataSettingsStore(context).save(
             TabataSettings(config = TabataConfig(
-                prepareSeconds = 0, workSeconds = 30, restSeconds = 10, rounds = 2,
+                prepareSeconds = 0, workSeconds = 120, restSeconds = 10, rounds = 2,
                 roundNames = listOf("Приседания", nextExercise)
             ))
         )
@@ -501,6 +502,7 @@ class PocketHubUiTest {
             compose.onNodeWithText("Старт").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.WORK } }
             compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            assertSportLayout()
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
             val next = compose.onNodeWithTag("tabata-wide-next").assertTextEquals(nextExercise)
             val layout = mutableListOf<TextLayoutResult>()
@@ -517,19 +519,24 @@ class PocketHubUiTest {
             assertTrue(ring.right <= panel.left + 1f)
 
             val before = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
+            rotatePortrait()
             compose.onNodeWithTag("timer-tab-pomodoro").performClick()
+            rotateLandscape()
             compose.waitUntil(10_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
             capture("13-tablet-pomodoro-landscape")
+            rotatePortrait()
             compose.onNodeWithTag("timer-tab-tabata").performClick()
-            compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            compose.waitUntil(10_000) { hasNode("tabata-ring-exercise") }
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
 
-            rotatePortrait()
-            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
-            compose.onNodeWithTag("tabata-ring-exercise").assertExists()
             capture("12a-tablet-tabata-work-portrait")
+            rotateLandscape()
+            assertSportLayout()
+            compose.onNodeWithContentDescription("Сброс").performScrollTo().performClick()
+            compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
+            compose.onNodeWithTag("tabata-sport").assertDoesNotExist()
         } finally {
             rotatePortrait()
             TimerService.stopAll(context)
@@ -641,6 +648,7 @@ class PocketHubUiTest {
             // Landscape windows use the two-column layout on phones too.
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
+            assertSportLayout()
             val after = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
             assertEquals(before.id, after.id)
             assertEquals(before.phase, after.phase)
@@ -656,6 +664,7 @@ class PocketHubUiTest {
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
             assertPausedRotation(TimerKind.TABATA, ::rotateLandscape, wide = true)
+            assertSportLayout()
             rotatePortrait()
 
             TimerService.stopAll(context)
@@ -697,6 +706,19 @@ class PocketHubUiTest {
         resume.assertIsDisplayed()
         assertEquals(paused, runBlocking { timers.sessionNow(kind) })
         assertEquals(plays, timerAudioPlays())
+    }
+
+    private fun assertSportLayout() {
+        compose.onNodeWithTag("tabata-sport").assertIsDisplayed()
+        compose.onNodeWithTag("timer-tab-pomodoro").assertDoesNotExist()
+        compose.onNodeWithTag("timer-tab-tabata").assertDoesNotExist()
+        compose.onNodeWithText("Раунд 1/2 · Цикл 1/1").assertIsDisplayed()
+        val ring = compose.onNodeWithTag("timer-ring").fetchSemanticsNode().boundsInRoot
+        val current = compose.onNodeWithTag("tabata-wide-current").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithTag("tabata-wide-next").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(ring.right <= current.left && ring.right <= controls.left)
+        assertTrue(current.bottom <= next.top && next.bottom <= controls.top)
     }
 
     @Test
@@ -954,6 +976,40 @@ class PocketHubUiTest {
     private fun timerAudioCues(): List<String> = Regex("AUDIO_PLAY cue=([A-Z_]+)")
         .findAll(shell("logcat -d -s PocketHubTimer:I")).map { it.groupValues[1] }.toList()
 
+    @Test
+    fun timerVolumeChannelPersistsAndIsUsedInBackground() {
+        val signals = TimerSignalStore.get(context)
+        val previous = signals.volumeChannel()
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            val setting = compose.onNodeWithTag("timer-volume-channel")
+            setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Будильник")
+            setting.performClick()
+            compose.onNodeWithText("Мультимедиа").performClick()
+            activity.recreate()
+            setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Мультимедиа")
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Таймеры").performClick()
+            clearTimerLog()
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 7, restSeconds = 10, rounds = 2
+            )))
+            compose.waitUntil(5_000) { runBlocking { timers.sessionNow(TimerKind.TABATA) != null } }
+            activity.moveToState(Lifecycle.State.CREATED)
+            compose.waitUntil(12_000) {
+                shell("logcat -d -s PocketHubTimer:I")
+                    .contains("AUDIO_PLAY cue=REST_START usage=${AudioAttributes.USAGE_MEDIA}")
+            }
+        } finally {
+            signals.setVolumeChannel(previous)
+            activity.moveToState(Lifecycle.State.RESUMED)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
     private fun openExercises() = compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
 
     private fun assertExercise(round: Int, name: String) {
@@ -1035,6 +1091,8 @@ class PocketHubUiTest {
             activity.moveToState(Lifecycle.State.CREATED)
             compose.waitUntil(12_000) { timerAudioPlays() >= 5 }
             assertEquals(listOf("WORK_START", "WARN", "WARN", "WARN", "WORK_START"), timerAudioCues())
+            assertTrue(shell("logcat -d -s PocketHubTimer:I")
+                .contains("AUDIO_PLAY cue=WARN usage=${AudioAttributes.USAGE_ALARM}"))
             val tags = ids.map { "reminder:$it" }
             compose.waitUntil(80_000) { notifications.activeNotifications.map { it.tag }.containsAll(tags) }
             compose.waitUntil(70_000) {
@@ -1200,7 +1258,8 @@ class PocketHubUiTest {
         check(presented.await(5, TimeUnit.SECONDS))
         val automation = instrumentation.uiAutomation
         val screenshot = requireNotNull(automation.takeScreenshot())
-        val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
+        val directoryName = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+        val directory = requireNotNull(context.getExternalFilesDir(directoryName))
         try {
             File(directory, "$name.png").outputStream().use { output ->
                 check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))

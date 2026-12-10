@@ -98,14 +98,11 @@ jobs:
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
             adb shell wm density 360
-            adb shell am instrument -w -e captureScreenshots true -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
-            grep -F 'OK (2 tests)' build/compact-ui-tests.txt
-            mkdir -p build/ui-screenshots/320x640-dp
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/06-tabata-exercise-editor.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/06a-tabata-exercise-editor-keyboard.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/07-tabata-named-exercises.png build/ui-screenshots/320x640-dp/
-            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/08-tabata-next-exercise.png build/ui-screenshots/320x640-dp/
+            grep -F 'OK (3 tests)' build/compact-ui-tests.txt
+            adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-screenshots/ build/ui-screenshots/320x640-dp
+            bash -ec 'for name in 06-tabata-exercise-editor 06a-tabata-exercise-editor-keyboard 07-tabata-named-exercises 08-tabata-next-exercise 17-phone-tabata-landscape; do test -s "build/ui-screenshots/320x640-dp/$name.png"; done'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

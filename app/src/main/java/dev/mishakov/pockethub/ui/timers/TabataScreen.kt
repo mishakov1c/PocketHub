@@ -68,7 +68,8 @@ internal fun TabataScreen(
     onOpenExercises: () -> Unit,
     onSavePreset: suspend (id: String?, name: String, config: TabataConfig) -> String?,
     onDeletePreset: suspend (String) -> Unit,
-    wide: Boolean = false
+    wide: Boolean = false,
+    sport: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -107,7 +108,7 @@ internal fun TabataScreen(
             clock = clock,
             idleRemainingMs = (if (draft.prepareSeconds > 0) draft.prepareSeconds else draft.workSeconds) * 1000L,
             idleTitle = if (draft.prepareSeconds > 0) "Подготовка" else "Работа",
-            detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
+            detail = if (sport) null else "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
             exercise = if (wide) null else session?.currentLabel() ?: nextExercise,
             nextExercise = !wide && nextExercise != null,
             exerciseScale = nameSize.scale,
@@ -123,7 +124,8 @@ internal fun TabataScreen(
                 if (draft.isValid) TimerService.start(context, TimerConfig.Tabata(draft))
             },
             onToggle = { session?.let { toggleTimer(context, it) } },
-            onReset = { session?.let { TimerService.reset(context, it.kind) } }
+            onReset = { session?.let { TimerService.reset(context, it.kind) } },
+            compact = sport
         )
     }
 
@@ -151,7 +153,27 @@ internal fun TabataScreen(
         )
     }
 
-    if (wide) {
+    if (sport && session != null) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = HubSpacing.page)) {
+            val compact = maxHeight < 300.dp
+            val nameHeight = (maxHeight * 0.34f).coerceIn(44.dp, 140.dp)
+            Row(
+                Modifier.fillMaxSize().testTag("tabata-sport"),
+                horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(0.46f), contentAlignment = Alignment.Center) { ringBlock() }
+                Column(
+                    Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else HubSpacing.gap)
+                ) {
+                    WideExercisePanel(session, nameSize, nameHeight, compact)
+                    controlsBlock()
+                    CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
+                }
+            }
+        }
+    } else if (wide) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
             horizontalArrangement = Arrangement.spacedBy(HubSpacing.card)

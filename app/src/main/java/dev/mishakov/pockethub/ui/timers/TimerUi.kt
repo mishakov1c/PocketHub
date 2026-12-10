@@ -194,7 +194,7 @@ internal fun TimerRing(
     clock: LongState,
     idleRemainingMs: Long,
     idleTitle: String,
-    detail: String,
+    detail: String?,
     intervalDots: Int = 0,
     completedDots: Int = 0,
     exercise: String? = null,
@@ -298,7 +298,7 @@ internal fun TimerRing(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.semantics { contentDescription = "Осталось $time" }
                 )
-                Text(
+                if (detail != null) Text(
                     detail,
                     style = MaterialTheme.typography.bodyMedium,
                     fontSize = detailSize,
@@ -358,12 +358,13 @@ internal fun TimerControls(
     session: TimerSession?,
     onStart: () -> Unit,
     onToggle: () -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    compact: Boolean = false
 ) {
     val active = session?.isActive == true
     val running = session?.isRunning == true
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("timer-controls"),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -389,7 +390,7 @@ internal fun TimerControls(
             color = if (kind == TimerKind.TABATA) Color(0xFF7743CD) else HubColors.action,
             modifier = Modifier.widthIn(min = 140.dp)
         )
-        if (active) Spacer(Modifier.width(62.dp))
+        if (active && !compact) Spacer(Modifier.width(62.dp))
     }
 }
 

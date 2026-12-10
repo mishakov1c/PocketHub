@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mishakov.pockethub.data.timer.ExerciseNameSize
@@ -35,7 +37,12 @@ import dev.mishakov.pockethub.ui.theme.OutlineIcon
  * the next one as the primary line during rest, following the agreed mock-up sizes.
  */
 @Composable
-internal fun WideExercisePanel(session: TimerSession, size: ExerciseNameSize) {
+internal fun WideExercisePanel(
+    session: TimerSession,
+    size: ExerciseNameSize,
+    maxNameHeight: Dp = Dp.Infinity,
+    compact: Boolean = false
+) {
     val current = session.currentLabel()
     val next = session.followingWorkLabel() ?: session.nextLabel()
     if (current == null && next == null) return
@@ -43,23 +50,30 @@ internal fun WideExercisePanel(session: TimerSession, size: ExerciseNameSize) {
         val currentSize = (maxWidth.value * 0.12f).coerceIn(22f, 52f)
         val nextSize = (maxWidth.value * 0.09f).coerceIn(18f, 39f)
         Column(
-            verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else HubSpacing.gap)
         ) {
-            current?.let { ExerciseCard("Сейчас", it, (currentSize * size.scale).sp, "tabata-wide-current") }
+            current?.let {
+                ExerciseCard("Сейчас", it, (currentSize * size.scale).sp, "tabata-wide-current", maxNameHeight, compact)
+            }
             next?.let {
                 val base = if (current == null) currentSize else nextSize
-                ExerciseCard("Далее", it, (base * size.scale).sp, "tabata-wide-next")
+                val height = if (compact && current != null) maxNameHeight * 0.7f else maxNameHeight
+                ExerciseCard("Далее", it, (base * size.scale).sp, "tabata-wide-next", height, compact)
             }
         }
     }
 }
 
 @Composable
-internal fun ExerciseCard(label: String, exercise: String, size: TextUnit, tag: String) {
+internal fun ExerciseCard(
+    label: String, exercise: String, size: TextUnit, tag: String,
+    maxNameHeight: Dp = Dp.Infinity, compact: Boolean = false
+) {
     HubCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(horizontal = HubSpacing.card, vertical = if (compact) 4.dp else HubSpacing.card),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 4.dp)) {
             Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
-            ExerciseName(exercise, size, Modifier.fillMaxWidth(), tag = tag)
+            ExerciseName(exercise, size, Modifier.fillMaxWidth().heightIn(max = maxNameHeight), tag = tag)
         }
     }
 }
