@@ -1,15 +1,18 @@
 package dev.mishakov.pockethub.update
 
-import org.json.JSONArray
+import org.json.JSONObject
 
 internal object ReleaseFeed {
-    const val API = "https://api.github.com/repos/mishakov1c/PocketHub/releases?per_page=100"
+    const val ADDRESS = "https://raw.githubusercontent.com/mishakov1c/PocketHub/main/releases.json"
     private const val ROOT = "https://github.com/mishakov1c/PocketHub/releases/download/"
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     private val hash = Regex("[a-fA-F0-9]{64}")
 
     fun parse(json: String): List<UpdateRelease> {
-        val releases = JSONArray(json)
+        val feed = JSONObject(json)
+        require(feed.getInt("schema") == 1)
+        require(feed.getString("repository") == "mishakov1c/PocketHub")
+        val releases = feed.getJSONArray("releases")
         return buildList {
             for (i in 0 until releases.length()) {
                 val release = releases.optJSONObject(i) ?: continue
