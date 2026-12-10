@@ -16,14 +16,14 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class SyncMigrationTest {
     @Test fun migrateAndReopen() = runBlocking {
-        val context = RuntimeEnvironment.getApplication()
+        val context = RuntimeEnvironment.getApplication<android.app.Application>()
         val name = "sync-migration-test.db"
         context.deleteDatabase(name)
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
             .addMigrations(ReminderDatabase.MIGRATION_3_4).build()
         val reminder = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
         // Construct the v3 fixture from the unchanged domain tables, removing only v4 additions.
-        open().use { db -> db.reminderDao().save(reminder) }
+        open().useDatabase { db -> db.reminderDao().save(reminder) }
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
             legacy.execSQL("DROP TABLE sync_clock")
             legacy.execSQL("DROP TABLE sync_records")
@@ -33,14 +33,14 @@ class SyncMigrationTest {
         }
         val change = SyncOutboxEntity("device-a", 1, "reminders", "r1", null, 1)
         try {
-            open().use { db ->
+            open().useDatabase { db ->
                 assertEquals(reminder, db.reminderDao().getById("r1"))
                 assertNull(db.syncDao().clock())
                 assertTrue(db.syncDao().pending(10).isEmpty())
                 db.syncDao().saveClock(SyncClockEntity(deviceId = "device-a", counter = 1))
                 db.syncDao().enqueue(change)
             }
-            open().use { db ->
+            open().useDatabase { db ->
                 assertEquals(reminder, db.reminderDao().getById("r1"))
                 assertEquals(1L, db.syncDao().clock()?.counter)
                 assertEquals(listOf(change), db.syncDao().pending(10))
@@ -52,3 +52,6 @@ class SyncMigrationTest {
         }
     }
 }
+
+private suspend fun <T> ReminderDatabase.useDatabase(block: suspend (ReminderDatabase) -> T): T =
+    try { block(this) } finally { close() }
