@@ -6,3 +6,4 @@ local.properties
 *.apk
 *.aab
 .DS_Store
+ses_*.json
