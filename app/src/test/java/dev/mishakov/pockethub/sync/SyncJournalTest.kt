@@ -41,6 +41,43 @@ class SyncJournalTest {
         }
     }
 
+    @Test fun remoteChangesAreIdempotentAndAdvanceClock() = runBlocking {
+        database().useDatabase { db ->
+            val journal = SyncJournal(db)
+            val remote = SyncChange("r1", SyncRevision(42, "remote"), "payload")
+            assertEquals(ChangeRelation.NEWER, journal.applyRemote("reminders", remote) {
+                db.reminderDao().save(reminder)
+            })
+            assertEquals(ChangeRelation.IDENTICAL, journal.applyRemote("reminders", remote) {
+                fail("Duplicate mutation")
+            })
+            assertEquals(ChangeRelation.OLDER, journal.applyRemote("reminders",
+                remote.copy(revision = SyncRevision(41, "remote"))) { fail("Stale mutation") })
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            assertEquals(reminder, db.reminderDao().getById("r1"))
+            val local = journal.recordLocal("reminders", "r2") { "other" }
+            assertEquals(43L, local.revision.counter)
+            assertNotEquals("remote", local.revision.deviceId)
+        }
+    }
+
+    @Test fun inconsistentRemoteRevisionIsRejected() = runBlocking {
+        database().useDatabase { db ->
+            val journal = SyncJournal(db)
+            val remote = SyncChange("r1", SyncRevision(42, "remote"), "payload")
+            journal.applyRemote("reminders", remote) { db.reminderDao().save(reminder) }
+            try {
+                journal.applyRemote("reminders", remote.copy(payload = null)) {
+                    fail("Inconsistent mutation")
+                }
+                fail("Expected rejection")
+            } catch (_: IllegalArgumentException) {
+                assertEquals(reminder, db.reminderDao().getById("r1"))
+                assertEquals("payload", db.syncDao().record("reminders", "r1")!!.payload)
+            }
+        }
+    }
+
     @Test fun invalidPayloadRollsBackDomainMutation() = runBlocking {
         database().useDatabase { db ->
             try {
