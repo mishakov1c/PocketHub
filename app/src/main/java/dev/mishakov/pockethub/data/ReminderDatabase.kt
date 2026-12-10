@@ -1,6 +1,10 @@
 package dev.mishakov.pockethub.data
 
 import android.content.Context
+import dev.mishakov.pockethub.sync.SyncClockEntity
+import dev.mishakov.pockethub.sync.SyncRecordEntity
+import dev.mishakov.pockethub.sync.SyncOutboxEntity
+import dev.mishakov.pockethub.sync.SyncDao
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -17,14 +21,18 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         ReminderEntity::class,
         TimerSessionEntity::class,
         PomodoroSettingsEntity::class,
-        TabataPresetEntity::class
+        TabataPresetEntity::class,
+        SyncClockEntity::class,
+        SyncRecordEntity::class,
+        SyncOutboxEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun timerDao(): TimerDao
+    internal abstract fun syncDao(): SyncDao
 
     companion object {
         // Migration preserves all user's reminders created in version 1.
@@ -62,6 +70,14 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE TABLE IF NOT EXISTS sync_clock (id INTEGER NOT NULL PRIMARY KEY, deviceId TEXT NOT NULL, counter INTEGER NOT NULL)")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS sync_records (collection TEXT NOT NULL, recordId TEXT NOT NULL, counter INTEGER NOT NULL, deviceId TEXT NOT NULL, payload TEXT, schemaVersion INTEGER NOT NULL, PRIMARY KEY(collection, recordId))")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS sync_outbox (deviceId TEXT NOT NULL, counter INTEGER NOT NULL, collection TEXT NOT NULL, recordId TEXT NOT NULL, payload TEXT, schemaVersion INTEGER NOT NULL, PRIMARY KEY(deviceId, counter))")
+            }
+        }
+
         @Volatile private var instance: ReminderDatabase? = null
 
         fun getInstance(context: Context): ReminderDatabase =
@@ -70,7 +86,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     context.applicationContext,
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
     }
 }
