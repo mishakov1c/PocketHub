@@ -41,4 +41,16 @@ class ApkIntegrityTest {
         assertTrue(result.exceptionOrNull() is CancellationException)
         assertFalse(file.exists())
     }
+    @Test fun cachedFileIsRevalidated() {
+        val file = folder.newFile()
+        file.writeBytes(bytes)
+        ApkIntegrity.verify(file, release)
+        val modified = bytes.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        file.writeBytes(modified)
+        assertTrue(runCatching { ApkIntegrity.verify(file, release) }.isFailure)
+        file.writeBytes(bytes + byteArrayOf(0))
+        assertTrue(runCatching { ApkIntegrity.verify(file, release) }.isFailure)
+        file.delete()
+        assertTrue(runCatching { ApkIntegrity.verify(file, release) }.isFailure)
+    }
 }
