@@ -15,13 +15,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class SyncJournalTest {
     private fun database() = Room.inMemoryDatabaseBuilder(
-        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
+        RuntimeEnvironment.getApplication<android.app.Application>(), ReminderDatabase::class.java
     ).build()
 
     private val reminder = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
 
     @Test fun writesAndDeletesAreJournaled() = runBlocking {
-        database().use { db ->
+        database().useDatabase { db ->
             val journal = SyncJournal(db)
             val first = journal.recordLocal("reminders", "r1") {
                 db.reminderDao().save(reminder)
@@ -42,7 +42,7 @@ class SyncJournalTest {
     }
 
     @Test fun invalidPayloadRollsBackDomainMutation() = runBlocking {
-        database().use { db ->
+        database().useDatabase { db ->
             try {
                 SyncJournal(db).recordLocal("reminders", "r1") {
                     db.reminderDao().save(reminder)
@@ -59,3 +59,6 @@ class SyncJournalTest {
         }
     }
 }
+
+private suspend fun <T> ReminderDatabase.useDatabase(block: suspend (ReminderDatabase) -> T): T =
+    try { block(this) } finally { close() }
