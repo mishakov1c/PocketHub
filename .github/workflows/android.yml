@@ -86,7 +86,7 @@ jobs:
             cmp build/legacy/before.json build/legacy/after.json
             adb uninstall dev.mishakov.pockethub.release.dev.test
             adb uninstall dev.mishakov.pockethub.release.dev
-            gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
+            gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
             adb shell wm density 360

@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -26,7 +25,7 @@ class DevDataTransferTest {
     @Test
     fun importsAndReexportsDataFromTheOriginalCiApk() = runBlocking {
         val instrument = InstrumentationRegistry.getInstrumentation()
-        assumeTrue(InstrumentationRegistry.getArguments().getString("legacyTransfer") == "true")
+        assertEquals("Dedicated legacy fixture run required", "true", InstrumentationRegistry.getArguments().getString("legacyTransfer"))
         val context = instrument.targetContext
         val file = File(context.filesDir, "transfer-fixture.json")
         val contents = file.inputStream().use { PocketHubBackup.read(it) }

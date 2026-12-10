@@ -9,15 +9,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -58,7 +59,7 @@ internal fun ExerciseCard(label: String, exercise: String, size: TextUnit, tag: 
     HubCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
-            ExerciseName(exercise, size, Modifier.fillMaxWidth().testTag(tag))
+            ExerciseName(exercise, size, Modifier.fillMaxWidth(), tag = tag)
         }
     }
 }
@@ -68,20 +69,39 @@ internal fun ExerciseName(
     name: String,
     size: TextUnit,
     modifier: Modifier,
-    textAlign: TextAlign = TextAlign.Start
+    textAlign: TextAlign = TextAlign.Start,
+    tag: String
 ) {
-    BasicText(
-        name,
-        modifier,
-        style = MaterialTheme.typography.headlineSmall.copy(
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = textAlign,
-            lineHeight = TextUnit.Unspecified
-        ),
-        maxLines = 2,
-        autoSize = TextAutoSize.StepBased(minFontSize = minOf(1f, size.value * 0.17f).sp, maxFontSize = size)
+    val style = MaterialTheme.typography.headlineSmall.copy(
+        color = MaterialTheme.colorScheme.onSurface,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = textAlign,
+        lineHeight = TextUnit.Unspecified
     )
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier = modifier) {
+        // Measure with the actual available bounds, and recompute when the
+        // selected size changes. Do not reuse an auto-size layout from a previous mode.
+        val bounds = constraints.copy(minWidth = 0, minHeight = 0)
+        val fitted = remember(name, size, style, bounds, measurer) {
+            fun fits(value: Float): Boolean = !measurer.measure(
+                text = name,
+                style = style.copy(fontSize = value.sp),
+                maxLines = 2,
+                constraints = bounds
+            ).hasVisualOverflow
+            if (fits(size.value)) size else {
+                var low = 1f
+                var high = size.value
+                repeat(12) {
+                    val mid = (low + high) / 2f
+                    if (fits(mid)) low = mid else high = mid
+                }
+                low.sp
+            }
+        }
+        BasicText(name, modifier = Modifier.testTag(tag), style = style.copy(fontSize = fitted), maxLines = 2)
+    }
 }
 
 /** Settings card that folds away while a workout is running on a wide screen. */

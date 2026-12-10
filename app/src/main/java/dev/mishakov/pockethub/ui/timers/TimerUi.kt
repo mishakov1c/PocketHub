@@ -282,8 +282,9 @@ internal fun TimerRing(
                     ExerciseName(
                         exercise,
                         fitFont(42f, d * 0.092f) * exerciseScale,
-                        Modifier.heightIn(max = diameter * 0.37f).testTag("tabata-ring-exercise"),
-                        TextAlign.Center
+                        Modifier.heightIn(max = diameter * 0.37f),
+                        TextAlign.Center,
+                        tag = "tabata-ring-exercise"
                     )
                 }
                 Text(
