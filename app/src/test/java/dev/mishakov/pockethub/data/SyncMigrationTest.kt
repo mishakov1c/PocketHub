@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class SyncMigrationTest {
     @Test fun migrateAndReopen() = runBlocking {
-        val context = RuntimeEnvironment.getApplication<android.app.Application>()
+        val context: android.app.Application = RuntimeEnvironment.getApplication()
         val name = "sync-migration-test.db"
         context.deleteDatabase(name)
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
