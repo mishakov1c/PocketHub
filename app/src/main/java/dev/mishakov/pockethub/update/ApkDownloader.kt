@@ -20,7 +20,7 @@ internal object ApkDownloader {
         withContext(Dispatchers.IO) {
             val directory = File(context.cacheDir, "updates")
             require(directory.isDirectory || directory.mkdirs())
-            val partial = File.createTempFile("download-", ".part", directory)
+            val partial = File.createTempFile("download-", ".apk", directory)
             try {
                 var url = URL(release.url)
                 require(url.host == "github.com")
@@ -56,7 +56,7 @@ internal object ApkDownloader {
                 require(completed) { "Too many redirects" }
                 coroutineContext.ensureActive()
                 ApkIdentity.verify(context, partial, release)
-                val destination = File(directory, "verified.apk")
+                val destination = File(directory, "verified-${java.util.UUID.randomUUID()}.apk")
                 require(partial.renameTo(destination)) { "Cannot store verified APK" }
                 destination
             } finally {
