@@ -74,8 +74,7 @@ jobs:
             adb shell cmd uimode night yes
             adb shell settings put secure show_ime_with_hard_keyboard 1
             gradle :app:assembleDebugAndroidTest --no-daemon
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            bash tools/ci_install_transfer_apks.sh
             python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
             python3 tools/export_dev_data.py build/legacy/before.json
             adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p files
@@ -85,7 +84,8 @@ jobs:
             grep -F 'OK (1 test)' build/legacy-transfer-test.txt
             python3 tools/export_dev_data.py build/legacy/after.json
             cmp build/legacy/before.json build/legacy/after.json
-            adb shell pm clear dev.mishakov.pockethub.release.dev
+            adb uninstall dev.mishakov.pockethub.release.dev.test
+            adb uninstall dev.mishakov.pockethub.release.dev
             gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
