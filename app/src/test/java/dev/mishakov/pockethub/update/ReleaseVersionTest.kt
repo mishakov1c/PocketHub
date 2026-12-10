@@ -1,0 +1,28 @@
+package dev.mishakov.pockethub.update
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReleaseVersionTest {
+    private fun v(s: String) = requireNotNull(ReleaseVersion.parse(s))
+    private fun release(s: String) = UpdateRelease(v(s), s, "", "", 1, "")
+    @Test fun numericOrdering() {
+        assertTrue(v("0.12.0-beta.10") > v("0.12.0-beta.2"))
+        assertTrue(v("0.12.0") > v("0.12.0-beta.10"))
+        assertTrue(v("0.13.0-beta.1") > v("0.12.9"))
+        assertEquals(v("0.12.0"), v("v0.12.0"))
+    }
+    @Test fun invalidVersions() {
+        listOf("", "0.12", "0.12.0-dev", "0.12.0-beta.0", "0.12.0-beta.01",
+            "0.12.0-beta.9999999999", "00.12.0").forEach {
+            assertNull(it, ReleaseVersion.parse(it))
+        }
+    }
+    @Test fun channelAndDowngrade() {
+        val releases = listOf(release("0.11.0"), release("0.12.0"), release("0.13.0-beta.2"))
+        assertEquals(v("0.12.0"), selectUpdate(v("0.12.0-beta.1"), releases, false)?.version)
+        assertEquals(v("0.13.0-beta.2"), selectUpdate(v("0.12.0-beta.1"), releases, true)?.version)
+        assertNull(selectUpdate(v("0.13.0-beta.2"), releases, true))
+        assertNull(selectUpdate(v("0.12.0"), releases, false))
+    }
+}
