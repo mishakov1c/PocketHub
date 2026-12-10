@@ -21,3 +21,11 @@ All builds/tests via GitHub CI. Separate branch; merge/rebase beta.2 after its a
 
 ## Open decisions
 Provider, authentication, remote encryption, conflict UX, sync frequency, scope beyond reminders, final version number. No provider selected yet.
+
+## Existing schema audit (base 11b97bf)
+Room database version 3, pockethub-reminders.db. Existing reminders already use a String primary key; verify UUID generation and legacy import before assuming all IDs are UUIDs. Preserve existing IDs during migration.
+ReminderEntity fields: id, title, dueLocal, repeat, active, repeatDay, repeatMonth, hourInterval, lastHandledLocal.
+ReminderRepository serializes save, setActive and delete using a shared mutationLock. DAO markHandled atomically records a delivered slot and disables once-only reminders. A delivery is not necessarily a user completion; do not conflate these concepts. Existing repository preserves active state and lastHandledLocal on ordinary edits, resets delivery state on schedule changes.
+Proposed migration 3→4 adds separate sync metadata and outbox tables, leaving existing reminder columns intact. Audit all DAO writers (including receivers and backup restore) before implementation. Local user changes and outbox writes must share a Room transaction, not just a mutex. Remote apply must not enqueue the same change again.
+Keep delivery bookkeeping device-local initially; decide explicitly whether once-only automatic deactivation propagates, since it can suppress another device's notification. No new completion field without a product decision. Existing active toggle and deletion are in scope.
+Timer tables already share the database but remain unchanged in the first migration. No destructive migration.
