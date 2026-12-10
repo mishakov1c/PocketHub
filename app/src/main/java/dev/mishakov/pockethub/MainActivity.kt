@@ -19,6 +19,7 @@ import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.PocketHubNavHost
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -51,6 +52,8 @@ class MainActivity : ComponentActivity() {
         val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
             ?.let { NavigationState.restore(it) } ?: NavigationState(initialDestination(intent))
         this.navigation = navigation
+        val versionName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        val updates = UpdateController.get(this, versionName)
 
         setContent {
             PocketHubTheme {
@@ -59,7 +62,9 @@ class MainActivity : ComponentActivity() {
                     repository = repository,
                     timerRepository = timerRepository,
                     scheduler = scheduler,
-                    permissionRevision = permissionRevision.intValue
+                    permissionRevision = permissionRevision.intValue,
+                    versionName = versionName,
+                    updates = updates
                 )
             }
         }

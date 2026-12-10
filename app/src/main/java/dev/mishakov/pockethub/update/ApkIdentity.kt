@@ -16,7 +16,13 @@ internal object ApkIdentity {
         val candidate = requireNotNull(pm.getPackageArchiveInfo(apk.absolutePath, flags)) {
             "Invalid APK"
         }
+        verify(installed, candidate, release)
+    }
+
+    fun verify(installed: PackageInfo, candidate: PackageInfo, release: UpdateRelease) {
         require(candidate.packageName == installed.packageName) { "Wrong package" }
+        val installedVersion = requireNotNull(installed.versionName?.let(ReleaseVersion::parse))
+        require(release.version > installedVersion) { "Release is not newer" }
         require(candidate.versionName == release.tag.removePrefix("v")) { "Wrong version" }
         require(versionCode(candidate) > versionCode(installed)) { "APK is not newer" }
         val current = certificates(installed)

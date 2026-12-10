@@ -20,6 +20,7 @@ import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
+import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -28,12 +29,14 @@ import kotlinx.coroutines.launch
  * branch, so adding a module never requires reworking the navigation itself.
  */
 @Composable
-fun PocketHubNavHost(
+internal fun PocketHubNavHost(
     navigation: NavigationState,
     repository: ReminderRepository,
     timerRepository: TimerRepository,
     scheduler: ReminderScheduler,
-    permissionRevision: Int
+    permissionRevision: Int,
+    versionName: String,
+    updates: UpdateController?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -78,6 +81,9 @@ fun PocketHubNavHost(
 
         PocketHubDestination.Settings -> SettingsScreen(
             onBack = { navigation.back() },
+            versionName = versionName,
+            updates = updates,
+            permissionRevision = permissionRevision,
             timersEnabled = timersEnabled,
             activeTimerCount = timerSessions.size,
             onDataRestored = {

@@ -21,26 +21,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.update.UpdateController
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     onBack: () -> Unit,
+    versionName: String,
+    updates: UpdateController?,
+    permissionRevision: Int,
     timersEnabled: Boolean,
     activeTimerCount: Int,
     onTimersEnabledChange: (Boolean) -> Unit,
     onDataRestored: () -> Unit
 ) {
-    val context = LocalContext.current
-    val versionName = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-            .getOrNull()
-            .orEmpty()
-    }
     var confirmDisable by remember { mutableStateOf(false) }
 
     Scaffold { insets ->
@@ -93,6 +90,8 @@ fun SettingsScreen(
             }
 
             BackupPanel(onDataRestored)
+
+            if (updates != null) UpdatePanel(updates, versionName, permissionRevision)
 
             HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page).padding(bottom = HubSpacing.page)) {
                 Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
