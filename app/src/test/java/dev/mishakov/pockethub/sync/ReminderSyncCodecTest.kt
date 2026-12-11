@@ -19,7 +19,7 @@ class ReminderSyncCodecTest {
     }
 
     @Test fun nullableFieldsAndInactiveStateSurvive() {
-        val inactive = item.copy(active = false, repeat = "daily", hourInterval = null, lastHandledLocal = null)
+        val inactive = item.copy(active = false, explicitlyActive = false, repeat = "daily", hourInterval = null, lastHandledLocal = null)
         assertEquals(inactive, ReminderSyncCodec.decode(inactive.id, ReminderSyncCodec.encode(inactive)))
     }
 
