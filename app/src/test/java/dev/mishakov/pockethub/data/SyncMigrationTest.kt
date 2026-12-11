@@ -25,7 +25,10 @@ class SyncMigrationTest {
         // Construct the v3 fixture from the unchanged domain tables, removing v4 and v5 additions.
         open().useDatabase { db -> db.reminderDao().save(reminder) }
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
-            legacy.execSQL("ALTER TABLE reminders DROP COLUMN explicitlyActive")
+            legacy.execSQL("ALTER TABLE reminders RENAME TO reminders_v5")
+            legacy.execSQL("CREATE TABLE reminders (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, dueLocal TEXT NOT NULL, repeat TEXT NOT NULL, active INTEGER NOT NULL, repeatDay INTEGER, repeatMonth INTEGER, hourInterval INTEGER, lastHandledLocal TEXT)")
+            legacy.execSQL("INSERT INTO reminders SELECT id, title, dueLocal, repeat, active, repeatDay, repeatMonth, hourInterval, lastHandledLocal FROM reminders_v5")
+            legacy.execSQL("DROP TABLE reminders_v5")
             legacy.execSQL("DROP TABLE sync_clock")
             legacy.execSQL("DROP TABLE sync_records")
             legacy.execSQL("DROP TABLE sync_outbox")
