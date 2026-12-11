@@ -10,6 +10,9 @@ enum class RepeatRule(val key: String, val title: String) {
     ONCE("once", "Без повтора"),
     HOURLY("hourly", "Каждые N часов"),
     DAILY("daily", "Ежедневно"),
+    WEEKDAYS("weekdays", "По будням"),
+    WEEKENDS("weekends", "По выходным"),
+    CUSTOM_WEEKDAYS("custom_weekdays", "Выбранные дни недели"),
     WEEKLY("weekly", "Еженедельно"),
     MONTHLY("monthly", "Ежемесячно"),
     YEARLY("yearly", "Ежегодно");
