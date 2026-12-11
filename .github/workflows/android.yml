@@ -205,7 +205,7 @@ jobs:
           printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           gh release download "$PREVIOUS_TAG" --pattern "$PREVIOUS_APK"
-          echo "3a3a1851f16e261e468ee4644a9136aeaa25029a110c7e2a9f167d2a05e8e8df  $PREVIOUS_APK" | sha256sum --check
+          echo "9d147d4fe3a7fe735f5232d13d582a404c3ac51a1b3ce61203f4fb1b1be724be  $PREVIOUS_APK" | sha256sum --check
           certificate_of() {
             "$tools/apksigner" verify --print-certs "$1" |
               awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
