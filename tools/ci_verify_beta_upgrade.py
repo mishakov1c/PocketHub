@@ -1,4 +1,4 @@
-"""Verify the signed in-place upgrade and a persisted beta.3 setting on a disposable emulator."""
+"""Verify the signed in-place upgrade and a persisted timer setting on a disposable emulator."""
 import re
 import subprocess
 import sys
@@ -65,19 +65,22 @@ def open_settings():
 
 def check_version(name, code):
     package = adb("shell", "dumpsys", "package", PACKAGE)
-    assert f"versionName={name}" in package and f"versionCode={code} " in package
+    names = re.findall(r"(?m)^[ \t]*versionName=(\S+)[ \t]*$", package)
+    codes = re.findall(r"(?m)^[ \t]*versionCode=(\d+)(?:[ \t]|$)", package)
+    if name not in names or code not in codes:
+        raise RuntimeError(f"Expected {PACKAGE} {name} ({code}), got names {names}, codes {codes}")
 
 
 if __name__ == "__main__":
-    previous, candidate = sys.argv[1:]
+    previous, candidate, previous_version, previous_code, candidate_version, candidate_code = sys.argv[1:]
     print(adb("install", previous).strip())
-    check_version("0.12.0-beta.3", 13)
+    check_version(previous_version, previous_code)
     open_settings()
     tap(timer_switch("false"))
     timer_switch("true")
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
-    check_version("0.12.0-beta.4", 14)
+    check_version(candidate_version, candidate_code)
     open_settings()
     timer_switch("true")
-    print("Installed beta.4 in place and verified the timer module stayed enabled")
+    print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

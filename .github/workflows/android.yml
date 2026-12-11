@@ -4,13 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.12.0-beta.4 после всех проверок'
+        description: 'Опубликовать 0.20.0-beta.1 после всех проверок'
         type: boolean
         default: false
       verify_signing:
-        description: 'Проверить исходный APK и доступность его ключа без публикации'
+        description: 'Проверить опубликованный APK 0.12.0-beta.4 и его ключ без публикации'
         type: boolean
         default: false
+
+env:
+  BETA_VERSION: '0.20.0-beta.1'
+  BETA_VERSION_CODE: '15'
+  PREVIOUS_VERSION: '0.12.0-beta.4'
+  PREVIOUS_VERSION_CODE: '14'
+  PREVIOUS_APK_SHA256: '022baed9ce0ec353eeda49e3439f7540e6eae030db1e6018019821238ec7fcb2'
 
 jobs:
   debug-build:
@@ -159,7 +166,7 @@ jobs:
           if-no-files-found: error
 
   publish-beta:
-    if: inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/beta-0.12.0-2'
+    if: inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -168,15 +175,18 @@ jobs:
     concurrency:
       group: pockethub-beta-publication
       cancel-in-progress: false
-    env:
-      APK: PocketHub-0.12.0-beta.4.apk
-      TAG: v0.12.0-beta.4
-      PREVIOUS_APK: PocketHub-0.12.0-beta.3.apk
-      PREVIOUS_TAG: v0.12.0-beta.3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Set release asset names
+        run: |
+          {
+            echo "APK=PocketHub-$BETA_VERSION.apk"
+            echo "TAG=v$BETA_VERSION"
+            echo "PREVIOUS_APK=PocketHub-$PREVIOUS_VERSION.apk"
+            echo "PREVIOUS_TAG=v$PREVIOUS_VERSION"
+          } >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: PocketHub-beta-unsigned
@@ -204,8 +214,8 @@ jobs:
           [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
           printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          gh release download "$PREVIOUS_TAG" --pattern "$PREVIOUS_APK"
-          echo "9d147d4fe3a7fe735f5232d13d582a404c3ac51a1b3ce61203f4fb1b1be724be  $PREVIOUS_APK" | sha256sum --check
+          gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PREVIOUS_APK"
+          echo "$PREVIOUS_APK_SHA256  $PREVIOUS_APK" | sha256sum --check
           certificate_of() {
             "$tools/apksigner" verify --print-certs "$1" |
               awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
@@ -218,7 +228,7 @@ jobs:
           certificate=$(certificate_of "$APK")
           test "$certificate" = "$previous_certificate"
           "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
-          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='14' versionName='0.12.0-beta.4'" "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
           echo "Сертификат SHA-256: $certificate"
 
@@ -229,13 +239,16 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published beta.3 to signed beta.4 on Android 35
+      - name: Upgrade published 0.12.0-beta.4 to signed 0.20.0-beta.1 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          script: python3 tools/ci_verify_beta_upgrade.py "$PREVIOUS_APK" "$APK"
+          script: >-
+            python3 tools/ci_verify_beta_upgrade.py
+            "$PREVIOUS_APK" "$APK"
+            "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
 
       - name: Publish and verify GitHub Pre-release
         env:
@@ -247,7 +260,7 @@ jobs:
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.4.md
+              --draft --prerelease --latest=false --notes-file "docs/release-$BETA_VERSION.md"
           fi
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
@@ -276,7 +289,7 @@ jobs:
           python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
 
   verify-release-signing:
-    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/beta-0.12.0-2'
+    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -296,15 +309,15 @@ jobs:
           EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          file=PocketHub-0.12.0-beta.1.apk
-          gh release download v0.12.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$file"
-          echo "db902b2e2bf7cd99dad4fed66d1198959c8017c42e07892437450abf8070edb9  $file" | sha256sum --check
+          file="PocketHub-$PREVIOUS_VERSION.apk"
+          gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          echo "$PREVIOUS_APK_SHA256  $file" | sha256sum --check
           tools="$ANDROID_HOME/build-tools/36.0.0"
           certificate=$("$tools/apksigner" verify --print-certs "$file" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
           test "$certificate" = "$EXPECTED_CERT"
           "$tools/aapt" dump badging "$file" > "$RUNNER_TEMP/pockethub-badging.txt"
-          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='11' versionName='0.12.0-beta.1'" "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_VERSION_CODE' versionName='$PREVIOUS_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
       - name: Verify access to the original private key
         env:
