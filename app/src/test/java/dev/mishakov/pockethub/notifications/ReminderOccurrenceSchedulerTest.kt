@@ -164,7 +164,7 @@ class ReminderOccurrenceSchedulerTest {
         val change = SyncChange(
             moved.id, SyncRevision(100, "remote"), ReminderOccurrenceCodec.encode(moved)
         )
-        ReminderSyncCoordinator(app, database).applyRemote(change, occurrenceCollection = true)
+        ReminderSyncCoordinator(app, database, clock).applyRemote(change, occurrenceCollection = true)
         assertTrue(notifications.activeNotifications.isEmpty())
         assertEquals(Instant.parse("2026-12-11T10:30:00Z").toEpochMilli(),
             shadowOf(alarms).scheduledAlarms.last().triggerAtMs)
@@ -174,8 +174,9 @@ class ReminderOccurrenceSchedulerTest {
         assertEquals(1, notifications.activeNotifications.size)
         assertEquals("2026-12-11T10:30:00", notifications.activeNotifications.single()
             .notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT))
-        // The old 10:00 occurrence was never delivered.
-        assertEquals("2026-12-11T09:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
+        // The original 10:00 occurrence was delivered once before the remote move.
+        // Delivering the moved exception must not advance the planned marker.
+        assertEquals("2026-12-11T10:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
     }
 
     @Test fun reconcileUsesTheStoredDeliveredMarkerAfterRestart() = runBlocking {
