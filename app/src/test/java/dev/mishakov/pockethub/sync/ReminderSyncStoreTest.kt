@@ -128,4 +128,34 @@ class ReminderSyncStoreTest {
             assertEquals(deleted, db.syncDao().pending(10))
         }
     }
+
+    @Test fun onceDeliveryIsLocalAndRemoteEditsDoNotReplayIt() = runBlocking {
+        withDb { db ->
+            val once = item.copy(repeat = "once")
+            val repository = ReminderRepository(db)
+            val dao = db.reminderDao()
+            repository.save(once)
+            assertEquals(1, dao.markHandled(once.id, once.dueLocal, once.dueLocal))
+            assertFalse(dao.getById(once.id)!!.active)
+            assertTrue(dao.getById(once.id)!!.explicitlyActive)
+            assertEquals(1, db.syncDao().pending(10).size)
+            repository.save(dao.getById(once.id)!!.copy(title = "Local edit"))
+            assertTrue(ReminderSyncCodec.decode(once.id, db.syncDao().pending(10).last().payload!!).active)
+            val store = ReminderSyncStore(db)
+            store.applyRemote(SyncChange(once.id, SyncRevision(100, "remote"),
+                ReminderSyncCodec.encode(once.copy(title = "Remote edit"))))
+            assertFalse(dao.getById(once.id)!!.active)
+            assertEquals(once.dueLocal, dao.getById(once.id)!!.lastHandledLocal)
+            repository.setActive(once.id, false)
+            assertFalse(dao.getById(once.id)!!.explicitlyActive)
+            repository.setActive(once.id, true)
+            assertTrue(dao.getById(once.id)!!.active)
+            assertNull(dao.getById(once.id)!!.lastHandledLocal)
+            dao.markHandled(once.id, once.dueLocal, once.dueLocal)
+            store.applyRemote(SyncChange(once.id, SyncRevision(200, "remote"),
+                ReminderSyncCodec.encode(once.copy(dueLocal = "2026-12-11T09:00:00"))))
+            assertTrue(dao.getById(once.id)!!.active)
+            assertNull(dao.getById(once.id)!!.lastHandledLocal)
+        }
+    }
 }
