@@ -15,5 +15,6 @@ data class ReminderEntity(
     val repeatDay: Int?,
     val repeatMonth: Int?,
     val hourInterval: Int? = null,
-    val lastHandledLocal: String? = null
+    val lastHandledLocal: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "1") val explicitlyActive: Boolean = active
 )
