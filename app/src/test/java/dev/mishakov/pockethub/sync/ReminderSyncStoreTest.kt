@@ -103,4 +103,29 @@ class ReminderSyncStoreTest {
             assertEquals(pending, db.syncDao().pending(10))
         }
     }
+
+    @Test fun importIsJournaledAndCannotResurrectDeletedReminder() = runBlocking {
+        withDb { db ->
+            val backup = dev.mishakov.pockethub.data.PocketHubBackup(RuntimeEnvironment.getApplication(), db)
+            val contents = dev.mishakov.pockethub.data.BackupContents(listOf(item), emptyList(), null, emptyMap())
+            backup.restore(contents)
+            val changes = db.syncDao().pending(10)
+            assertEquals(1, changes.size)
+            assertEquals(item, ReminderSyncCodec.decode(item.id, changes.single().payload!!))
+            backup.restore(contents)
+            assertEquals(changes, db.syncDao().pending(10))
+            ReminderRepository(db).delete(item.id)
+            val deleted = db.syncDao().pending(10)
+            try {
+                backup.restore(contents.copy(reminders = listOf(item.copy(id = "new"), item)))
+                fail("Expected backup conflict")
+            } catch (_: dev.mishakov.pockethub.data.BackupConflict) {
+                // Both the earlier import and its journal entry must roll back.
+            }
+            assertNull(db.reminderDao().getById(item.id))
+            assertNull(db.reminderDao().getById("new"))
+            assertNull(db.syncDao().record("reminders", "new"))
+            assertEquals(deleted, db.syncDao().pending(10))
+        }
+    }
 }
