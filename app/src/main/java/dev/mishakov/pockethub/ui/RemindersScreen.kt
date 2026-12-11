@@ -3,7 +3,10 @@ package dev.mishakov.pockethub.ui
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -62,10 +65,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.pendingOccurrences
 import dev.mishakov.pockethub.model.ReminderDates
-import dev.mishakov.pockethub.model.ReminderRecurrence
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.ui.theme.HubCard
@@ -165,6 +169,23 @@ fun RemindersScreen(
         return
     }
 
+    val context = LocalContext.current
+    var clockRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                clockRevision++
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_TIME_TICK).apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    val now = remember(clockRevision, permissionRevision, rows) { ZonedDateTime.now() }
+
     Scaffold(
         modifier = Modifier.onGloballyPositioned { screenCoordinates = it }.pointerInput(Unit) {
             awaitEachGesture {
@@ -234,7 +255,7 @@ fun RemindersScreen(
                         onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
                     ) { compact ->
-                        ReminderRow(item, compact, onToggle = { active ->
+                        ReminderRow(item, compact, now, onToggle = { active ->
                             revealedId = null
                             scope.launch {
                                 try {
@@ -358,24 +379,32 @@ private fun PermissionCard(
 private fun ReminderRow(
     item: ReminderEntity,
     compact: Boolean,
+    now: ZonedDateTime,
     onToggle: (Boolean) -> Unit
 ) {
     val rule = RepeatRule.fromKey(item.repeat)
     val original = ReminderDates.parseStorage(item.dueLocal)
-    val now = ZonedDateTime.now()
-    val surrounding = original?.let { ReminderRecurrence.around(it, rule, item.hourInterval, now) }
-    val overdue = item.active && surrounding?.latestDue != null &&
-        ReminderRecurrence.isUnseen(item.lastHandledLocal, surrounding.latestDue)
-    val next = surrounding?.nextDue?.let { upcoming ->
-        val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
-        if (handled != null && !upcoming.isAfter(handled)) {
-            ReminderRecurrence.around(original, rule, item.hourInterval, handled).nextDue
-        } else upcoming
+    val pending = if (item.active) item.pendingOccurrences(now) else null
+    val overdue = pending?.latestDue != null
+    val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null
+    val shownTime = if (item.active) pending?.nextDue ?: pending?.latestDue else original
+    val repeatLabel = when (rule) {
+        RepeatRule.HOURLY -> buildString {
+            append(item.hourInterval?.let { "Каждые $it ч" } ?: rule.title)
+            if (item.quietStartHour != null && item.quietEndHour != null) {
+                append(" · Тихие часы ${quietHourLabel(item.quietStartHour)}–${quietHourLabel(item.quietEndHour)}")
+            }
+        }
+        RepeatRule.CUSTOM_WEEKDAYS -> weekdayLabels.filterIndexed { index, _ ->
+            ((item.repeatWeekdays ?: 0) and (1 shl index)) != 0
+        }.joinToString(", ").ifEmpty { rule.title }
+        else -> rule.title
     }
-
-    val repeatLabel = if (rule == RepeatRule.HOURLY && item.hourInterval != null) {
-        "Каждые " + item.hourInterval + " ч"
-    } else rule.title
+    val status = when {
+        overdue -> " · Ожидает уведомления"
+        delivered -> " · Доставлено на этом устройстве"
+        else -> ""
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 86.dp)
@@ -387,18 +416,18 @@ private fun ReminderRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                (if (item.active) next ?: original else original)?.let { shortWhen(it, now.toLocalDate()) }
-                    ?: ReminderDates.formatDisplay(item.dueLocal),
+                shownTime?.let { shortWhen(it.atZone(now.zone).toLocalDateTime(), now.toLocalDate()) }
+                    ?: "Нет ближайшего срабатывания",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                repeatLabel + if (overdue) " · Ожидает уведомления" else "",
+                repeatLabel + status,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        HubSwitch(item.active, onToggle, Modifier.semantics { contentDescription = "Активно: ${item.title}" })
+        HubSwitch(item.explicitlyActive, onToggle, Modifier.semantics { contentDescription = "Активно: ${item.title}" })
     }
 }
 

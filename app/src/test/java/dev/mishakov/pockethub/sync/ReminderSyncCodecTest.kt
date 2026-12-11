@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderEntity
 import org.junit.Assert.*
+import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,5 +41,40 @@ class ReminderSyncCodecTest {
     @Test(expected = IllegalArgumentException::class)
     fun invalidDateRejected() {
         ReminderSyncCodec.decode(item.id, ReminderSyncCodec.encode(item.copy(dueLocal = "invalid")))
+    }
+
+    @Test fun oldPayloadWithoutScheduleFieldsStillDecodes() {
+        val payload = """{"id":"r1","title":"Old hourly","dueLocal":"2026-12-10T09:00:00","repeat":"hourly","active":true,"repeatDay":null,"repeatMonth":null,"hourInterval":2}"""
+        assertEquals(item.copy(title = "Old hourly", lastHandledLocal = null), ReminderSyncCodec.decode(item.id, payload))
+    }
+
+    @Test fun extendedSchedulesRoundTrip() {
+        val quiet = item.copy(quietStartHour = 22, quietEndHour = 9)
+        val custom = item.copy(repeat = "custom_weekdays", hourInterval = null, repeatWeekdays = 65)
+        for (schedule in listOf(quiet, custom)) {
+            assertEquals(
+                schedule.copy(lastHandledLocal = null),
+                ReminderSyncCodec.decode(schedule.id, ReminderSyncCodec.encode(schedule))
+            )
+        }
+    }
+
+    @Test fun malformedExtendedSchedulesAreRejected() {
+        val custom = item.copy(repeat = "custom_weekdays", hourInterval = null)
+        val invalid = listOf(
+            custom, custom.copy(repeatWeekdays = 0), custom.copy(repeatWeekdays = 128),
+            item.copy(repeatWeekdays = 1), item.copy(quietStartHour = 22),
+            item.copy(quietStartHour = 22, quietEndHour = 22),
+            item.copy(quietStartHour = -1, quietEndHour = 9),
+            item.copy(hourInterval = 24, quietStartHour = 8, quietEndHour = 10),
+            custom.copy(repeatWeekdays = 1, quietStartHour = 22, quietEndHour = 9)
+        )
+        invalid.forEach { schedule ->
+            assertThrows(IllegalArgumentException::class.java) {
+                ReminderSyncCodec.decode(schedule.id, ReminderSyncCodec.encode(schedule))
+            }
+        }
+        val nonInteger = JSONObject(ReminderSyncCodec.encode(custom)).put("repeatWeekdays", "1")
+        assertThrows(ClassCastException::class.java) { ReminderSyncCodec.decode(custom.id, nonInteger.toString()) }
     }
 }

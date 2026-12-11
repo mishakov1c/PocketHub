@@ -8,6 +8,13 @@ object ReminderScheduleFilter {
     const val WEEKENDS = 96
     const val ALL_DAYS = 127
 
+    fun weekdayMask(rule: RepeatRule, customMask: Int?): Int? = when (rule) {
+        RepeatRule.WEEKDAYS -> WEEKDAYS
+        RepeatRule.WEEKENDS -> WEEKENDS
+        RepeatRule.CUSTOM_WEEKDAYS -> customMask ?: 0
+        else -> null
+    }
+
     fun validWeekdays(mask: Int): Boolean = mask in 1..ALL_DAYS
 
     fun includesDay(mask: Int, date: LocalDateTime): Boolean =

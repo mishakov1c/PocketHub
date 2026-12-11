@@ -10,9 +10,8 @@ import dev.mishakov.pockethub.MainActivity
 import dev.mishakov.pockethub.data.ReminderDao
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.pendingOccurrences
 import dev.mishakov.pockethub.model.ReminderDates
-import dev.mishakov.pockethub.model.ReminderRecurrence
-import dev.mishakov.pockethub.model.RepeatRule
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDateTime
@@ -65,9 +64,7 @@ class ReminderScheduler(
                         val active = dao.getActive()
                         ReminderDiagnostics.record(context, "ACTIVE_ROWS count=${active.size}")
                         for (item in active) {
-                            val anchor = ReminderDates.parseStorage(item.dueLocal) ?: continue
-                            val rule = RepeatRule.fromKey(item.repeat)
-                            val latest = ReminderRecurrence.around(anchor, rule, item.hourInterval, now).latestDue
+                            val latest = item.pendingOccurrences(now).latestDue
                             ReminderDiagnostics.record(
                                 context,
                                 "ROW id=${item.id} rule=${item.repeat} anchor=${item.dueLocal} " +
@@ -76,9 +73,7 @@ class ReminderScheduler(
 
                             // A series of missed repeats produces one alert for the most recent
                             // occurrence, not one notification for every missed interval.
-                            if (canPost && latest != null &&
-                                ReminderRecurrence.isUnseen(item.lastHandledLocal, latest)
-                            ) {
+                            if (canPost && latest != null) {
                                 val slot = ReminderDates.formatStorage(latest)
                                 try {
                                     // Post first: a failed NotificationManager call must not consume the slot.
@@ -103,21 +98,9 @@ class ReminderScheduler(
                         val remaining = dao.getActive()
                         val planningNow = clock.instant().atZone(ZoneId.systemDefault())
                         next = remaining.mapNotNull { item ->
-                            val anchor = ReminderDates.parseStorage(item.dueLocal) ?: return@mapNotNull null
-                            val rule = RepeatRule.fromKey(item.repeat)
-                            val range = ReminderRecurrence.around(anchor, rule, item.hourInterval, planningNow)
-                            var upcoming = range.nextDue
-                            val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
-                            // A clock rollback must not schedule an already handled local slot
-                            // in the past (which would otherwise wake us every second).
-                            if (upcoming != null && handled != null && !upcoming.isAfter(handled)) {
-                                upcoming = ReminderRecurrence.around(anchor, rule, item.hourInterval, handled).nextDue
-                            }
-                            val future = upcoming?.atZone(planningNow.zone)?.toInstant()
-                            if (canPost && range.latestDue?.let {
-                                    ReminderRecurrence.isUnseen(item.lastHandledLocal, it)
-                                } == true
-                            ) {
+                            val range = item.pendingOccurrences(planningNow)
+                            val future = range.nextDue?.atZone(planningNow.zone)?.toInstant()
+                            if (canPost && range.latestDue != null) {
                                 // Also covers an occurrence becoming due while the first pass
                                 // was running. Do not silently advance to the next period.
                                 val retry = planningNow.toInstant().plusSeconds(60)

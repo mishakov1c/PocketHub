@@ -29,16 +29,49 @@ object ReminderRecurrence {
         now: ZonedDateTime,
         repeatWeekdays: Int? = null,
         quietStartHour: Int? = null,
-        quietEndHour: Int? = null
+        quietEndHour: Int? = null,
+        lastHandled: LocalDateTime? = null
     ): SurroundingOccurrences {
-        var range = around(anchor, rule, hourInterval, now.toLocalDateTime(), repeatWeekdays, quietStartHour, quietEndHour)
-        while (range.nextDue?.atZone(now.zone)?.toInstant()?.let { !it.isAfter(now.toInstant()) } == true) {
-            range = around(anchor, rule, hourInterval, requireNotNull(range.nextDue), repeatWeekdays, quietStartHour, quietEndHour)
+        val mask = ReminderScheduleFilter.weekdayMask(rule, repeatWeekdays)
+        val instant = now.toInstant()
+        fun rangeAt(time: LocalDateTime) =
+            around(anchor, rule, hourInterval, time, repeatWeekdays, quietStartHour, quietEndHour)
+
+        fun allowedAtResolvedTime(slot: ZonedDateTime): Boolean {
+            val local = slot.toLocalDateTime()
+            return (mask == null || ReminderScheduleFilter.includesDay(mask, local)) &&
+                (rule != RepeatRule.HOURLY || quietStartHour == null || quietEndHour == null ||
+                    !ReminderScheduleFilter.isQuiet(local.hour, quietStartHour, quietEndHour))
         }
-        while (range.latestDue?.atZone(now.zone)?.toInstant()?.isAfter(now.toInstant()) == true) {
-            range = around(anchor, rule, hourInterval, requireNotNull(range.latestDue).minusNanos(1), repeatWeekdays, quietStartHour, quietEndHour)
+        val range = rangeAt(now.toLocalDateTime())
+        var latest = range.latestDue
+        var next = range.nextDue
+        // In the second copy of an overlapped hour, a later wall-clock slot may already be due.
+        while (next != null && !next.atZone(now.zone).toInstant().isAfter(instant)) {
+            latest = next
+            next = rangeAt(next).nextDue
         }
-        return range
+        // In a gap, retain a future shifted slot as a candidate for the next alarm.
+        while (latest != null) {
+            val resolved = latest.atZone(now.zone)
+            if (allowedAtResolvedTime(resolved)) {
+                if (!resolved.toInstant().isAfter(instant)) break
+                if (next == null || !resolved.toInstant().isAfter(next.atZone(now.zone).toInstant())) {
+                    next = latest
+                }
+            }
+            latest = rangeAt(latest.minusNanos(1)).latestDue
+        }
+        // A clock rollback must not schedule an already handled local slot.
+        if (next != null && lastHandled != null && !next.isAfter(lastHandled)) {
+            next = rangeAt(lastHandled).nextDue
+        }
+        while (next != null) {
+            val resolved = next.atZone(now.zone)
+            if (resolved.toInstant().isAfter(instant) && allowedAtResolvedTime(resolved)) break
+            next = rangeAt(next).nextDue
+        }
+        return SurroundingOccurrences(latest, next)
     }
 
     fun around(
@@ -50,12 +83,7 @@ object ReminderRecurrence {
         quietStartHour: Int? = null,
         quietEndHour: Int? = null
     ): SurroundingOccurrences {
-        val mask = when (rule) {
-            RepeatRule.WEEKDAYS -> ReminderScheduleFilter.WEEKDAYS
-            RepeatRule.WEEKENDS -> ReminderScheduleFilter.WEEKENDS
-            RepeatRule.CUSTOM_WEEKDAYS -> repeatWeekdays ?: 0
-            else -> null
-        }
+        val mask = ReminderScheduleFilter.weekdayMask(rule, repeatWeekdays)
         if (mask != null) return ReminderScheduleFilter.aroundWeekdays(anchor, mask, now)
         if (rule == RepeatRule.HOURLY && (quietStartHour != null || quietEndHour != null)) {
             if (hourInterval == null || quietStartHour == null || quietEndHour == null ||

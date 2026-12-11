@@ -11,7 +11,6 @@ import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.sync.SyncJournal
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.model.ReminderDates
-import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerConfigCodec
@@ -53,6 +52,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
 
     suspend fun restore(backup: BackupContents): Unit = withContext(Dispatchers.IO + NonCancellable) {
         ReminderRepository.mutationLock.withLock {
+            backup.reminders.forEach(::validateReminder)
             val undoPreferences = mutableListOf<Pair<SharedPreferences, Map<String, Any?>>>()
             try {
                 database.withTransaction {
@@ -157,15 +157,16 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             repeatMonth = row.optionalInt("repeatMonth"),
             hourInterval = row.optionalInt("hourInterval"),
             lastHandledLocal = row.get("lastHandledLocal").takeUnless { it == JSONObject.NULL } as String?,
-            explicitlyActive = if (row.has("explicitlyActive")) row.get("explicitlyActive") as Boolean else row.get("active") as Boolean
-        ).also { item ->
+            explicitlyActive = if (row.has("explicitlyActive")) row.get("explicitlyActive") as Boolean else row.get("active") as Boolean,
+            repeatWeekdays = row.optionalInt("repeatWeekdays", required = false),
+            quietStartHour = row.optionalInt("quietStartHour", required = false),
+            quietEndHour = row.optionalInt("quietEndHour", required = false)
+        ).also(::validateReminder)
+
+        private fun validateReminder(item: ReminderEntity) {
             require(item.id.isNotBlank() && item.title.isNotBlank())
-            require(ReminderDates.parseStorage(item.dueLocal) != null)
             require(item.lastHandledLocal == null || ReminderDates.parseStorage(item.lastHandledLocal) != null)
-            require(RepeatRule.entries.any { it.key == item.repeat })
-            require(item.repeatDay == null || item.repeatDay in 1..31)
-            require(item.repeatMonth == null || item.repeatMonth in 1..12)
-            require(item.repeat != RepeatRule.HOURLY.key || item.hourInterval in 1..24)
+            require(item.scheduleIssue() == null) { "Invalid reminder schedule" }
         }
 
         private fun readPreset(row: JSONObject) = TabataPresetEntity(
@@ -192,7 +193,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
 
         private fun JSONObject.string(key: String): String = get(key) as String
         private fun JSONObject.integer(key: String): Int = get(key) as Int
-        private fun JSONObject.optionalInt(key: String): Int? = get(key).takeUnless { it == JSONObject.NULL } as Int?
+        private fun JSONObject.optionalInt(key: String, required: Boolean = true): Int? =
+            if (!required && !has(key)) null else get(key).takeUnless { it == JSONObject.NULL } as Int?
         private fun JSONObject.long(key: String): Long = when (val number = get(key)) {
             is Int -> number.toLong()
             is Long -> number
@@ -220,6 +222,9 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             .put("repeatDay", repeatDay ?: JSONObject.NULL).put("repeatMonth", repeatMonth ?: JSONObject.NULL)
             .put("hourInterval", hourInterval ?: JSONObject.NULL).put("lastHandledLocal", lastHandledLocal ?: JSONObject.NULL)
             .put("explicitlyActive", explicitlyActive)
+            .put("repeatWeekdays", repeatWeekdays)
+            .put("quietStartHour", quietStartHour)
+            .put("quietEndHour", quietEndHour)
 
         private fun TabataPresetEntity.toJson() = JSONObject()
             .put("id", id).put("name", name).put("config", config).put("createdAtMs", createdAtMs)

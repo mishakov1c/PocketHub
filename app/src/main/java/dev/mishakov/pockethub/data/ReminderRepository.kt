@@ -25,18 +25,20 @@ class ReminderRepository private constructor(val dao: ReminderDao, private val j
 
     val reminders = dao.observeAll()
     suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) = mutationLock.withLock {
+        require(item.scheduleIssue() == null) { "Invalid reminder schedule" }
         val current = dao.getById(item.id)
-        val sameSchedule = current != null &&
-            current.dueLocal == item.dueLocal && current.repeat == item.repeat &&
-            current.hourInterval == item.hourInterval &&
-            current.repeatDay == item.repeatDay && current.repeatMonth == item.repeatMonth
-        mutate(item.id, allowCreate = true) { dao.save(
-            if (current == null) item else item.copy(
-                explicitlyActive = if (activeChanged) item.active else current.explicitlyActive,
-                active = if (activeChanged) item.active else if (sameSchedule) current.active else current.explicitlyActive,
-                lastHandledLocal = if (sameSchedule && !(activeChanged && item.active && item.repeat == "once")) current.lastHandledLocal else null
+        val saved = if (current == null) item else {
+            val sameSchedule = current.hasSameSchedule(item)
+            val explicitlyActive = if (activeChanged) item.active else current.explicitlyActive
+            val handled = current.lastHandledLocal.takeIf { sameSchedule }
+            item.copy(
+                explicitlyActive = explicitlyActive,
+                active = if (sameSchedule && !activeChanged) current.active
+                    else explicitlyActive && !(item.repeat == "once" && handled != null),
+                lastHandledLocal = handled
             )
-        ) }
+        }
+        mutate(item.id, allowCreate = true) { dao.save(saved) }
     }
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {

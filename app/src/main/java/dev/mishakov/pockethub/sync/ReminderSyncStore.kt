@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.sync
 import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.hasSameSchedule
 import kotlinx.coroutines.sync.withLock
 
 internal class ReminderSyncStore(private val database: ReminderDatabase) {
@@ -29,14 +30,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 } else {
                     val incoming = ReminderSyncCodec.decode(change.recordId, payload)
                     val current = reminders.getById(change.recordId)
-                    val sameSchedule = current != null &&
-                        current.dueLocal == incoming.dueLocal &&
-                        current.repeat == incoming.repeat &&
-                        current.hourInterval == incoming.hourInterval &&
-                        current.repeatDay == incoming.repeatDay &&
-                        current.repeatMonth == incoming.repeatMonth
-                    val preserveDelivery = sameSchedule && !(incoming.explicitlyActive && current?.explicitlyActive == false && incoming.repeat == "once")
-                    val handled = if (preserveDelivery) current?.lastHandledLocal else null
+                    val handled = current?.takeIf { it.hasSameSchedule(incoming) }?.lastHandledLocal
                     reminders.save(incoming.copy(
                         active = incoming.explicitlyActive && !(incoming.repeat == "once" && handled != null),
                         lastHandledLocal = handled

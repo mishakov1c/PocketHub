@@ -90,17 +90,19 @@ class ReminderSyncStoreTest {
             val clock = db.syncDao().clock()
             val record = db.syncDao().record("reminders", item.id)
             val pending = db.syncDao().pending(10)
-            try {
-                ReminderSyncStore(db).applyRemote(SyncChange(item.id, SyncRevision(100, "remote"),
-                    ReminderSyncCodec.encode(item.copy(id = "wrong"))))
-                fail("Expected mismatched record id rejection")
-            } catch (_: IllegalArgumentException) {
-                // Expected.
+            val store = ReminderSyncStore(db)
+            for (invalid in listOf(item.copy(id = "wrong"), item.copy(repeat = "custom_weekdays", repeatWeekdays = 128))) {
+                try {
+                    store.applyRemote(SyncChange(item.id, SyncRevision(100, "remote"), ReminderSyncCodec.encode(invalid)))
+                    fail("Expected invalid payload rejection")
+                } catch (_: IllegalArgumentException) {
+                    // Expected.
+                }
+                assertEquals(item, db.reminderDao().getById(item.id))
+                assertEquals(clock, db.syncDao().clock())
+                assertEquals(record, db.syncDao().record("reminders", item.id))
+                assertEquals(pending, db.syncDao().pending(10))
             }
-            assertEquals(item, db.reminderDao().getById(item.id))
-            assertEquals(clock, db.syncDao().clock())
-            assertEquals(record, db.syncDao().record("reminders", item.id))
-            assertEquals(pending, db.syncDao().pending(10))
         }
     }
 
@@ -149,13 +151,49 @@ class ReminderSyncStoreTest {
             repository.setActive(once.id, false)
             assertFalse(dao.getById(once.id)!!.explicitlyActive)
             repository.setActive(once.id, true)
-            assertTrue(dao.getById(once.id)!!.active)
-            assertNull(dao.getById(once.id)!!.lastHandledLocal)
-            dao.markHandled(once.id, once.dueLocal, once.dueLocal)
+            assertTrue(dao.getById(once.id)!!.explicitlyActive)
+            assertFalse(dao.getById(once.id)!!.active)
+            assertEquals(once.dueLocal, dao.getById(once.id)!!.lastHandledLocal)
+            store.applyRemote(SyncChange(once.id, SyncRevision(150, "remote"),
+                ReminderSyncCodec.encode(once.copy(explicitlyActive = false))))
+            store.applyRemote(SyncChange(once.id, SyncRevision(151, "remote"),
+                ReminderSyncCodec.encode(once)))
+            assertFalse(dao.getById(once.id)!!.active)
+            assertEquals(once.dueLocal, dao.getById(once.id)!!.lastHandledLocal)
             store.applyRemote(SyncChange(once.id, SyncRevision(200, "remote"),
                 ReminderSyncCodec.encode(once.copy(dueLocal = "2026-12-11T09:00:00"))))
             assertTrue(dao.getById(once.id)!!.active)
             assertNull(dao.getById(once.id)!!.lastHandledLocal)
+        }
+    }
+
+    @Test fun extendedFieldsAreJournaledAndResetDeliveryOnlyOnScheduleChanges() = runBlocking {
+        withDb { db ->
+            val repository = ReminderRepository(db)
+            val dao = db.reminderDao()
+            val store = ReminderSyncStore(db)
+            val hourly = item.copy(repeat = "hourly", hourInterval = 2, quietStartHour = 22, quietEndHour = 9)
+            repository.save(hourly)
+            assertEquals(hourly, ReminderSyncCodec.decode(item.id, db.syncDao().pending(10).single().payload!!))
+            assertEquals(1, dao.markHandled(item.id, item.dueLocal, item.dueLocal))
+
+            val renamed = hourly.copy(title = "New title")
+            repository.save(renamed)
+            assertEquals(item.dueLocal, dao.getById(item.id)?.lastHandledLocal)
+            val shiftedStart = renamed.copy(quietStartHour = 21)
+            repository.save(shiftedStart)
+            assertEquals(shiftedStart, dao.getById(item.id))
+            assertEquals(1, dao.markHandled(item.id, item.dueLocal, item.dueLocal))
+
+            val remoteQuiet = shiftedStart.copy(quietEndHour = 8)
+            store.applyRemote(SyncChange(item.id, SyncRevision(100, "remote"), ReminderSyncCodec.encode(remoteQuiet)))
+            assertEquals(remoteQuiet, dao.getById(item.id))
+            val custom = item.copy(repeat = "custom_weekdays", repeatWeekdays = 8)
+            repository.save(custom)
+            assertEquals(1, dao.markHandled(item.id, item.dueLocal, item.dueLocal))
+            val moreDays = custom.copy(repeatWeekdays = 9)
+            store.applyRemote(SyncChange(item.id, SyncRevision(200, "remote"), ReminderSyncCodec.encode(moreDays)))
+            assertEquals(moreDays, dao.getById(item.id))
         }
     }
 }

@@ -23,7 +23,12 @@ interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(item: ReminderEntity)
 
-    @Query("UPDATE reminders SET active = :active, explicitlyActive = :active, lastHandledLocal = CASE WHEN :active = 1 AND repeat = 'once' THEN NULL ELSE lastHandledLocal END WHERE id = :id")
+    @Query("""
+        UPDATE reminders SET
+            explicitlyActive = :active,
+            active = CASE WHEN repeat = 'once' AND lastHandledLocal IS NOT NULL THEN 0 ELSE :active END
+        WHERE id = :id
+    """)
     suspend fun setActive(id: String, active: Boolean)
 
     @Query("DELETE FROM reminders WHERE id = :id")

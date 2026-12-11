@@ -68,10 +68,19 @@ class ReminderMigrationTest {
         }
 
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
-            .addMigrations(ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4, ReminderDatabase.MIGRATION_4_5)
+            .addMigrations(
+                ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
+                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6
+            )
             .build()
 
         val updated = oldItems.last().copy(hourInterval = 2, lastHandledLocal = "2028-02-29T09:00:00")
+        val weekdays = ReminderEntity(
+            "custom", "Weekdays", "2026-11-20T10:00:00", "custom_weekdays", true, null, null, repeatWeekdays = 65
+        )
+        val quiet = weekdays.copy(
+            id = "quiet", repeat = "hourly", hourInterval = 2, repeatWeekdays = null, quietStartHour = 22, quietEndHour = 9
+        )
         val database = open()
         try {
             val migrated = database.reminderDao().observeAll().first()
@@ -80,15 +89,19 @@ class ReminderMigrationTest {
                 assertNull(it.hourInterval)
                 assertNull(it.lastHandledLocal)
             }
-            assertEquals(5, database.openHelper.writableDatabase.version)
+            assertEquals(6, database.openHelper.writableDatabase.version)
             database.reminderDao().save(updated)
+            database.reminderDao().save(weekdays)
+            database.reminderDao().save(quiet)
         } finally {
             database.close()
         }
         val reopened = open()
         try {
             assertEquals(updated, reopened.reminderDao().getById(updated.id))
-            assertEquals(oldItems.size, reopened.reminderDao().observeAll().first().size)
+            assertEquals(weekdays, reopened.reminderDao().getById(weekdays.id))
+            assertEquals(quiet, reopened.reminderDao().getById(quiet.id))
+            assertEquals(oldItems.size + 2, reopened.reminderDao().observeAll().first().size)
         } finally {
             reopened.close()
         }

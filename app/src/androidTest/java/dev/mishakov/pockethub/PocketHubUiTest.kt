@@ -1248,6 +1248,117 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun extendedReminderSchedulesCanBeCreatedEditedAndValidated() {
+        val weekly = "Дни недели · UI"
+        val hourly = "Тихие часы · UI"
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+
+        fun create(title: String) {
+            compose.onNodeWithContentDescription("Добавить напоминание").performClick()
+            compose.onNodeWithTag("reminder-title").performTextInput(title)
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            compose.onNodeWithTag("setting-Дата").performClick()
+            compose.onNodeWithTag("date-tomorrow").performClick()
+            compose.onNodeWithText("Готово").performClick()
+        }
+
+        fun repeatMenu() = compose.onNodeWithText("Повтор").performScrollTo().performClick()
+        fun save() = compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        fun awaitCard(title: String) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("reminder-list")).fetchSemanticsNodes().isNotEmpty() &&
+                    runBlocking { remindersDaoRow(title) != null }
+            }
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+        }
+
+        fun edit(title: String) {
+            awaitCard(title)
+            val card = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
+            compose.runOnIdle { assertTrue(edit.action()) }
+        }
+
+        try {
+            create(weekly)
+            repeatMenu()
+            compose.onNodeWithText("По будням").assertExists()
+            compose.onNodeWithText("По выходным").assertExists()
+            compose.onNodeWithText("Выбранные дни недели").performClick()
+            save()
+            compose.onNodeWithText("Выберите хотя бы один день недели").assertExists()
+            compose.onNodeWithContentDescription("Понедельник").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Воскресенье").performScrollTo().performClick()
+            save()
+            edit(weekly)
+            compose.onNodeWithContentDescription("Воскресенье").performScrollTo().assertIsSelected().performClick()
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Продолжить редактирование").performClick()
+            save()
+            awaitCard(weekly)
+            assertEquals(1, runBlocking { remindersDaoRow(weekly)?.repeatWeekdays })
+
+            create(hourly)
+            repeatMenu()
+            compose.onNodeWithText("Каждые N часов").performClick()
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().performClick()
+            save()
+            edit(hourly)
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithTag("time-manual-toggle").performClick()
+            compose.onNodeWithTag("manual-minute").assertDoesNotExist()
+            compose.onNodeWithTag("manual-hour").performTextClearance()
+            compose.onNodeWithTag("manual-hour").performTextInput("22")
+            compose.onNodeWithText("Готово").performClick()
+            save()
+            compose.onNodeWithText("Начало и конец тихих часов должны различаться").assertExists()
+            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithTag("time-manual-toggle").performClick()
+            compose.onNodeWithTag("manual-hour").performTextClearance()
+            compose.onNodeWithTag("manual-hour").performTextInput("7")
+            compose.onNodeWithText("Готово").performClick()
+            save()
+            awaitCard(hourly)
+            val saved = runBlocking { remindersDaoRow(hourly) }
+            assertEquals(22, saved?.quietStartHour)
+            assertEquals(7, saved?.quietEndHour)
+            compose.onNodeWithText("Тихие часы 22:00–07:00", substring = true).assertExists()
+        } finally {
+            runBlocking {
+                for (title in listOf(weekly, hourly)) remindersDaoRow(title)?.let { reminders.delete(it.id) }
+                ReminderScheduler(context, database.reminderDao()).reconcile("ui-test-cleanup")
+            }
+        }
+    }
+
+    @Test
+    fun deliveredOnceReminderCanBeExplicitlyDisabledInTheEditor() {
+        val reminder = ReminderEntity(
+            "ui-delivered-once", "Доставлено · UI", "2026-11-16T09:00:00", "once", false, null, null,
+            lastHandledLocal = "2026-11-16T09:00:00", explicitlyActive = true
+        )
+        runBlocking { reminders.save(reminder) }
+        try {
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithText("Напоминания").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(reminder.title)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(reminder.title))
+            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertIsOn()
+            val card = compose.onNode(hasText(reminder.title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
+            compose.runOnIdle { assertTrue(edit.action()) }
+            compose.onNodeWithContentDescription("Активно").performScrollTo().assertIsOn().performClick()
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.waitUntil(5_000) { runBlocking { remindersDaoRow(reminder.title)?.explicitlyActive == false } }
+            assertEquals(reminder.copy(explicitlyActive = false), runBlocking { remindersDaoRow(reminder.title) })
+        } finally {
+            runBlocking { reminders.delete(reminder.id) }
+        }
+    }
+
+    @Test
     fun captureActiveTimerAndReminderScreens() {
         if (!screenshotsEnabled()) return
         val titles = listOf("Выпить лекарство", "Купить продукты", "Поздравить маму", "Прогулка с детьми", "Проверить почту")

@@ -293,6 +293,47 @@ class ReminderSchedulerTest {
         assertEquals(Instant.parse("2026-11-17T00:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
     }
 
+    @Test fun afterSleepQuietSlotsAreNotDeliveredAndARecreatedSchedulerUsesTheStoredMarker() = runBlocking {
+        val hourly = item.copy(
+            dueLocal = "2026-11-16T17:15:00", hourInterval = 5, quietStartHour = 22, quietEndHour = 8
+        )
+        dao.save(hourly)
+        scheduler().reconcile("before-sleep")
+        assertEquals(Instant.parse("2026-11-16T17:15:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+        clock.value = Instant.parse("2026-11-17T06:00:00Z")
+        scheduler().reconcile("activity-resume")
+        assertEquals(listOf(LocalDateTime.parse(hourly.dueLocal)), delivered)
+        assertEquals(Instant.parse("2026-11-17T08:15:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+        scheduler().reconcile("after-restart")
+        assertEquals(1, delivered.size)
+        clock.value = Instant.parse("2026-11-17T08:15:00Z")
+        scheduler().reconcile()
+        assertEquals(LocalDateTime.parse("2026-11-17T08:15:00"), delivered.last())
+        assertEquals(Instant.parse("2026-11-17T13:15:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+    }
+
+    @Test fun editingWeekdayMaskReplacesTheOldAlarmAndTimezoneChangeKeepsTheSelectedDay() = runBlocking {
+        clock.value = Instant.parse("2026-12-12T12:00:00Z")
+        val monday = item.copy(
+            dueLocal = "2026-12-12T09:00:00", repeat = "custom_weekdays", hourInterval = null, repeatWeekdays = 1
+        )
+        val repository = ReminderRepository(dao)
+        repository.save(monday)
+        scheduler().reconcile()
+        assertTrue(delivered.isEmpty())
+        assertEquals(Instant.parse("2026-12-14T09:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+        repository.save(monday.copy(repeatWeekdays = 64))
+        scheduler().reconcile("ui-change")
+        assertEquals(Instant.parse("2026-12-13T09:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        scheduler().reconcile("timezone-change")
+        assertEquals(Instant.parse("2026-12-13T00:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+        clock.value = Instant.parse("2026-12-14T10:00:00Z")
+        scheduler().reconcile("activity-resume")
+        assertEquals(listOf(LocalDateTime.parse("2026-12-13T09:00:00")), delivered)
+        assertEquals(Instant.parse("2026-12-20T00:00:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
+    }
+
     private class MutableClock(var value: Instant) : Clock() {
         override fun getZone(): ZoneId = ZoneOffset.UTC
         override fun withZone(zone: ZoneId): Clock = Clock.fixed(value, zone)
