@@ -1,4 +1,4 @@
-"""Verify the signed in-place upgrade and a persisted beta.2 setting on a disposable emulator."""
+"""Verify the signed in-place upgrade and a persisted beta.3 setting on a disposable emulator."""
 import re
 import subprocess
 import sys
@@ -71,13 +71,13 @@ def check_version(name, code):
 if __name__ == "__main__":
     previous, candidate = sys.argv[1:]
     print(adb("install", previous).strip())
-    check_version("0.12.0-beta.2", 12)
+    check_version("0.12.0-beta.3", 13)
     open_settings()
     tap(timer_switch("false"))
     timer_switch("true")
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
-    check_version("0.12.0-beta.3", 13)
+    check_version("0.12.0-beta.4", 14)
     open_settings()
     timer_switch("true")
-    print("Installed beta.3 in place and verified the timer module stayed enabled")
+    print("Installed beta.4 in place and verified the timer module stayed enabled")
