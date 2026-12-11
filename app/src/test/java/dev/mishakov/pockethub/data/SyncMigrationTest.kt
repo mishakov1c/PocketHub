@@ -20,11 +20,12 @@ class SyncMigrationTest {
         val name = "sync-migration-test.db"
         context.deleteDatabase(name)
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
-            .addMigrations(ReminderDatabase.MIGRATION_3_4).build()
+            .addMigrations(ReminderDatabase.MIGRATION_3_4, ReminderDatabase.MIGRATION_4_5).build()
         val reminder = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
-        // Construct the v3 fixture from the unchanged domain tables, removing only v4 additions.
+        // Construct the v3 fixture from the unchanged domain tables, removing v4 and v5 additions.
         open().useDatabase { db -> db.reminderDao().save(reminder) }
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
+            legacy.execSQL("ALTER TABLE reminders DROP COLUMN explicitlyActive")
             legacy.execSQL("DROP TABLE sync_clock")
             legacy.execSQL("DROP TABLE sync_records")
             legacy.execSQL("DROP TABLE sync_outbox")
