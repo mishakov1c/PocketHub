@@ -26,14 +26,17 @@ object ReminderRecurrence {
         anchor: LocalDateTime,
         rule: RepeatRule,
         hourInterval: Int?,
-        now: ZonedDateTime
+        now: ZonedDateTime,
+        repeatWeekdays: Int? = null,
+        quietStartHour: Int? = null,
+        quietEndHour: Int? = null
     ): SurroundingOccurrences {
-        var range = around(anchor, rule, hourInterval, now.toLocalDateTime())
+        var range = around(anchor, rule, hourInterval, now.toLocalDateTime(), repeatWeekdays, quietStartHour, quietEndHour)
         while (range.nextDue?.atZone(now.zone)?.toInstant()?.let { !it.isAfter(now.toInstant()) } == true) {
-            range = around(anchor, rule, hourInterval, requireNotNull(range.nextDue))
+            range = around(anchor, rule, hourInterval, requireNotNull(range.nextDue), repeatWeekdays, quietStartHour, quietEndHour)
         }
         while (range.latestDue?.atZone(now.zone)?.toInstant()?.isAfter(now.toInstant()) == true) {
-            range = around(anchor, rule, hourInterval, requireNotNull(range.latestDue).minusNanos(1))
+            range = around(anchor, rule, hourInterval, requireNotNull(range.latestDue).minusNanos(1), repeatWeekdays, quietStartHour, quietEndHour)
         }
         return range
     }
@@ -42,8 +45,33 @@ object ReminderRecurrence {
         anchor: LocalDateTime,
         rule: RepeatRule,
         hourInterval: Int?,
-        now: LocalDateTime
+        now: LocalDateTime,
+        repeatWeekdays: Int? = null,
+        quietStartHour: Int? = null,
+        quietEndHour: Int? = null
     ): SurroundingOccurrences {
+        val mask = when (rule) {
+            RepeatRule.WEEKDAYS -> ReminderScheduleFilter.WEEKDAYS
+            RepeatRule.WEEKENDS -> ReminderScheduleFilter.WEEKENDS
+            RepeatRule.CUSTOM_WEEKDAYS -> repeatWeekdays ?: 0
+            else -> null
+        }
+        if (mask != null) return ReminderScheduleFilter.aroundWeekdays(anchor, mask, now)
+        if (rule == RepeatRule.HOURLY && (quietStartHour != null || quietEndHour != null)) {
+            if (hourInterval == null || quietStartHour == null || quietEndHour == null ||
+                !ReminderScheduleFilter.hasAllowedHourlySlot(anchor, hourInterval, quietStartHour, quietEndHour))
+                return SurroundingOccurrences(null, null)
+            val raw = around(anchor, rule, hourInterval, now)
+            val latest = raw.latestDue?.let { slot ->
+                (0L..23L).asSequence().map { slot.minusHours(it * hourInterval) }
+                    .firstOrNull { !it.isBefore(anchor) && !ReminderScheduleFilter.isQuiet(it.hour, quietStartHour, quietEndHour) }
+            }
+            val next = raw.nextDue?.let { slot ->
+                (0L..23L).asSequence().map { slot.plusHours(it * hourInterval) }
+                    .firstOrNull { !ReminderScheduleFilter.isQuiet(it.hour, quietStartHour, quietEndHour) }
+            }
+            return SurroundingOccurrences(latest, next)
+        }
         if (rule == RepeatRule.HOURLY && (hourInterval == null || hourInterval !in 1..24)) {
             return SurroundingOccurrences(null, null)
         }
@@ -58,7 +86,7 @@ object ReminderRecurrence {
                 YearMonth.from(anchor), YearMonth.from(now)
             )
             RepeatRule.YEARLY -> (now.year - anchor.year).toLong()
-            RepeatRule.ONCE -> error("Handled above")
+            RepeatRule.ONCE, RepeatRule.WEEKDAYS, RepeatRule.WEEKENDS, RepeatRule.CUSTOM_WEEKDAYS -> error("Handled above")
         }
 
         fun occurrence(i: Long): LocalDateTime {
@@ -81,7 +109,7 @@ object ReminderRecurrence {
                         anchor.toLocalTime()
                     )
                 }
-                RepeatRule.ONCE -> error("Handled above")
+                RepeatRule.ONCE, RepeatRule.WEEKDAYS, RepeatRule.WEEKENDS, RepeatRule.CUSTOM_WEEKDAYS -> error("Handled above")
             }
         }
 
