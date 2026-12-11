@@ -35,8 +35,11 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                         current.hourInterval == incoming.hourInterval &&
                         current.repeatDay == incoming.repeatDay &&
                         current.repeatMonth == incoming.repeatMonth
+                    val preserveDelivery = sameSchedule && !(incoming.explicitlyActive && current?.explicitlyActive == false && incoming.repeat == "once")
+                    val handled = if (preserveDelivery) current?.lastHandledLocal else null
                     reminders.save(incoming.copy(
-                        lastHandledLocal = if (sameSchedule) current?.lastHandledLocal else null
+                        active = incoming.explicitlyActive && !(incoming.repeat == "once" && handled != null),
+                        lastHandledLocal = handled
                     ))
                 }
             }
