@@ -371,7 +371,7 @@ internal fun TimerControls(
         if (active) {
             IconButton(onClick = onReset, modifier = Modifier.testTag("timer-reset")) {
                 Box(
-                    Modifier.size(46.dp).background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
+                    Modifier.size(46.dp).testTag("timer-reset-visual").background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
                     OutlineIcon(HubIcon.RESET, "Сброс")
