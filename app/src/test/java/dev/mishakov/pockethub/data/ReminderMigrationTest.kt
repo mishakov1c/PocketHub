@@ -68,7 +68,7 @@ class ReminderMigrationTest {
         }
 
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
-            .addMigrations(ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3)
+            .addMigrations(ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4)
             .build()
 
         val updated = oldItems.last().copy(hourInterval = 2, lastHandledLocal = "2028-02-29T09:00:00")
@@ -80,7 +80,7 @@ class ReminderMigrationTest {
                 assertNull(it.hourInterval)
                 assertNull(it.lastHandledLocal)
             }
-            assertEquals(3, database.openHelper.writableDatabase.version)
+            assertEquals(4, database.openHelper.writableDatabase.version)
             database.reminderDao().save(updated)
         } finally {
             database.close()

@@ -1,0 +1,30 @@
+package dev.mishakov.pockethub.sync
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+@Dao
+internal interface SyncDao {
+    @Query("SELECT * FROM sync_clock WHERE id = 1")
+    suspend fun clock(): SyncClockEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveClock(clock: SyncClockEntity)
+
+    @Query("SELECT * FROM sync_records WHERE collection = :collection AND recordId = :recordId")
+    suspend fun record(collection: String, recordId: String): SyncRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveRecord(record: SyncRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun enqueue(change: SyncOutboxEntity)
+
+    @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
+    suspend fun pending(limit: Int): List<SyncOutboxEntity>
+
+    @Query("DELETE FROM sync_outbox WHERE deviceId = :deviceId AND counter = :counter")
+    suspend fun acknowledge(deviceId: String, counter: Long): Int
+}
