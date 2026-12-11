@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
         val database = ReminderDatabase.getInstance(applicationContext)
         val dao = database.reminderDao()
         scheduler = ReminderScheduler(applicationContext, dao)
-        val repository = ReminderRepository(dao)
+        val repository = ReminderRepository(database)
         timerRepository = TimerRepository(database.timerDao())
 
         val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
