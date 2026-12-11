@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -369,9 +370,9 @@ internal fun TimerControls(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (active) {
-            IconButton(onClick = onReset, modifier = Modifier.testTag("timer-reset")) {
+            IconButton(onClick = onReset, modifier = Modifier.size(48.dp).testTag("timer-reset")) {
                 Box(
-                    Modifier.size(46.dp).testTag("timer-reset-visual").background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
+                    Modifier.requiredSize(46.dp).testTag("timer-reset-visual").background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
                     OutlineIcon(HubIcon.RESET, "Сброс")
