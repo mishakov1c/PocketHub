@@ -81,7 +81,7 @@ class ReminderSchedulerTest {
 
     @Test fun diagnosticTraceSeparatesAlarmSchedulingFromDeliveryOnResume() = runBlocking {
         dao.save(item.copy(dueLocal = "2026-11-16T15:00:00", repeat = "once", hourInterval = null))
-        val scheduler = ReminderScheduler(app, dao, clock)
+        val scheduler = ReminderScheduler(app, dao, clock = clock)
         scheduler.reconcile("ui-change")
         var journal = ReminderDiagnostics.read(app)
         assertTrue(journal.contains("RECONCILE_REQUEST source=ui-change"))
@@ -127,7 +127,7 @@ class ReminderSchedulerTest {
 
     @Test fun onceOnlyPostsAnOpenableNotificationAndKeepsTheInactiveRow() = runBlocking {
         dao.save(item.copy(repeat = "once", hourInterval = null))
-        val scheduler = ReminderScheduler(app, dao, clock)
+        val scheduler = ReminderScheduler(app, dao, clock = clock)
         scheduler.reconcile()
         scheduler.reconcile()
         val remaining = requireNotNull(dao.getById(item.id))
@@ -184,11 +184,11 @@ class ReminderSchedulerTest {
                 throw IllegalStateException("SQLite write failed after notify")
             }
         }
-        ReminderScheduler(app, failingDao, clock).reconcile()
+        ReminderScheduler(app, failingDao, clock = clock).reconcile()
         val original = notifications.activeNotifications.single().notification
         assertEquals(null, dao.getById(item.id)?.lastHandledLocal)
         assertEquals(clock.millis() + 60_000, nextAlarm().triggerAtMs)
-        ReminderScheduler(app, dao, clock).reconcile()
+        ReminderScheduler(app, dao, clock = clock).reconcile()
         assertSame(original, notifications.activeNotifications.single().notification)
         assertEquals(false, dao.getById(item.id)?.active)
     }
