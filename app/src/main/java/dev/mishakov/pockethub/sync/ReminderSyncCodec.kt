@@ -11,7 +11,7 @@ internal object ReminderSyncCodec {
         .put("title", item.title)
         .put("dueLocal", item.dueLocal)
         .put("repeat", item.repeat)
-        .put("active", item.active)
+        .put("active", item.explicitlyActive)
         .put("repeatDay", item.repeatDay ?: JSONObject.NULL)
         .put("repeatMonth", item.repeatMonth ?: JSONObject.NULL)
         .put("hourInterval", item.hourInterval ?: JSONObject.NULL)
