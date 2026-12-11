@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -156,7 +157,7 @@ fun PomodoroScreen(
             horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.weight(0.46f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { ringBlock() }
+            Box(Modifier.weight(0.46f).fillMaxHeight().testTag("timer-landscape-ring-panel").padding(vertical = 8.dp), contentAlignment = Alignment.Center) { ringBlock() }
             Column(
                 Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
