@@ -1,9 +1,20 @@
 package dev.mishakov.pockethub.data
 
+import dev.mishakov.pockethub.sync.SyncJournal
+import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class ReminderRepository(val dao: ReminderDao) {
+class ReminderRepository private constructor(val dao: ReminderDao, private val journal: SyncJournal?) {
+    constructor(dao: ReminderDao) : this(dao, null)
+    constructor(database: ReminderDatabase) : this(database.reminderDao(), SyncJournal(database))
+
+    private suspend fun mutate(id: String, mutation: suspend () -> Unit) {
+        if (journal == null) mutation() else journal.recordLocal("reminders", id) {
+            mutation()
+            dao.getById(id)?.let(ReminderSyncCodec::encode)
+        }
+    }
     companion object {
         // Receivers and UI mutations share the same process and must not interleave
         // delivery with an edit, toggle or deletion.
@@ -16,19 +27,21 @@ class ReminderRepository(val dao: ReminderDao) {
         val sameSchedule = current != null &&
             current.dueLocal == item.dueLocal && current.repeat == item.repeat &&
             current.hourInterval == item.hourInterval
-        dao.save(
+        mutate(item.id) { dao.save(
             if (current == null) item else item.copy(
                 active = if (activeChanged) item.active else current.active,
                 lastHandledLocal = if (sameSchedule) current.lastHandledLocal else null
             )
-        )
+        ) }
     }
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {
-        dao.setActive(id, active)
+        if (dao.getById(id)?.active != active && dao.getById(id) != null) {
+            mutate(id) { dao.setActive(id, active) }
+        }
     }
 
     suspend fun delete(id: String) = mutationLock.withLock {
-        dao.delete(id)
+        if (dao.getById(id) != null) mutate(id) { dao.delete(id) }
     }
 }
