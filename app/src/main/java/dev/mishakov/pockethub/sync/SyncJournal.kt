@@ -21,11 +21,15 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         } ?: ChangeRelation.NEWER
         require(relation != ChangeRelation.INCONSISTENT) { "Conflicting payload for identical revision" }
         if (relation == ChangeRelation.NEWER) {
+            // Reserve the incoming revision before the mutation so derived local
+            // changes (for example occurrence tombstones) sort after it.
+            dao.saveClock(clock.copy(counter = maxOf(clock.counter, change.revision.counter)))
             mutation(change.payload)
             dao.saveRecord(SyncRecordEntity(collection, change.recordId, change.revision.counter,
                 change.revision.deviceId, change.payload, change.schemaVersion))
         }
-        dao.saveClock(clock.copy(counter = maxOf(clock.counter, change.revision.counter)))
+        val latestClock = dao.clock() ?: clock
+        dao.saveClock(latestClock.copy(counter = maxOf(latestClock.counter, change.revision.counter)))
         relation
     }
 
@@ -41,9 +45,15 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         val clock = dao.clock() ?: SyncClockEntity(deviceId = UUID.randomUUID().toString(), counter = 0)
         val previous = dao.record(collection, recordId)
         val revision = SyncRevision.next(clock.counter, previous?.counter ?: 0, clock.deviceId)
-        val change = SyncChange(recordId, revision, mutation())
+        // Reserve this revision before the mutation so derived local changes
+        // sort after it and never reuse its outbox counter.
         dao.saveClock(clock.copy(counter = revision.counter))
+        val change = SyncChange(recordId, revision, mutation())
         dao.saveRecord(SyncRecordEntity(collection, recordId, revision.counter, revision.deviceId, change.payload, change.schemaVersion))
+        // The mutation may journal derived changes (for example occurrence
+        // tombstones). Never lower the clock they already advanced.
+        val latestClock = dao.clock() ?: clock
+        dao.saveClock(latestClock.copy(counter = maxOf(latestClock.counter, revision.counter)))
         dao.enqueue(SyncOutboxEntity(revision.deviceId, revision.counter, collection, recordId, change.payload, change.schemaVersion))
         change
     }

@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,11 +67,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.SnoozeIntervalStore
+import dev.mishakov.pockethub.data.hasSameSchedule
 import dev.mishakov.pockethub.data.pendingOccurrences
+import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
+import dev.mishakov.pockethub.notifications.ReminderNotifications
+import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -79,12 +87,14 @@ import dev.mishakov.pockethub.ui.theme.HubIconTile
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.HubSwitch
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
+import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,12 +102,22 @@ import kotlinx.coroutines.withContext
 @Composable
 fun RemindersScreen(
     repository: ReminderRepository,
+    occurrenceController: ReminderOccurrenceController,
     scheduler: ReminderScheduler,
     permissionRevision: Int,
+    openReminderId: String?,
+    onOpenReminderHandled: () -> Unit,
+    reminderAction: ReminderActionRequest?,
+    onReminderActionHandled: () -> Unit,
     onBack: () -> Unit
 ) {
     val rows by repository.reminders.collectAsState(initial = null)
     val reminders = rows.orEmpty()
+    val occurrenceFlow = remember(occurrenceController) { occurrenceController.observeAll() }
+    val occurrenceRows by occurrenceFlow.collectAsState(initial = emptyList())
+    val occurrencesBySeries = remember(occurrenceRows) { occurrenceRows.groupBy { it.seriesId } }
+    val context = LocalContext.current
+    val snoozeStore = remember(context) { SnoozeIntervalStore.get(context) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
@@ -107,10 +127,23 @@ fun RemindersScreen(
     var deleteError by remember { mutableStateOf<String?>(null) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var revealedId by remember { mutableStateOf<String?>(null) }
+    var actionTarget by remember { mutableStateOf<OccurrenceTarget?>(null) }
     val reminderCoordinates = remember { mutableMapOf<String, LayoutCoordinates>() }
     var screenCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val listState = rememberLazyListState()
     BackHandler(enabled = revealedId != null) { revealedId = null }
+
+    LaunchedEffect(openReminderId, rows) {
+        val id = openReminderId ?: return@LaunchedEffect
+        if (rows == null) return@LaunchedEffect
+        if (reminders.any { it.id == id }) {
+            revealedId = null
+            editingId = id
+            editorOpen = true
+        }
+        onOpenReminderHandled()
+    }
+
 
     suspend fun rescheduleWithWarning() {
         try {
@@ -152,6 +185,8 @@ fun RemindersScreen(
                 initial = initial,
                 onClose = { editorOpen = false },
                 onSave = { item, activityChanged ->
+                    val scheduleChanged = initial == null || !initial.hasSameSchedule(item)
+                    if (scheduleChanged) ReminderNotifications.cancelSeries(context, item.id)
                     val scheduled = changeAndReschedule { repository.save(item, activeChanged = activityChanged) }
                     editorOpen = false
                     warnIfNotScheduled(scheduled)
@@ -166,10 +201,18 @@ fun RemindersScreen(
                 }
             }
         }
+        if (reminderAction != null) {
+            ReminderOccurrenceDialogs(
+                controller = occurrenceController,
+                listTarget = null,
+                notificationRequest = reminderAction,
+                intervals = snoozeStore.intervals(),
+                onFinished = onReminderActionHandled
+            )
+        }
         return
     }
 
-    val context = LocalContext.current
     var clockRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
@@ -184,7 +227,7 @@ fun RemindersScreen(
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { context.unregisterReceiver(receiver) }
     }
-    val now = remember(clockRevision, permissionRevision, rows) { ZonedDateTime.now() }
+    val now = remember(clockRevision, permissionRevision, rows, occurrenceRows) { ZonedDateTime.now() }
 
     Scaffold(
         modifier = Modifier.onGloballyPositioned { screenCoordinates = it }.pointerInput(Unit) {
@@ -255,20 +298,42 @@ fun RemindersScreen(
                         onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
                     ) { compact ->
-                        ReminderRow(item, compact, now, onToggle = { active ->
-                            revealedId = null
-                            scope.launch {
-                                try {
-                                    warnIfNotScheduled(changeAndReschedule {
-                                        repository.setActive(item.id, active)
-                                    })
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    snackbar.showSnackbar("Не удалось изменить напоминание")
+                        ReminderRow(
+                            item = item,
+                            compact = compact,
+                            now = now,
+                            exceptions = occurrencesBySeries[item.id].orEmpty(),
+                            onToggle = { active ->
+                                revealedId = null
+                                scope.launch {
+                                    try {
+                                        warnIfNotScheduled(changeAndReschedule {
+                                            repository.setActive(item.id, active)
+                                        })
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        snackbar.showSnackbar("Не удалось изменить напоминание")
+                                    }
+                                }
+                            },
+                            onActions = {
+                                revealedId = null
+                                scope.launch {
+                                    val target = try {
+                                        withContext(Dispatchers.IO) {
+                                            occurrenceController.nextTarget(item.id)
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                    if (target != null) actionTarget = target
+                                    else snackbar.showSnackbar("Нет срабатывания для управления")
                                 }
                             }
-                        })
+                        )
                     }
                 }
             }
@@ -296,6 +361,7 @@ fun RemindersScreen(
                     scope.launch {
                         try {
                             val scheduled = changeAndReschedule { repository.delete(item.id) }
+                            ReminderNotifications.cancelSeries(context, item.id)
                             deleting = null
                             warnIfNotScheduled(scheduled)
                         } catch (cancelled: CancellationException) {
@@ -313,6 +379,17 @@ fun RemindersScreen(
             }
         )
     }
+
+    ReminderOccurrenceDialogs(
+        controller = occurrenceController,
+        listTarget = actionTarget,
+        notificationRequest = if (actionTarget == null) reminderAction else null,
+        intervals = snoozeStore.intervals(),
+        onFinished = {
+            if (actionTarget != null) actionTarget = null
+            else onReminderActionHandled()
+        }
+    )
 }
 
 @Composable
@@ -380,14 +457,26 @@ private fun ReminderRow(
     item: ReminderEntity,
     compact: Boolean,
     now: ZonedDateTime,
-    onToggle: (Boolean) -> Unit
+    exceptions: List<ReminderOccurrenceEntity>,
+    onToggle: (Boolean) -> Unit,
+    onActions: () -> Unit
 ) {
     val rule = RepeatRule.fromKey(item.repeat)
     val original = ReminderDates.parseStorage(item.dueLocal)
     val pending = if (item.active) item.pendingOccurrences(now) else null
+    val pendingException = exceptions
+        .filter { it.stateValue()?.isDeliverable == true }
+        .minByOrNull {
+            it.effectiveDateTime()?.atZone(now.zone)?.toInstant() ?: Instant.MAX
+        }
+    val skippedToday = exceptions.count {
+        it.stateValue() == OccurrenceState.SKIPPED &&
+            it.originalDateTime()?.toLocalDate() == now.toLocalDate()
+    }
     val overdue = pending?.latestDue != null
     val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null
-    val shownTime = if (item.active) pending?.nextDue ?: pending?.latestDue else original
+    val shownTime = pendingException?.effectiveDateTime()
+        ?: if (item.active) pending?.nextDue ?: pending?.latestDue else original
     val repeatLabel = when (rule) {
         RepeatRule.HOURLY -> buildString {
             append(item.hourInterval?.let { "Каждые $it ч" } ?: rule.title)
@@ -401,6 +490,10 @@ private fun ReminderRow(
         else -> rule.title
     }
     val status = when {
+        pendingException?.deliveredLocal != null -> " · Доставлено на этом устройстве"
+        pendingException?.stateValue() == OccurrenceState.MOVED -> " · Перенесено"
+        pendingException != null -> " · Отложено"
+        skippedToday > 0 -> " · Пропущено сегодня: $skippedToday"
         overdue -> " · Ожидает уведомления"
         delivered -> " · Доставлено на этом устройстве"
         else -> ""
@@ -426,6 +519,19 @@ private fun ReminderRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        if (item.active && item.explicitlyActive) {
+            IconButton(
+                onClick = onActions,
+                modifier = Modifier.testTag("occurrence-actions-${item.id}")
+            ) {
+                OutlineIcon(
+                    HubIcon.SLIDERS,
+                    "Срабатывания: ${item.title}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 20.dp
+                )
+            }
         }
         HubSwitch(item.explicitlyActive, onToggle, Modifier.semantics { contentDescription = "Активно: ${item.title}" })
     }

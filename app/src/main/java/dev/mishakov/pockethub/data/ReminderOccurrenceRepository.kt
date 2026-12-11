@@ -1,0 +1,329 @@
+package dev.mishakov.pockethub.data
+
+import androidx.room.withTransaction
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import dev.mishakov.pockethub.model.SnoozeIntervals
+import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
+import dev.mishakov.pockethub.sync.ReminderSyncCollections
+import dev.mishakov.pockethub.sync.SyncJournal
+import java.time.Clock
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import kotlinx.coroutines.sync.withLock
+
+data class OccurrenceActionResult(
+    val applied: Boolean,
+    /** The notification action no longer refers to the current occurrence state. */
+    val stale: Boolean = false,
+    val message: String? = null
+) {
+    companion object {
+        val Applied = OccurrenceActionResult(applied = true)
+        fun rejected(message: String) = OccurrenceActionResult(applied = false, message = message)
+        fun stale() = OccurrenceActionResult(
+            applied = false,
+            stale = true,
+            message = "Это срабатывание уже изменено или закрыто."
+        )
+    }
+}
+
+/**
+ * Applies explicit user actions to single occurrences without touching the
+ * series schedule. Every action and its sync journal entry are committed in
+ * one Room transaction. Delivery markers stay device-local.
+ */
+class ReminderOccurrenceRepository private constructor(
+    private val database: ReminderDatabase?,
+    private val reminders: ReminderDao,
+    private val occurrences: ReminderOccurrenceDao,
+    private val journal: SyncJournal?,
+    private val clock: Clock
+) {
+    constructor(database: ReminderDatabase, clock: Clock = Clock.systemUTC()) : this(
+        database, database.reminderDao(), database.occurrenceDao(), SyncJournal(database), clock
+    )
+
+    constructor(
+        reminders: ReminderDao,
+        occurrences: ReminderOccurrenceDao,
+        clock: Clock = Clock.systemUTC()
+    ) : this(null, reminders, occurrences, null, clock)
+
+    private data class ResolvedTarget(
+        val slot: LocalDateTime,
+        val row: ReminderOccurrenceEntity?
+    )
+
+    private fun now(): ZonedDateTime = clock.instant().atZone(ZoneId.systemDefault())
+
+    private fun parsedSlots(slots: List<String>): List<LocalDateTime>? {
+        if (slots.isEmpty()) return null
+        val parsed = slots.map { ReminderDates.parseStorage(it) ?: return null }
+        return parsed.distinct()
+    }
+
+    private suspend fun resolveTargets(
+        series: ReminderEntity,
+        slots: List<String>,
+        expectedEffective: String?
+    ): List<ResolvedTarget>? {
+        if (!series.explicitlyActive) return null
+        val expected = if (expectedEffective == null) null
+        else ReminderDates.parseStorage(expectedEffective) ?: return null
+        val parsed = parsedSlots(slots) ?: return null
+        val result = mutableListOf<ResolvedTarget>()
+        for (slot in parsed) {
+            val occurrenceId = ReminderOccurrenceIdentity.id(series.id, slot)
+            val row = occurrences.getById(occurrenceId)
+            if (row != null) {
+                if (row.seriesId != series.id || row.occurrenceIssue() != null) return null
+                val state = row.stateValue() ?: return null
+                if (state == OccurrenceState.SKIPPED) return null
+                if (expected != null && row.effectiveDateTime() != expected) return null
+            } else {
+                if (expected != null && expected != slot) return null
+                if (!series.isScheduledSlot(slot)) return null
+            }
+            result += ResolvedTarget(slot, row)
+        }
+        return result
+    }
+
+    private suspend fun persist(
+        rows: List<ReminderOccurrenceEntity>,
+        closeOnce: Pair<String, String>? = null,
+        reopenOnce: String? = null
+    ) {
+        if (rows.isEmpty() && closeOnce == null && reopenOnce == null) return
+        val db = database
+        val journal = journal
+        if (db != null && journal != null) {
+            db.withTransaction {
+                rows.forEach { row ->
+                    journal.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {
+                        occurrences.save(row)
+                        ReminderOccurrenceCodec.encode(row)
+                    }
+                }
+                closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
+                reopenOnce?.let { reminders.reopenOnce(it) }
+            }
+        } else {
+            rows.forEach { occurrences.save(it) }
+            closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
+            reopenOnce?.let { reminders.reopenOnce(it) }
+        }
+    }
+
+    suspend fun pending(seriesId: String): List<ReminderOccurrenceEntity> =
+        ReminderRepository.mutationLock.withLock { occurrences.getForSeries(seriesId) }
+
+    fun observeAll() = occurrences.observeAll()
+
+    /** Allowed configured intervals, ordered and filtered by the fixed contract. */
+    suspend fun allowedSnoozeMinutes(
+        seriesId: String,
+        slots: List<String>,
+        intervals: Iterable<Int>
+    ): List<Int> = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock emptyList()
+        if (!series.explicitlyActive) return@withLock emptyList()
+        val targetSlots = parsedSlots(slots) ?: return@withLock emptyList()
+        val exceptions = occurrences.getForSeries(seriesId)
+        series.allowedSnoozeMinutes(now(), exceptions, targetSlots.toSet(), intervals)
+    }
+
+    /** True when another occurrence of this series still counts as today. */
+    suspend fun hasOtherRemainingToday(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String?
+    ): Boolean = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock false
+        val targets = resolveTargets(series, slots, expectedEffective) ?: return@withLock false
+        val exceptions = occurrences.getForSeries(seriesId)
+        val targetIds = targets.mapTo(HashSet()) {
+            ReminderOccurrenceIdentity.id(series.id, it.slot)
+        }
+        series.remainingToday(now(), exceptions).any { it.occurrenceId !in targetIds }
+    }
+
+    /** Next occurrence the list should offer for snooze, move or skip. */
+    suspend fun nextTarget(seriesId: String): OccurrenceTarget? =
+        ReminderRepository.mutationLock.withLock {
+            val series = reminders.getById(seriesId) ?: return@withLock null
+            if (!series.explicitlyActive) return@withLock null
+            val target = series.nextManageableTarget(
+                now(), occurrences.getForSeries(seriesId)
+            ) ?: return@withLock null
+            OccurrenceTarget(
+                seriesId = series.id,
+                slots = listOf(ReminderDates.formatStorage(target.slot)),
+                expectedEffective = ReminderDates.formatStorage(target.effectiveLocal),
+                title = series.title
+            )
+        }
+
+    suspend fun snooze(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String?,
+        minutes: Int
+    ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        if (!SnoozeIntervals.isAcceptable(minutes)) {
+            return@withLock OccurrenceActionResult.rejected("Недопустимый интервал откладывания.")
+        }
+        val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        val targets = resolveTargets(series, slots, expectedEffective)
+            ?: return@withLock OccurrenceActionResult.stale()
+        val now = now()
+        val exceptions = occurrences.getForSeries(seriesId)
+        val targetSlots = targets.mapTo(HashSet()) { it.slot }
+        val next = series.snoozeTarget(now, exceptions, targetSlots, minutes)
+            ?: return@withLock OccurrenceActionResult.rejected(
+                "Этот интервал сейчас недоступен: до следующего срабатывания или до конца дня осталось меньше 30 минут."
+            )
+        val effective = ReminderDates.formatStorage(next)
+        val rows = targets.map { target ->
+            val existing = target.row
+            if (existing == null) {
+                ReminderOccurrenceEntity(
+                    id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                    seriesId = series.id,
+                    originalSlot = ReminderDates.formatStorage(target.slot),
+                    state = OccurrenceState.SNOOZED.key,
+                    effectiveLocal = effective
+                )
+            } else {
+                existing.copy(
+                    state = OccurrenceState.SNOOZED.key,
+                    effectiveLocal = effective,
+                    // Repeated snooze to the same minute must not replay delivery.
+                    deliveredLocal = existing.deliveredLocal.takeIf { existing.effectiveLocal == effective }
+                )
+            }
+        }
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
+        OccurrenceActionResult.Applied
+    }
+
+    suspend fun move(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String?,
+        targetLocal: LocalDateTime
+    ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        val targets = resolveTargets(series, slots, expectedEffective)
+            ?: return@withLock OccurrenceActionResult.stale()
+        val now = now()
+        if (!targetLocal.isAfter(now.toLocalDateTime())) {
+            return@withLock OccurrenceActionResult.rejected("Выберите время позже текущего.")
+        }
+        val effective = ReminderDates.formatStorage(targetLocal)
+        val rows = targets.map { target ->
+            val existing = target.row
+            if (existing == null) {
+                ReminderOccurrenceEntity(
+                    id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                    seriesId = series.id,
+                    originalSlot = ReminderDates.formatStorage(target.slot),
+                    state = OccurrenceState.MOVED.key,
+                    effectiveLocal = effective
+                )
+            } else {
+                existing.copy(
+                    state = OccurrenceState.MOVED.key,
+                    effectiveLocal = effective,
+                    deliveredLocal = existing.deliveredLocal.takeIf { existing.effectiveLocal == effective }
+                )
+            }
+        }
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
+        OccurrenceActionResult.Applied
+    }
+
+    suspend fun skip(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String?
+    ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        val targets = resolveTargets(series, slots, expectedEffective)
+            ?: return@withLock OccurrenceActionResult.stale()
+        val rows = targets.map { target ->
+            (target.row ?: ReminderOccurrenceEntity(
+                id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                seriesId = series.id,
+                originalSlot = ReminderDates.formatStorage(target.slot),
+                state = OccurrenceState.SKIPPED.key
+            )).copy(
+                state = OccurrenceState.SKIPPED.key,
+                effectiveLocal = null,
+                deliveredLocal = null
+            )
+        }
+        persist(rows, closeOnce = closeOnce(series, rows))
+        OccurrenceActionResult.Applied
+    }
+
+    /**
+     * Skips every remaining occurrence of one series today, including previously
+     * snoozed or moved ones that land today. Other series, future days and the
+     * series schedule are untouched.
+     */
+    suspend fun skipRemainingToday(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String?
+    ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        val targets = resolveTargets(series, slots, expectedEffective)
+            ?: return@withLock OccurrenceActionResult.stale()
+        val now = now()
+        val exceptions = occurrences.getForSeries(seriesId)
+        val remaining = series.remainingToday(now, exceptions, includeDelivered = true)
+        val rows = LinkedHashMap<String, ReminderOccurrenceEntity>()
+
+        fun addSkipped(slot: LocalDateTime, existing: ReminderOccurrenceEntity?) {
+            val id = ReminderOccurrenceIdentity.id(series.id, slot)
+            rows[id] = (existing ?: ReminderOccurrenceEntity(
+                id = id,
+                seriesId = series.id,
+                originalSlot = ReminderDates.formatStorage(slot),
+                state = OccurrenceState.SKIPPED.key
+            )).copy(
+                state = OccurrenceState.SKIPPED.key,
+                effectiveLocal = null,
+                deliveredLocal = null
+            )
+        }
+
+        remaining.forEach { item ->
+            if (item.planned) {
+                addSkipped(item.originalSlot, null)
+            } else {
+                addSkipped(item.originalSlot, occurrences.getById(item.occurrenceId))
+            }
+        }
+        targets.forEach { target ->
+            addSkipped(target.slot, target.row)
+        }
+        val ordered = rows.values.toList()
+        persist(ordered, closeOnce = closeOnce(series, ordered))
+        OccurrenceActionResult.Applied
+    }
+
+    private fun closeOnce(
+        series: ReminderEntity,
+        rows: List<ReminderOccurrenceEntity>
+    ): Pair<String, String>? {
+        if (series.repeat != "once") return null
+        val slot = rows.minOfOrNull { it.originalSlot } ?: return null
+        return series.id to slot
+    }
+}

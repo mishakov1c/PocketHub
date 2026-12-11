@@ -69,6 +69,11 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".notifications.ReminderActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name=".timers.TimerService"
             android:exported="false"

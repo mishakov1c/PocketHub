@@ -1,0 +1,200 @@
+package dev.mishakov.pockethub.notifications
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Application
+import android.app.NotificationManager
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
+import dev.mishakov.pockethub.sync.SyncChange
+import dev.mishakov.pockethub.sync.SyncRevision
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.TimeZone
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class ReminderOccurrenceSchedulerTest {
+    private lateinit var app: Application
+    private lateinit var database: ReminderDatabase
+    private lateinit var notifications: NotificationManager
+    private lateinit var alarms: AlarmManager
+    private lateinit var oldZone: TimeZone
+    private val clock = MutableClock(Instant.parse("2026-12-11T10:00:00Z"))
+    private val item = ReminderEntity(
+        "s1", "Test", "2026-12-11T09:00:00", "hourly", true, null, null, 1,
+        lastHandledLocal = "2026-12-11T09:00:00"
+    )
+
+    @Before fun setUp() {
+        oldZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ReminderDeliveryMechanism.select(app, ReminderDeliveryMechanism.EXACT_ALLOW_WHILE_IDLE)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        database = Room.inMemoryDatabaseBuilder(app, ReminderDatabase::class.java).build()
+        notifications = app.getSystemService(NotificationManager::class.java)
+        alarms = app.getSystemService(AlarmManager::class.java)
+    }
+
+    @After fun tearDown() {
+        database.close()
+        TimeZone.setDefault(oldZone)
+    }
+
+    private fun scheduler() =
+        ReminderScheduler(app, database.reminderDao(), database.occurrenceDao(), clock)
+
+    private fun occurrence(
+        slot: String = item.dueLocal,
+        state: OccurrenceState = OccurrenceState.SNOOZED,
+        effective: String? = "2026-12-11T10:10:00"
+    ): ReminderOccurrenceEntity {
+        val parsed = ReminderDates.parseStorage(slot)!!
+        return ReminderOccurrenceEntity(
+            id = ReminderOccurrenceIdentity.id(item.id, parsed),
+            seriesId = item.id,
+            originalSlot = slot,
+            state = state.key,
+            effectiveLocal = effective
+        )
+    }
+
+    @Test fun snoozedOccurrenceIsDeliveredAtTheNewTimeAndNotAtTheOriginal() = runBlocking {
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(slot = "2026-12-11T10:00:00"))
+        scheduler().reconcile("before")
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertEquals(Instant.parse("2026-12-11T10:10:00Z").toEpochMilli(),
+            shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+
+        clock.value = Instant.parse("2026-12-11T10:10:00Z")
+        scheduler().reconcile("due")
+        val notification = notifications.activeNotifications.single().notification
+        assertEquals("2026-12-11T10:10:00",
+            notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT))
+        assertEquals(listOf("2026-12-11T10:00:00"),
+            notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+        assertNotNull(database.occurrenceDao().getForSeries(item.id).single().deliveredLocal)
+        assertEquals("2026-12-11T09:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
+        scheduler().reconcile("restart")
+        assertEquals(1, notifications.activeNotifications.size)
+    }
+
+    @Test fun sameTimeOccurrencesOfOneSeriesProduceOneNotification() = runBlocking {
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(
+            slot = item.dueLocal, state = OccurrenceState.MOVED,
+            effective = "2026-12-11T10:00:00"
+        ))
+        scheduler().reconcile("merged")
+        val notification = notifications.activeNotifications.single().notification
+        assertEquals(
+            listOf("2026-12-11T09:00:00", "2026-12-11T10:00:00"),
+            notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS)
+        )
+        assertEquals("2026-12-11T10:00:00", notification.extras.getString(
+            ReminderNotifications.EXTRA_EFFECTIVE_SLOT
+        ))
+        assertEquals(3, notification.actions.size)
+        assertEquals("2026-12-11T10:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
+    }
+
+    @Test fun skippedOccurrenceIsNotDeliveredAndOriginalIsSuppressed() = runBlocking {
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(
+            slot = "2026-12-11T10:00:00", state = OccurrenceState.SKIPPED, effective = null
+        ))
+        scheduler().reconcile("skip")
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertEquals("2026-12-11T09:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
+        assertEquals(Instant.parse("2026-12-11T11:00:00Z").toEpochMilli(),
+            shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    }
+
+    @Test fun staleNotificationActionCannotApplyTwice() = runBlocking {
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(
+            slot = "2026-12-11T10:00:00", state = OccurrenceState.SNOOZED,
+            effective = "2026-12-11T10:00:00"
+        ))
+        val controller = ReminderOccurrenceController(app, database)
+        val first = controller.skip(item.id, listOf("2026-12-11T10:00:00"), "2026-12-11T10:00:00")
+        assertTrue(first.applied)
+        val second = controller.skip(item.id, listOf("2026-12-11T10:00:00"), "2026-12-11T10:00:00")
+        assertFalse(second.applied)
+        assertTrue(second.stale)
+        assertEquals(1, database.occurrenceDao().getForSeries(item.id).size)
+    }
+
+    @Test fun remoteMoveCancelsTheVisibleNotificationAndRearmsDelivery() = runBlocking {
+        database.reminderDao().save(item)
+        scheduler().reconcile("initial")
+        assertEquals(1, notifications.activeNotifications.size)
+
+        val moved = occurrence(
+            slot = "2026-12-11T10:00:00", state = OccurrenceState.MOVED,
+            effective = "2026-12-11T10:30:00"
+        )
+        val change = SyncChange(
+            moved.id, SyncRevision(100, "remote"), ReminderOccurrenceCodec.encode(moved)
+        )
+        ReminderSyncCoordinator(app, database).applyRemote(change, occurrenceCollection = true)
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertEquals(Instant.parse("2026-12-11T10:30:00Z").toEpochMilli(),
+            shadowOf(alarms).scheduledAlarms.last().triggerAtMs)
+
+        clock.value = Instant.parse("2026-12-11T10:30:00Z")
+        scheduler().reconcile("remote-due")
+        assertEquals(1, notifications.activeNotifications.size)
+        assertEquals("2026-12-11T10:30:00", notifications.activeNotifications.single()
+            .notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT))
+        // The old 10:00 occurrence was never delivered.
+        assertEquals("2026-12-11T09:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
+    }
+
+    @Test fun reconcileUsesTheStoredDeliveredMarkerAfterRestart() = runBlocking {
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(slot = "2026-12-11T10:00:00"))
+        clock.value = Instant.parse("2026-12-11T10:10:00Z")
+        scheduler().reconcile("first")
+        assertEquals(1, notifications.activeNotifications.size)
+        scheduler().reconcile("second")
+        assertEquals(1, notifications.activeNotifications.size)
+        assertEquals(
+            "2026-12-11T10:10:00",
+            database.occurrenceDao().getForSeries(item.id).single().deliveredLocal
+        )
+    }
+
+    private class MutableClock(var value: Instant) : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = Clock.fixed(value, zone)
+        override fun instant(): Instant = value
+    }
+}

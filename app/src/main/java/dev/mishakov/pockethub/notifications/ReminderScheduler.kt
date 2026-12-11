@@ -9,8 +9,13 @@ import android.util.Log
 import dev.mishakov.pockethub.MainActivity
 import dev.mishakov.pockethub.data.ReminderDao
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceDao
 import dev.mishakov.pockethub.data.ReminderRepository
-import dev.mishakov.pockethub.data.pendingOccurrences
+import dev.mishakov.pockethub.data.SnoozeIntervalStore
+import dev.mishakov.pockethub.data.allowedSnoozeMinutes
+import dev.mishakov.pockethub.data.deliveryGroups
+import dev.mishakov.pockethub.data.latestUnseenScheduled
+import dev.mishakov.pockethub.data.nextScheduledUnseen
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.Clock
 import java.time.Instant
@@ -25,16 +30,26 @@ import kotlinx.coroutines.withContext
 /**
  * One alarm for the earliest pending occurrence, rather than one OS alarm per row.
  * After delivery, update, reboot or time change, reconcile Room and re-arm it.
- * All calculations use the unmodified original dueLocal anchor.
+ * All calculations use the unmodified original dueLocal anchor; occurrence
+ * exceptions only decide which concrete slots are delivered.
  */
 class ReminderScheduler(
     private val context: Context,
     private val dao: ReminderDao,
+    private val occurrenceDao: ReminderOccurrenceDao? = null,
     private val clock: Clock = Clock.systemUTC(),
-    private val deliver: (ReminderEntity, LocalDateTime) -> Unit = { item, slot ->
-        ReminderNotifications.show(context, item, slot)
+    private val deliver: (ReminderEntity, ReminderDelivery) -> Unit = { item, delivery ->
+        ReminderNotifications.show(context, item, delivery)
     }
 ) {
+    /** Compatibility constructor for callers that only need the planned slot. */
+    constructor(
+        context: Context,
+        dao: ReminderDao,
+        clock: Clock,
+        deliver: (ReminderEntity, LocalDateTime) -> Unit
+    ) : this(context, dao, null, clock, { item, delivery -> deliver(item, delivery.effectiveLocal) })
+
     companion object {
         const val ACTION_ALARM = "dev.mishakov.pockethub.action.REMINDER_ALARM"
     }
@@ -64,24 +79,64 @@ class ReminderScheduler(
                         val active = dao.getActive()
                         ReminderDiagnostics.record(context, "ACTIVE_ROWS count=${active.size}")
                         for (item in active) {
-                            val latest = item.pendingOccurrences(now).latestDue
+                            val exceptions = occurrenceDao?.getForSeries(item.id).orEmpty()
+                            val latest = item.latestUnseenScheduled(now, exceptions)
                             ReminderDiagnostics.record(
                                 context,
                                 "ROW id=${item.id} rule=${item.repeat} anchor=${item.dueLocal} " +
-                                    "hours=${item.hourInterval} handled=${item.lastHandledLocal} latest=$latest canPost=$canPost"
+                                    "hours=${item.hourInterval} handled=${item.lastHandledLocal} " +
+                                    "latest=$latest exceptions=${exceptions.size} canPost=$canPost"
                             )
 
                             // A series of missed repeats produces one alert for the most recent
-                            // occurrence, not one notification for every missed interval.
-                            if (canPost && latest != null) {
-                                val slot = ReminderDates.formatStorage(latest)
+                            // occurrence, not one notification for every missed interval. A moved
+                            // or snoozed occurrence is delivered at its own effective time.
+                            if (!canPost) continue
+                            for (group in item.deliveryGroups(now, exceptions)) {
+                                val slot = ReminderDates.formatStorage(group.effectiveLocal)
                                 try {
-                                    // Post first: a failed NotificationManager call must not consume the slot.
-                                    ReminderDiagnostics.record(context, "DELIVERY_CALL id=${item.id} slot=$slot source=$source")
-                                    deliver(item, latest)
+                                    // Post first: a failed NotificationManager call must not consume
+                                    // the occurrence.
+                                    ReminderDiagnostics.record(
+                                        context,
+                                        "DELIVERY_CALL id=${item.id} slot=$slot source=$source " +
+                                            "originals=${group.originalSlots.size} exceptions=${group.exceptionIds.size}"
+                                    )
+                                    deliver(
+                                        item,
+                                        ReminderDelivery(
+                                            effectiveLocal = group.effectiveLocal,
+                                            originalSlots = group.originalSlots,
+                                            plannedSlot = group.plannedSlot,
+                                            exceptionIds = group.exceptionIds,
+                                            skipHasChoice = group.skipHasChoice,
+                                            snoozeIntervals = item.allowedSnoozeMinutes(
+                                                now,
+                                                exceptions,
+                                                group.originalSlots.toSet(),
+                                                SnoozeIntervalStore.get(context).intervals()
+                                            )
+                                        )
+                                    )
                                     ReminderDiagnostics.record(context, "DELIVERY_RETURNED id=${item.id} slot=$slot")
-                                    val changed = dao.markHandled(item.id, item.dueLocal, slot)
-                                    ReminderDiagnostics.record(context, "DB_HANDLED id=${item.id} slot=$slot changed=$changed")
+                                    if (group.plannedSlot != null) {
+                                        val changed = dao.markHandled(item.id, item.dueLocal, slot)
+                                        ReminderDiagnostics.record(
+                                            context, "DB_HANDLED id=${item.id} slot=$slot changed=$changed"
+                                        )
+                                    }
+                                    for (occurrenceId in group.exceptionIds) {
+                                        val changed = occurrenceDao?.markDelivered(occurrenceId, slot) ?: 0
+                                        ReminderDiagnostics.record(
+                                            context,
+                                            "DB_OCCURRENCE_DELIVERED id=$occurrenceId slot=$slot changed=$changed"
+                                        )
+                                    }
+                                    if (item.repeat == "once" && group.exceptionIds.isNotEmpty()) {
+                                        group.originalSlots.firstOrNull()?.let { original ->
+                                            dao.closeOnce(item.id, ReminderDates.formatStorage(original))
+                                        }
+                                    }
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: SecurityException) {
@@ -95,16 +150,27 @@ class ReminderScheduler(
                         }
 
                         // Query again: once-only reminders may have become inactive above.
-                        val remaining = dao.getActive()
+                        val remainingRows = dao.getActive()
                         val planningNow = clock.instant().atZone(ZoneId.systemDefault())
-                        next = remaining.mapNotNull { item ->
-                            val range = item.pendingOccurrences(planningNow)
-                            val future = range.nextDue?.atZone(planningNow.zone)?.toInstant()
-                            if (canPost && range.latestDue != null) {
+                        next = remainingRows.mapNotNull { item ->
+                            val exceptions = occurrenceDao?.getForSeries(item.id).orEmpty()
+                            val pending = item.deliveryGroups(planningNow, exceptions).isNotEmpty()
+                            val scheduled = item.nextScheduledUnseen(planningNow, exceptions)
+                                ?.atZone(planningNow.zone)?.toInstant()
+                            val moved = exceptions.asSequence()
+                                .filter {
+                                    it.stateValue()?.isDeliverable == true && it.deliveredLocal == null
+                                }
+                                .mapNotNull { it.effectiveDateTime() }
+                                .map { it.atZone(planningNow.zone).toInstant() }
+                                .filter { it.isAfter(planningNow.toInstant()) }
+                                .minOrNull()
+                            val future = listOfNotNull(scheduled, moved).minOrNull()
+                            if (canPost && pending) {
                                 // Also covers an occurrence becoming due while the first pass
                                 // was running. Do not silently advance to the next period.
                                 val retry = planningNow.toInstant().plusSeconds(60)
-                                if (future == null || retry.isBefore(future)) retry else future
+                                listOfNotNull(future, retry).minOrNull()
                             } else future
                         }.minOrNull()
                     } finally {

@@ -34,6 +34,23 @@ interface ReminderDao {
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun delete(id: String)
 
+    // A skipped once-only occurrence is terminal without pretending it was
+    // delivered. explicitlyActive stays as the user's explicit intent.
+    @Query("""
+        UPDATE reminders SET lastHandledLocal = :slot, active = 0
+        WHERE id = :id AND repeat = 'once'
+            AND (lastHandledLocal IS NULL OR lastHandledLocal <= :slot)
+    """)
+    suspend fun closeOnce(id: String, slot: String): Int
+
+    // A synchronized snooze/move of a delivered once-only occurrence must become
+    // deliverable again on every device where the user still keeps it enabled.
+    @Query("""
+        UPDATE reminders SET active = 1
+        WHERE id = :id AND repeat = 'once' AND explicitlyActive = 1
+    """)
+    suspend fun reopenOnce(id: String): Int
+
     // Atomic guard against duplicate broadcast delivery and concurrent edits.
     // For once-only reminders we turn activity off after recording the occurrence.
     @Query("""

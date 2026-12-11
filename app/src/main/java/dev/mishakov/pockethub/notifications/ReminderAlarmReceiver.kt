@@ -33,8 +33,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 ReminderDiagnostics.record(appContext, "RECEIVER_IO_START action=${intent.action}")
-                val dao = ReminderDatabase.getInstance(appContext).reminderDao()
-                ReminderScheduler(appContext, dao).reconcile("broadcast:${intent.action}")
+                val database = ReminderDatabase.getInstance(appContext)
+                ReminderScheduler(appContext, database.reminderDao(), database.occurrenceDao())
+                    .reconcile("broadcast:${intent.action}")
             } catch (cancelled: CancellationException) {
                 ReminderDiagnostics.record(appContext, "RECEIVER_CANCELLED action=${intent.action}", cancelled)
                 throw cancelled

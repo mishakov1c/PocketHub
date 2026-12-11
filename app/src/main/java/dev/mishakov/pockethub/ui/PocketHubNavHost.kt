@@ -14,6 +14,7 @@ import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
+import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.home.HomeScreen
@@ -32,11 +33,16 @@ import kotlinx.coroutines.launch
 internal fun PocketHubNavHost(
     navigation: NavigationState,
     repository: ReminderRepository,
+    occurrenceController: ReminderOccurrenceController,
     timerRepository: TimerRepository,
     scheduler: ReminderScheduler,
     permissionRevision: Int,
     versionName: String,
-    updates: UpdateController?
+    updates: UpdateController?,
+    openReminderId: String?,
+    onOpenReminderHandled: () -> Unit,
+    reminderAction: ReminderActionRequest?,
+    onReminderActionHandled: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -68,8 +74,13 @@ internal fun PocketHubNavHost(
 
         PocketHubDestination.Reminders -> RemindersScreen(
             repository = repository,
+            occurrenceController = occurrenceController,
             scheduler = scheduler,
             permissionRevision = permissionRevision,
+            openReminderId = openReminderId,
+            onOpenReminderHandled = onOpenReminderHandled,
+            reminderAction = reminderAction,
+            onReminderActionHandled = onReminderActionHandled,
             onBack = { navigation.back() }
         )
 

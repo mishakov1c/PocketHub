@@ -1,0 +1,48 @@
+package dev.mishakov.pockethub.sync
+
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.occurrenceIssue
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import org.json.JSONObject
+
+/** Collection names in the existing journal. Occurrences are a separate collection. */
+internal object ReminderSyncCollections {
+    const val REMINDERS = "reminders"
+    const val OCCURRENCES = "reminder_occurrences"
+}
+
+/**
+ * Deliberate occurrence actions are synchronized; the local delivery marker is
+ * not. Applying the same revision twice is idempotent.
+ */
+internal object ReminderOccurrenceCodec {
+    fun encode(item: ReminderOccurrenceEntity): String = JSONObject()
+        .put("id", item.id)
+        .put("seriesId", item.seriesId)
+        .put("originalSlot", item.originalSlot)
+        .put("state", item.state)
+        .put("effectiveLocal", item.effectiveLocal ?: JSONObject.NULL)
+        .toString()
+
+    fun decode(recordId: String, payload: String): ReminderOccurrenceEntity {
+        val json = JSONObject(payload)
+        require(json.get("id") == recordId)
+        val seriesId = json.get("seriesId") as String
+        val originalSlot = json.get("originalSlot") as String
+        require(ReminderOccurrenceIdentity.id(seriesId, requireNotNull(
+            ReminderDates.parseStorage(originalSlot)
+        )) == recordId)
+        val state = json.get("state") as String
+        require(OccurrenceState.fromKey(state) != null)
+        val effective = json.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?
+        return ReminderOccurrenceEntity(
+            id = recordId,
+            seriesId = seriesId,
+            originalSlot = originalSlot,
+            state = state,
+            effectiveLocal = effective
+        ).also { require(it.occurrenceIssue() == null) { "Invalid occurrence exception" } }
+    }
+}

@@ -19,6 +19,7 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
 @Database(
     entities = [
         ReminderEntity::class,
+        ReminderOccurrenceEntity::class,
         TimerSessionEntity::class,
         PomodoroSettingsEntity::class,
         TabataPresetEntity::class,
@@ -26,11 +27,12 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         SyncRecordEntity::class,
         SyncOutboxEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
+    abstract fun occurrenceDao(): ReminderOccurrenceDao
     abstract fun timerDao(): TimerDao
     internal abstract fun syncDao(): SyncDao
 
@@ -93,6 +95,23 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        // Occurrence exceptions are separate rows: the series schedule and its
+        // delivery marker remain untouched. Only basic SQLite operations are used.
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `reminder_occurrences` (" +
+                        "`id` TEXT NOT NULL, `seriesId` TEXT NOT NULL, `originalSlot` TEXT NOT NULL, " +
+                        "`state` TEXT NOT NULL, `effectiveLocal` TEXT, `deliveredLocal` TEXT, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_reminder_occurrences_seriesId` " +
+                        "ON `reminder_occurrences` (`seriesId`)"
+                )
+            }
+        }
+
         @Volatile private var instance: ReminderDatabase? = null
 
         fun getInstance(context: Context): ReminderDatabase =
@@ -101,7 +120,9 @@ abstract class ReminderDatabase : RoomDatabase() {
                     context.applicationContext,
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
+                ).addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                ).build().also { instance = it }
             }
     }
 }

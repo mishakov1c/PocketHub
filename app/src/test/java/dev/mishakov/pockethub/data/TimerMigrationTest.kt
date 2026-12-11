@@ -44,7 +44,8 @@ class TimerMigrationTest {
         val database = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
             .addMigrations(
                 ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
-                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6
+                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6,
+                ReminderDatabase.MIGRATION_6_7
             )
             .build()
         try {
@@ -65,7 +66,7 @@ class TimerMigrationTest {
 
             assertEquals(1, timerDao.observeTabataPresets().first().size)
             assertEquals(30, timerDao.getPomodoroSettings()?.workMinutes)
-            assertEquals(6, database.openHelper.writableDatabase.version)
+            assertEquals(7, database.openHelper.writableDatabase.version)
         } finally {
             database.close()
         }

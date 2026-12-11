@@ -1,0 +1,186 @@
+package dev.mishakov.pockethub.data
+
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import java.time.LocalDateTime
+import java.time.ZonedDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ReminderOccurrencePlannerTest {
+    private val now = ZonedDateTime.parse("2026-12-11T08:00:00Z")
+
+    private fun series(
+        id: String = "s1",
+        due: String = "2026-12-10T09:00:00",
+        repeat: String = "daily",
+        hourInterval: Int? = null,
+        quietStart: Int? = null,
+        quietEnd: Int? = null,
+        lastHandled: String? = null
+    ) = ReminderEntity(
+        id = id, title = "Test", dueLocal = due, repeat = repeat, active = true,
+        repeatDay = null, repeatMonth = null, hourInterval = hourInterval,
+        lastHandledLocal = lastHandled, quietStartHour = quietStart, quietEndHour = quietEnd
+    )
+
+    private fun occurrence(
+        series: ReminderEntity,
+        slot: LocalDateTime,
+        state: OccurrenceState,
+        effective: LocalDateTime? = null,
+        delivered: LocalDateTime? = null
+    ) = ReminderOccurrenceEntity(
+        id = ReminderOccurrenceIdentity.id(series.id, slot),
+        seriesId = series.id,
+        originalSlot = dev.mishakov.pockethub.model.ReminderDates.formatStorage(slot),
+        state = state.key,
+        effectiveLocal = effective?.let(dev.mishakov.pockethub.model.ReminderDates::formatStorage),
+        deliveredLocal = delivered?.let(dev.mishakov.pockethub.model.ReminderDates::formatStorage)
+    )
+
+    @Test fun onlyTheMostRecentMissedOccurrenceIsDelivered() {
+        val item = series()
+        assertEquals(LocalDateTime.parse("2026-12-10T09:00:00"), item.latestUnseenScheduled(now, emptyList()))
+        assertEquals(
+            LocalDateTime.parse("2026-12-11T09:00:00"),
+            item.nextScheduledUnseen(now, emptyList())
+        )
+        val handled = item.copy(lastHandledLocal = "2026-12-10T09:00:00")
+        assertNull(handled.latestUnseenScheduled(now, emptyList()))
+        assertEquals(
+            LocalDateTime.parse("2026-12-11T09:00:00"),
+            handled.nextScheduledUnseen(now, emptyList())
+        )
+    }
+
+    @Test fun skippedSlotIsNotDeliveredAndDoesNotReleaseAnOlderOne() {
+        val item = series(lastHandled = "2026-12-10T09:00:00")
+        val skip = occurrence(item, LocalDateTime.parse("2026-12-11T09:00:00"), OccurrenceState.SKIPPED)
+        assertEquals(
+            LocalDateTime.parse("2026-12-12T09:00:00"),
+            item.nextScheduledUnseen(now, listOf(skip))
+        )
+        // The latest due scheduled slot is not skipped here: 2026-12-10 was handled.
+        assertNull(item.latestUnseenScheduled(now, listOf(skip)))
+
+        val due = series(lastHandled = "2026-12-09T09:00:00")
+        val skippedLatest = occurrence(
+            due, LocalDateTime.parse("2026-12-10T09:00:00"), OccurrenceState.SKIPPED
+        )
+        assertNull(due.latestUnseenScheduled(now, listOf(skippedLatest)))
+    }
+
+    @Test fun sameTimeOccurrencesOfOneSeriesFormOneDeliveryGroup() {
+        val item = series(
+            due = "2026-12-11T09:00:00", repeat = "hourly", hourInterval = 1,
+            lastHandled = "2026-12-11T09:00:00"
+        )
+        val moved = occurrence(
+            item, LocalDateTime.parse("2026-12-11T09:00:00"), OccurrenceState.MOVED,
+            effective = LocalDateTime.parse("2026-12-11T10:00:00")
+        )
+        val groups = item.deliveryGroups(
+            ZonedDateTime.parse("2026-12-11T10:00:00Z"), listOf(moved)
+        )
+        assertEquals(1, groups.size)
+        val group = groups.single()
+        assertEquals(LocalDateTime.parse("2026-12-11T10:00:00"), group.effectiveLocal)
+        assertEquals(LocalDateTime.parse("2026-12-11T10:00:00"), group.plannedSlot)
+        assertEquals(listOf(moved.id), group.exceptionIds)
+        assertEquals(
+            listOf(
+                LocalDateTime.parse("2026-12-11T09:00:00"),
+                LocalDateTime.parse("2026-12-11T10:00:00")
+            ),
+            group.originalSlots
+        )
+        assertTrue(group.skipHasChoice)
+    }
+
+    @Test fun deliveredOccurrenceIsNotReturnedAgain() {
+        val item = series(
+            due = "2026-12-11T09:00:00", repeat = "hourly", hourInterval = 1,
+            lastHandled = "2026-12-11T10:00:00"
+        )
+        val delivered = occurrence(
+            item, LocalDateTime.parse("2026-12-11T09:00:00"), OccurrenceState.SNOOZED,
+            effective = LocalDateTime.parse("2026-12-11T10:00:00"),
+            delivered = LocalDateTime.parse("2026-12-11T10:00:00")
+        )
+        assertTrue(
+            item.deliveryGroups(ZonedDateTime.parse("2026-12-11T10:05:00Z"), listOf(delivered)).isEmpty()
+        )
+    }
+
+    @Test fun remainingTodayKeepsFutureDaysAndOtherSeriesOut() {
+        val item = series(lastHandled = "2026-12-11T09:00:00")
+        val movedTomorrow = occurrence(
+            item, LocalDateTime.parse("2026-12-11T09:00:00"), OccurrenceState.MOVED,
+            effective = LocalDateTime.parse("2026-12-12T10:00:00")
+        )
+        val remaining = item.remainingToday(now, listOf(movedTomorrow))
+        assertTrue(remaining.isEmpty())
+        val tomorrow = item.nextScheduledUnseen(now, listOf(movedTomorrow))
+        assertEquals(LocalDateTime.parse("2026-12-12T09:00:00"), tomorrow)
+    }
+
+    @Test fun remainingTodayIncludesSnoozedAndMovedOccurrences() {
+        val item = series(
+            due = "2026-12-11T09:00:00", repeat = "hourly", hourInterval = 2,
+            lastHandled = "2026-12-11T09:00:00"
+        )
+        val snoozed = occurrence(
+            item, LocalDateTime.parse("2026-12-11T11:00:00"), OccurrenceState.SNOOZED,
+            effective = LocalDateTime.parse("2026-12-11T11:20:00")
+        )
+        val moved = occurrence(
+            item, LocalDateTime.parse("2026-12-11T13:00:00"), OccurrenceState.MOVED,
+            effective = LocalDateTime.parse("2026-12-11T18:00:00")
+        )
+        val remaining = item.remainingToday(now, listOf(snoozed, moved))
+        assertTrue(remaining.any { it.occurrenceId == snoozed.id })
+        assertTrue(remaining.any { it.occurrenceId == moved.id })
+        assertTrue(remaining.any { it.planned })
+        assertFalse(remaining.any { it.effectiveLocal.toLocalDate() != now.toLocalDate() })
+    }
+
+    @Test fun scheduledSlotValidationUsesTheOriginalSeries() {
+        val daily = series()
+        assertTrue(daily.isScheduledSlot(LocalDateTime.parse("2026-12-11T09:00:00")))
+        assertFalse(daily.isScheduledSlot(LocalDateTime.parse("2026-12-11T10:00:00")))
+        val quiet = series(
+            due = "2026-12-11T17:15:00", repeat = "hourly", hourInterval = 5,
+            quietStart = 22, quietEnd = 8
+        )
+        assertTrue(quiet.isScheduledSlot(LocalDateTime.parse("2026-12-11T17:15:00")))
+        assertFalse(quiet.isScheduledSlot(LocalDateTime.parse("2026-12-11T22:15:00")))
+    }
+
+    @Test fun onceOnlySnoozeIgnoresTheNextPlan() {
+        val once = series(due = "2026-12-11T20:00:00", repeat = "once")
+        assertEquals(
+            listOf(5, 10, 15, 30, 60),
+            once.allowedSnoozeMinutes(
+                ZonedDateTime.parse("2026-12-11T15:00:00Z"), emptyList(), emptySet(),
+                dev.mishakov.pockethub.model.SnoozeIntervals.DEFAULTS
+            )
+        )
+    }
+
+    @Test fun nextManageableTargetPrefersTheEarliestPendingOccurrence() {
+        val item = series(
+            due = "2026-12-11T18:00:00", repeat = "hourly", hourInterval = 2,
+            lastHandled = "2026-12-11T18:00:00"
+        )
+        val later = occurrence(
+            item, LocalDateTime.parse("2026-12-11T22:00:00"), OccurrenceState.MOVED,
+            effective = LocalDateTime.parse("2026-12-12T09:00:00")
+        )
+        val target = item.nextManageableTarget(now, listOf(later))
+        assertEquals(LocalDateTime.parse("2026-12-11T20:00:00"), target?.slot)
+    }
+}

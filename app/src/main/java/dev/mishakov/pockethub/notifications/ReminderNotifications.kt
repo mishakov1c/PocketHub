@@ -14,10 +14,18 @@ import dev.mishakov.pockethub.MainActivity
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.LocalDateTime
+import java.util.Locale
 
 object ReminderNotifications {
     private const val CHANNEL_ID = "pockethub_reminders_v1"
     private const val EXTRA_OCCURRENCE = "dev.mishakov.pockethub.OCCURRENCE"
+    const val EXTRA_SERIES_ID = "dev.mishakov.pockethub.SERIES_ID"
+    const val EXTRA_OCCURRENCE_SLOTS = "dev.mishakov.pockethub.OCCURRENCE_SLOTS"
+    const val EXTRA_EFFECTIVE_SLOT = "dev.mishakov.pockethub.EFFECTIVE_SLOT"
+    const val ACTION_SNOOZE = "dev.mishakov.pockethub.action.SNOOZE_OCCURRENCE"
+    const val ACTION_MOVE = "dev.mishakov.pockethub.action.MOVE_OCCURRENCE"
+    const val ACTION_SKIP = "dev.mishakov.pockethub.action.SKIP_OCCURRENCE"
+    const val ACTION_SKIP_DAY = "dev.mishakov.pockethub.action.SKIP_OCCURRENCE_DAY"
 
     fun isAllowed(context: Context): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -40,18 +48,23 @@ object ReminderNotifications {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    fun show(context: Context, item: ReminderEntity, occurrence: LocalDateTime) {
+    fun tag(seriesId: String): String = "reminder:" + seriesId
+
+    fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery) {
         if (!isAllowed(context)) {
             ReminderDiagnostics.record(context, "NOTIFY_BLOCKED id=${item.id}")
             throw SecurityException("Reminder notifications are disabled")
         }
         val manager = context.getSystemService(NotificationManager::class.java)
-        val tag = "reminder:" + item.id
-        val slot = ReminderDates.formatStorage(occurrence)
+        val tag = tag(item.id)
+        val slot = ReminderDates.formatStorage(delivery.effectiveLocal)
+        val originalSlots = delivery.originalSlots.map(ReminderDates::formatStorage).distinct()
         // A successful post followed by a failed SQLite write must not alert
         // again while this very occurrence is still in the notification tray.
         if (manager.activeNotifications.any {
-                it.tag == tag && it.notification.extras.getString(EXTRA_OCCURRENCE) == slot
+                it.tag == tag &&
+                    it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot &&
+                    it.notification.extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS) == originalSlots
             }
         ) {
             ReminderDiagnostics.record(context, "NOTIFY_ALREADY_VISIBLE id=${item.id} slot=$slot")
@@ -61,23 +74,134 @@ object ReminderNotifications {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
+            putExtra(MainActivity.EXTRA_REMINDER_ID, item.id)
         }
         val pending = PendingIntent.getActivity(
-            context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            context,
+            requestCode(item.id, "open", slot),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val notification = Notification.Builder(context, CHANNEL_ID)
+        val actions = mutableListOf<Notification.Action>()
+        if (delivery.snoozeIntervals.isNotEmpty()) {
+            actions += Notification.Action.Builder(
+                android.R.drawable.ic_menu_recent_history,
+                "Отложить",
+                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SNOOZE)
+            ).build()
+        }
+        actions += Notification.Action.Builder(
+            android.R.drawable.ic_menu_agenda,
+            "Перенести",
+            occurrenceIntent(context, item.id, originalSlots, slot, ACTION_MOVE)
+        ).build()
+        actions += Notification.Action.Builder(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "Пропустить",
+            if (delivery.skipHasChoice) {
+                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SKIP)
+            } else {
+                skipIntent(context, item.id, originalSlots, slot)
+            }
+        ).build()
+        val text = if (originalSlots.size > 1) {
+            "Совпадение срабатываний: " + ReminderDates.formatDisplay(slot)
+        } else {
+            "По расписанию: " + ReminderDates.formatDisplay(slot)
+        }
+        val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(item.title)
-            .setContentText("По расписанию: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(occurrence)))
+            .setContentText(text)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
-            .addExtras(Bundle().apply { putString(EXTRA_OCCURRENCE, slot) })
+            .addExtras(Bundle().apply {
+                putString(EXTRA_OCCURRENCE, slot)
+                putString(EXTRA_EFFECTIVE_SLOT, slot)
+                putString(EXTRA_SERIES_ID, item.id)
+                putStringArrayList(EXTRA_OCCURRENCE_SLOTS, ArrayList(originalSlots))
+            })
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
-            .build()
+        actions.forEach { builder.addAction(it) }
+        val notification = builder.build()
         ReminderDiagnostics.record(context, "NOTIFY_REQUEST id=${item.id} slot=$slot channel=$CHANNEL_ID")
         manager.notify(tag, 0, notification)
         ReminderDiagnostics.record(context, "NOTIFY_RETURNED id=${item.id} slot=$slot")
     }
+
+    fun show(context: Context, item: ReminderEntity, occurrence: LocalDateTime) {
+        show(
+            context,
+            item,
+            ReminderDelivery(
+                effectiveLocal = occurrence,
+                originalSlots = listOf(occurrence),
+                plannedSlot = occurrence,
+                exceptionIds = emptyList(),
+                skipHasChoice = false,
+                snoozeIntervals = emptyList()
+            )
+        )
+    }
+
+    /** Cancels the single visible notification of one series. */
+    fun cancelSeries(context: Context, seriesId: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(tag(seriesId), 0)
+    }
+
+    /** Used when a series tombstone arrives: no visible reminder may survive it. */
+    fun cancelAll(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications
+            .filter { it.tag?.startsWith("reminder:") == true }
+            .forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    private fun occurrenceIntent(
+        context: Context,
+        seriesId: String,
+        slots: List<String>,
+        effective: String,
+        action: String
+    ): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
+            putExtra(MainActivity.EXTRA_REMINDER_ACTION, action)
+            putExtra(MainActivity.EXTRA_REMINDER_SERIES_ID, seriesId)
+            putStringArrayListExtra(MainActivity.EXTRA_REMINDER_SLOTS, ArrayList(slots))
+            putExtra(MainActivity.EXTRA_REMINDER_EFFECTIVE, effective)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode(seriesId, action, effective),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun skipIntent(
+        context: Context,
+        seriesId: String,
+        slots: List<String>,
+        effective: String
+    ): PendingIntent {
+        val intent = Intent(context, ReminderActionReceiver::class.java).apply {
+            action = ACTION_SKIP
+            putExtra(EXTRA_SERIES_ID, seriesId)
+            putStringArrayListExtra(EXTRA_OCCURRENCE_SLOTS, ArrayList(slots))
+            putExtra(EXTRA_EFFECTIVE_SLOT, effective)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode(seriesId, ACTION_SKIP, effective),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun requestCode(seriesId: String, action: String, effective: String): Int =
+        String.format(Locale.ROOT, "%s|%s|%s", seriesId, action, effective).hashCode()
 }
