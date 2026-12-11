@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.12.0-beta.1 после всех проверок'
+        description: 'Опубликовать 0.12.0-beta.2 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -40,6 +40,25 @@ jobs:
 
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Count unit test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          suites = [ElementTree.parse(path).getroot() for path in
+                    Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          if suites:
+              totals = {key: sum(int(suite.get(key, 0)) for suite in suites)
+                        for key in ("tests", "failures", "errors", "skipped")}
+              line = "JUnit: " + ", ".join(f"{count} {key}" for key, count in totals.items())
+              print(line)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print(line, file=summary)
+          PY
 
       - name: Upload unit test reports
         if: always()
@@ -134,7 +153,7 @@ jobs:
           if-no-files-found: error
 
   publish-beta:
-    if: inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/android-reminder-notifications'
+    if: inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/beta-0.12.0-2'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -143,6 +162,11 @@ jobs:
     concurrency:
       group: pockethub-beta-publication
       cancel-in-progress: false
+    env:
+      APK: PocketHub-0.12.0-beta.2.apk
+      TAG: v0.12.0-beta.2
+      PREVIOUS_APK: PocketHub-0.12.0-beta.1.apk
+      PREVIOUS_TAG: v0.12.0-beta.1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -151,6 +175,10 @@ jobs:
         with:
           name: PocketHub-beta-unsigned
           path: candidate
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       - name: Install APK signing tools
         run: sdkmanager 'build-tools;36.0.0'
@@ -160,6 +188,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
           EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
@@ -169,36 +198,79 @@ jobs:
           [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
           printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/36.0.0"
+          gh release download "$PREVIOUS_TAG" --pattern "$PREVIOUS_APK"
+          echo "db902b2e2bf7cd99dad4fed66d1198959c8017c42e07892437450abf8070edb9  $PREVIOUS_APK" | sha256sum --check
+          certificate_of() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
+          }
+          previous_certificate=$(certificate_of "$PREVIOUS_APK")
+          test "$previous_certificate" = "$EXPECTED_CERT"
           "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
-            --out PocketHub-0.12.0-beta.1.apk "$RUNNER_TEMP/pockethub-aligned.apk"
-          certificate=$("$tools/apksigner" verify --print-certs PocketHub-0.12.0-beta.1.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-          test "$certificate" = "$EXPECTED_CERT"
-          "$tools/aapt" dump badging PocketHub-0.12.0-beta.1.apk > "$RUNNER_TEMP/pockethub-badging.txt"
-          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='11' versionName='0.12.0-beta.1'" "$RUNNER_TEMP/pockethub-badging.txt"
+            --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
+          certificate=$(certificate_of "$APK")
+          test "$certificate" = "$previous_certificate"
+          "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='12' versionName='0.12.0-beta.2'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
           echo "Сертификат SHA-256: $certificate"
+
+      - name: Enable KVM for the signed upgrade test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Upgrade published beta.1 to signed beta.2 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: python3 tools/ci_verify_beta_upgrade.py "$PREVIOUS_APK" "$APK"
 
       - name: Publish and verify GitHub Pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.12.0-beta.1
-          file=PocketHub-0.12.0-beta.1.apk
-          gh release create "$tag" "$file" --target "$GITHUB_SHA" --title 'PocketHub 0.12.0-beta.1' \
-            --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.1.md
-          gh release download "$tag" --pattern "$file" --dir draft-download
-          cmp "$file" "draft-download/$file"
-          gh release edit "$tag" --draft=false --prerelease --latest=false
-          test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$tag" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
-          mkdir downloaded
-          gh release download "$tag" --pattern "$file" --dir downloaded
-          cmp "$file" "downloaded/$file"
+          existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
+          if ! gh release view "$TAG" --json isDraft >/dev/null; then
+            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
+              --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.2.md
+          fi
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+            test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+            gh release download "$TAG" --pattern "$APK" --dir draft-download
+            cmp "$APK" "draft-download/$APK"
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          fi
+          test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
+          curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL \
+            --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          cmp "$APK" "downloaded/$APK"
+          {
+            echo "Pre-release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "APK bytes: $(stat -c %s "downloaded/$APK")"
+            sha256sum "downloaded/$APK"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Update and verify the public static release feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
+          python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
+          python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
 
   verify-release-signing:
-    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/android-reminder-notifications'
+    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/beta-0.12.0-2'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release

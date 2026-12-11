@@ -1,4 +1,5 @@
 """Generate the public update feed in CI, not on Android devices."""
+import hashlib
 import json
 import re
 import subprocess
@@ -36,14 +37,24 @@ def build_feed(releases):
     return dict(schema=1, repository=REPO, releases=result)
 
 def main():
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("usage: generate_release_feed.py OUTPUT REQUIRED_TAG [VERIFIED_APK]")
     output = subprocess.check_output(["gh", "api", "--paginate", "--slurp",
                                       f"repos/{REPO}/releases?per_page=100"])
     releases = [r for page in json.loads(output) for r in page]
     feed = build_feed(releases)
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: generate_release_feed.py OUTPUT REQUIRED_TAG")
-    if not any(r["tag_name"] == sys.argv[2] for r in feed["releases"]):
+    required = next((r for r in feed["releases"] if r["tag_name"] == sys.argv[2]), None)
+    if required is None:
         raise SystemExit("Required published release has no valid APK metadata")
+    if len(sys.argv) == 4:
+        path = Path(sys.argv[3])
+        asset = required["assets"][0]
+        with path.open("rb") as apk:
+            digest = hashlib.file_digest(apk, "sha256").hexdigest()
+        if (asset["name"], asset["size"], asset["digest"]) != (
+            path.name, path.stat().st_size, f"sha256:{digest}"
+        ):
+            raise SystemExit("The public catalog metadata does not match the verified APK")
     data = json.dumps(feed, ensure_ascii=False, indent=2) + "\n"
     if len(data.encode("utf-8")) > 2 * 1024 * 1024:
         raise SystemExit("Feed exceeds client size limit")
