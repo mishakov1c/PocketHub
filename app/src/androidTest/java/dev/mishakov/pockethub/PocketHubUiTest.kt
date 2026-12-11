@@ -725,6 +725,62 @@ class PocketHubUiTest {
         assertEquals(plays, timerAudioPlays())
     }
 
+    @Test
+    fun idleLandscapeTimerControlsMatchSettingsWidth() {
+        launchTimers()
+        try {
+            rotateLandscape()
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                compose.onNodeWithText("Старт").assertIsDisplayed()
+                assertLandscapeControls()
+                val start = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
+                val settings = compose.onNodeWithTag("timer-settings-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Start and settings must have equal left edges", kotlin.math.abs(start.left - settings.left) <= 2f)
+                assertTrue("Start and settings must have equal right edges", kotlin.math.abs(start.right - settings.right) <= 2f)
+                assertTrue("Start and settings must have a gap", settings.top - start.bottom >= 10 * context.resources.displayMetrics.density)
+                val circle = compose.onNodeWithTag("timer-ring-circle").fetchSemanticsNode().boundsInRoot
+                val panel = compose.onNodeWithTag("timer-landscape-ring-panel").fetchSemanticsNode().boundsInRoot
+                val minGap = 7 * context.resources.displayMetrics.density
+                assertTrue("Ring needs top clearance", circle.top - panel.top >= minGap)
+                assertTrue("Ring needs bottom clearance", panel.bottom - circle.bottom >= minGap)
+                assertTrue("Ring must be vertically centered", kotlin.math.abs((circle.top - panel.top) - (panel.bottom - circle.bottom)) <= 2f)
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Пауза")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Продолжить")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-reset").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Старт")).fetchSemanticsNodes().isNotEmpty() }
+            }
+            rotatePortrait()
+            compose.waitUntil(15_000) { !hasNode("timer-landscape-ring-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                val ring = compose.onNodeWithTag("timer-ring-circle").performScrollTo().fetchSemanticsNode().boundsInRoot
+                val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+                assertTrue("Portrait controls remain below the ring", controls.top >= ring.bottom)
+                assertTrue("Portrait has no landscape ring panel", !hasNode("timer-landscape-ring-panel"))
+            }
+        } finally {
+            rotatePortrait()
+        }
+    }
+
+    private fun assertExpandedTimerActions() {
+        val reset = compose.onNodeWithTag("timer-reset").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val action = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+        val visual = compose.onNodeWithTag("timer-reset-visual", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val expected = 46 * context.resources.displayMetrics.density
+        assertTrue("Reset visual width: ${visual.width}, expected $expected", kotlin.math.abs(visual.width - expected) <= 2f)
+        assertTrue("Reset visual height: ${visual.height}, expected $expected", kotlin.math.abs(visual.height - expected) <= 2f)
+        assertTrue("Reset starts at panel edge", kotlin.math.abs(reset.left - controls.left) <= 2f)
+        assertTrue("Action fills remaining width", kotlin.math.abs(action.right - controls.right) <= 2f && action.left > reset.right)
+    }
+
     private fun assertLandscapeControls() {
         compose.onNodeWithTag("timer-tab-pomodoro").assertIsDisplayed()
         compose.onNodeWithTag("timer-tab-tabata").assertIsDisplayed()

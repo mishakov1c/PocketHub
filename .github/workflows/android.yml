@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.12.0-beta.3 после всех проверок'
+        description: 'Опубликовать 0.12.0-beta.4 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -169,10 +169,10 @@ jobs:
       group: pockethub-beta-publication
       cancel-in-progress: false
     env:
-      APK: PocketHub-0.12.0-beta.3.apk
-      TAG: v0.12.0-beta.3
-      PREVIOUS_APK: PocketHub-0.12.0-beta.2.apk
-      PREVIOUS_TAG: v0.12.0-beta.2
+      APK: PocketHub-0.12.0-beta.4.apk
+      TAG: v0.12.0-beta.4
+      PREVIOUS_APK: PocketHub-0.12.0-beta.3.apk
+      PREVIOUS_TAG: v0.12.0-beta.3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -205,7 +205,7 @@ jobs:
           printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           gh release download "$PREVIOUS_TAG" --pattern "$PREVIOUS_APK"
-          echo "3a3a1851f16e261e468ee4644a9136aeaa25029a110c7e2a9f167d2a05e8e8df  $PREVIOUS_APK" | sha256sum --check
+          echo "9d147d4fe3a7fe735f5232d13d582a404c3ac51a1b3ce61203f4fb1b1be724be  $PREVIOUS_APK" | sha256sum --check
           certificate_of() {
             "$tools/apksigner" verify --print-certs "$1" |
               awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
@@ -218,7 +218,7 @@ jobs:
           certificate=$(certificate_of "$APK")
           test "$certificate" = "$previous_certificate"
           "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
-          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='13' versionName='0.12.0-beta.3'" "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='14' versionName='0.12.0-beta.4'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
           echo "Сертификат SHA-256: $certificate"
 
@@ -229,7 +229,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published beta.2 to signed beta.3 on Android 35
+      - name: Upgrade published beta.3 to signed beta.4 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -247,7 +247,7 @@ jobs:
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.3.md
+              --draft --prerelease --latest=false --notes-file docs/release-0.12.0-beta.4.md
           fi
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"

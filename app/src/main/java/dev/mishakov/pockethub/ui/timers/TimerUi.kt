@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -230,7 +231,7 @@ internal fun TimerRing(
         }
         val phaseSize = fitFont(if (wide) 32f else (d * 0.057f).coerceAtLeast(18f), d * 0.087f)
         val detailSize = fitFont(if (wide) 24f else (d * 0.044f).coerceAtLeast(14f), d * 0.068f)
-        Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(diameter).testTag("timer-ring-circle"), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
                 val strokeWidth = minOf(13.dp, diameter * 0.065f).toPx()
                 val inset = strokeWidth / 2f
@@ -369,9 +370,9 @@ internal fun TimerControls(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (active) {
-            IconButton(onClick = onReset) {
+            IconButton(onClick = onReset, modifier = Modifier.size(48.dp).testTag("timer-reset")) {
                 Box(
-                    Modifier.size(46.dp).background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
+                    Modifier.requiredSize(46.dp).testTag("timer-reset-visual").background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
                     OutlineIcon(HubIcon.RESET, "Сброс")
@@ -388,7 +389,7 @@ internal fun TimerControls(
             onClick = if (active) onToggle else onStart,
             leading = if (running) HubIcon.PAUSE else HubIcon.PLAY,
             color = if (kind == TimerKind.TABATA) Color(0xFF7743CD) else HubColors.action,
-            modifier = Modifier.widthIn(min = 140.dp)
+            modifier = (if (compact) Modifier.weight(1f) else Modifier.widthIn(min = 140.dp)).testTag("timer-primary-action")
         )
         if (active && !compact) Spacer(Modifier.width(62.dp))
     }
