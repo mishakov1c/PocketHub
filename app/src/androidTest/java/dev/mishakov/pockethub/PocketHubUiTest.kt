@@ -725,6 +725,27 @@ class PocketHubUiTest {
         assertEquals(plays, timerAudioPlays())
     }
 
+    @Test
+    fun idleLandscapeTimerControlsMatchSettingsWidth() {
+        launchTimers()
+        try {
+            rotateLandscape()
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                compose.onNodeWithText("Старт").assertIsDisplayed()
+                assertLandscapeControls()
+                val start = compose.onNodeWithText("Старт").fetchSemanticsNode().boundsInRoot
+                val settings = compose.onNodeWithTag("timer-settings-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Start and settings must have equal left edges", kotlin.math.abs(start.left - settings.left) <= 2f)
+                assertTrue("Start and settings must have equal right edges", kotlin.math.abs(start.right - settings.right) <= 2f)
+                assertTrue("Start and settings must have a gap", settings.top > start.bottom)
+            }
+        } finally {
+            rotatePortrait()
+        }
+    }
+
     private fun assertLandscapeControls() {
         compose.onNodeWithTag("timer-tab-pomodoro").assertIsDisplayed()
         compose.onNodeWithTag("timer-tab-tabata").assertIsDisplayed()
