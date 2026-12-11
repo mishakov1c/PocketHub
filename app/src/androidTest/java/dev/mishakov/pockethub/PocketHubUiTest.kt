@@ -741,8 +741,11 @@ class PocketHubUiTest {
                 assertTrue("Start and settings must have equal right edges", kotlin.math.abs(start.right - settings.right) <= 2f)
                 assertTrue("Start and settings must have a gap", settings.top - start.bottom >= 10 * context.resources.displayMetrics.density)
                 val circle = compose.onNodeWithTag("timer-ring-circle").fetchSemanticsNode().boundsInRoot
-                val tabs = compose.onNodeWithTag("timer-tab-$tab").fetchSemanticsNode().boundsInRoot
-                assertTrue("Ring needs top clearance", circle.top - tabs.bottom >= 6 * context.resources.displayMetrics.density)
+                val panel = compose.onNodeWithTag("timer-landscape-ring-panel").fetchSemanticsNode().boundsInRoot
+                val minGap = 7 * context.resources.displayMetrics.density
+                assertTrue("Ring needs top clearance", circle.top - panel.top >= minGap)
+                assertTrue("Ring needs bottom clearance", panel.bottom - circle.bottom >= minGap)
+                assertTrue("Ring must be vertically centered", kotlin.math.abs((circle.top - panel.top) - (panel.bottom - circle.bottom)) <= 2f)
                 compose.onNodeWithTag("timer-primary-action").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("Пауза")).fetchSemanticsNodes().isNotEmpty() }
                 assertExpandedTimerActions()
@@ -751,6 +754,15 @@ class PocketHubUiTest {
                 assertExpandedTimerActions()
                 compose.onNodeWithTag("timer-reset").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText("Старт")).fetchSemanticsNodes().isNotEmpty() }
+            }
+            rotatePortrait()
+            compose.waitUntil(15_000) { !hasNode("timer-landscape-ring-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                val ring = compose.onNodeWithTag("timer-ring-circle").performScrollTo().fetchSemanticsNode().boundsInRoot
+                val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+                assertTrue("Portrait controls remain below the ring", controls.top >= ring.bottom)
+                assertTrue("Portrait has no landscape ring panel", !hasNode("timer-landscape-ring-panel"))
             }
         } finally {
             rotatePortrait()
