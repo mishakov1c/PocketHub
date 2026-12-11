@@ -69,7 +69,7 @@ internal fun TabataScreen(
     onSavePreset: suspend (id: String?, name: String, config: TabataConfig) -> String?,
     onDeletePreset: suspend (String) -> Unit,
     wide: Boolean = false,
-    sport: Boolean = false
+    landscape: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,7 +99,7 @@ internal fun TabataScreen(
     val shownCycle = (session?.cycle ?: 1).coerceIn(1, cycles)
     val nextExercise = session?.nextLabel()
     val active = session?.isActive == true
-    LaunchedEffect(active, wide) { settingsExpanded = !active }
+    LaunchedEffect(active, wide) { settingsExpanded = !active && !landscape }
 
     val ringBlock: @Composable () -> Unit = {
         TimerRing(
@@ -108,7 +108,7 @@ internal fun TabataScreen(
             clock = clock,
             idleRemainingMs = (if (draft.prepareSeconds > 0) draft.prepareSeconds else draft.workSeconds) * 1000L,
             idleTitle = if (draft.prepareSeconds > 0) "Подготовка" else "Работа",
-            detail = if (sport) null else "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
+            detail = "Раунд $shownRound/$rounds · Цикл $shownCycle/$cycles",
             exercise = if (wide) null else session?.currentLabel() ?: nextExercise,
             nextExercise = !wide && nextExercise != null,
             exerciseScale = nameSize.scale,
@@ -125,7 +125,7 @@ internal fun TabataScreen(
             },
             onToggle = { session?.let { toggleTimer(context, it) } },
             onReset = { session?.let { TimerService.reset(context, it.kind) } },
-            compact = sport
+            compact = landscape
         )
     }
 
@@ -153,12 +153,12 @@ internal fun TabataScreen(
         )
     }
 
-    if (sport && session != null) {
+    if (landscape) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = HubSpacing.page)) {
             val compact = maxHeight < 300.dp
             val nameHeight = (maxHeight * 0.34f).coerceIn(44.dp, 140.dp)
             Row(
-                Modifier.fillMaxSize().testTag("tabata-sport"),
+                Modifier.fillMaxSize().testTag("tabata-landscape"),
                 horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -167,7 +167,7 @@ internal fun TabataScreen(
                     Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else HubSpacing.gap)
                 ) {
-                    WideExercisePanel(session, nameSize, nameHeight, compact, showUnnamed = true)
+                    session?.let { WideExercisePanel(it, nameSize, nameHeight, compact, showUnnamed = true) }
                     controlsBlock()
                     CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
                 }
