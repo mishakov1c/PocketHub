@@ -735,15 +735,35 @@ class PocketHubUiTest {
                 compose.onNodeWithTag("timer-tab-$tab").performClick()
                 compose.onNodeWithText("Старт").assertIsDisplayed()
                 assertLandscapeControls()
-                val start = compose.onNodeWithText("Старт").fetchSemanticsNode().boundsInRoot
+                val start = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
                 val settings = compose.onNodeWithTag("timer-settings-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("Start and settings must have equal left edges", kotlin.math.abs(start.left - settings.left) <= 2f)
                 assertTrue("Start and settings must have equal right edges", kotlin.math.abs(start.right - settings.right) <= 2f)
-                assertTrue("Start and settings must have a gap", settings.top > start.bottom)
+                assertTrue("Start and settings must have a gap", settings.top - start.bottom >= 10 * context.resources.displayMetrics.density)
+                val circle = compose.onNodeWithTag("timer-ring-circle").fetchSemanticsNode().boundsInRoot
+                val tabs = compose.onNodeWithTag("timer-tab-$tab").fetchSemanticsNode().boundsInRoot
+                assertTrue("Ring needs top clearance", circle.top - tabs.bottom >= 6 * context.resources.displayMetrics.density)
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Пауза")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Продолжить")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-reset").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Старт")).fetchSemanticsNodes().isNotEmpty() }
             }
         } finally {
             rotatePortrait()
         }
+    }
+
+    private fun assertExpandedTimerActions() {
+        val reset = compose.onNodeWithTag("timer-reset").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val action = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+        assertTrue("Reset keeps fixed width", kotlin.math.abs(reset.width - 48 * context.resources.displayMetrics.density) <= 2f)
+        assertTrue("Reset starts at panel edge", kotlin.math.abs(reset.left - controls.left) <= 2f)
+        assertTrue("Action fills remaining width", kotlin.math.abs(action.right - controls.right) <= 2f && action.left > reset.right)
     }
 
     private fun assertLandscapeControls() {
