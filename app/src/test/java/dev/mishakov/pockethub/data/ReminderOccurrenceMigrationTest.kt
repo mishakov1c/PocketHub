@@ -30,7 +30,7 @@ class ReminderOccurrenceMigrationTest {
             legacy.createVersionSixTables()
             legacy.execSQL(
                 "INSERT INTO reminders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                arrayOf("r1", "Test", due, "daily", 1, null, null, null, null, 1, null, null, null)
+                arrayOf<Any?>("r1", "Test", due, "daily", 1, null, null, null, null, 1, null, null, null)
             )
             legacy.execSQL("INSERT INTO pomodoro_settings VALUES (1,25,5,15,4)")
             legacy.execSQL("INSERT INTO sync_clock VALUES (1,'device-a',7)")
