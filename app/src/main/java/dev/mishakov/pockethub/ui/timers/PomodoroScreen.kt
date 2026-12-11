@@ -156,10 +156,10 @@ fun PomodoroScreen(
             horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.weight(0.46f), contentAlignment = Alignment.Center) { ringBlock() }
+            Box(Modifier.weight(0.46f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { ringBlock() }
             Column(
                 Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
-                verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 controlsBlock()
                 CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
