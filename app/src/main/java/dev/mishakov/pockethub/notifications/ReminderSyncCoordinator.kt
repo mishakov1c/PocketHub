@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.notifications
 
 import android.content.Context
+import java.time.Clock
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.ChangeRelation
 import dev.mishakov.pockethub.sync.ReminderSyncStore
@@ -13,7 +14,8 @@ import dev.mishakov.pockethub.sync.SyncChange
  */
 internal class ReminderSyncCoordinator(
     private val context: Context,
-    private val database: ReminderDatabase
+    private val database: ReminderDatabase,
+    private val clock: Clock = Clock.systemUTC()
 ) {
     suspend fun applyRemote(change: SyncChange, occurrenceCollection: Boolean = false): ChangeRelation {
         val store = ReminderSyncStore(database)
@@ -30,7 +32,7 @@ internal class ReminderSyncCoordinator(
                 ReminderNotifications.cancelAll(context)
             }
             ReminderScheduler(
-                context, database.reminderDao(), database.occurrenceDao()
+                context, database.reminderDao(), database.occurrenceDao(), clock
             ).reconcile("sync-remote")
         }
         return relation
