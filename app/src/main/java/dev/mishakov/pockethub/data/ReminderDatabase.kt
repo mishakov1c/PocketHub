@@ -26,7 +26,7 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         SyncRecordEntity::class,
         SyncOutboxEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
@@ -78,6 +78,14 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE reminders ADD COLUMN repeatWeekdays INTEGER")
+                connection.execSQL("ALTER TABLE reminders ADD COLUMN quietStartHour INTEGER")
+                connection.execSQL("ALTER TABLE reminders ADD COLUMN quietEndHour INTEGER")
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("ALTER TABLE reminders ADD COLUMN explicitlyActive INTEGER NOT NULL DEFAULT 1")
@@ -93,7 +101,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     context.applicationContext,
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
             }
     }
 }
