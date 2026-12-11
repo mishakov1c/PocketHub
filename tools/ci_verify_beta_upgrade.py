@@ -33,18 +33,29 @@ def tap(node):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
-def timer_switch(checked):
-    def find(nodes):
-        switches = [node for node in nodes if node.get("package") == PACKAGE
-                    and node.get("class") == "android.widget.Switch"]
-        if switches and any(node.get("text") == "Модули" for node in nodes):
-            # The timer module switch is first on Settings, above the update options.
-            first = min(switches, key=lambda node: int(re.findall(r"\d+", node.attrib["bounds"])[1]))
-            if first.get("checked") == checked:
-                return first
-        return None
+def find_timer_switch(nodes, checked):
+    # Compose can expose Switch as a generic checkable android.view.View.
+    # Scope the selector to the card containing the module and timer labels.
+    for card in nodes:
+        if card.get("package") != PACKAGE:
+            continue
+        children = list(card)
+        labels = {node.get("text") for node in children}
+        if not {"Модули", "Таймеры", "Помодоро и табата"} <= labels:
+            continue
+        switches = [node for node in children
+                    if node.get("package") == PACKAGE
+                    and node.get("class") in ("android.widget.Switch", "android.view.View")
+                    and node.get("checkable") == "true"
+                    and node.get("clickable") == "true"
+                    and node.get("enabled") == "true"]
+        if len(switches) == 1 and switches[0].get("checked") == checked:
+            return switches[0]
+    return None
 
-    return wait_for_ui(find)
+
+def timer_switch(checked):
+    return wait_for_ui(lambda nodes: find_timer_switch(nodes, checked))
 
 
 def open_settings():
