@@ -32,8 +32,9 @@ class ReminderRepository private constructor(val dao: ReminderDao, private val j
             current.repeatDay == item.repeatDay && current.repeatMonth == item.repeatMonth
         mutate(item.id, allowCreate = true) { dao.save(
             if (current == null) item else item.copy(
-                active = if (activeChanged) item.active else current.active,
-                lastHandledLocal = if (sameSchedule) current.lastHandledLocal else null
+                explicitlyActive = if (activeChanged) item.active else current.explicitlyActive,
+                active = if (activeChanged) item.active else if (sameSchedule) current.active else current.explicitlyActive,
+                lastHandledLocal = if (sameSchedule && !(activeChanged && item.active && item.repeat == "once")) current.lastHandledLocal else null
             )
         ) }
     }
