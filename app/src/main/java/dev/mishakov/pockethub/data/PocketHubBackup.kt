@@ -8,6 +8,8 @@ import dev.mishakov.pockethub.data.timer.PomodoroSettingsEntity
 import dev.mishakov.pockethub.data.timer.TabataPresetEntity
 import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
+import dev.mishakov.pockethub.sync.SyncJournal
+import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
@@ -57,10 +59,18 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                     val reminderDao = database.reminderDao()
                     val timerDao = database.timerDao()
                     if (timerDao.getSessions().isNotEmpty()) throw BackupConflict()
+                    val journal = SyncJournal(database)
                     backup.reminders.forEach {
                         val existing = reminderDao.getById(it.id)
                         if (existing != null && existing != it) throw BackupConflict()
-                        reminderDao.save(it)
+                        if (existing == null) {
+                            // A stale manual backup must not resurrect a synchronized deletion.
+                            if (database.syncDao().record("reminders", it.id) != null) throw BackupConflict()
+                            journal.recordLocal("reminders", it.id) {
+                                reminderDao.save(it)
+                                ReminderSyncCodec.encode(it)
+                            }
+                        }
                     }
                     backup.presets.forEach {
                         val existing = timerDao.getTabataPreset(it.id)
