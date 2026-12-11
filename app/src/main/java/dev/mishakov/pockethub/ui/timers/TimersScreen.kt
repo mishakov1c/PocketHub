@@ -137,14 +137,9 @@ fun TimersScreen(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
             val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val sportConfig = (session?.config as? TimerConfig.Tabata)?.values?.takeIf {
-                wide && landscape && session?.isActive == true
-            }
-            val sportTitle = sportConfig?.let {
-                "Раунд ${session?.round}/${it.rounds} · Цикл ${session?.cycle}/${it.cycles}"
-            }
+            val landscapeLayout = wide && landscape
             Column(modifier = Modifier.fillMaxSize().padding(insets)) {
-                HubHeader(sportTitle ?: "Таймеры", onBack) {
+                HubHeader("Таймеры", onBack) {
                     HubIconToggle(
                         iconOn = HubIcon.VOLUME,
                         iconOff = HubIcon.VOLUME_OFF,
@@ -170,7 +165,7 @@ fun TimersScreen(
                         onClick = { keepOnStore.setEnabled(kind, !keepOnEnabled) }
                     )
                 }
-                if (sportConfig == null) TimerTabs(selected = tab, onSelect = { tab = it })
+                TimerTabs(selected = tab, onSelect = { tab = it })
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     when (tab) {
                         0 -> PomodoroScreen(
@@ -178,7 +173,8 @@ fun TimersScreen(
                             settings = pomodoroSettings,
                             clock = clock,
                             onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } },
-                            wide = wide
+                            wide = wide,
+                            landscape = landscapeLayout
                         )
                         else -> TabataScreen(
                             session = session,
@@ -191,7 +187,7 @@ fun TimersScreen(
                             onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
                             onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } },
                             wide = wide,
-                            sport = sportConfig != null
+                            landscape = landscapeLayout
                         )
                     }
                 }
