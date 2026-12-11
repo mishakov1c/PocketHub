@@ -773,7 +773,10 @@ class PocketHubUiTest {
         val reset = compose.onNodeWithTag("timer-reset").performScrollTo().fetchSemanticsNode().boundsInRoot
         val action = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
         val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
-        assertTrue("Reset keeps fixed width", kotlin.math.abs(reset.width - 48 * context.resources.displayMetrics.density) <= 2f)
+        val visual = compose.onNodeWithTag("timer-reset-visual", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val expected = 46 * context.resources.displayMetrics.density
+        assertTrue("Reset visual width: ${visual.width}, expected $expected", kotlin.math.abs(visual.width - expected) <= 2f)
+        assertTrue("Reset visual height: ${visual.height}, expected $expected", kotlin.math.abs(visual.height - expected) <= 2f)
         assertTrue("Reset starts at panel edge", kotlin.math.abs(reset.left - controls.left) <= 2f)
         assertTrue("Action fills remaining width", kotlin.math.abs(action.right - controls.right) <= 2f && action.left > reset.right)
     }
