@@ -156,7 +156,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             repeatDay = row.optionalInt("repeatDay"),
             repeatMonth = row.optionalInt("repeatMonth"),
             hourInterval = row.optionalInt("hourInterval"),
-            lastHandledLocal = row.get("lastHandledLocal").takeUnless { it == JSONObject.NULL } as String?
+            lastHandledLocal = row.get("lastHandledLocal").takeUnless { it == JSONObject.NULL } as String?,
+            explicitlyActive = if (row.has("explicitlyActive")) row.get("explicitlyActive") as Boolean else row.get("active") as Boolean
         ).also { item ->
             require(item.id.isNotBlank() && item.title.isNotBlank())
             require(ReminderDates.parseStorage(item.dueLocal) != null)
@@ -218,6 +219,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             .put("id", id).put("title", title).put("dueLocal", dueLocal).put("repeat", repeat).put("active", active)
             .put("repeatDay", repeatDay ?: JSONObject.NULL).put("repeatMonth", repeatMonth ?: JSONObject.NULL)
             .put("hourInterval", hourInterval ?: JSONObject.NULL).put("lastHandledLocal", lastHandledLocal ?: JSONObject.NULL)
+            .put("explicitlyActive", explicitlyActive)
 
         private fun TabataPresetEntity.toJson() = JSONObject()
             .put("id", id).put("name", name).put("config", config).put("createdAtMs", createdAtMs)
