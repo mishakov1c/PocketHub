@@ -9,8 +9,10 @@ class ReminderRepository private constructor(val dao: ReminderDao, private val j
     constructor(dao: ReminderDao) : this(dao, null)
     constructor(database: ReminderDatabase) : this(database.reminderDao(), SyncJournal(database))
 
-    private suspend fun mutate(id: String, mutation: suspend () -> Unit) {
-        if (journal == null) mutation() else journal.recordLocal("reminders", id) {
+    private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
+        if (journal == null) mutation() else if (dao.getById(id) == null && !allowCreate) {
+            mutation()
+        } else journal.recordLocal("reminders", id) {
             mutation()
             dao.getById(id)?.let(ReminderSyncCodec::encode)
         }
@@ -27,7 +29,7 @@ class ReminderRepository private constructor(val dao: ReminderDao, private val j
         val sameSchedule = current != null &&
             current.dueLocal == item.dueLocal && current.repeat == item.repeat &&
             current.hourInterval == item.hourInterval
-        mutate(item.id) { dao.save(
+        mutate(item.id, allowCreate = true) { dao.save(
             if (current == null) item else item.copy(
                 active = if (activeChanged) item.active else current.active,
                 lastHandledLocal = if (sameSchedule) current.lastHandledLocal else null
@@ -36,12 +38,10 @@ class ReminderRepository private constructor(val dao: ReminderDao, private val j
     }
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {
-        if (dao.getById(id)?.active != active && dao.getById(id) != null) {
-            mutate(id) { dao.setActive(id, active) }
-        }
+        mutate(id) { dao.setActive(id, active) }
     }
 
     suspend fun delete(id: String) = mutationLock.withLock {
-        if (dao.getById(id) != null) mutate(id) { dao.delete(id) }
+        mutate(id) { dao.delete(id) }
     }
 }
