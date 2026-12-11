@@ -73,6 +73,19 @@ class TimerSignalStoreTest {
     }
 
     @Test
+    fun volumeChannelPersistsWithoutChangingPerTimerPreferences() {
+        assertEquals(TimerVolumeChannel.ALARM, store.volumeChannel())
+        store.setSoundEnabled(TimerKind.POMODORO, false)
+        store.setVibrationEnabled(TimerKind.TABATA, false)
+        store.setVolumeChannel(TimerVolumeChannel.MEDIA)
+
+        val recreated = TimerSignalStore(app)
+        assertEquals(TimerVolumeChannel.MEDIA, recreated.volumeChannel())
+        assertFalse(recreated.settingsFor(TimerKind.POMODORO).soundEnabled)
+        assertFalse(recreated.settingsFor(TimerKind.TABATA).vibrationEnabled)
+    }
+
+    @Test
     fun mutingBothDisablesAllFeedback() {
         store.setSoundEnabled(TimerKind.POMODORO, false)
         store.setVibrationEnabled(TimerKind.POMODORO, false)

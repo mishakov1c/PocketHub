@@ -41,10 +41,11 @@ internal fun WideExercisePanel(
     session: TimerSession,
     size: ExerciseNameSize,
     maxNameHeight: Dp = Dp.Infinity,
-    compact: Boolean = false
+    compact: Boolean = false,
+    showUnnamed: Boolean = false
 ) {
-    val current = session.currentLabel()
-    val next = session.followingWorkLabel() ?: session.nextLabel()
+    val current = session.currentLabel(showUnnamed)
+    val next = session.followingWorkLabel(showUnnamed) ?: session.nextLabel(showUnnamed)
     if (current == null && next == null) return
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("tabata-wide-exercises")) {
         val currentSize = (maxWidth.value * 0.12f).coerceIn(22f, 52f)

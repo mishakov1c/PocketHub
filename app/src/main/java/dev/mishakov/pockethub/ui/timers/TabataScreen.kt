@@ -167,7 +167,7 @@ internal fun TabataScreen(
                     Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
                     verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else HubSpacing.gap)
                 ) {
-                    WideExercisePanel(session, nameSize, nameHeight, compact)
+                    WideExercisePanel(session, nameSize, nameHeight, compact, showUnnamed = true)
                     controlsBlock()
                     CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
                 }

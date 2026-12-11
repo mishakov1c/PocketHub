@@ -41,7 +41,8 @@ def publish(feed, base):
 
 
 def verify_public_catalog(expected):
-    for attempt in range(12):
+    attempts = 32  # The raw URL can still serve a previously cached response.
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(URL, timeout=15) as response:
                 if response.read(len(expected) + 1) == expected:
@@ -49,7 +50,7 @@ def verify_public_catalog(expected):
                     return
         except urllib.error.URLError as error:
             print(f"Catalog response pending: {error}")
-        if attempt < 11:
+        if attempt < attempts - 1:
             time.sleep(10)
     raise SystemExit("Public catalog has not served the expected release metadata")
 

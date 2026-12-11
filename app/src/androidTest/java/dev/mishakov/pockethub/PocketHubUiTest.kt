@@ -537,6 +537,15 @@ class PocketHubUiTest {
             compose.onNodeWithContentDescription("Сброс").performScrollTo().performClick()
             compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
             compose.onNodeWithTag("tabata-sport").assertDoesNotExist()
+
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 7, rounds = 1
+            )))
+            compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Упражнение 1")
+            compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
+            compose.onNodeWithTag("tabata-sport").assertDoesNotExist()
+            compose.onNodeWithTag("timer-ring-phase").assertTextEquals("Завершено")
         } finally {
             rotatePortrait()
             TimerService.stopAll(context)
