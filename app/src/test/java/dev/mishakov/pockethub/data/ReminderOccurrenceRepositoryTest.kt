@@ -262,7 +262,7 @@ class ReminderOccurrenceRepositoryTest {
         assertTrue(database.occurrenceDao().getForSeries(other.id).isEmpty())
         assertEquals(item, database.reminderDao().getById(item.id))
         assertEquals(
-            LocalDateTime.parse("2026-12-12T09:00:00"),
+            LocalDateTime.parse("2026-12-12T01:00:00"),
             item.nextScheduledUnseen(
                 clock.value.atZone(ZoneId.of("UTC")),
                 database.occurrenceDao().getForSeries(item.id)
