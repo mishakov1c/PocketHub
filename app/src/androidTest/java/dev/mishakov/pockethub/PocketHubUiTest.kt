@@ -496,13 +496,16 @@ class PocketHubUiTest {
 
             rotateLandscape()
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            assertLandscapeControls()
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
             capture("10-tablet-tabata-settings")
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
 
             compose.onNodeWithText("Старт").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.WORK } }
             compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
-            assertSportLayout()
+            assertTabataLandscapeLayout()
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
             val next = compose.onNodeWithTag("tabata-wide-next").assertTextEquals(nextExercise)
             val layout = mutableListOf<TextLayoutResult>()
@@ -523,6 +526,8 @@ class PocketHubUiTest {
             compose.onNodeWithTag("timer-tab-pomodoro").performClick()
             rotateLandscape()
             compose.waitUntil(10_000) { hasNode("timer-side-panel") }
+            assertLandscapeControls()
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
             capture("13-tablet-pomodoro-landscape")
             rotatePortrait()
@@ -533,18 +538,20 @@ class PocketHubUiTest {
 
             capture("12a-tablet-tabata-work-portrait")
             rotateLandscape()
-            assertSportLayout()
+            assertTabataLandscapeLayout()
             compose.onNodeWithContentDescription("Сброс").performScrollTo().performClick()
             compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
-            compose.onNodeWithTag("tabata-sport").assertDoesNotExist()
+            assertLandscapeControls()
+            compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
 
             TimerService.start(context, TimerConfig.Tabata(TabataConfig(
                 prepareSeconds = 0, workSeconds = 7, rounds = 1
             )))
             compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Упражнение 1")
-            compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
-            compose.onNodeWithTag("tabata-sport").assertDoesNotExist()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Завершено")).fetchSemanticsNodes().isNotEmpty() }
+            assertLandscapeControls()
+            compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
             compose.onNodeWithTag("timer-ring-phase").assertTextEquals("Завершено")
         } finally {
             rotatePortrait()
@@ -657,7 +664,7 @@ class PocketHubUiTest {
             // Landscape windows use the two-column layout on phones too.
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
-            assertSportLayout()
+            assertTabataLandscapeLayout()
             val after = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
             assertEquals(before.id, after.id)
             assertEquals(before.phase, after.phase)
@@ -673,7 +680,7 @@ class PocketHubUiTest {
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
             assertPausedRotation(TimerKind.TABATA, ::rotateLandscape, wide = true)
-            assertSportLayout()
+            assertTabataLandscapeLayout()
             rotatePortrait()
 
             TimerService.stopAll(context)
@@ -692,6 +699,7 @@ class PocketHubUiTest {
             assertEquals(pomodoroBefore.phaseStartedElapsedMs, pomodoroAfter.phaseStartedElapsedMs)
             assertEquals(pomodoroBefore.phaseDurationMs, pomodoroAfter.phaseDurationMs)
             assertEquals(1, timerAudioPlays())
+            assertLandscapeControls()
             capture("18-phone-pomodoro-landscape")
             assertPausedRotation(TimerKind.POMODORO, ::rotatePortrait, wide = false)
         } finally {
@@ -717,10 +725,17 @@ class PocketHubUiTest {
         assertEquals(plays, timerAudioPlays())
     }
 
-    private fun assertSportLayout() {
-        compose.onNodeWithTag("tabata-sport").assertIsDisplayed()
-        compose.onNodeWithTag("timer-tab-pomodoro").assertDoesNotExist()
-        compose.onNodeWithTag("timer-tab-tabata").assertDoesNotExist()
+    private fun assertLandscapeControls() {
+        compose.onNodeWithTag("timer-tab-pomodoro").assertIsDisplayed()
+        compose.onNodeWithTag("timer-tab-tabata").assertIsDisplayed()
+        val ring = compose.onNodeWithTag("timer-ring").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertTrue("Ring and controls must be separated", ring.right < controls.left)
+    }
+
+    private fun assertTabataLandscapeLayout() {
+        compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
+        assertLandscapeControls()
         compose.onNodeWithText("Раунд 1/2 · Цикл 1/1").assertIsDisplayed()
         val ring = compose.onNodeWithTag("timer-ring").fetchSemanticsNode().boundsInRoot
         val current = compose.onNodeWithTag("tabata-wide-current").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
