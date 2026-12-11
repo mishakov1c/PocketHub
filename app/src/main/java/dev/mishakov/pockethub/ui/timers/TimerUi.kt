@@ -388,7 +388,7 @@ internal fun TimerControls(
             onClick = if (active) onToggle else onStart,
             leading = if (running) HubIcon.PAUSE else HubIcon.PLAY,
             color = if (kind == TimerKind.TABATA) Color(0xFF7743CD) else HubColors.action,
-            modifier = Modifier.widthIn(min = 140.dp)
+            modifier = if (compact) Modifier.weight(1f) else Modifier.widthIn(min = 140.dp)
         )
         if (active && !compact) Spacer(Modifier.width(62.dp))
     }
