@@ -41,25 +41,6 @@ jobs:
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
-      - name: Count unit test results
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from xml.etree import ElementTree
-
-          suites = [ElementTree.parse(path).getroot() for path in
-                    Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
-          if suites:
-              totals = {key: sum(int(suite.get(key, 0)) for suite in suites)
-                        for key in ("tests", "failures", "errors", "skipped")}
-              line = "JUnit: " + ", ".join(f"{count} {key}" for key, count in totals.items())
-              print(line)
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-                  print(line, file=summary)
-          PY
-
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -122,6 +103,31 @@ jobs:
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-screenshots/ build/ui-screenshots/320x640-dp
             bash -ec 'for name in 06-tabata-exercise-editor 06a-tabata-exercise-editor-keyboard 07-tabata-named-exercises 08-tabata-next-exercise 17-phone-tabata-landscape; do test -s "build/ui-screenshots/320x640-dp/$name.png"; done'
+
+      - name: Count unit and connected UI test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = {
+              "JUnit": "app/build/test-results/testDebugUnitTest",
+              "Compose UI": "app/build/outputs/androidTest-results/connected",
+          }
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for label, directory in reports.items():
+                  suites = [ElementTree.parse(path).getroot() for path in
+                            Path(directory).rglob("TEST-*.xml")]
+                  if not suites:
+                      continue
+                  totals = {key: sum(int(suite.get(key, 0)) for suite in suites)
+                            for key in ("tests", "failures", "errors", "skipped")}
+                  line = f"{label}: " + ", ".join(f"{count} {key}" for key, count in totals.items())
+                  print(line)
+                  print(line, file=summary)
+          PY
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

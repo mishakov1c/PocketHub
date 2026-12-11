@@ -30,7 +30,7 @@ internal class UpdateClient(
                 try {
                     val json = fetch()
                     coroutineContext.ensureActive()
-                    val result = FeedResult(ReleaseFeed.parse(json), false)
+                    val result = FeedResult(ReleaseFeed.parse(json, requireUsableEntries = true), false)
                     prefs.edit().putString("json", json).apply()
                     lastSuccess = result
                     lastChecked = android.os.SystemClock.elapsedRealtime()
@@ -39,7 +39,7 @@ internal class UpdateClient(
                     throw cancelled
                 } catch (error: Exception) {
                     val cached = prefs.getString("json", null) ?: throw error
-                    FeedResult(ReleaseFeed.parse(cached), true)
+                    FeedResult(ReleaseFeed.parse(cached, requireUsableEntries = true), true)
                 }
             }
         }

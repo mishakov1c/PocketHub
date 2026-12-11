@@ -18,7 +18,10 @@ URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{FILE}"
 def publish(feed, base):
     data = feed.read_bytes()
     endpoint = f"repos/{REPO}"
-    tree = json.loads(subprocess.check_output(["gh", "api", f"{endpoint}/git/trees/{base}"]))
+    tree_sha = subprocess.check_output(
+        ["gh", "api", f"{endpoint}/git/commits/{base}", "--jq", ".tree.sha"], text=True
+    ).strip()
+    tree = json.loads(subprocess.check_output(["gh", "api", f"{endpoint}/git/trees/{tree_sha}"]))
     old = next((item for item in tree["tree"] if item["path"] == FILE), None)
     body = {
         "message": "Update the static PocketHub release catalog",

@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.update
 
 import org.json.JSONObject
+import org.json.JSONTokener
 
 internal object ReleaseFeed {
     const val ADDRESS = "https://raw.githubusercontent.com/mishakov1c/PocketHub/main/releases.json"
@@ -8,12 +9,14 @@ internal object ReleaseFeed {
     const val MAX_APK_BYTES = 200L * 1024 * 1024
     private val hash = Regex("[a-fA-F0-9]{64}")
 
-    fun parse(json: String): List<UpdateRelease> {
-        val feed = JSONObject(json)
+    fun parse(json: String, requireUsableEntries: Boolean = false): List<UpdateRelease> {
+        val reader = JSONTokener(json)
+        val feed = reader.nextValue() as JSONObject
+        require(reader.nextClean() == '\u0000')
         require(feed.getInt("schema") == 1)
         require(feed.getString("repository") == "mishakov1c/PocketHub")
         val releases = feed.getJSONArray("releases")
-        return buildList {
+        val updates = buildList {
             for (i in 0 until releases.length()) {
                 val release = releases.optJSONObject(i) ?: continue
                 if (release.optBoolean("draft", true)) continue
@@ -37,5 +40,9 @@ internal object ReleaseFeed {
                 add(UpdateRelease(version, tag, release.optString("body"), url, size, sha.lowercase()))
             }
         }
+        require(!requireUsableEntries || releases.length() == 0 || updates.isNotEmpty()) {
+            "Release feed contains no usable entries"
+        }
+        return updates
     }
 }

@@ -41,6 +41,9 @@ class UpdateControllerTest {
         assertTrue(cached.cached)
         assertEquals(ReleaseFeed.parse(catalog), cached.releases)
         assertEquals(cached, UpdateClient { "broken JSON" }.check(context, force = true))
+        assertEquals(cached, UpdateClient { "$catalog trailing garbage" }.check(context, force = true))
+        val invalidRelease = catalog.replace(digest, "bad digest")
+        assertEquals(cached, UpdateClient { invalidRelease }.check(context, force = true))
     }
 
     @Test fun automaticFailureIsSilentAndManualFailureIsVisible() = runBlocking {
