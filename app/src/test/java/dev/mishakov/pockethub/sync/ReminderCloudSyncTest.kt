@@ -54,7 +54,8 @@ class ReminderCloudSyncTest {
     @Test fun firstSyncPreviewThenConfirmedTransfer() = runBlocking {
         val store = Store()
         val source = ConfigSource(config)
-        database().use { left ->
+        val left = database()
+        try {
             val sync = ReminderCloudSync(
                 RuntimeEnvironment.getApplication(), left, source
             ) { store }
@@ -68,8 +69,11 @@ class ReminderCloudSyncTest {
             sync.synchronize()
             assertEquals(1, store.files.count { it.key.startsWith("ph1-") })
             assertEquals(0, left.syncDao().pending(10).size)
+        } finally {
+            left.close()
         }
-        database().use { right ->
+        val right = database()
+        try {
             val sync = ReminderCloudSync(
                 RuntimeEnvironment.getApplication(), right, source
             ) { store }
@@ -78,11 +82,14 @@ class ReminderCloudSyncTest {
             assertEquals(0, preview.merge.remindersToUpload)
             sync.confirmFirstSync(preview)
             assertEquals(item, right.reminderDao().getById(item.id))
+        } finally {
+            right.close()
         }
     }
 
     @Test fun boundedRetryRecoversFromTransientCloudFailure() = runBlocking {
-        database().use { db ->
+        val db = database()
+        try {
             val store = Store()
             val source = ConfigSource(config)
             val sync = ReminderCloudSync(
@@ -93,6 +100,8 @@ class ReminderCloudSyncTest {
             store.failReads = 1
             val result = sync.synchronize(retries = 2)
             assertFalse(result.morePending)
+        } finally {
+            db.close()
         }
     }
 }
