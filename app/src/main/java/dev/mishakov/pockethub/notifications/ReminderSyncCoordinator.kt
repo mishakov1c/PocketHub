@@ -6,6 +6,8 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.ChangeRelation
 import dev.mishakov.pockethub.sync.ReminderSyncStore
 import dev.mishakov.pockethub.sync.SyncChange
+import dev.mishakov.pockethub.sync.ReminderSyncEngine
+import dev.mishakov.pockethub.sync.SyncTransport
 
 /**
  * Entry point for a future cloud transport. Applies a remote change through the
@@ -17,6 +19,19 @@ internal class ReminderSyncCoordinator(
     private val database: ReminderDatabase,
     private val clock: Clock = Clock.systemUTC()
 ) {
+    /** Prepared for the future confirmed-account UI; no automatic opt-in. */
+    fun engine(transport: SyncTransport): ReminderSyncEngine =
+        ReminderSyncEngine(database, transport, onCommitted = { batch ->
+            if (batch.unknownSeries) {
+                ReminderNotifications.cancelAll(context)
+            } else {
+                for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
+            }
+            ReminderScheduler(
+                context, database.reminderDao(), database.occurrenceDao(), clock
+            ).reconcile("sync-batch")
+        })
+
     suspend fun applyRemote(change: SyncChange, occurrenceCollection: Boolean = false): ChangeRelation {
         val store = ReminderSyncStore(database)
         val affectedSeries = store.affectedSeriesId(change, occurrenceCollection)

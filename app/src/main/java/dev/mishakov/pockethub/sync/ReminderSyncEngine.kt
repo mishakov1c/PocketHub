@@ -17,7 +17,8 @@ internal data class SyncPassResult(
 internal class ReminderSyncEngine(
     private val database: ReminderDatabase,
     private val transport: SyncTransport,
-    private val uploadLimit: Int = 100
+    private val uploadLimit: Int = 100,
+    private val onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
     private val store = ReminderSyncStore(database)
     private val dao = database.syncDao()
@@ -86,6 +87,11 @@ internal class ReminderSyncEngine(
             expectedFirstSyncState, inventory
         )
 
+        // Reconcile local side effects after the atomic commit, before any
+        // network upload that could fail or block. Even an idempotent replay
+        // gets a chance to re-arm the current schedule.
+        onCommitted(applied)
+
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
         val pending = dao.pending(uploadLimit)
@@ -93,7 +99,7 @@ internal class ReminderSyncEngine(
             transport.putImmutable(row.toEnvelope())
             dao.acknowledge(row.deviceId, row.counter)
         }
-        return SyncPassResult(applied, pending.size, dao.pending(1).isNotEmpty())
+        return SyncPassResult(applied.count, pending.size, dao.pending(1).isNotEmpty())
     }
 
     companion object {

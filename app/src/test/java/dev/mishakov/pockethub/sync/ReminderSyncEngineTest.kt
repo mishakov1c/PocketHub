@@ -331,6 +331,38 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun committedBatchIsReportedBeforeUploadFailureAndNotOnRollback() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val reports = mutableListOf<SyncAppliedBatch>()
+            val other = item.copy(id = "remote-id")
+            ReminderRepository(db).save(item)
+            val valid = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(other.id, SyncRevision(3, "remote"), ReminderSyncCodec.encode(other)))
+            cloud.objects[valid.revision] = valid
+            val engine = ReminderSyncEngine(db, cloud, onCommitted = { batch ->
+                assertEquals(other, db.reminderDao().getById(other.id))
+                reports.add(batch)
+            })
+            cloud.loseReceipt = true
+            try {
+                engine.synchronize()
+                fail("Expected lost upload receipt")
+            } catch (_: IOException) {}
+            assertEquals(listOf(SyncAppliedBatch(1, setOf(other.id), false)), reports)
+            cloud.loseReceipt = false
+            engine.synchronize()
+            assertEquals(SyncAppliedBatch(0, emptySet(), false), reports.last())
+            assertEquals(2, reports.size)
+            cloud.objects.remove(valid.revision)
+            try {
+                engine.synchronize()
+                fail("Expected incomplete history rejection")
+            } catch (_: IllegalArgumentException) {}
+            assertEquals(2, reports.size)
+        }
+    }
+
     @Test fun boundedUploadLeavesRemainingOutboxForNextPass() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()

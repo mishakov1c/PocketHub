@@ -9,6 +9,12 @@ import dev.mishakov.pockethub.data.isScheduledSlot
 import dev.mishakov.pockethub.model.OccurrenceState
 import kotlinx.coroutines.sync.withLock
 
+internal data class SyncAppliedBatch(
+    val count: Int,
+    val affectedSeries: Set<String>,
+    val unknownSeries: Boolean
+)
+
 internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private val journal = SyncJournal(database)
     private val reminders = database.reminderDao()
@@ -52,7 +58,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         occurrenceChanges: List<SyncChange>,
         expectedFirstSyncState: FirstSyncState? = null,
         inventory: Map<SyncRevision, SyncEnvelope>? = null
-    ): Int =
+    ): SyncAppliedBatch =
         ReminderRepository.mutationLock.withLock {
             database.withTransaction {
                 if (expectedFirstSyncState != null) {
@@ -66,13 +72,22 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 }
                 bootstrapLocked()
                 var applied = 0
+                val affected = mutableSetOf<String>()
+                var unknown = false
                 for (change in reminderChanges) {
-                    if (applyRemoteLocked(change) == ChangeRelation.NEWER) applied++
+                    if (applyRemoteLocked(change) == ChangeRelation.NEWER) {
+                        applied++
+                        affected.add(change.recordId)
+                    }
                 }
                 for (change in occurrenceChanges) {
-                    if (applyOccurrenceRemoteLocked(change, retireInvalidSlot = true) == ChangeRelation.NEWER) applied++
+                    val series = affectedSeriesId(change, occurrenceCollection = true)
+                    if (applyOccurrenceRemoteLocked(change, retireInvalidSlot = true) == ChangeRelation.NEWER) {
+                        applied++
+                        if (series == null) unknown = true else affected.add(series)
+                    }
                 }
-                applied
+                SyncAppliedBatch(applied, affected.toSet(), unknown)
             }
         }
 
