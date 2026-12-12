@@ -178,6 +178,56 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun twoNonEmptyLegacyDatabasesMergeWithoutDeletingOrMatchingTitles() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val other = item.copy(id = "r2")
+                a.reminderDao().save(item)
+                b.reminderDao().save(other)
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                left.synchronize()
+                right.synchronize()
+                left.synchronize()
+                assertEquals(setOf(item, other), a.reminderDao().getAllForBackup().toSet())
+                assertEquals(setOf(item, other), b.reminderDao().getAllForBackup().toSet())
+                assertEquals(SyncPassResult(0, 0, false), left.synchronize())
+                assertEquals(SyncPassResult(0, 0, false), right.synchronize())
+                assertEquals(2, cloud.objects.size)
+            }
+        }
+    }
+
+    @Test fun unknownParentRollsBackEntireIncomingBatchAndBootstrap() = runBlocking {
+        database().useDatabase { db ->
+            db.reminderDao().save(item)
+            val cloud = Cloud()
+            val other = item.copy(id = "r2")
+            val orphan = ReminderOccurrenceEntity(
+                id = ReminderOccurrenceIdentity.id("missing", requireNotNull(ReminderDates.parseStorage(item.dueLocal))),
+                seriesId = "missing", originalSlot = item.dueLocal,
+                state = OccurrenceState.SKIPPED.key, effectiveLocal = null
+            )
+            cloud.extra = listOf(
+                SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                    SyncChange(other.id, SyncRevision(1, "remote"), ReminderSyncCodec.encode(other))),
+                SyncEnvelope(ReminderSyncCollections.OCCURRENCES,
+                    SyncChange(orphan.id, SyncRevision(2, "remote"), ReminderOccurrenceCodec.encode(orphan)))
+            )
+            try {
+                ReminderSyncEngine(db, cloud).synchronize()
+                fail("Expected unknown parent failure")
+            } catch (_: IllegalArgumentException) {}
+            assertEquals(listOf(item), db.reminderDao().getAllForBackup())
+            assertNull(db.syncDao().record(ReminderSyncCollections.REMINDERS, other.id))
+            assertNull(db.syncDao().record(ReminderSyncCollections.REMINDERS, item.id))
+            assertNull(db.syncDao().clock())
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            assertTrue(cloud.objects.isEmpty())
+        }
+    }
+
     @Test fun boundedUploadLeavesRemainingOutboxForNextPass() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()

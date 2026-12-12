@@ -15,50 +15,69 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private val occurrences = database.occurrenceDao()
 
     suspend fun bootstrap() = ReminderRepository.mutationLock.withLock {
-        database.withTransaction {
-            for (item in reminders.getAllForBackup()) {
-                if (database.syncDao().record(ReminderSyncCollections.REMINDERS, item.id) == null) {
-                    journal.recordLocal(ReminderSyncCollections.REMINDERS, item.id) {
-                        ReminderSyncCodec.encode(item)
-                    }
+        database.withTransaction { bootstrapLocked() }
+    }
+
+    private suspend fun bootstrapLocked() {
+        for (item in reminders.getAllForBackup()) {
+            if (database.syncDao().record(ReminderSyncCollections.REMINDERS, item.id) == null) {
+                journal.recordLocal(ReminderSyncCollections.REMINDERS, item.id) {
+                    ReminderSyncCodec.encode(item)
                 }
             }
-            for (item in occurrences.getAll()) {
-                if (database.syncDao().record(ReminderSyncCollections.OCCURRENCES, item.id) == null) {
-                    journal.recordLocal(ReminderSyncCollections.OCCURRENCES, item.id) {
-                        ReminderOccurrenceCodec.encode(item)
-                    }
+        }
+        for (item in occurrences.getAll()) {
+            if (database.syncDao().record(ReminderSyncCollections.OCCURRENCES, item.id) == null) {
+                journal.recordLocal(ReminderSyncCollections.OCCURRENCES, item.id) {
+                    ReminderOccurrenceCodec.encode(item)
                 }
             }
         }
     }
 
-    suspend fun applyRemote(change: SyncChange): ChangeRelation =
+    /** A complete incoming batch, including legacy bootstrap, commits as one unit. */
+    suspend fun applyBatch(reminderChanges: List<SyncChange>, occurrenceChanges: List<SyncChange>): Int =
         ReminderRepository.mutationLock.withLock {
-            journal.applyRemote(ReminderSyncCollections.REMINDERS, change) { payload ->
-                if (payload == null) {
-                    // A tombstone also invalidates every single occurrence action.
-                    tombstoneOccurrences(change.recordId, keepValidFor = null)
-                    reminders.delete(change.recordId)
-                } else {
-                    val incoming = ReminderSyncCodec.decode(change.recordId, payload)
-                    val current = reminders.getById(change.recordId)
-                    // Exceptions refer to concrete slots of one schedule. A remote
-                    // schedule change drops only slots that no longer exist.
-                    if (current != null && !current.hasSameSchedule(incoming)) {
-                        tombstoneOccurrences(change.recordId, keepValidFor = incoming)
-                    }
-                    val handled = current?.takeIf { it.hasSameSchedule(incoming) }?.lastHandledLocal
-                    // A reopened once-only occurrence stays deliverable after a
-                    // remote title/enable edit; only its schedule can clear it.
-                    val hasPendingOccurrence = occurrences.getForSeries(change.recordId)
-                        .any { it.stateValue()?.isDeliverable == true }
-                    reminders.save(incoming.copy(
-                        active = incoming.explicitlyActive &&
-                            !(incoming.repeat == "once" && handled != null && !hasPendingOccurrence),
-                        lastHandledLocal = handled
-                    ))
+            database.withTransaction {
+                bootstrapLocked()
+                var applied = 0
+                for (change in reminderChanges) {
+                    if (applyRemoteLocked(change) == ChangeRelation.NEWER) applied++
                 }
+                for (change in occurrenceChanges) {
+                    if (applyOccurrenceRemoteLocked(change, retireInvalidSlot = true) == ChangeRelation.NEWER) applied++
+                }
+                applied
+            }
+        }
+
+    suspend fun applyRemote(change: SyncChange): ChangeRelation =
+        ReminderRepository.mutationLock.withLock { applyRemoteLocked(change) }
+
+    private suspend fun applyRemoteLocked(change: SyncChange): ChangeRelation =
+        journal.applyRemote(ReminderSyncCollections.REMINDERS, change) { payload ->
+            if (payload == null) {
+                // A tombstone also invalidates every single occurrence action.
+                tombstoneOccurrences(change.recordId, keepValidFor = null)
+                reminders.delete(change.recordId)
+            } else {
+                val incoming = ReminderSyncCodec.decode(change.recordId, payload)
+                val current = reminders.getById(change.recordId)
+                // Exceptions refer to concrete slots of one schedule. A remote
+                // schedule change drops only slots that no longer exist.
+                if (current != null && !current.hasSameSchedule(incoming)) {
+                    tombstoneOccurrences(change.recordId, keepValidFor = incoming)
+                }
+                val handled = current?.takeIf { it.hasSameSchedule(incoming) }?.lastHandledLocal
+                // A reopened once-only occurrence stays deliverable after a
+                // remote title/enable edit; only its schedule can clear it.
+                val hasPendingOccurrence = occurrences.getForSeries(change.recordId)
+                    .any { it.stateValue()?.isDeliverable == true }
+                reminders.save(incoming.copy(
+                    active = incoming.explicitlyActive &&
+                        !(incoming.repeat == "once" && handled != null && !hasPendingOccurrence),
+                    lastHandledLocal = handled
+                ))
             }
         }
 
@@ -72,52 +91,57 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         change: SyncChange,
         retireInvalidSlot: Boolean = false
     ): ChangeRelation = ReminderRepository.mutationLock.withLock {
-        database.withTransaction {
-            var retire = false
-            val relation = journal.applyRemote(ReminderSyncCollections.OCCURRENCES, change) { payload ->
-                if (payload == null) {
+        applyOccurrenceRemoteLocked(change, retireInvalidSlot)
+    }
+
+    private suspend fun applyOccurrenceRemoteLocked(
+        change: SyncChange,
+        retireInvalidSlot: Boolean
+    ): ChangeRelation = database.withTransaction {
+        var retire = false
+        val relation = journal.applyRemote(ReminderSyncCollections.OCCURRENCES, change) { payload ->
+            if (payload == null) {
+                occurrences.delete(change.recordId)
+            } else {
+                val incoming = ReminderOccurrenceCodec.decode(change.recordId, payload)
+                val series = reminders.getById(incoming.seriesId)
+                val slot = requireNotNull(incoming.originalDateTime())
+                if (series == null || !series.isScheduledSlot(slot)) {
+                    // In a full transport snapshot the current series schedule
+                    // is authoritative. A concurrent action on a removed slot
+                    // must be retired permanently, not replayed if it returns.
+                    val parent = database.syncDao().record(
+                        ReminderSyncCollections.REMINDERS, incoming.seriesId
+                    )
+                    require(retireInvalidSlot && parent != null) {
+                        if (series == null) "Unknown reminder series"
+                        else "Occurrence does not belong to the current schedule"
+                    }
                     occurrences.delete(change.recordId)
-                } else {
-                    val incoming = ReminderOccurrenceCodec.decode(change.recordId, payload)
-                    val series = reminders.getById(incoming.seriesId)
-                    val slot = requireNotNull(incoming.originalDateTime())
-                    if (series == null || !series.isScheduledSlot(slot)) {
-                        // In a full transport snapshot the current series schedule
-                        // is authoritative. A concurrent action on a removed slot
-                        // must be retired permanently, not replayed if it returns.
-                        val parent = database.syncDao().record(
-                            ReminderSyncCollections.REMINDERS, incoming.seriesId
-                        )
-                        require(retireInvalidSlot && parent != null) {
-                            if (series == null) "Unknown reminder series"
-                            else "Occurrence does not belong to the current schedule"
-                        }
-                        occurrences.delete(change.recordId)
-                        retire = true
-                        return@applyRemote
-                    }
-                    val previous = occurrences.getById(change.recordId)
-                    val keepDelivered = if (previous != null &&
-                        previous.effectiveLocal == incoming.effectiveLocal &&
-                        incoming.stateValue()?.isDeliverable == true
-                    ) previous.deliveredLocal else null
-                    occurrences.save(incoming.copy(deliveredLocal = keepDelivered))
-                    if (incoming.stateValue() == OccurrenceState.SKIPPED &&
-                        series.repeat == "once"
-                    ) {
-                        reminders.closeOnce(series.id, incoming.originalSlot)
-                    } else if (incoming.stateValue()?.isDeliverable == true && series.repeat == "once") {
-                        reminders.reopenOnce(series.id)
-                    }
+                    retire = true
+                    return@applyRemote
+                }
+                val previous = occurrences.getById(change.recordId)
+                val keepDelivered = if (previous != null &&
+                    previous.effectiveLocal == incoming.effectiveLocal &&
+                    incoming.stateValue()?.isDeliverable == true
+                ) previous.deliveredLocal else null
+                occurrences.save(incoming.copy(deliveredLocal = keepDelivered))
+                if (incoming.stateValue() == OccurrenceState.SKIPPED &&
+                    series.repeat == "once"
+                ) {
+                    reminders.closeOnce(series.id, incoming.originalSlot)
+                } else if (incoming.stateValue()?.isDeliverable == true && series.repeat == "once") {
+                    reminders.reopenOnce(series.id)
                 }
             }
-            if (retire) {
-                // Observe the remote revision before allocating a durable
-                // tombstone. Both operations commit in the same transaction.
-                journal.recordLocal(ReminderSyncCollections.OCCURRENCES, change.recordId) { null }
-            }
-            relation
         }
+        if (retire) {
+            // Observe the remote revision before allocating a durable
+            // tombstone. Both operations commit in the same transaction.
+            journal.recordLocal(ReminderSyncCollections.OCCURRENCES, change.recordId) { null }
+        }
+        relation
     }
 
     /** The series id affected by a change, used to cancel obsolete notifications. */

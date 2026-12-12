@@ -27,8 +27,6 @@ internal class ReminderSyncEngine(
     }
 
     suspend fun synchronize(): SyncPassResult = sessionLock.withLock {
-        store.bootstrap()
-
         // Validate the complete inventory before mutating records. Collapse
         // historical revisions to the latest per record so replay never produces
         // side effects from intermediate schedules.
@@ -36,6 +34,12 @@ internal class ReminderSyncEngine(
         val byRevision = mutableMapOf<SyncRevision, SyncEnvelope>()
         for (envelope in all) {
             require(envelope.collection in collections) { "Unsupported sync collection" }
+            envelope.change.payload?.let { payload ->
+                when (envelope.collection) {
+                    ReminderSyncCollections.REMINDERS -> ReminderSyncCodec.decode(envelope.change.recordId, payload)
+                    else -> ReminderOccurrenceCodec.decode(envelope.change.recordId, payload)
+                }
+            }
             val previous = byRevision.put(envelope.revision, envelope)
             require(previous == null || previous == envelope) { "Conflicting immutable change" }
         }
@@ -43,18 +47,14 @@ internal class ReminderSyncEngine(
             .groupBy { it.collection to it.change.recordId }
             .values.map { changes -> changes.maxBy { it.revision } }
 
-        var applied = 0
-        // Every occurrence is evaluated against the latest authoritative series,
-        // including its deletion. The order within each collection is stable.
-        for (collection in collections) {
-            for (envelope in latest.filter { it.collection == collection }.sortedBy { it.revision }) {
-                val relation = when (collection) {
-                    ReminderSyncCollections.REMINDERS -> store.applyRemote(envelope.change)
-                    else -> store.applyOccurrenceRemote(envelope.change, retireInvalidSlot = true)
-                }
-                if (relation == ChangeRelation.NEWER) applied++
-            }
-        }
+        // A malformed or inconsistent later change must not leave earlier
+        // changes (including derived tombstones and bootstrap) committed.
+        val applied = store.applyBatch(
+            latest.filter { it.collection == ReminderSyncCollections.REMINDERS }
+                .sortedBy { it.revision }.map { it.change },
+            latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
+                .sortedBy { it.revision }.map { it.change }
+        )
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
