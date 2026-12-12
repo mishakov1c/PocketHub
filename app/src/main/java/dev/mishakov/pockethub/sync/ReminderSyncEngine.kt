@@ -59,7 +59,10 @@ internal class ReminderSyncEngine(
             require(envelope.collection in collections) { "Unsupported sync collection" }
             envelope.change.payload?.let { payload ->
                 when (envelope.collection) {
-                    ReminderSyncCollections.REMINDERS -> ReminderSyncCodec.decode(envelope.change.recordId, payload)
+                    ReminderSyncCollections.REMINDERS -> {
+                        ReminderSyncCodec.decode(envelope.change.recordId, payload)
+                        SeriesFieldMerge.revisions(envelope.change)
+                    }
                     else -> ReminderOccurrenceCodec.decode(envelope.change.recordId, payload)
                 }
             }
@@ -81,7 +84,7 @@ internal class ReminderSyncEngine(
         // A malformed or inconsistent later change must not leave earlier
         // changes (including derived tombstones and bootstrap) committed.
         val applied = store.applyBatch(
-            latest.filter { it.collection == ReminderSyncCollections.REMINDERS }
+            inventory.values.filter { it.collection == ReminderSyncCollections.REMINDERS }
                 .sortedBy { it.revision }.map { it.change },
             latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
                 .sortedBy { it.revision }.map { it.change },

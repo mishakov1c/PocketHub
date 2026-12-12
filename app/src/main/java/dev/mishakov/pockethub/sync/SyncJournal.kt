@@ -38,6 +38,7 @@ internal class SyncJournal(private val database: ReminderDatabase) {
     suspend fun recordLocal(
         collection: String,
         recordId: String,
+        stampFields: Boolean = false,
         mutation: suspend () -> String?
     ): SyncChange = database.withTransaction {
         require(collection.isNotBlank())
@@ -49,7 +50,10 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         // Reserve this revision before the mutation so derived local changes
         // sort after it and never reuse its outbox counter.
         dao.saveClock(clock.copy(counter = revision.counter))
-        val change = SyncChange(recordId, revision, mutation())
+        val raw = SyncChange(recordId, revision, mutation())
+        val change = if (stampFields) SeriesFieldMerge.stamp(raw, previous?.let {
+            SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
+        }) else raw
         dao.saveRecord(SyncRecordEntity(collection, recordId, revision.counter, revision.deviceId, change.payload, change.schemaVersion))
         // The mutation may journal derived changes (for example occurrence
         // tombstones). Never lower the clock they already advanced.

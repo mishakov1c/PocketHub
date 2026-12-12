@@ -72,7 +72,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                         if (existing == null) {
                             // A stale manual backup must not resurrect a synchronized deletion.
                             if (database.syncDao().record(ReminderSyncCollections.REMINDERS, it.id) != null) throw BackupConflict()
-                            journal.recordLocal(ReminderSyncCollections.REMINDERS, it.id) {
+                            journal.recordLocal(ReminderSyncCollections.REMINDERS, it.id, stampFields = true) {
                                 reminderDao.save(it)
                                 ReminderSyncCodec.encode(it)
                             }

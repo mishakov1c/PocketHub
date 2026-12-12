@@ -19,7 +19,7 @@ class ReminderRepository private constructor(
     private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
         if (journal == null) mutation() else if (dao.getById(id) == null && !allowCreate) {
             mutation()
-        } else journal.recordLocal(ReminderSyncCollections.REMINDERS, id) {
+        } else journal.recordLocal(ReminderSyncCollections.REMINDERS, id, stampFields = true) {
             mutation()
             dao.getById(id)?.let(ReminderSyncCodec::encode)
         }

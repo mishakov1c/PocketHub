@@ -112,3 +112,7 @@ occurrence collection retains revision order. Exact-revision consistency and
 immutable history validation are unchanged. Old clients still use revision-only
 ordering and must be upgraded before relying on this policy; do not delete old
 cloud objects. Existing local Windows occurrence conflicts remain protected.
+
+### Независимые ревизии полей напоминания (beta.3)
+
+Название, полное расписание и явное включение/выключение имеют три логические ревизии. Разные поля объединяются; при изменении одного поля побеждает большая пара (counter, deviceId). Удаление серии окончательное. Неизменяемые старые записи читаются без миграции: три поля наследуют ревизию исходного конверта. Новое необязательное текстовое поле `fieldRevisions` содержит три пары counter:base64(deviceId) через точку с запятой. Клиенты beta.2 строго отклоняют это расширение: перед включением обмена следует обновить все устройства до beta.3, старые облачные файлы не удаляются и не переписываются.

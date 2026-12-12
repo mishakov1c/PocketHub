@@ -78,6 +78,38 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun offlineTitleScheduleAndEnableMergeWithoutEcho() = runBlocking {
+        for (leftFirst in listOf(true, false)) {
+            database().useDatabase { a ->
+                database().useDatabase { b ->
+                    val cloud = Cloud()
+                    val left = ReminderSyncEngine(a, cloud)
+                    val right = ReminderSyncEngine(b, cloud)
+                    ReminderRepository(a).save(item)
+                    left.synchronize()
+                    right.synchronize()
+                    ReminderRepository(a).save(item.copy(title = "New title"))
+                    ReminderRepository(b).save(item.copy(dueLocal = "2026-12-10T10:00:00"))
+                    ReminderRepository(b).setActive(item.id, false)
+                    if (leftFirst) { left.synchronize(); right.synchronize() }
+                    else { right.synchronize(); left.synchronize() }
+                    left.synchronize()
+                    right.synchronize()
+                    val expected = item.copy(title = "New title", dueLocal = "2026-12-10T10:00:00",
+                        active = false, explicitlyActive = false)
+                    assertEquals(expected, a.reminderDao().getById(item.id))
+                    assertEquals(expected, b.reminderDao().getById(item.id))
+                    assertEquals(SyncPassResult(0, 0, false), left.synchronize())
+                    assertEquals(SyncPassResult(0, 0, false), right.synchronize())
+                    ReminderRepository(a).setActive(item.id, true)
+                    left.synchronize()
+                    right.synchronize()
+                    assertTrue(b.reminderDao().getById(item.id)!!.explicitlyActive)
+                }
+            }
+        }
+    }
+
     @Test fun seriesDeletionWinsConcurrentEditInBothOrders() = runBlocking {
         for (deleteFirst in listOf(true, false)) {
             database().useDatabase { a ->

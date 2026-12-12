@@ -27,7 +27,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private suspend fun bootstrapLocked() {
         for (item in reminders.getAllForBackup()) {
             if (database.syncDao().record(ReminderSyncCollections.REMINDERS, item.id) == null) {
-                journal.recordLocal(ReminderSyncCollections.REMINDERS, item.id) {
+                journal.recordLocal(ReminderSyncCollections.REMINDERS, item.id, stampFields = true) {
                     ReminderSyncCodec.encode(item)
                 }
             }
@@ -81,10 +81,25 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 var applied = 0
                 val affected = mutableSetOf<String>()
                 var unknown = false
-                for (change in reminderChanges) {
-                    if (applyRemoteLocked(change) == ChangeRelation.NEWER) {
+                val observed = (reminderChanges + occurrenceChanges).maxOfOrNull { it.revision.counter } ?: 0
+                val clock = dao.clock() ?: SyncClockEntity(deviceId = java.util.UUID.randomUUID().toString(), counter = 0)
+                dao.saveClock(clock.copy(counter = maxOf(clock.counter, observed)))
+                for ((id, changes) in reminderChanges.groupBy { it.recordId }) {
+                    val current = dao.record(ReminderSyncCollections.REMINDERS, id)?.let {
+                        SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
+                    }
+                    val selection = SeriesFieldMerge.merge(changes + listOfNotNull(current))
+                    val change = selection.change
+                    if (selection.derived) {
+                        journal.recordLocal(ReminderSyncCollections.REMINDERS, id) {
+                            applySeriesPayload(change, change.payload)
+                            change.payload
+                        }
                         applied++
-                        affected.add(change.recordId)
+                        affected.add(id)
+                    } else if (applyRemoteLocked(change) == ChangeRelation.NEWER) {
+                        applied++
+                        affected.add(id)
                     }
                 }
                 for (change in occurrenceChanges) {
@@ -106,6 +121,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
 
     private suspend fun applyRemoteLocked(change: SyncChange): ChangeRelation =
         journal.applyRemote(ReminderSyncCollections.REMINDERS, change) { payload ->
+            applySeriesPayload(change, payload)
+        }
+
+    private suspend fun applySeriesPayload(change: SyncChange, payload: String?) {
             if (payload == null) {
                 // A tombstone also invalidates every single occurrence action.
                 tombstoneOccurrences(change.recordId, keepValidFor = null)

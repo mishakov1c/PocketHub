@@ -269,3 +269,7 @@ PLAN по фоновой работе таймеров — ниже, реали�
 - Local changes should trigger a debounced exchange, active clients poll approximately once per minute, background exchange approximately every 15 minutes (Android execution is OS-controlled).
 - Concurrent enable/disable and independent edits require explicit per-field causal intent; do not treat a stale enabled snapshot as an intentional re-enable.
 - Do not publish until full CI and cross-client regression are green. Play Protect is out of scope.
+
+### Независимые ревизии полей напоминания (beta.3)
+
+Название, полное расписание и явное включение/выключение имеют три логические ревизии. Разные поля объединяются; при изменении одного поля побеждает большая пара (counter, deviceId). Удаление серии окончательное. Неизменяемые старые записи читаются без миграции: три поля наследуют ревизию исходного конверта. Новое необязательное текстовое поле `fieldRevisions` содержит три пары counter:base64(deviceId) через точку с запятой. Клиенты beta.2 строго отклоняют это расширение: перед включением обмена следует обновить все устройства до beta.3, старые облачные файлы не удаляются и не переписываются.

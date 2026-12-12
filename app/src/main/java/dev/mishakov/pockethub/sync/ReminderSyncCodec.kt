@@ -25,8 +25,9 @@ internal object ReminderSyncCodec {
 
     fun decode(recordId: String, payload: String): ReminderEntity {
         validateWireFields(payload, setOf("id", "title", "dueLocal", "repeat", "active", "repeatDay",
-            "repeatMonth", "hourInterval", "repeatWeekdays", "quietStartHour", "quietEndHour"))
+            "repeatMonth", "hourInterval", "repeatWeekdays", "quietStartHour", "quietEndHour", "fieldRevisions"))
         val json = JSONObject(payload)
+        require(!json.has("fieldRevisions") || json.get("fieldRevisions") is String)
         require(recordId.isNotBlank() && json.get("id") == recordId)
         fun nullableInt(key: String, required: Boolean = true): Int? {
             require(!required || json.has(key))
