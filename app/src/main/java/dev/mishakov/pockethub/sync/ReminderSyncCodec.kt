@@ -3,6 +3,10 @@ package dev.mishakov.pockethub.sync
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.scheduleIssue
 import org.json.JSONObject
+import android.util.JsonReader
+import android.util.JsonToken
+import java.io.StringReader
+import dev.mishakov.pockethub.model.ReminderDates
 
 internal object ReminderSyncCodec {
     fun encode(item: ReminderEntity): String = JSONObject()
@@ -20,6 +24,8 @@ internal object ReminderSyncCodec {
         .toString()
 
     fun decode(recordId: String, payload: String): ReminderEntity {
+        validateWireFields(payload, setOf("id", "title", "dueLocal", "repeat", "active", "repeatDay",
+            "repeatMonth", "hourInterval", "repeatWeekdays", "quietStartHour", "quietEndHour"))
         val json = JSONObject(payload)
         require(recordId.isNotBlank() && json.get("id") == recordId)
         fun nullableInt(key: String, required: Boolean = true): Int? {
@@ -40,7 +46,27 @@ internal object ReminderSyncCodec {
             quietEndHour = nullableInt("quietEndHour", required = false)
         ).also { item ->
             require(item.title.isNotBlank())
+            require(ReminderDates.parseStorage(item.dueLocal)?.second == 0) { "Unsupported sub-minute series anchor" }
+            require(item.repeat in setOf("monthly", "yearly") || item.repeatDay == null)
+            require(item.repeat == "yearly" || item.repeatMonth == null)
+            require(item.repeat == "hourly" || item.hourInterval == null)
             require(item.scheduleIssue() == null) { "Invalid reminder schedule" }
         }
+    }
+}
+
+/** JSONObject alone silently accepts duplicate keys. Never discard an unknown
+ * field or a duplicate field while projecting a version-1 immutable record. */
+internal fun validateWireFields(payload: String, allowed: Set<String>) {
+    JsonReader(StringReader(payload)).use { reader ->
+        reader.beginObject()
+        val seen = mutableSetOf<String>()
+        while (reader.hasNext()) {
+            val name = reader.nextName()
+            require(name in allowed && seen.add(name)) { "Unknown or duplicate sync field" }
+            reader.skipValue()
+        }
+        reader.endObject()
+        require(reader.peek() == JsonToken.END_DOCUMENT) { "Trailing sync data" }
     }
 }

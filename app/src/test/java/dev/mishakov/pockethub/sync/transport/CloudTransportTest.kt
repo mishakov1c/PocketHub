@@ -47,6 +47,17 @@ class CloudTransportTest {
         } catch (_: IllegalArgumentException) {}
     }
 
+    @Test fun windowsWireEnvelopeFixtureAndDuplicateFields() {
+        val name = "ph1-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad-42.json"
+        val fixture = """{"collection":"reminders","counter":42,"deviceId":"abc","payload":null,"recordId":"r-123","schemaVersion":1}"""
+        assertEquals(name, SyncWire.name(SyncRevision(42, "abc")))
+        assertEquals(SyncEnvelope("reminders", SyncChange("r-123", SyncRevision(42, "abc"), null)),
+            SyncWire.decode(name, fixture))
+        assertThrows(IllegalArgumentException::class.java) {
+            SyncWire.decode(name, fixture.replace("\"counter\":42", "\"counter\":42,\"counter\":42"))
+        }
+    }
+
     @Test fun davListsOwnDirectoryUsesConditionalPutAndChecksReadBack() = runBlocking {
         val dir = "/remote.php/dav/files/alice/PocketHub/"
         var stored: String? = null

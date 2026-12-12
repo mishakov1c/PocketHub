@@ -4,6 +4,7 @@ import dev.mishakov.pockethub.sync.SyncChange
 import dev.mishakov.pockethub.sync.SyncEnvelope
 import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncTransport
+import dev.mishakov.pockethub.sync.validateWireFields
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -40,6 +41,7 @@ internal object SyncWire {
         .toString()
 
     fun decode(name: String, content: String): SyncEnvelope {
+        validateWireFields(content, setOf("collection", "recordId", "deviceId", "counter", "schemaVersion", "payload"))
         val json = JSONObject(content)
         val counter = when (val value = json.get("counter")) {
             is Int -> value.toLong()

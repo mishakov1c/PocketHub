@@ -27,13 +27,13 @@ internal object ReminderOccurrenceCodec {
         .toString()
 
     fun decode(recordId: String, payload: String): ReminderOccurrenceEntity {
+        validateWireFields(payload, setOf("id", "seriesId", "originalSlot", "state", "effectiveLocal"))
         val json = JSONObject(payload)
         require(json.get("id") == recordId)
         val seriesId = json.get("seriesId") as String
         val originalSlot = json.get("originalSlot") as String
-        require(ReminderOccurrenceIdentity.id(seriesId, requireNotNull(
-            ReminderDates.parseStorage(originalSlot)
-        )) == recordId)
+        val slot = requireNotNull(ReminderDates.parseStorage(originalSlot))
+        require(slot.second == 0 && ReminderOccurrenceIdentity.id(seriesId, slot) == recordId)
         val state = json.get("state") as String
         require(OccurrenceState.fromKey(state) != null)
         val effective = json.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?

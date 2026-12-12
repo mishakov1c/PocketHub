@@ -71,6 +71,25 @@ class ReminderSyncCodecTest {
         }
     }
 
+    @Test fun windowsWireFixturePreservesDisabledClampedMonthlySeries() {
+        val payload = """{"active":false,"dueLocal":"2027-02-28T09:00:00","hourInterval":null,"id":"windows-123","quietEndHour":null,"quietStartHour":null,"repeat":"monthly","repeatDay":31,"repeatMonth":null,"repeatWeekdays":null,"title":"Напоминание"}"""
+        val record = ReminderSyncCodec.decode("windows-123", payload)
+        assertEquals(31, record.repeatDay)
+        assertEquals("Напоминание", record.title)
+        assertFalse(record.explicitlyActive)
+        assertEquals(record, ReminderSyncCodec.decode(record.id, ReminderSyncCodec.encode(record)))
+        for (bad in listOf(
+            payload.replace("\"active\":false", "\"active\":false,\"active\":true"),
+            payload.replace("\"active\":false", "\"active\":false,\"unknown\":null"),
+            payload.replace("09:00:00", "09:00:01"),
+            payload.replace("\"hourInterval\":null", "\"hourInterval\":2")
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ReminderSyncCodec.decode("windows-123", bad)
+            }
+        }
+    }
+
     @Test fun malformedExtendedSchedulesAreRejected() {
         val custom = item.copy(repeat = "custom_weekdays", hourInterval = null)
         val invalid = listOf(
