@@ -1339,22 +1339,26 @@ class PocketHubUiTest {
             "ui-delivered-once", "Доставлено · UI", "2026-11-16T09:00:00", "once", false, null, null,
             lastHandledLocal = "2026-11-16T09:00:00", explicitlyActive = true
         )
-        runBlocking { reminders.save(reminder) }
+        runBlocking { kotlinx.coroutines.withTimeout(10_000) { reminders.save(reminder) } }
+        android.util.Log.i("OccurrenceUiTrace", "seeded delivered once")
         try {
             activity = ActivityScenario.launch(MainActivity::class.java)
             compose.onNodeWithText("Напоминания").performClick()
+            android.util.Log.i("OccurrenceUiTrace", "opened reminders")
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(reminder.title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(reminder.title))
             compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertIsOn()
             val card = compose.onNode(hasText(reminder.title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
             val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
             compose.runOnIdle { assertTrue(edit.action()) }
+            android.util.Log.i("OccurrenceUiTrace", "opened editor")
             compose.onNodeWithContentDescription("Активно").performScrollTo().assertIsOn().performClick()
             compose.onNodeWithText("Сохранить").performScrollTo().performClick()
-            compose.waitUntil(5_000) { runBlocking { remindersDaoRow(reminder.title)?.explicitlyActive == false } }
+            android.util.Log.i("OccurrenceUiTrace", "clicked save")
+            compose.waitUntil(5_000) { runBlocking { kotlinx.coroutines.withTimeout(5_000) { remindersDaoRow(reminder.title)?.explicitlyActive == false } } }
             assertEquals(reminder.copy(explicitlyActive = false), runBlocking { remindersDaoRow(reminder.title) })
         } finally {
-            runBlocking { reminders.delete(reminder.id) }
+            runBlocking { kotlinx.coroutines.withTimeout(10_000) { reminders.delete(reminder.id) } }
         }
     }
 
