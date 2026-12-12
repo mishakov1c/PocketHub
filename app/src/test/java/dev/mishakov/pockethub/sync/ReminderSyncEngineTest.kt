@@ -228,6 +228,75 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun firstSyncPreviewIsReadOnlyAndConfirmationMergesBothSides() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val other = item.copy(id = "remote-id")
+            val remote = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(other.id, SyncRevision(1, "remote"), ReminderSyncCodec.encode(other)))
+            cloud.objects[remote.revision] = remote
+            db.reminderDao().save(item)
+            val engine = ReminderSyncEngine(db, cloud)
+            val preview = engine.prepareFirstSync()
+            assertEquals(1, preview.remindersToDownload)
+            assertEquals(1, preview.remindersToUpload)
+            assertTrue(preview.conflicts.isEmpty())
+            assertEquals(listOf(item), db.reminderDao().getAllForBackup())
+            assertNull(db.syncDao().clock())
+            assertEquals(1, cloud.objects.size)
+            engine.confirmFirstSync(preview)
+            assertEquals(setOf(item, other), db.reminderDao().getAllForBackup().toSet())
+            assertEquals(2, cloud.objects.size)
+        }
+    }
+
+    @Test fun firstSyncPreviewBlocksRemoteDeletionAndSameIdEdit() = runBlocking {
+        database().useDatabase { db ->
+            db.reminderDao().save(item)
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            for (payload in listOf(null, ReminderSyncCodec.encode(item.copy(title = "Different")))) {
+                cloud.extra = listOf(SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                    SyncChange(item.id, SyncRevision(99, "remote"), payload)))
+                val preview = engine.prepareFirstSync()
+                assertEquals(setOf(ReminderSyncCollections.REMINDERS to item.id), preview.conflicts)
+                try {
+                    engine.confirmFirstSync(preview)
+                    fail("Expected conflict rejection")
+                } catch (_: IllegalArgumentException) {}
+                assertEquals(item, db.reminderDao().getById(item.id))
+                assertNull(db.syncDao().clock())
+                assertTrue(cloud.objects.isEmpty())
+            }
+        }
+    }
+
+    @Test fun firstSyncPreviewExpiresAfterLocalOrRemoteChanges() = runBlocking {
+        database().useDatabase { db ->
+            db.reminderDao().save(item)
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            val localStale = engine.prepareFirstSync()
+            db.reminderDao().save(item.copy(title = "Changed locally"))
+            try {
+                engine.confirmFirstSync(localStale)
+                fail("Expected stale local preview rejection")
+            } catch (_: IllegalArgumentException) {}
+            assertNull(db.syncDao().clock())
+            assertTrue(cloud.objects.isEmpty())
+            val remoteStale = engine.prepareFirstSync()
+            val other = item.copy(id = "new-remote")
+            cloud.extra = listOf(SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(other.id, SyncRevision(1, "remote"), ReminderSyncCodec.encode(other))))
+            try {
+                engine.confirmFirstSync(remoteStale)
+                fail("Expected stale remote preview rejection")
+            } catch (_: IllegalArgumentException) {}
+            assertNull(db.reminderDao().getById(other.id))
+            assertNull(db.syncDao().clock())
+        }
+    }
+
     @Test fun boundedUploadLeavesRemainingOutboxForNextPass() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()

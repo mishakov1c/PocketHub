@@ -35,10 +35,28 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         }
     }
 
+    suspend fun firstSyncState(): FirstSyncState = ReminderRepository.mutationLock.withLock {
+        database.withTransaction { firstSyncStateLocked() }
+    }
+
+    private suspend fun firstSyncStateLocked() = FirstSyncState(
+        reminders.getAllForBackup().associate { it.id to ReminderSyncCodec.encode(it) },
+        occurrences.getAll().associate { it.id to ReminderOccurrenceCodec.encode(it) },
+        database.syncDao().records(),
+        database.syncDao().pending(Int.MAX_VALUE)
+    )
+
     /** A complete incoming batch, including legacy bootstrap, commits as one unit. */
-    suspend fun applyBatch(reminderChanges: List<SyncChange>, occurrenceChanges: List<SyncChange>): Int =
+    suspend fun applyBatch(
+        reminderChanges: List<SyncChange>,
+        occurrenceChanges: List<SyncChange>,
+        expectedFirstSyncState: FirstSyncState? = null
+    ): Int =
         ReminderRepository.mutationLock.withLock {
             database.withTransaction {
+                if (expectedFirstSyncState != null) {
+                    require(firstSyncStateLocked() == expectedFirstSyncState) { "Local data changed; preview again" }
+                }
                 bootstrapLocked()
                 var applied = 0
                 for (change in reminderChanges) {

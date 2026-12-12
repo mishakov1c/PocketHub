@@ -26,7 +26,29 @@ internal class ReminderSyncEngine(
         require(uploadLimit > 0)
     }
 
+    private val firstSyncIdentity = Any()
+
+    /** No local or remote writes occur before explicit confirmation. */
+    suspend fun prepareFirstSync(): FirstSyncPreview = sessionLock.withLock {
+        val inventory = readInventory()
+        val local = store.firstSyncState()
+        FirstSyncPreview.create(firstSyncIdentity, local, inventory)
+    }
+
+    suspend fun confirmFirstSync(preview: FirstSyncPreview): SyncPassResult = sessionLock.withLock {
+        require(preview.owner === firstSyncIdentity && preview.conflicts.isEmpty()) {
+            "First sync requires an unambiguous preview for this connection"
+        }
+        val inventory = readInventory()
+        require(inventory == preview.inventory) { "Remote data changed; preview again" }
+        exchange(inventory, preview.local)
+    }
+
     suspend fun synchronize(): SyncPassResult = sessionLock.withLock {
+        exchange(readInventory())
+    }
+
+    private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {
         // Validate the complete inventory before mutating records. Collapse
         // historical revisions to the latest per record so replay never produces
         // side effects from intermediate schedules.
@@ -43,7 +65,14 @@ internal class ReminderSyncEngine(
             val previous = byRevision.put(envelope.revision, envelope)
             require(previous == null || previous == envelope) { "Conflicting immutable change" }
         }
-        val latest = byRevision.values
+        return byRevision
+    }
+
+    private suspend fun exchange(
+        inventory: Map<SyncRevision, SyncEnvelope>,
+        expectedFirstSyncState: FirstSyncState? = null
+    ): SyncPassResult {
+        val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
             .values.map { changes -> changes.maxBy { it.revision } }
 
@@ -53,7 +82,8 @@ internal class ReminderSyncEngine(
             latest.filter { it.collection == ReminderSyncCollections.REMINDERS }
                 .sortedBy { it.revision }.map { it.change },
             latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
-                .sortedBy { it.revision }.map { it.change }
+                .sortedBy { it.revision }.map { it.change },
+            expectedFirstSyncState
         )
 
         // Upload a bounded batch; acknowledge individually only after the
@@ -63,7 +93,7 @@ internal class ReminderSyncEngine(
             transport.putImmutable(row.toEnvelope())
             dao.acknowledge(row.deviceId, row.counter)
         }
-        SyncPassResult(applied, pending.size, dao.pending(1).isNotEmpty())
+        return SyncPassResult(applied, pending.size, dao.pending(1).isNotEmpty())
     }
 
     companion object {
