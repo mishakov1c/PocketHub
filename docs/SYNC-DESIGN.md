@@ -61,9 +61,25 @@ The Android workflow on this branch is manually dispatched. To validate the bran
 
 ## Provider-independent exchange (next stage after accepted 0.30.0-beta.1)
 
-- At least two interchangeable cloud providers are required. Candidates: WebDAV (including Nextcloud) and Yandex Disk REST; Google Drive remains an alternative. Each provider must implement the same immutable exchange contract. No simultaneous multi-cloud replication in this stage: switching a populated sync space requires an explicit safe migration design because acknowledged changes are no longer in the outbox.
+- At least two interchangeable cloud providers are required. Candidates: WebDAV (including Nextcloud and Mail Cloud) and Yandex Disk REST; Google Drive remains an alternative. Each provider must implement the same immutable exchange contract. No simultaneous multi-cloud replication in this stage: switching a populated sync space requires an explicit safe migration design because acknowledged changes are no longer in the outbox.
 - `SyncTransport` reads a complete inventory and conditionally creates immutable change objects keyed by (device ID, logical counter). Identical retries succeed, conflicting content fails. A failed or incomplete listing must not be interpreted as an empty cloud.
 - `ReminderSyncEngine` bootstraps locally, validates change identity and collection, reduces historical revisions to the latest per record, applies series before exceptions, then uploads at most 100 pending changes per pass. Each upload is acknowledged only after confirmed persistence. There is no remote cursor yet; replay is idempotent, and history cannot be compacted until a safe snapshot/acknowledgment protocol exists.
 - An occurrence for a known series whose authoritative schedule no longer contains the slot is retired with a durable tombstone in the same transaction; an unknown series still fails. The direct non-transport API remains strict. This prevents a concurrent outdated action from reappearing when the schedule changes back.
 - Provider-independent tests simulate two databases and a shared immutable store, concurrent offline edits, lost upload confirmation, reinstall, deletion, invalid occurrence conflicts and bounded retries. These are not live cloud integration tests.
 - Still required: concrete provider adapters and conformance tests, secure credentials/account binding, no-VPN connectivity and sharing/revocation validation against actual services, alarm reconciliation across partial failures, sync scheduling/backoff and UI. Keep the engine disconnected from production UI until those are complete.
+
+
+### Candidate provider audit (2026-12-12, documentation only)
+
+| Service | Integration | Write safety to verify | Sharing |
+| --- | --- | --- | --- |
+| Nextcloud / generic WebDAV | HTTPS, DAV folder and app password | Conditional PUT with `If-None-Match: *` must prevent overwrite (including races) | Nextcloud OCS sharing API supports granting/revoking folder access |
+| Mail Cloud | `https://webdav.cloud.mail.ru`, account email and external application password; 8 GB free tier | Same conditional PUT test; actual implementation has not been verified | Named Mail accounts, edit access and revocation via service UI; DAV access to shared folders must be verified |
+| Yandex Disk | HTTPS REST API and OAuth | Request upload URL with `overwrite=false`, confirm persistence (including HTTP 202 and retries), test concurrent upload URLs | Named accounts can share a folder with edit access; access/revocation through API still requires verification |
+
+Official references:
+- [Nextcloud WebDAV](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html), [OCS Share API](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/OCS/ocs-share-api.html), [HTTP conditional writes](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-none-match).
+- [Mail WebDAV](https://help.mail.ru/cloud/desktop/webdav/), [Mail shared folders](https://help.mail.ru/cloud/actions/share/), [Mail free storage](https://help.mail.ru/cloud/files/).
+- [Yandex upload](https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/upload), [download](https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/content), [shared folders](https://www.yandex.com/support/yandex-360/customers/disk/web/en/share/shared-folders).
+
+Mail desktop client’s published 10-files-per-day free limit is for other clouds, not Mail itself ([tariff explanation](https://help.mail.ru/cloud/desktop/rates/)); direct DAV quotas still require live confirmation. No live authenticated access or availability without VPN has been confirmed for any candidate. Do not label a candidate supported until its service passes a conformance probe: complete listing, two parallel create-only writes at the same name, exact read-back, interrupted upload/retry, missing/removed credentials, shared-folder visibility to both accounts and revocation. The probe must use dedicated disposable test data.
