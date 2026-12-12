@@ -48,7 +48,7 @@ internal class WebDavObjectStore(
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(SyncWire.isChangeName(name))
+        require(SyncWire.isChangeName(name) || name == SyncSpaceIdentity.OBJECT_NAME)
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -107,7 +107,7 @@ internal class WebDavObjectStore(
                 } else {
                     require(path.size == basePath.size + 1 && path.dropLast(1) == basePath)
                     val name = path.last()
-                    if (name.startsWith("ph1-")) {
+                    if (name.startsWith("ph1-") || name == SyncSpaceIdentity.OBJECT_NAME) {
                         require(!collection)
                         names += name
                     }

@@ -40,7 +40,7 @@ internal class YandexDiskObjectStore(
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
-                if (name.startsWith("ph1-")) {
+                if (name.startsWith("ph1-") || name == SyncSpaceIdentity.OBJECT_NAME) {
                     require(item.getString("type") == "file")
                     names.add(name)
                 }
@@ -72,7 +72,7 @@ internal class YandexDiskObjectStore(
         parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(SyncWire.isChangeName(name))
+        require(SyncWire.isChangeName(name) || name == SyncSpaceIdentity.OBJECT_NAME)
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }
