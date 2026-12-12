@@ -110,6 +110,26 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun firstPreviewMergesRemoteFieldClocks() = runBlocking {
+        val cloud = Cloud()
+        val original = SyncChange(item.id, SyncRevision(1, "legacy"), ReminderSyncCodec.encode(item))
+        val title = SeriesFieldMerge.stamp(SyncChange(item.id, SyncRevision(2, "a"),
+            ReminderSyncCodec.encode(item.copy(title = "New title"))), original)
+        val schedule = SeriesFieldMerge.stamp(SyncChange(item.id, SyncRevision(2, "b"),
+            ReminderSyncCodec.encode(item.copy(dueLocal = "2026-12-10T10:00:00"))), original)
+        for (change in listOf(original, title, schedule))
+            cloud.putImmutable(SyncEnvelope(ReminderSyncCollections.REMINDERS, change))
+        database().useDatabase { db ->
+            val engine = ReminderSyncEngine(db, cloud)
+            val preview = engine.prepareFirstSync()
+            assertTrue(preview.conflicts.isEmpty())
+            assertEquals(1, engine.confirmFirstSync(preview).uploaded)
+            assertEquals(item.copy(title = "New title", dueLocal = "2026-12-10T10:00:00"),
+                db.reminderDao().getById(item.id))
+            assertEquals(SyncPassResult(0, 0, false), engine.synchronize())
+        }
+    }
+
     @Test fun seriesDeletionWinsConcurrentEditInBothOrders() = runBlocking {
         for (deleteFirst in listOf(true, false)) {
             database().useDatabase { a ->
