@@ -178,6 +178,52 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun swipeKeepsReminderGeometryWithLongTitleAndQuietHours() {
+        val title = "Длинное напоминание для проверки неизменной высоты карточки"
+        val fixture = ReminderEntity(
+            id = "ui-fixture-0", title = title, dueLocal = "2099-12-01T12:00:00",
+            repeat = "hourly", active = false, repeatDay = null, repeatMonth = null,
+            hourInterval = 2, quietStartHour = 22, quietEndHour = 9
+        )
+        seedReminders()
+        runBlocking { reminders.save(fixture) }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+        val card = compose.onNodeWithTag("reminder-card-${fixture.id}")
+        val foreground = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+        val quiet = compose.onNodeWithText("Тихие часы 22:00–09:00", substring = true, useUnmergedTree = true)
+        val originalCard = card.fetchSemanticsNode().boundsInRoot
+        val originalSize = foreground.fetchSemanticsNode().size
+        val originalQuiet = quiet.fetchSemanticsNode().size
+        fun assertUnchanged() {
+            assertEquals(originalCard, card.fetchSemanticsNode().boundsInRoot)
+            assertEquals(originalSize, foreground.fetchSemanticsNode().size)
+            assertEquals(originalQuiet, quiet.fetchSemanticsNode().size)
+        }
+
+        card.performTouchInput {
+            down(center)
+            moveTo(center - Offset(width * 0.10f, 0f))
+            moveTo(center - Offset(width * 0.20f, 0f))
+        }
+        try {
+            assertUnchanged()
+        } finally {
+            card.performTouchInput { up() }
+        }
+        card.performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription("Удалить").assertIsDisplayed()
+        assertUnchanged()
+        val action = compose.onNodeWithTag("reminder-swipe-delete").fetchSemanticsNode().boundsInRoot
+        assertEquals(originalCard.height, action.height, 1f)
+        card.performTouchInput { swipeRight(startX = left + 10f, endX = centerX) }
+        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
+        assertUnchanged()
+    }
+
+    @Test
     fun verticalSwipeScrollsAndTalkBackActionsWorkWithCardClosed() {
         seedReminders()
         openReminders()

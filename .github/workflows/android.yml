@@ -4,20 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.20.0-beta.1 после всех проверок'
+        description: 'Опубликовать 0.30.0-beta.1 после всех проверок'
         type: boolean
         default: false
       verify_signing:
-        description: 'Проверить опубликованный APK 0.12.0-beta.4 и его ключ без публикации'
+        description: 'Проверить опубликованный APK 0.20.0-beta.1 и его ключ без публикации'
         type: boolean
         default: false
 
 env:
-  BETA_VERSION: '0.20.0-beta.1'
-  BETA_VERSION_CODE: '15'
-  PREVIOUS_VERSION: '0.12.0-beta.4'
-  PREVIOUS_VERSION_CODE: '14'
-  PREVIOUS_APK_SHA256: '022baed9ce0ec353eeda49e3439f7540e6eae030db1e6018019821238ec7fcb2'
+  BETA_VERSION: '0.30.0-beta.1'
+  BETA_VERSION_CODE: '16'
+  PREVIOUS_VERSION: '0.20.0-beta.1'
+  PREVIOUS_VERSION_CODE: '15'
+  PREVIOUS_APK_SHA256: '57a9fb7a9c72f2cbfe101a9867485980e5eff1c840acc1764c6361534d4ea36d'
 
 jobs:
   debug-build:
@@ -44,6 +44,15 @@ jobs:
 
       - name: Test static release feed generator
         run: python3 -m unittest discover -s tools -p test_generate_release_feed.py
+
+      - name: Cache Robolectric instrumented SDKs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Prepare Robolectric instrumented SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
 
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
@@ -242,7 +251,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.12.0-beta.4 to signed 0.20.0-beta.1 on Android 35
+      - name: Upgrade published 0.20.0-beta.1 to signed 0.30.0-beta.1 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -28,12 +28,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubColors
 import dev.mishakov.pockethub.ui.theme.HubIcon
@@ -46,7 +49,7 @@ internal fun ReminderSwipeCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable (Boolean) -> Unit
+    content: @Composable () -> Unit
 ) {
     val actionWidth = 56.dp
     val density = LocalDensity.current
@@ -61,7 +64,6 @@ internal fun ReminderSwipeCard(
     val currentOffset by rememberUpdatedState(settledOffset)
     val currentRevealed by rememberUpdatedState(revealed)
     val changeReveal by rememberUpdatedState(onRevealChange)
-    val exposed = -(if (dragging) dragOffset else settledOffset)
     Box(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).pointerInput(revealWidth) {
             detectHorizontalDragGestures(
@@ -90,6 +92,7 @@ internal fun ReminderSwipeCard(
                         val delete = icon == HubIcon.DELETE
                         Box(
                             Modifier.width(actionWidth).fillMaxHeight().heightIn(min = 48.dp)
+                                .testTag(if (delete) "reminder-swipe-delete" else "reminder-swipe-edit")
                                 .background(if (delete) HubColors.destructiveAction else HubColors.action)
                                 .then(if (revealed && !dragging) {
                                     Modifier.clickable(role = Role.Button, onClick = action)
@@ -109,7 +112,8 @@ internal fun ReminderSwipeCard(
         }
         HubCard(
             Modifier.fillMaxWidth()
-                .padding(end = with(density) { exposed.toDp() })
+                // Translate the full-size foreground without changing its measurement.
+                .absoluteOffset { IntOffset((if (dragging) dragOffset else settledOffset).roundToInt(), 0) }
                 .semantics(mergeDescendants = true) {
                     customActions = listOf(
                         CustomAccessibilityAction("Изменить") { onEdit(); true },
@@ -117,7 +121,7 @@ internal fun ReminderSwipeCard(
                     )
                 },
         ) {
-            content(exposed > revealWidth * 0.35f)
+            content()
         }
     }
 }

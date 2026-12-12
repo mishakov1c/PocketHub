@@ -292,15 +292,14 @@ fun RemindersScreen(
                             if (open) revealedId = item.id
                             else if (revealedId == item.id) revealedId = null
                         },
-                        modifier = Modifier.onGloballyPositioned { coordinates ->
+                        modifier = Modifier.testTag("reminder-card-${item.id}").onGloballyPositioned { coordinates ->
                             reminderCoordinates[item.id] = coordinates
                         },
                         onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
-                    ) { compact ->
+                    ) {
                         ReminderRow(
                             item = item,
-                            compact = compact,
                             now = now,
                             exceptions = occurrencesBySeries[item.id].orEmpty(),
                             onToggle = { active ->
@@ -455,7 +454,6 @@ private fun PermissionCard(
 @Composable
 private fun ReminderRow(
     item: ReminderEntity,
-    compact: Boolean,
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>,
     onToggle: (Boolean) -> Unit,
@@ -505,7 +503,7 @@ private fun ReminderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!compact) HubIconTile(HubIcon.CALENDAR)
+        HubIconTile(HubIcon.CALENDAR)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
             Text(
