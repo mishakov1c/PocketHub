@@ -180,7 +180,7 @@ internal fun SyncPanel() {
                     }) { Text("Проверить и показать объединение") }
                 } else {
                     Button(enabled = !busy, onClick = {
-                        if (configOrNull() == null) return@Button
+                        val config = configOrNull() ?: return@Button
                         busy = true
                         message = null
                         scope.launch {
