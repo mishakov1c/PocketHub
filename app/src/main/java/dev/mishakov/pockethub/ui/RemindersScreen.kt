@@ -77,6 +77,7 @@ import dev.mishakov.pockethub.data.pendingOccurrences
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
+import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
@@ -156,10 +157,13 @@ fun RemindersScreen(
     }
 
     suspend fun changeAndReschedule(change: suspend () -> Unit): Boolean =
-        withContext(NonCancellable) {
-            // Finishing a committed edit must not depend on the editor/activity
-            // still being alive. Never wait for a snackbar in this context.
+        withContext(Dispatchers.IO + NonCancellable) {
+            // Database transactions and scheduler work must not inherit Compose's
+            // frame dispatcher. Finish a committed edit even if the editor closes.
+            // Never wait for a snackbar in this context.
+            ReminderDiagnostics.record(context, "UI_MUTATION_START")
             change()
+            ReminderDiagnostics.record(context, "UI_MUTATION_COMMITTED")
             try {
                 scheduler.reconcile("ui-change")
                 true

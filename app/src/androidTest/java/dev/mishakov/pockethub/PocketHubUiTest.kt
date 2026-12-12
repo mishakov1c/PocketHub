@@ -137,9 +137,11 @@ class PocketHubUiTest {
                 setVibrationEnabled(it, true)
             }
         }
-        runBlocking {
-            timers.clearSessions()
-            reminderTitles.indices.forEach { reminders.delete("ui-fixture-$it") }
+        runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeout(10_000) {
+                timers.clearSessions()
+                reminderTitles.indices.forEach { reminders.delete("ui-fixture-$it") }
+            }
         }
     }
 
@@ -1398,19 +1400,26 @@ class PocketHubUiTest {
             val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
             compose.runOnIdle { assertTrue(edit.action()) }
             android.util.Log.i("OccurrenceUiTrace", "opened editor")
-            compose.onNodeWithContentDescription("Активно").performScrollTo().assertIsOn().performClick()
+            val active = compose.onNodeWithContentDescription("Активно")
+            active.performScrollTo().assertIsOn().performClick()
+            active.assertIsOff()
             compose.onNodeWithText("Сохранить").performScrollTo().performClick()
             android.util.Log.i("OccurrenceUiTrace", "clicked save")
-            compose.waitUntil(5_000) {
-                runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                    kotlinx.coroutines.withTimeout(2_000) { database.reminderDao().getById(reminder.id)?.explicitlyActive == false }
-                }
+            // Wait for the actual UI save to finish, letting Compose advance frames.
+            // Do not block the UI polling predicate on database work.
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("reminder-card-${reminder.id}")).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertIsOff()
+            android.util.Log.i("OccurrenceUiTrace", "editor closed and switch disabled")
             assertEquals(reminder.copy(explicitlyActive = false), runBlocking(kotlinx.coroutines.Dispatchers.IO) {
                 kotlinx.coroutines.withTimeout(5_000) { database.reminderDao().getById(reminder.id) }
             })
+            android.util.Log.i("OccurrenceUiTrace", "persisted row verified")
         } finally {
-            runBlocking { kotlinx.coroutines.withTimeout(10_000) { reminders.delete(reminder.id) } }
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(10_000) { reminders.delete(reminder.id) }
+            }
         }
     }
 
