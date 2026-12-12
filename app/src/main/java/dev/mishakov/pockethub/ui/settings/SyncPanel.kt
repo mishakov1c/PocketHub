@@ -104,7 +104,7 @@ internal fun SyncPanel() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                if (connected) "Облако подключено. Изменения отправляются вручную или при запуске приложения."
+                if (connected) "Облако подключено. Изменения синхронизируются автоматически; доступен ручной обмен."
                 else "Перед первым объединением будет показан предварительный просмотр без изменения данных.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -123,6 +123,7 @@ internal fun SyncPanel() {
                 label = {
                     Text(
                         if (provider == SyncProvider.YANDEX) "Папка, например disk:/PocketHub"
+                        else if (provider == SyncProvider.MAIL) "Имя папки в Облаке Mail.ru"
                         else "HTTPS-папка WebDAV"
                     )
                 },
@@ -130,7 +131,7 @@ internal fun SyncPanel() {
                 enabled = !connected && !busy,
                 modifier = Modifier.fillMaxWidth().testTag("sync-folder")
             )
-            if (provider == SyncProvider.WEBDAV) {
+            if (provider != SyncProvider.YANDEX) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
@@ -191,7 +192,7 @@ internal fun SyncPanel() {
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    message = "Не удалось проверить облако: ${error.message ?: "неизвестная ошибка"}"
+                                    message = "Не удалось проверить облако: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
                                 } finally {
                                     busy = false
                                 }
@@ -215,7 +216,7 @@ internal fun SyncPanel() {
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
-                                    message = "Синхронизация не выполнена: ${error.message ?: "неизвестная ошибка"}"
+                                    message = "Синхронизация не выполнена: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
                                 } finally {
                                     busy = false
                                 }
@@ -238,6 +239,7 @@ internal fun SyncPanel() {
                             Modifier.fillMaxWidth().selectable(
                                 selected = provider == option,
                                 onClick = {
+                                    if (provider != option) folder = ""
                                     provider = option
                                     providerDialog = false
                                 }
@@ -294,7 +296,7 @@ internal fun SyncPanel() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                message = "Объединение не выполнено: ${error.message ?: "неизвестная ошибка"}"
+                                message = "Объединение не выполнено: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
                             } finally {
                                 busy = false
                             }

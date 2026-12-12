@@ -25,6 +25,7 @@ internal class ReminderCloudSync(
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
     private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
 ) {
+    private companion object { val autoLock = Mutex() }
     private val firstSyncLock = Mutex()
     private var pendingSession: BoundReminderSyncSession? = null
 
@@ -98,15 +99,21 @@ internal class ReminderCloudSync(
 
     /** Startup/resume best effort: offline use must remain completely local. */
     suspend fun synchronizeQuietly() {
-        if (!configured() || database.syncDao().connection() == null) return
-        runCatching { synchronize() }
+        if (!autoLock.tryLock()) return
+        try {
+            if (!configured() || database.syncDao().connection() == null) return
+            ReminderSyncJob.schedulePeriodic(context)
+            synchronize()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Offline or unavailable: next scheduled pass retries. */ }
+        finally { autoLock.unlock() }
     }
 }
 
 private fun defaultStore(config: SyncConfig): ImmutableObjectStore =
     when (config.provider) {
-        SyncProvider.WEBDAV -> WebDavObjectStore(
-            config.folder, config.username, config.password
+        SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.NEXTCLOUD -> WebDavObjectStore(
+            config.provider.folderUrl(config.folder), config.username, config.password
         )
         SyncProvider.YANDEX -> YandexDiskObjectStore(config.folder, config.password)
     }

@@ -78,6 +78,31 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun seriesDeletionWinsConcurrentEditInBothOrders() = runBlocking {
+        for (deleteFirst in listOf(true, false)) {
+            database().useDatabase { a ->
+                database().useDatabase { b ->
+                    val cloud = Cloud()
+                    val left = ReminderSyncEngine(a, cloud)
+                    val right = ReminderSyncEngine(b, cloud)
+                    ReminderRepository(a).save(item)
+                    left.synchronize()
+                    right.synchronize()
+                    ReminderRepository(a).delete(item.id)
+                    ReminderRepository(b).save(item.copy(title = "Edited"))
+                    ReminderRepository(b).save(item.copy(title = "Higher counter edit"))
+                    if (deleteFirst) { left.synchronize(); right.synchronize() }
+                    else { right.synchronize(); left.synchronize() }
+                    left.synchronize()
+                    right.synchronize()
+                    assertNull(a.reminderDao().getById(item.id))
+                    assertNull(b.reminderDao().getById(item.id))
+                    assertEquals(SyncPassResult(0, 0, false), left.synchronize())
+                }
+            }
+        }
+    }
+
     @Test fun offlineAndLostReceiptNeverDiscardPendingChanges() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()

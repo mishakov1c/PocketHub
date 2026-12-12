@@ -33,7 +33,7 @@ internal class FirstSyncPreview private constructor(
         ): FirstSyncPreview {
             val remote = inventory.values
                 .groupBy { it.collection to it.change.recordId }
-                .mapValues { (_, changes) -> changes.maxBy { it.revision }.change.payload }
+                .mapValues { (_, changes) -> changes.winningEnvelope().change.payload }
             val localPayloads = mutableMapOf<Pair<String, String>, String?>()
             for (record in local.records) {
                 localPayloads[record.collection to record.recordId] = record.payload

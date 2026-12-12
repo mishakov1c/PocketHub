@@ -17,6 +17,15 @@ class SyncChangeTest {
         assertEquals(ChangeRelation.OLDER, original.relationTo(deletion))
     }
 
+    @Test fun seriesTombstoneOverridesHigherCounterButNotOccurrence() {
+        val removal = original.copy(payload = null)
+        val later = original.copy(revision = SyncRevision(10, "b"))
+        assertEquals(ChangeRelation.NEWER, removal.seriesRelationTo(later))
+        assertEquals(ChangeRelation.OLDER, later.seriesRelationTo(removal))
+        assertEquals(ChangeRelation.NEWER, later.relationTo(removal))
+        assertEquals(ChangeRelation.INCONSISTENT, removal.seriesRelationTo(original))
+    }
+
     @Test fun sameRevisionDifferentPayloadIsInconsistent() {
         assertEquals(ChangeRelation.INCONSISTENT, original.copy(payload = "other").relationTo(original))
     }

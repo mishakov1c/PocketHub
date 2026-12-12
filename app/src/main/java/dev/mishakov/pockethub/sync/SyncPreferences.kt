@@ -12,7 +12,19 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal enum class SyncProvider(val id: String, val title: String) {
     WEBDAV("webdav", "WebDAV"),
+    MAIL("mail", "Облако Mail.ru"),
+    NEXTCLOUD("nextcloud", "Nextcloud"),
     YANDEX("yandex", "Яндекс Диск");
+
+    fun folderUrl(input: String): String {
+        if (this != MAIL) return input
+        require(input.isNotBlank() && !input.startsWith("https://", ignoreCase = true)) { "Укажите имя папки Mail.ru" }
+        val segments = input.trim('/').split('/')
+        require(segments.all { it.isNotBlank() && it != "." && it != ".." })
+        return "https://webdav.cloud.mail.ru/" + segments.joinToString("/") {
+            android.net.Uri.encode(it)
+        } + "/"
+    }
 
     companion object {
         fun fromId(id: String?): SyncProvider? = entries.firstOrNull { it.id == id }

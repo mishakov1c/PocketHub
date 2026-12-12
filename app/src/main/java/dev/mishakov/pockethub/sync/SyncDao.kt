@@ -34,6 +34,9 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncOutboxEntity>
 
+    @Query("SELECT COALESCE(MAX(counter), 0) FROM sync_outbox")
+    fun pendingCounter(): kotlinx.coroutines.flow.Flow<Long>
+
     @Query("DELETE FROM sync_outbox WHERE deviceId = :deviceId AND counter = :counter")
     suspend fun acknowledge(deviceId: String, counter: Long): Int
 }

@@ -76,7 +76,7 @@ internal class ReminderSyncEngine(
     ): SyncPassResult {
         val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
-            .values.map { changes -> changes.maxBy { it.revision } }
+            .values.map { changes -> changes.winningEnvelope() }
 
         // A malformed or inconsistent later change must not leave earlier
         // changes (including derived tombstones and bootstrap) committed.

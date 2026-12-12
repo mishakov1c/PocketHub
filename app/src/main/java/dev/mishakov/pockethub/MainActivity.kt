@@ -27,6 +27,10 @@ import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import dev.mishakov.pockethub.sync.ReminderSyncJob
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -50,6 +54,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var timerRepository: TimerRepository
     private lateinit var cloudSync: ReminderCloudSync
     private var lastCloudSyncAt = 0L
+    private var cloudPoll: Job? = null
+    private var cloudPending: Job? = null
+    private var cloudSend: Job? = null
     private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
     private val openReminderId = mutableStateOf<String?>(null)
@@ -118,6 +125,28 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_RESUME")
         permissionRevision.intValue++
+        cloudPoll?.cancel()
+        cloudPoll = lifecycleScope.launch {
+            while (true) {
+                delay(60_000)
+                cloudSync.synchronizeQuietly()
+            }
+        }
+        cloudPending?.cancel()
+        cloudPending = lifecycleScope.launch {
+            val dao = ReminderDatabase.getInstance(applicationContext).syncDao()
+            dao.pendingCounter().collectLatest { counter ->
+                if (cloudSync.configured() && cloudSync.connected()) {
+                    ReminderSyncJob.schedulePeriodic(applicationContext)
+                    if (counter > 0) {
+                        ReminderSyncJob.schedulePending(applicationContext)
+                        delay(5_000)
+                        if (cloudSend?.isActive != true)
+                            cloudSend = lifecycleScope.launch { cloudSync.synchronizeQuietly() }
+                    }
+                }
+            }
+        }
         lifecycleScope.launch {
             try {
                 scheduler.reconcile("activity-resume")
@@ -141,7 +170,7 @@ class MainActivity : ComponentActivity() {
             // Cloud sync is optional and never blocks local reminders. A short
             // throttle avoids repeated provider requests on configuration changes.
             val now = System.currentTimeMillis()
-            if (now - lastCloudSyncAt >= 5 * 60_000L) {
+            if (now - lastCloudSyncAt >= 60_000L) {
                 lastCloudSyncAt = now
                 try {
                     cloudSync.synchronizeQuietly()
@@ -155,6 +184,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        cloudPoll?.cancel()
+        cloudPending?.cancel()
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()
     }

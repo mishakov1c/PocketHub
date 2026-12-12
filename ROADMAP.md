@@ -261,3 +261,11 @@ PLAN по фоновой работе таймеров — ниже, реали�
 `setExactAndAllowWhileIdle` для сторожа (влияние на индикатор «следующий будильник»).
 
 Реализацию Помодоро и Табаты начинать после согласования этой архитектуры.
+
+## Sync beta.3 — work in progress
+
+- Manual beta.2 acceptance: Mail.ru WebDAV, first merge, two independent AppShelf profiles, create/edit/disable/delete, idempotent replay, offline recovery and local snooze passed.
+- Concurrent delete/edit restored the series in beta.2; beta.3 must keep series tombstones permanent in both clients. Occurrence tombstones remain revision-based.
+- Local changes should trigger a debounced exchange, active clients poll approximately once per minute, background exchange approximately every 15 minutes (Android execution is OS-controlled).
+- Concurrent enable/disable and independent edits require explicit per-field causal intent; do not treat a stale enabled snapshot as an intentional re-enable.
+- Do not publish until full CI and cross-client regression are green. Play Protect is out of scope.

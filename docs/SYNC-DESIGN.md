@@ -102,3 +102,13 @@ Mail desktop client’s published 10-files-per-day free limit is for other cloud
 - On-device Android Keystore-protected credentials; no credentials in backup exports, application logs, crash descriptions or GitHub. Show connection state, last successful sync and actionable sanitized errors. Disconnect must not erase local reminders or discard unsent changes. A different remote identity must not silently reuse acknowledged history.
 
 References: [Yandex OAuth code and PKCE](https://yandex.ru/dev/id/doc/ru/codes/screen-code), [Nextcloud Login Flow](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/LoginFlow/index.html).
+
+## Beta.3 compatible series deletion policy (candidate)
+
+For the `reminders` collection only, a null payload wins over any live payload
+with the same record ID, regardless of counter or delivery order; among two
+tombstones or two live values use the existing logical revision order. The
+occurrence collection retains revision order. Exact-revision consistency and
+immutable history validation are unchanged. Old clients still use revision-only
+ordering and must be upgraded before relying on this policy; do not delete old
+cloud objects. Existing local Windows occurrence conflicts remain protected.

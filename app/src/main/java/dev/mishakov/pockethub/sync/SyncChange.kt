@@ -28,3 +28,16 @@ internal fun SyncChange.relationTo(current: SyncChange): ChangeRelation {
         else -> ChangeRelation.INCONSISTENT
     }
 }
+
+/** Durable series deletion takes precedence over logical revision, not for reusable occurrence slots. */
+internal fun SyncChange.seriesRelationTo(current: SyncChange): ChangeRelation {
+    val relation = relationTo(current)
+    if (relation == ChangeRelation.INCONSISTENT || revision == current.revision) return relation
+    if (isDeletion != current.isDeletion) return if (isDeletion) ChangeRelation.NEWER else ChangeRelation.OLDER
+    return relation
+}
+
+internal fun List<SyncEnvelope>.winningEnvelope(): SyncEnvelope =
+    if (first().collection == ReminderSyncCollections.REMINDERS)
+        maxWith(compareBy<SyncEnvelope> { it.change.isDeletion }.thenBy { it.revision })
+    else maxBy { it.revision }

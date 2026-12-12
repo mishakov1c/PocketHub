@@ -16,8 +16,9 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         val clock = dao.clock() ?: SyncClockEntity(deviceId = UUID.randomUUID().toString(), counter = 0)
         val previous = dao.record(collection, change.recordId)
         val relation = previous?.let {
-            change.relationTo(SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId),
-                it.payload, it.schemaVersion))
+            val current = SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
+            if (collection == ReminderSyncCollections.REMINDERS) change.seriesRelationTo(current)
+            else change.relationTo(current)
         } ?: ChangeRelation.NEWER
         require(relation != ChangeRelation.INCONSISTENT) { "Conflicting payload for identical revision" }
         if (relation == ChangeRelation.NEWER) {

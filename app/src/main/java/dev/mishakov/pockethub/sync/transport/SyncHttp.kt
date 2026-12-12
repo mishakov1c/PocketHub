@@ -55,6 +55,8 @@ internal class OkHttpSyncHttp : SyncHttp {
                 if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
                 SyncHttpResponse(response.code, source.readUtf8())
             }
+        } catch (_: java.net.SocketTimeoutException) {
+            throw java.net.SocketTimeoutException("Cloud request timed out")
         } catch (_: IOException) {
             // Do not propagate request URLs (signed links) or payloads into logs.
             throw IOException("Cloud request failed")
