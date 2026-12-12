@@ -13,6 +13,10 @@ on:
         description: 'Проверить опубликованный APK 0.30.0-beta.1 и его ключ без публикации'
         type: boolean
         default: false
+      release_candidate:
+        description: 'Собрать и проверить релизный APK-кандидат без публикации'
+        type: boolean
+        default: false
 
 env:
   BETA_VERSION: '0.50.0-beta.2'
@@ -182,14 +186,28 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: gradle :app:assembleRelease --no-daemon
 
+      - name: Verify the unpublished release candidate
+        if: inputs.release_candidate && !inputs.publish_beta
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" \
+            | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='18' versionName='0.50.0-beta.2'"
+          test "$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml \
+            | grep -c 'networkSecurityConfig')" = "0"
+          sha256sum "$APK" | tee app/build/outputs/apk/release/app-release-unsigned.apk.sha256
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         with:
           name: PocketHub-beta-unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk.sha256
           retention-days: 1
           if-no-files-found: error
 
