@@ -55,13 +55,7 @@ internal class FirstSyncPreview private constructor(
             // A previously acknowledged revision missing from the chosen space
             // may indicate a different account or incomplete cloud history.
             // Do not silently treat that as a fresh upload.
-            val pendingRevisions = local.pending.map { SyncRevision(it.counter, it.deviceId) }.toSet()
-            for (record in local.records) {
-                val revision = SyncRevision(record.counter, record.deviceId)
-                if (revision !in inventory && revision !in pendingRevisions) {
-                    conflicts.add(record.collection to record.recordId)
-                }
-            }
+            conflicts.addAll(knownHistoryConflicts(local.records, local.pending, inventory))
             for ((key, payload) in remote) {
                 if (localPayloads.containsKey(key) &&
                     canonical(key, localPayloads[key]) != canonical(key, payload)) {
@@ -95,4 +89,35 @@ internal class FirstSyncPreview private constructor(
                 conflicts.toSet())
         }
     }
+}
+
+/**
+ * A different account or truncated immutable inventory must not be accepted
+ * once a known revision was acknowledged. Compare exact envelopes, not just
+ * IDs, including earlier pending changes superseded by later local edits.
+ * This is an additional guard, not a replacement for durable account binding.
+ */
+internal fun knownHistoryConflicts(
+    records: List<SyncRecordEntity>,
+    pending: List<SyncOutboxEntity>,
+    inventory: Map<SyncRevision, SyncEnvelope>
+): Set<Pair<String, String>> {
+    val conflicts = mutableSetOf<Pair<String, String>>()
+    val pendingRevisions = pending.associateBy { SyncRevision(it.counter, it.deviceId) }
+    for (row in pending) {
+        val expected = row.toEnvelope()
+        val found = inventory[expected.revision]
+        if (found != null && found != expected) conflicts.add(row.collection to row.recordId)
+    }
+    for (record in records) {
+        val revision = SyncRevision(record.counter, record.deviceId)
+        val expected = SyncEnvelope(record.collection,
+            SyncChange(record.recordId, revision, record.payload, record.schemaVersion))
+        val found = inventory[revision]
+        if ((found == null && revision !in pendingRevisions) ||
+            (found != null && found != expected)) {
+            conflicts.add(record.collection to record.recordId)
+        }
+    }
+    return conflicts
 }

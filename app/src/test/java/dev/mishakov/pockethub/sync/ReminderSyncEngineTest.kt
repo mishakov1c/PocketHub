@@ -297,6 +297,40 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun regularSyncRejectsMissingOrChangedAcknowledgedHistoryBeforeWrites() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            ReminderRepository(db).save(item)
+            engine.synchronize()
+            val known = cloud.objects.values.single()
+            ReminderRepository(db).save(item.copy(id = "offline"))
+            val pending = db.syncDao().pending(10)
+            val local = db.reminderDao().getAllForBackup()
+            val different = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(item.id, SyncRevision(99, "other-space"), null))
+            cloud.objects.clear()
+            cloud.objects[different.revision] = different
+            for (altered in listOf(null, known.copy(change = known.change.copy(payload = null)))) {
+                cloud.objects.remove(known.revision)
+                if (altered != null) cloud.objects[altered.revision] = altered
+                try {
+                    engine.synchronize()
+                    fail("Expected account/history mismatch rejection")
+                } catch (_: IllegalArgumentException) {}
+                assertEquals(local, db.reminderDao().getAllForBackup())
+                assertEquals(pending, db.syncDao().pending(10))
+                assertFalse(cloud.objects.containsKey(pending.single().toEnvelope().revision))
+                assertTrue(engine.prepareFirstSync().conflicts.contains(
+                    ReminderSyncCollections.REMINDERS to item.id))
+            }
+            cloud.objects.clear()
+            cloud.objects[known.revision] = known
+            assertEquals(1, engine.synchronize().uploaded)
+            assertEquals(item, db.reminderDao().getById(item.id))
+        }
+    }
+
     @Test fun boundedUploadLeavesRemainingOutboxForNextPass() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()

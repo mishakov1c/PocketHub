@@ -83,7 +83,7 @@ internal class ReminderSyncEngine(
                 .sortedBy { it.revision }.map { it.change },
             latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
                 .sortedBy { it.revision }.map { it.change },
-            expectedFirstSyncState
+            expectedFirstSyncState, inventory
         )
 
         // Upload a bounded batch; acknowledge individually only after the

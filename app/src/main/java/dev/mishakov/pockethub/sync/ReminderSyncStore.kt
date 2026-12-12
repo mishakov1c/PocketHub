@@ -50,12 +50,19 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     suspend fun applyBatch(
         reminderChanges: List<SyncChange>,
         occurrenceChanges: List<SyncChange>,
-        expectedFirstSyncState: FirstSyncState? = null
+        expectedFirstSyncState: FirstSyncState? = null,
+        inventory: Map<SyncRevision, SyncEnvelope>? = null
     ): Int =
         ReminderRepository.mutationLock.withLock {
             database.withTransaction {
                 if (expectedFirstSyncState != null) {
                     require(firstSyncStateLocked() == expectedFirstSyncState) { "Local data changed; preview again" }
+                }
+                if (inventory != null) {
+                    val dao = database.syncDao()
+                    require(knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory).isEmpty()) {
+                        "Cloud history is incomplete or does not match the local journal"
+                    }
                 }
                 bootstrapLocked()
                 var applied = 0
