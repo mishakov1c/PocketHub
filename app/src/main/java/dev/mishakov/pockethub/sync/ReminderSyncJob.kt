@@ -20,7 +20,13 @@ class ReminderSyncJob : JobService() {
                 val cloud = ReminderCloudSync(applicationContext, ReminderDatabase.getInstance(applicationContext))
                 if (cloud.configured() && cloud.connected()) {
                     val result = cloud.synchronize()
-                    if (result.morePending) schedulePending(applicationContext)
+                    // Continue bounded batches without replacing a running job.
+                    if (result.morePending) {
+                        running.remove(params.jobId)
+                        jobFinished(params, false)
+                        android.os.Handler(mainLooper).post { schedulePending(applicationContext) }
+                        return@launch
+                    }
                 }
                 running.remove(params.jobId)
                 jobFinished(params, false)

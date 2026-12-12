@@ -51,6 +51,44 @@ class ReminderCloudSyncTest {
         override fun save(config: SyncConfig) { value = config }
     }
 
+    @Test fun mailFolderPresetUsesOnlyMailHostAndEscapesSegments() {
+        assertEquals("https://webdav.cloud.mail.ru/Reminder%20Sync/child/",
+            SyncProvider.MAIL.folderUrl("Reminder Sync/child"))
+        for (invalid in listOf("", "/", "../data", "https://example.test/")) {
+            assertTrue(runCatching { SyncProvider.MAIL.folderUrl(invalid) }.isFailure)
+        }
+        assertEquals("https://nextcloud.example.test/remote.php/dav/files/user/test/",
+            SyncProvider.NEXTCLOUD.folderUrl("https://nextcloud.example.test/remote.php/dav/files/user/test/"))
+    }
+
+    @Test fun jobSchedulingIsNetworkConstrainedAndDeduplicated() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        scheduler.cancelAll()
+        try {
+            ReminderSyncJob.schedulePeriodic(context)
+            ReminderSyncJob.schedulePeriodic(context)
+            ReminderSyncJob.schedulePending(context)
+            ReminderSyncJob.schedulePending(context)
+            val jobs = scheduler.allPendingJobs
+            assertEquals(2, jobs.size)
+            val periodic = jobs.single { it.isPeriodic }
+            assertEquals(15 * 60_000L, periodic.intervalMillis)
+            assertNotNull(periodic.requiredNetwork)
+            val pending = jobs.single { !it.isPeriodic }
+            assertEquals(5_000L, pending.minLatencyMillis)
+            assertNotNull(pending.requiredNetwork)
+        } finally {
+            scheduler.cancelAll()
+        }
+    }
+
+    @Test fun safeErrorsNeverExposeRawProviderMessage() {
+        val error = IOException("HTTP 403 https://example.test/?token=hidden")
+        assertEquals("Доступ запрещён (HTTP 403)", syncErrorMessage(error))
+        assertFalse(syncErrorMessage(IOException("private secret")).contains("private"))
+    }
+
     @Test fun firstSyncPreviewThenConfirmedTransfer() = runBlocking {
         val store = Store()
         val source = ConfigSource(config)
