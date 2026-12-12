@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -36,10 +37,16 @@ import dev.mishakov.pockethub.sync.BoundReminderSyncSession
 import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** Test-only seam; production always builds the real provider store. */
+internal object SyncPanelTestHooks {
+    @Volatile internal var storeFactory: ((SyncConfig) -> ImmutableObjectStore)? = null
+}
 
 @Composable
 internal fun SyncPanel() {
@@ -47,7 +54,11 @@ internal fun SyncPanel() {
     val database = remember(context) { ReminderDatabase.getInstance(context) }
     val source = remember(context) { AndroidSyncConfigSource(context) }
     val existing = remember(source) { runCatching { source.load() }.getOrNull() }
-    val cloud = remember(context, database, source) { ReminderCloudSync(context, database, source) }
+    val testFactory = SyncPanelTestHooks.storeFactory
+    val cloud = remember(context, database, source, testFactory) {
+        if (testFactory != null) ReminderCloudSync(context, database, source, testFactory)
+        else ReminderCloudSync(context, database, source)
+    }
     val scope = rememberCoroutineScope()
 
     var connected by remember { mutableStateOf(false) }
@@ -99,7 +110,11 @@ internal fun SyncPanel() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            TextButton(onClick = { providerDialog = true }, enabled = !connected && !busy) {
+            TextButton(
+                onClick = { providerDialog = true },
+                modifier = Modifier.testTag("sync-provider"),
+                enabled = !connected && !busy
+            ) {
                 Text("Провайдер: ${provider.title}")
             }
             OutlinedTextField(
@@ -113,7 +128,7 @@ internal fun SyncPanel() {
                 },
                 singleLine = true,
                 enabled = !connected && !busy,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("sync-folder")
             )
             if (provider == SyncProvider.WEBDAV) {
                 OutlinedTextField(
@@ -122,7 +137,7 @@ internal fun SyncPanel() {
                     label = { Text("Логин WebDAV") },
                     singleLine = true,
                     enabled = !connected && !busy,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("sync-username")
                 )
             }
             OutlinedTextField(
@@ -139,7 +154,7 @@ internal fun SyncPanel() {
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 enabled = !connected && !busy,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("sync-password")
             )
 
             if (busy) {
@@ -152,52 +167,61 @@ internal fun SyncPanel() {
                 }
             }
             message?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(it, modifier = Modifier.testTag("sync-message"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
                 if (!connected) {
-                    Button(enabled = !busy, onClick = {
-                        val config = configOrNull() ?: return@Button
-                        busy = true
-                        message = null
-                        scope.launch {
-                            try {
-                                val prepared = cloud.prepareFirstSync(config)
-                                preview = prepared
-                                previewConfig = config
-                                // Credentials are persisted only after the provider
-                                // completed a successful preview.
-                                source.save(config)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                message = "Не удалось проверить облако: ${error.message ?: "неизвестная ошибка"}"
-                            } finally {
-                                busy = false
+                    Button(
+                        enabled = !busy,
+                        modifier = Modifier.testTag("sync-preview"),
+                        onClick = {
+                            val config = configOrNull() ?: return@Button
+                            busy = true
+                            message = null
+                            scope.launch {
+                                try {
+                                    val prepared = cloud.prepareFirstSync(config)
+                                    preview = prepared
+                                    previewConfig = config
+                                    // Credentials are persisted only after the provider
+                                    // completed a successful preview.
+                                    source.save(config)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    message = "Не удалось проверить облако: ${error.message ?: "неизвестная ошибка"}"
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
-                    }) { Text("Проверить и показать объединение") }
+                    ) { Text("Проверить и показать объединение") }
                 } else {
-                    Button(enabled = !busy, onClick = {
-                        val config = configOrNull() ?: return@Button
-                        busy = true
-                        message = null
-                        scope.launch {
-                            try {
-                                val result = cloud.synchronize(config)
-                                source.save(config)
-                                message = "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
-                                if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                message = "Синхронизация не выполнена: ${error.message ?: "неизвестная ошибка"}"
-                            } finally {
-                                busy = false
+                    Button(
+                        enabled = !busy,
+                        modifier = Modifier.testTag("sync-now"),
+                        onClick = {
+                            val config = configOrNull() ?: return@Button
+                            busy = true
+                            message = null
+                            scope.launch {
+                                try {
+                                    val result = cloud.synchronize(config)
+                                    source.save(config)
+                                    message = "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
+                                    if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    message = "Синхронизация не выполнена: ${error.message ?: "неизвестная ошибка"}"
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
-                    }) { Text("Синхронизировать сейчас") }
+                    ) { Text("Синхронизировать сейчас") }
                 }
             }
         }
@@ -251,6 +275,7 @@ internal fun SyncPanel() {
             confirmButton = {
                 TextButton(
                     enabled = prepared.merge.conflicts.isEmpty(),
+                    modifier = Modifier.testTag("sync-confirm"),
                     onClick = {
                         preview = null
                         busy = true
@@ -258,10 +283,13 @@ internal fun SyncPanel() {
                         scope.launch {
                             try {
                                 cloud.confirmFirstSync(prepared)
+                                // The cloud connection is durable at this point.
+                                // A later network failure must not return the panel
+                                // to the unconfirmed first-sync state.
+                                connected = true
                                 val config = requireNotNull(previewConfig)
                                 val result = cloud.synchronize(config)
                                 source.save(config)
-                                connected = true
                                 message = "Облако подключено. Получено: ${result.applied}, отправлено: ${result.uploaded}."
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -274,7 +302,12 @@ internal fun SyncPanel() {
                     }
                 ) { Text("Подключить и объединить") }
             },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text("Отмена") } }
+            dismissButton = {
+                TextButton(
+                    modifier = Modifier.testTag("sync-cancel"),
+                    onClick = { preview = null }
+                ) { Text("Отмена") }
+            }
         )
     }
 }

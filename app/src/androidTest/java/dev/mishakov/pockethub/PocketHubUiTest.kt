@@ -72,8 +72,11 @@ import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.timers.TimerService
+import dev.mishakov.pockethub.ui.settings.SyncPanelTestHooks
 import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
@@ -1532,6 +1535,158 @@ class PocketHubUiTest {
         compose.onNodeWithText("Синхронизация напоминаний").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Проверить и показать объединение").assertExists()
         compose.onNodeWithText("Провайдер: WebDAV").assertExists()
+    }
+
+    @Test
+    fun syncPanelRejectsBadCredentialsWithoutSaving() {
+        val fake = FakeSyncStore().apply { failNextList = true }
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(
+                    hasText("Не удалось проверить облако", substring = true)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, syncConnectionCount())
+            assertEquals(0, fake.files.size)
+            assertTrue(syncPreferences().all.isEmpty())
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelCancelPreviewDoesNotMergeOrConnect() {
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("sync-cancel").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(0, syncConnectionCount())
+            assertTrue(fake.files.isEmpty())
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelRecoversAfterNetworkFailureFollowingConfirmation() {
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
+            }
+            fake.failAfterMarker = true
+            compose.onNodeWithTag("sync-confirm").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(
+                    hasText("Объединение не выполнено", substring = true)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, syncConnectionCount())
+            assertTrue(fake.markerCreated)
+            compose.onNodeWithTag("sync-now").assertExists()
+
+            fake.failAfterMarker = false
+            compose.onNodeWithTag("sync-now").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(
+                    hasText("Синхронизировано", substring = true)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, syncConnectionCount())
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    private fun openSyncPanel() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithTag("sync-folder").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun configureWebDav() {
+        compose.onNodeWithTag("sync-folder").performScrollTo()
+            .performTextInput("https://cloud.example.test/AppShelf/")
+        compose.onNodeWithTag("sync-username").performScrollTo().performTextInput("user")
+        compose.onNodeWithTag("sync-password").performScrollTo().performTextInput("secret")
+    }
+
+    private fun syncPreferences() =
+        context.getSharedPreferences("reminder_sync", Context.MODE_PRIVATE)
+
+    private fun resetSyncState() {
+        syncPreferences().edit().clear().commit()
+        database.openHelper.writableDatabase.apply {
+            execSQL("DELETE FROM sync_connection")
+            execSQL("DELETE FROM sync_records")
+            execSQL("DELETE FROM sync_clock")
+            execSQL("DELETE FROM sync_outbox")
+        }
+    }
+
+    private fun syncConnectionCount(): Int {
+        database.openHelper.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM sync_connection", null
+        ).use { cursor ->
+            cursor.moveToFirst()
+            return cursor.getInt(0)
+        }
+    }
+
+    private class FakeSyncStore : ImmutableObjectStore {
+        val files = linkedMapOf<String, String>()
+        var failNextList = false
+        var failAfterMarker = false
+        var markerCreated = false
+        private var postMarkerLists = 0
+
+        override suspend fun listNames(): List<String> {
+            if (failNextList) {
+                failNextList = false
+                throw IOException("Unauthorized")
+            }
+            if (markerCreated) {
+                postMarkerLists++
+                if (failAfterMarker && postMarkerLists > 1) throw IOException("Network down")
+            }
+            return files.keys.toList()
+        }
+
+        override suspend fun read(name: String): String =
+            files[name] ?: throw IOException("Missing object")
+
+        override suspend fun createIfAbsent(name: String, content: String) {
+            val previous = files[name]
+            require(previous == null || previous == content)
+            files[name] = content
+            if (name == "ph-space-v1.json") {
+                markerCreated = true
+                postMarkerLists = 0
+            }
+        }
     }
 
     private fun openReminders() {
