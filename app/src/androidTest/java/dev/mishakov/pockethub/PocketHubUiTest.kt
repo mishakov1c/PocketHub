@@ -1670,7 +1670,7 @@ class PocketHubUiTest {
             }
             if (markerCreated) {
                 postMarkerLists++
-                if (failAfterMarker && postMarkerLists > 1) throw IOException("Network down")
+                if (failAfterMarker && postMarkerLists > 2) throw IOException("Network down")
             }
             return files.keys.toList()
         }
