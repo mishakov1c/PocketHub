@@ -1355,8 +1355,14 @@ class PocketHubUiTest {
             compose.onNodeWithContentDescription("Активно").performScrollTo().assertIsOn().performClick()
             compose.onNodeWithText("Сохранить").performScrollTo().performClick()
             android.util.Log.i("OccurrenceUiTrace", "clicked save")
-            compose.waitUntil(5_000) { runBlocking { kotlinx.coroutines.withTimeout(5_000) { remindersDaoRow(reminder.title)?.explicitlyActive == false } } }
-            assertEquals(reminder.copy(explicitlyActive = false), runBlocking { remindersDaoRow(reminder.title) })
+            compose.waitUntil(5_000) {
+                runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeout(2_000) { database.reminderDao().getById(reminder.id)?.explicitlyActive == false }
+                }
+            }
+            assertEquals(reminder.copy(explicitlyActive = false), runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(5_000) { database.reminderDao().getById(reminder.id) }
+            })
         } finally {
             runBlocking { kotlinx.coroutines.withTimeout(10_000) { reminders.delete(reminder.id) } }
         }
