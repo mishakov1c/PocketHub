@@ -92,3 +92,13 @@ Mail desktop client’s published 10-files-per-day free limit is for other cloud
 - Yandex adapter: pre-created disk folder, paginated metadata listing, upload link requested with `overwrite=false`, read-back even after HTTP 202 or conflict. OAuth is not sent to the upload link; download links must be HTTPS and on allowed Yandex domain suffixes. No automatic redirects or cleartext fallback.
 - HTTP client has a bounded timeout and response size, sanitizes I/O errors, and does not log tokens or payloads. The adapters currently receive credentials only in memory; secure credential storage and account binding are prerequisites for production.
 - GitHub CI tests cover simulated HTTP responses, pagination, incomplete inventories, serialization, retry, conflicting content and unsafe signed links. Provider endpoints are not tested live; no provider is yet shown as supported in UI.
+
+### Planned connection UX
+
+- Provider tiles: Yandex Disk, Mail Cloud, Nextcloud, custom WebDAV. Only one active sync space per database until a migration protocol is implemented.
+- Yandex: browser OAuth consent with PKCE where supported; requires a registered public OAuth client and safe redirect flow. Never embed a client secret in the APK. A manual test token is not the intended user-facing login.
+- Mail: prefill the official WebDAV endpoint; prompt for email and an external-application password with a direct link to account settings. Do not ask for the mail account's primary password. User will perform live Mail account acceptance later, not as part of current automated CI.
+- Nextcloud: enter server URL, prefer its standard Login Flow to obtain a revocable app password; manual WebDAV configuration is a fallback. Custom WebDAV: HTTPS URL, username and app password.
+- On-device Android Keystore-protected credentials; no credentials in backup exports, application logs, crash descriptions or GitHub. Show connection state, last successful sync and actionable sanitized errors. Disconnect must not erase local reminders or discard unsent changes. A different remote identity must not silently reuse acknowledged history.
+
+References: [Yandex OAuth code and PKCE](https://yandex.ru/dev/id/doc/ru/codes/screen-code), [Nextcloud Login Flow](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/LoginFlow/index.html).
