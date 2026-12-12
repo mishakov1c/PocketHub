@@ -79,6 +79,7 @@ jobs:
           unzip -q build/legacy/legacy-transfer-fixture.zip -d build/legacy
 
       - name: Run Compose UI tests on Android 35
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -101,7 +102,7 @@ jobs:
             cmp build/legacy/before.json build/legacy/after.json
             adb uninstall dev.mishakov.pockethub.release.dev.test
             adb uninstall dev.mishakov.pockethub.release.dev
-            gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true
+            bash -c 'mkdir -p build/ui-diagnostics; adb logcat -c; adb logcat -v threadtime > build/ui-diagnostics/logcat.txt 2>&1 & logger=$!; trap "kill $logger 2>/dev/null || true" EXIT; status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys activity activities > build/ui-diagnostics/activities.txt 2>&1 || true; timeout 20s adb shell dumpsys activity processes > build/ui-diagnostics/processes.txt 2>&1 || true; timeout 20s adb shell dumpsys window > build/ui-diagnostics/window.txt 2>&1 || true; fi; exit "$status"'
             adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots
             adb shell wm size 720x1440
             adb shell wm density 360
@@ -144,6 +145,8 @@ jobs:
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
             build/legacy-transfer-test.txt
+            build/ui-diagnostics/
+            app/build/outputs/androidTest-results/connected/
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
