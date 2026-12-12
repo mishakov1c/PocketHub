@@ -68,8 +68,8 @@ def query(dependencies: list[Dependency], timeout: float = 30.0) -> dict:
 
 def findings(dependencies: list[Dependency], response: dict) -> list[tuple[Dependency, list[str]]]:
     results = response.get("results", [])
-    if len(results) != len(dependencies):
-        raise ValueError("OSV returned a mismatched result count")
+    if not results or len(results) != len(dependencies):
+        raise ValueError("OSV returned an empty or mismatched result count")
     result = []
     for dep, item in zip(dependencies, results):
         ids = [v.get("id", "?") for v in item.get("vulns", [])]
@@ -82,10 +82,18 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("dependencies", help="gradle dependencies output file")
     parser.add_argument("--offline", action="store_true", help="parse only; skip OSV")
+    parser.add_argument("--min-dependencies", type=int, default=20, help="fail on an incomplete dependency graph")
     args = parser.parse_args()
     with open(args.dependencies, encoding="utf-8", errors="replace") as stream:
-        dependencies = parse(stream.read())
+        text = stream.read()
+    if "FAILED" in text or "Could not resolve" in text:
+        print("Gradle reported unresolved dependencies", file=sys.stderr)
+        return 1
+    dependencies = parse(text)
     print(f"Resolved Maven dependencies: {len(dependencies)}")
+    if len(dependencies) < args.min_dependencies:
+        print(f"Dependency graph is incomplete: expected at least {args.min_dependencies}", file=sys.stderr)
+        return 1
     if args.offline:
         for dep in dependencies[:20]:
             print(f"  {dep.name}:{dep.version}")
