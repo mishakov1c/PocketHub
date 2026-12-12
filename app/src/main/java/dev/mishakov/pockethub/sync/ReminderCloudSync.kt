@@ -1,0 +1,102 @@
+package dev.mishakov.pockethub.sync
+
+import android.content.Context
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.notifications.ReminderNotifications
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.WebDavObjectStore
+import dev.mishakov.pockethub.sync.transport.YandexDiskObjectStore
+import java.io.IOException
+import java.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Product-level orchestration for one confirmed user-owned cloud space.
+ * The UI must pass the same preview object to [confirmFirstSync]; no cloud
+ * writes or local merges happen before that explicit confirmation.
+ */
+internal class ReminderCloudSync(
+    private val context: Context,
+    private val database: ReminderDatabase,
+    private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
+    private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
+) {
+    private val firstSyncLock = Mutex()
+    private var pendingSession: BoundReminderSyncSession? = null
+
+    fun configured(): Boolean = configSource.load() != null
+
+    suspend fun connected(): Boolean = database.syncDao().connection() != null
+
+    private fun config(): SyncConfig = requireNotNull(configSource.load()) {
+        "Cloud synchronization is not configured"
+    }
+
+    private fun session(config: SyncConfig): BoundReminderSyncSession =
+        BoundReminderSyncSession(database, storeFactory(config), onCommitted = ::afterRemoteCommit)
+
+    private suspend fun afterRemoteCommit(batch: SyncAppliedBatch) {
+        if (batch.unknownSeries) {
+            ReminderNotifications.cancelAll(context)
+        } else {
+            for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
+        }
+        ReminderScheduler(
+            context, database.reminderDao(), database.occurrenceDao(), Clock.systemUTC()
+        ).reconcile("cloud-sync")
+    }
+
+    suspend fun prepareFirstSync(): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
+        require(database.syncDao().connection() == null) { "Database already connected" }
+        val active = session(config())
+        val preview = active.prepareFirstSync()
+        pendingSession = active
+        preview
+    }
+
+    suspend fun confirmFirstSync(preview: BoundReminderSyncSession.Preview) =
+        firstSyncLock.withLock {
+            val active = requireNotNull(pendingSession) { "Prepare the first sync first" }
+            try {
+                active.confirmFirstSync(preview)
+            } finally {
+                pendingSession = null
+            }
+        }
+
+    suspend fun synchronize(retries: Int = 3): SyncPassResult {
+        require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
+        val active = session(config())
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                return active.synchronize()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IOException) {
+                if (attempt >= retries) throw error
+                // Visible only through the caller's status; never log credentials.
+                delay(2_000L * attempt)
+            }
+        }
+    }
+
+    /** Startup/resume best effort: offline use must remain completely local. */
+    suspend fun synchronizeQuietly() {
+        if (!configured() || database.syncDao().connection() == null) return
+        runCatching { synchronize() }
+    }
+}
+
+private fun defaultStore(config: SyncConfig): ImmutableObjectStore =
+    when (config.provider) {
+        SyncProvider.WEBDAV -> WebDavObjectStore(
+            config.folder, config.username, config.password
+        )
+        SyncProvider.YANDEX -> YandexDiskObjectStore(config.folder, config.password)
+    }

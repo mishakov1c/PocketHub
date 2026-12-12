@@ -106,6 +106,7 @@ internal fun SettingsScreen(
 
             TimerVolumePreference()
             ReminderSettingsPanel()
+            SyncPanel()
             BackupPanel(onDataRestored)
 
             if (updates != null) UpdatePanel(updates, versionName, permissionRevision)

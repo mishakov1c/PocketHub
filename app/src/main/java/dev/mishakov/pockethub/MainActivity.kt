@@ -19,6 +19,7 @@ import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.PocketHubNavHost
 import dev.mishakov.pockethub.ui.ReminderActionRequest
@@ -47,6 +48,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var scheduler: ReminderScheduler
     private lateinit var timerRepository: TimerRepository
+    private lateinit var cloudSync: ReminderCloudSync
+    private var lastCloudSyncAt = 0L
     private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
     private val openReminderId = mutableStateOf<String?>(null)
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
         val database = ReminderDatabase.getInstance(applicationContext)
         val dao = database.reminderDao()
         scheduler = ReminderScheduler(applicationContext, dao, database.occurrenceDao())
+        cloudSync = ReminderCloudSync(applicationContext, database)
         val repository = ReminderRepository(database)
         val occurrenceController = ReminderOccurrenceController(applicationContext, database)
         timerRepository = TimerRepository(database.timerDao())
@@ -133,6 +137,19 @@ class MainActivity : ComponentActivity() {
                 throw cancelled
             } catch (error: Exception) {
                 Log.w("PocketHubTimer", "Unable to sync timers on resume", error)
+            }
+            // Cloud sync is optional and never blocks local reminders. A short
+            // throttle avoids repeated provider requests on configuration changes.
+            val now = System.currentTimeMillis()
+            if (now - lastCloudSyncAt >= 5 * 60_000L) {
+                lastCloudSyncAt = now
+                try {
+                    cloudSync.synchronizeQuietly()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w("PocketHubSync", "Cloud sync was skipped", error)
+                }
             }
         }
     }
