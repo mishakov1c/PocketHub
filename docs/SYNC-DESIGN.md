@@ -66,7 +66,7 @@ The Android workflow on this branch is manually dispatched. To validate the bran
 - `ReminderSyncEngine` bootstraps locally, validates change identity and collection, reduces historical revisions to the latest per record, applies series before exceptions, then uploads at most 100 pending changes per pass. Each upload is acknowledged only after confirmed persistence. There is no remote cursor yet; replay is idempotent, and history cannot be compacted until a safe snapshot/acknowledgment protocol exists.
 - An occurrence for a known series whose authoritative schedule no longer contains the slot is retired with a durable tombstone in the same transaction; an unknown series still fails. The direct non-transport API remains strict. This prevents a concurrent outdated action from reappearing when the schedule changes back.
 - Provider-independent tests simulate two databases and a shared immutable store, concurrent offline edits, lost upload confirmation, reinstall, deletion, invalid occurrence conflicts and bounded retries. These are not live cloud integration tests.
-- Still required: concrete provider adapters and conformance tests, secure credentials/account binding, no-VPN connectivity and sharing/revocation validation against actual services, alarm reconciliation across partial failures, sync scheduling/backoff and UI. Keep the engine disconnected from production UI until those are complete.
+- Still required: live provider conformance tests, secure credentials/account binding, no-VPN connectivity and sharing/revocation validation against actual services, alarm reconciliation across partial failures, sync scheduling/backoff and UI. Keep the engine disconnected from production UI until those are complete.
 
 
 ### Candidate provider audit (2026-12-12, documentation only)
@@ -83,3 +83,12 @@ Official references:
 - [Yandex upload](https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/upload), [download](https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/content), [shared folders](https://www.yandex.com/support/yandex-360/customers/disk/web/en/share/shared-folders).
 
 Mail desktop client’s published 10-files-per-day free limit is for other clouds, not Mail itself ([tariff explanation](https://help.mail.ru/cloud/desktop/rates/)); direct DAV quotas still require live confirmation. No live authenticated access or availability without VPN has been confirmed for any candidate. Do not label a candidate supported until its service passes a conformance probe: complete listing, two parallel create-only writes at the same name, exact read-back, interrupted upload/retry, missing/removed credentials, shared-folder visibility to both accounts and revocation. The probe must use dedicated disposable test data.
+
+
+### Candidate adapters (not enabled in the application)
+
+- Common file format: `ph1-<SHA-256(deviceId)>-<counter>.json`. The JSON stores collection, record ID, device ID, counter, schema version and string payload or null tombstone. Verify the file name against the decoded revision and compare read-back to the entire envelope before acknowledging a write. No destructive cloud operations.
+- WebDAV adapter: pre-created HTTPS folder, app password via Basic Auth, depth-1 PROPFIND and strictly validated multistatus; PUT with `If-None-Match: *`; a 412 triggers exact read-back, never overwrite. This code is shared by Nextcloud and Mail.
+- Yandex adapter: pre-created disk folder, paginated metadata listing, upload link requested with `overwrite=false`, read-back even after HTTP 202 or conflict. OAuth is not sent to the upload link; download links must be HTTPS and on allowed Yandex domain suffixes. No automatic redirects or cleartext fallback.
+- HTTP client has a bounded timeout and response size, sanitizes I/O errors, and does not log tokens or payloads. The adapters currently receive credentials only in memory; secure credential storage and account binding are prerequisites for production.
+- GitHub CI tests cover simulated HTTP responses, pagination, incomplete inventories, serialization, retry, conflicting content and unsafe signed links. Provider endpoints are not tested live; no provider is yet shown as supported in UI.

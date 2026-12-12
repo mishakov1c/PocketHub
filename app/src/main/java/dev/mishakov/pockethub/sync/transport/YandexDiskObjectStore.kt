@@ -1,0 +1,91 @@
+package dev.mishakov.pockethub.sync.transport
+
+import java.io.IOException
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONObject
+
+/**
+ * One pre-created folder in a Yandex Disk account. No automatic folder creation
+ * or destructive operations: connection/account binding is a separate step.
+ */
+internal class YandexDiskObjectStore(
+    private val folder: String,
+    token: String,
+    private val http: SyncHttp = OkHttpSyncHttp()
+) : ImmutableObjectStore {
+    private val auth = "OAuth $token"
+    private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
+
+    init {
+        require(folder.startsWith("disk:/") && !folder.endsWith("/") && folder.length > 6)
+        require(token.isNotBlank() && token.none { it.isWhitespace() })
+    }
+
+    override suspend fun listNames(): List<String> {
+        var offset = 0
+        val names = linkedSetOf<String>()
+        while (true) {
+            val url = base.newBuilder().addQueryParameter("path", folder)
+                .addQueryParameter("limit", "100")
+                .addQueryParameter("offset", offset.toString())
+                .addQueryParameter("sort", "name").build()
+            val root = JSONObject(http.request("GET", url, auth).expect(200).body)
+            require(root.getString("type") == "dir")
+            val embedded = root.getJSONObject("_embedded")
+            require(embedded.getInt("offset") == offset)
+            val items = embedded.getJSONArray("items")
+            val total = embedded.getInt("total")
+            require(total >= 0 && items.length() <= 100)
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                val name = item.getString("name")
+                if (name.startsWith("ph1-")) {
+                    require(item.getString("type") == "file")
+                    names.add(name)
+                }
+            }
+            offset += items.length()
+            if (offset >= total) break
+            if (items.length() == 0) throw IOException("Incomplete cloud inventory")
+        }
+        return names.toList()
+    }
+
+    override suspend fun read(name: String): String {
+        val url = link("download", name, "GET")
+        return http.request("GET", url, auth).expect(200).body
+    }
+
+    override suspend fun createIfAbsent(name: String, content: String) {
+        val url = linkRequest("upload", name).newBuilder()
+            .addQueryParameter("overwrite", "false").build()
+        val response = http.request("GET", url, auth).expect(200, 409)
+        if (response.status == 409) return // Common transport verifies exact content.
+        val upload = parseLink(response.body, "PUT")
+        // 202 is not durable yet. Read-back in ImmutableObjectTransport must
+        // confirm the file; if not visible yet, the outbox remains pending.
+        http.request("PUT", upload, body = content).expect(201, 202, 409)
+    }
+
+    private suspend fun link(operation: String, name: String, method: String): HttpUrl =
+        parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
+
+    private fun linkRequest(operation: String, name: String): HttpUrl {
+        require(SyncWire.isChangeName(name))
+        return base.newBuilder().addPathSegment(operation)
+            .addQueryParameter("path", "$folder/$name").build()
+    }
+
+    private fun parseLink(body: String, method: String): HttpUrl {
+        val link = JSONObject(body)
+        require(link.getString("method") == method && !link.getBoolean("templated"))
+        val url = link.getString("href").toHttpUrl()
+        // Prevent an untrusted link from exfiltrating the OAuth token or data.
+        require(url.isHttps && url.port == 443 &&
+            url.username.isEmpty() && url.password.isEmpty() &&
+            (url.host.endsWith(".yandex.ru") || url.host.endsWith(".yandex.net") ||
+                url.host.endsWith(".yandex.com"))) { "Unexpected cloud link" }
+        return url
+    }
+}
