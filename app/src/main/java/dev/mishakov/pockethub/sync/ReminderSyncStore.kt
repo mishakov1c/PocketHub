@@ -65,20 +65,36 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     /**
      * Applies one occurrence action without enqueueing an echo. A stale change
      * for a deleted series or a slot outside the current schedule is rejected
-     * before the journal revision or clock advances.
+     * before the journal revision or clock advances, unless a transport
+     * snapshot explicitly requests retirement against a known parent.
      */
-    suspend fun applyOccurrenceRemote(change: SyncChange): ChangeRelation =
-        ReminderRepository.mutationLock.withLock {
-            journal.applyRemote(ReminderSyncCollections.OCCURRENCES, change) { payload ->
+    suspend fun applyOccurrenceRemote(
+        change: SyncChange,
+        retireInvalidSlot: Boolean = false
+    ): ChangeRelation = ReminderRepository.mutationLock.withLock {
+        database.withTransaction {
+            var retire = false
+            val relation = journal.applyRemote(ReminderSyncCollections.OCCURRENCES, change) { payload ->
                 if (payload == null) {
                     occurrences.delete(change.recordId)
                 } else {
                     val incoming = ReminderOccurrenceCodec.decode(change.recordId, payload)
                     val series = reminders.getById(incoming.seriesId)
-                        ?: throw IllegalArgumentException("Unknown reminder series")
                     val slot = requireNotNull(incoming.originalDateTime())
-                    require(series.isScheduledSlot(slot)) {
-                        "Occurrence does not belong to the current schedule"
+                    if (series == null || !series.isScheduledSlot(slot)) {
+                        // In a full transport snapshot the current series schedule
+                        // is authoritative. A concurrent action on a removed slot
+                        // must be retired permanently, not replayed if it returns.
+                        val parent = database.syncDao().record(
+                            ReminderSyncCollections.REMINDERS, incoming.seriesId
+                        )
+                        require(retireInvalidSlot && parent != null) {
+                            if (series == null) "Unknown reminder series"
+                            else "Occurrence does not belong to the current schedule"
+                        }
+                        occurrences.delete(change.recordId)
+                        retire = true
+                        return@applyRemote
                     }
                     val previous = occurrences.getById(change.recordId)
                     val keepDelivered = if (previous != null &&
@@ -95,7 +111,14 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     }
                 }
             }
+            if (retire) {
+                // Observe the remote revision before allocating a durable
+                // tombstone. Both operations commit in the same transaction.
+                journal.recordLocal(ReminderSyncCollections.OCCURRENCES, change.recordId) { null }
+            }
+            relation
         }
+    }
 
     /** The series id affected by a change, used to cancel obsolete notifications. */
     suspend fun affectedSeriesId(change: SyncChange, occurrenceCollection: Boolean): String? {

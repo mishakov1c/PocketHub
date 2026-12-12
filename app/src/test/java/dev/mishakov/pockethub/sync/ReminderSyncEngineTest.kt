@@ -1,0 +1,193 @@
+package dev.mishakov.pockethub.sync
+
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class ReminderSyncEngineTest {
+    private val item = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
+    private fun database() = Room.inMemoryDatabaseBuilder(
+        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
+    ).build()
+
+    private suspend fun ReminderDatabase.useDatabase(block: suspend (ReminderDatabase) -> Unit) {
+        try { block(this) } finally { close() }
+    }
+
+    private class Cloud : SyncTransport {
+        val objects = linkedMapOf<SyncRevision, SyncEnvelope>()
+        var failRead = false
+        var loseReceipt = false
+        var extra: List<SyncEnvelope> = emptyList()
+
+        override suspend fun readAll(): List<SyncEnvelope> {
+            if (failRead) throw IOException("Offline")
+            return objects.values.reversed() + extra
+        }
+
+        override suspend fun putImmutable(envelope: SyncEnvelope) {
+            val previous = objects[envelope.revision]
+            require(previous == null || previous == envelope)
+            objects[envelope.revision] = envelope
+            if (loseReceipt) throw IOException("Receipt lost")
+        }
+    }
+
+    @Test fun twoDevicesBootstrapEditDeleteAndReplayWithoutEcho() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(item) // Legacy row, not journaled yet.
+                assertEquals(1, left.synchronize().uploaded)
+                assertEquals(1, right.synchronize().applied)
+                assertEquals(item, b.reminderDao().getById(item.id))
+                ReminderRepository(b).save(item.copy(title = "Edited"))
+                assertEquals(1, right.synchronize().uploaded)
+                assertEquals(1, left.synchronize().applied)
+                assertEquals("Edited", a.reminderDao().getById(item.id)?.title)
+                ReminderRepository(a).delete(item.id)
+                left.synchronize()
+                right.synchronize()
+                assertNull(b.reminderDao().getById(item.id))
+                assertEquals(SyncPassResult(0, 0, false), right.synchronize())
+                assertEquals(3, cloud.objects.size)
+                assertTrue(b.syncDao().pending(10).isEmpty())
+                database().useDatabase { recovered ->
+                    ReminderSyncEngine(recovered, cloud).synchronize()
+                    assertNull(recovered.reminderDao().getById(item.id))
+                    assertNotNull(recovered.syncDao().record(ReminderSyncCollections.REMINDERS, item.id))
+                }
+            }
+        }
+    }
+
+    @Test fun offlineAndLostReceiptNeverDiscardPendingChanges() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            ReminderRepository(db).save(item)
+            val pending = db.syncDao().pending(10)
+            cloud.failRead = true
+            try {
+                engine.synchronize()
+                fail("Expected offline failure")
+            } catch (_: IOException) {}
+            assertEquals(pending, db.syncDao().pending(10))
+            cloud.failRead = false
+            cloud.loseReceipt = true
+            try {
+                engine.synchronize()
+                fail("Expected lost receipt")
+            } catch (_: IOException) {}
+            assertEquals(pending, db.syncDao().pending(10))
+            assertEquals(1, cloud.objects.size)
+            cloud.loseReceipt = false
+            assertEquals(SyncPassResult(0, 1, false), engine.synchronize())
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            assertEquals(1, cloud.objects.size)
+        }
+    }
+
+    @Test fun concurrentOfflineEditsConvergeByLogicalRevision() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                ReminderRepository(a).save(item)
+                left.synchronize()
+                right.synchronize()
+                ReminderRepository(a).save(item.copy(title = "Left"))
+                ReminderRepository(b).save(item.copy(title = "Right"))
+                val winner = listOf(a, b).map { it.syncDao().pending(10).single().toEnvelope() }
+                    .maxBy { it.revision }
+                left.synchronize()
+                right.synchronize()
+                left.synchronize()
+                val expected = ReminderSyncCodec.decode(item.id, winner.change.payload!!)
+                assertEquals(expected, a.reminderDao().getById(item.id))
+                assertEquals(expected, b.reminderDao().getById(item.id))
+                assertEquals(3, cloud.objects.size)
+            }
+        }
+    }
+
+    @Test fun invalidConcurrentOccurrenceIsRetiredAndCannotReturnWithRestoredSchedule() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            val row = ReminderOccurrenceEntity(
+                id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal))),
+                seriesId = item.id, originalSlot = item.dueLocal,
+                state = OccurrenceState.SKIPPED.key, effectiveLocal = null
+            )
+            fun remote(collection: String, id: String, counter: Long, payload: String?) {
+                val change = SyncEnvelope(collection, SyncChange(id, SyncRevision(counter, "remote"), payload))
+                cloud.objects[change.revision] = change
+            }
+            remote(ReminderSyncCollections.REMINDERS, item.id, 1, ReminderSyncCodec.encode(item))
+            remote(ReminderSyncCollections.OCCURRENCES, row.id, 3, ReminderOccurrenceCodec.encode(row))
+            remote(ReminderSyncCollections.REMINDERS, item.id, 2,
+                ReminderSyncCodec.encode(item.copy(dueLocal = "2026-12-10T10:00:00")))
+            assertEquals(SyncPassResult(2, 1, false), engine.synchronize())
+            assertNull(db.occurrenceDao().getById(row.id))
+            val tombstone = db.syncDao().record(ReminderSyncCollections.OCCURRENCES, row.id)!!
+            assertNull(tombstone.payload)
+            assertTrue(tombstone.counter > 3)
+            remote(ReminderSyncCollections.REMINDERS, item.id, 10, ReminderSyncCodec.encode(item))
+            engine.synchronize()
+            assertNull(db.occurrenceDao().getById(row.id))
+            database().useDatabase { recovered ->
+                ReminderSyncEngine(recovered, cloud).synchronize()
+                assertNull(recovered.occurrenceDao().getById(row.id))
+                assertEquals(item, recovered.reminderDao().getById(item.id))
+            }
+        }
+    }
+
+    @Test fun conflictingInventoryFailsBeforeApplyingRemoteChanges() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val envelope = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(item.id, SyncRevision(1, "remote"), ReminderSyncCodec.encode(item)))
+            cloud.objects[envelope.revision] = envelope
+            cloud.extra = listOf(envelope.copy(change = envelope.change.copy(payload = null)))
+            try {
+                ReminderSyncEngine(db, cloud).synchronize()
+                fail("Expected immutable identity collision")
+            } catch (_: IllegalArgumentException) {}
+            assertNull(db.reminderDao().getById(item.id))
+            assertNull(db.syncDao().record(ReminderSyncCollections.REMINDERS, item.id))
+        }
+    }
+
+    @Test fun boundedUploadLeavesRemainingOutboxForNextPass() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud, uploadLimit = 1)
+            ReminderRepository(db).save(item)
+            ReminderRepository(db).save(item.copy(title = "Second"))
+            assertEquals(SyncPassResult(0, 1, true), engine.synchronize())
+            assertEquals(1, db.syncDao().pending(10).size)
+            assertEquals(SyncPassResult(0, 1, false), engine.synchronize())
+            assertEquals(2, cloud.objects.size)
+        }
+    }
+}
