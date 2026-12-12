@@ -176,11 +176,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: ')))
+        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: gradle :app:assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: ')))
+        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         with:
           name: PocketHub-beta-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
@@ -188,7 +188,7 @@ jobs:
           if-no-files-found: error
 
   publish-beta:
-    if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
+    if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
