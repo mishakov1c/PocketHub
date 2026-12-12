@@ -1525,6 +1525,15 @@ class PocketHubUiTest {
         }
     }
 
+    @Test
+    fun syncPanelOffersPreviewWithoutAutomaticCredentials() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Настройки").performClick()
+        compose.onNodeWithText("Синхронизация напоминаний").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Проверить и показать объединение").assertExists()
+        compose.onNodeWithText("Провайдер: WebDAV").assertExists()
+    }
+
     private fun openReminders() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithText("Напоминания").performClick()
