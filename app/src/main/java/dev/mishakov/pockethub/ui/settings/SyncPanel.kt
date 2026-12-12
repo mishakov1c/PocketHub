@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderDatabase
@@ -56,6 +58,7 @@ internal fun SyncPanel() {
     var password by remember { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<BoundReminderSyncSession.Preview?>(null) }
+    var previewConfig by remember { mutableStateOf<SyncConfig?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { connected = runCatching { cloud.connected() }.getOrDefault(false) }
@@ -73,7 +76,7 @@ internal fun SyncPanel() {
             password = value
         )
         // Build the provider store once to validate URL/folder/token before saving.
-        source.save(result)
+        cloud.validate(result)
         result
     }.onFailure { message = it.message ?: "Проверьте параметры подключения." }.getOrNull()
 
@@ -134,6 +137,7 @@ internal fun SyncPanel() {
                 },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 enabled = !connected && !busy,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -159,8 +163,11 @@ internal fun SyncPanel() {
                         message = null
                         scope.launch {
                             try {
-                                val prepared = cloud.prepareFirstSync()
+                                val prepared = cloud.prepareFirstSync(config)
                                 preview = prepared
+                                previewConfig = config
+                                // Credentials are persisted only after the provider
+                                // completed a successful preview.
                                 source.save(config)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -178,7 +185,8 @@ internal fun SyncPanel() {
                         message = null
                         scope.launch {
                             try {
-                                val result = cloud.synchronize()
+                                val result = cloud.synchronize(config)
+                                source.save(config)
                                 message = "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
                                 if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
                             } catch (cancelled: CancellationException) {
@@ -250,7 +258,9 @@ internal fun SyncPanel() {
                         scope.launch {
                             try {
                                 cloud.confirmFirstSync(prepared)
-                                val result = cloud.synchronize()
+                                val config = requireNotNull(previewConfig)
+                                val result = cloud.synchronize(config)
+                                source.save(config)
                                 connected = true
                                 message = "Облако подключено. Получено: ${result.applied}, отправлено: ${result.uploaded}."
                             } catch (cancelled: CancellationException) {

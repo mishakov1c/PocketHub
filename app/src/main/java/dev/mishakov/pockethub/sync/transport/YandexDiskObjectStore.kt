@@ -54,7 +54,9 @@ internal class YandexDiskObjectStore(
 
     override suspend fun read(name: String): String {
         val url = link("download", name, "GET")
-        return http.request("GET", url, auth).expect(200).body
+        // The signed download URL is already authorized; do not send the
+        // OAuth token to a second host.
+        return http.request("GET", url).expect(200).body
     }
 
     override suspend fun createIfAbsent(name: String, content: String) {

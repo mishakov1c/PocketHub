@@ -45,7 +45,7 @@ jobs:
           gradle-version: '9.6.1'
 
       - name: Test static release feed generator
-        run: python3 -m unittest discover -s tools -p test_generate_release_feed.py
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
 
       - name: Restore cached Robolectric instrumented SDKs
         id: robolectric-cache
@@ -66,6 +66,12 @@ jobs:
 
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Audit resolved Gradle dependencies against OSV
+        run: |
+          mkdir -p build
+          gradle :app:dependencies --configuration releaseRuntimeClasspath --no-daemon > build/dependencies.txt
+          python3 tools/check_dependencies.py build/dependencies.txt
 
       - name: Upload unit test reports
         if: always()

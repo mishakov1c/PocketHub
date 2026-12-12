@@ -39,6 +39,11 @@ internal class ReminderCloudSync(
     private fun session(config: SyncConfig): BoundReminderSyncSession =
         BoundReminderSyncSession(database, storeFactory(config), onCommitted = ::afterRemoteCommit)
 
+    /** Validates provider/URL/credentials without persisting them. */
+    fun validate(config: SyncConfig) {
+        storeFactory(config)
+    }
+
     private suspend fun afterRemoteCommit(batch: SyncAppliedBatch) {
         if (batch.unknownSeries) {
             ReminderNotifications.cancelAll(context)
@@ -50,9 +55,12 @@ internal class ReminderCloudSync(
         ).reconcile("cloud-sync")
     }
 
-    suspend fun prepareFirstSync(): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
+    suspend fun prepareFirstSync(): BoundReminderSyncSession.Preview =
+        prepareFirstSync(config())
+
+    suspend fun prepareFirstSync(config: SyncConfig): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
-        val active = session(config())
+        val active = session(config)
         val preview = active.prepareFirstSync()
         pendingSession = active
         preview
@@ -68,9 +76,11 @@ internal class ReminderCloudSync(
             }
         }
 
-    suspend fun synchronize(retries: Int = 3): SyncPassResult {
+    suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
+
+    suspend fun synchronize(config: SyncConfig, retries: Int = 3): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
-        val active = session(config())
+        val active = session(config)
         var attempt = 0
         while (true) {
             attempt++

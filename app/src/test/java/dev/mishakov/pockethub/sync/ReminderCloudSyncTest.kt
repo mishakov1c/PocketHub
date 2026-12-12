@@ -87,6 +87,26 @@ class ReminderCloudSyncTest {
         }
     }
 
+    @Test fun failedFirstSyncDoesNotPersistCredentials() = runBlocking {
+        val db = database()
+        try {
+            val store = Store()
+            store.failReads = 10
+            val source = ConfigSource(null)
+            val sync = ReminderCloudSync(
+                RuntimeEnvironment.getApplication(), db, source
+            ) { store }
+            try {
+                sync.prepareFirstSync(config)
+                fail("Expected the initial cloud read to fail")
+            } catch (_: IOException) {
+            }
+            assertNull(source.value)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun boundedRetryRecoversFromTransientCloudFailure() = runBlocking {
         val db = database()
         try {

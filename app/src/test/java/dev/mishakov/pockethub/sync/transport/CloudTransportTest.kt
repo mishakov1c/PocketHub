@@ -134,7 +134,7 @@ class CloudTransportTest {
                     SyncHttpResponse(202, "")
                 }
                 "downloader.dst.yandex.ru" -> {
-                    assertEquals("OAuth token", r.auth)
+                    assertNull(r.auth)
                     SyncHttpResponse(200, requireNotNull(stored))
                 }
                 else -> error("Unexpected host")
