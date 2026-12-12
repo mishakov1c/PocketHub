@@ -1648,12 +1648,12 @@ class PocketHubUiTest {
     }
 
     private fun syncConnectionCount(): Int {
-        database.openHelper.readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM sync_connection", null
-        ).use { cursor ->
-            cursor.moveToFirst()
-            return cursor.getInt(0)
-        }
+        database.openHelper.readableDatabase
+            .query("SELECT COUNT(*) FROM sync_connection")
+            .use { cursor ->
+                cursor.moveToFirst()
+                return cursor.getInt(0)
+            }
     }
 
     private class FakeSyncStore : ImmutableObjectStore {
