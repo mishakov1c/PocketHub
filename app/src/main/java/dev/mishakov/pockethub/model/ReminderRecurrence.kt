@@ -30,12 +30,14 @@ object ReminderRecurrence {
         repeatWeekdays: Int? = null,
         quietStartHour: Int? = null,
         quietEndHour: Int? = null,
-        lastHandled: LocalDateTime? = null
+        lastHandled: LocalDateTime? = null,
+        repeatDay: Int? = null,
+        repeatMonth: Int? = null
     ): SurroundingOccurrences {
         val mask = ReminderScheduleFilter.weekdayMask(rule, repeatWeekdays)
         val instant = now.toInstant()
         fun rangeAt(time: LocalDateTime) =
-            around(anchor, rule, hourInterval, time, repeatWeekdays, quietStartHour, quietEndHour)
+            around(anchor, rule, hourInterval, time, repeatWeekdays, quietStartHour, quietEndHour, repeatDay, repeatMonth)
 
         fun allowedAtResolvedTime(slot: ZonedDateTime): Boolean {
             val local = slot.toLocalDateTime()
@@ -81,8 +83,12 @@ object ReminderRecurrence {
         now: LocalDateTime,
         repeatWeekdays: Int? = null,
         quietStartHour: Int? = null,
-        quietEndHour: Int? = null
+        quietEndHour: Int? = null,
+        repeatDay: Int? = null,
+        repeatMonth: Int? = null
     ): SurroundingOccurrences {
+        if (!validCalendarAnchor(anchor, rule, repeatDay, repeatMonth))
+            return SurroundingOccurrences(null, null)
         val mask = ReminderScheduleFilter.weekdayMask(rule, repeatWeekdays)
         if (mask != null) return ReminderScheduleFilter.aroundWeekdays(anchor, mask, now)
         if (rule == RepeatRule.HOURLY && (quietStartHour != null || quietEndHour != null)) {
@@ -125,15 +131,15 @@ object ReminderRecurrence {
                 RepeatRule.MONTHLY -> {
                     val month = YearMonth.from(anchor).plusMonths(i)
                     LocalDateTime.of(
-                        LocalDate.of(month.year, month.monthValue, minOf(anchor.dayOfMonth, month.lengthOfMonth())),
+                        LocalDate.of(month.year, month.monthValue, minOf(repeatDay ?: anchor.dayOfMonth, month.lengthOfMonth())),
                         anchor.toLocalTime()
                     )
                 }
                 RepeatRule.YEARLY -> {
                     val year = anchor.year + i.toInt()
-                    val month = YearMonth.of(year, anchor.monthValue)
+                    val month = YearMonth.of(year, repeatMonth ?: anchor.monthValue)
                     LocalDateTime.of(
-                        LocalDate.of(year, anchor.monthValue, minOf(anchor.dayOfMonth, month.lengthOfMonth())),
+                        LocalDate.of(year, anchor.monthValue, minOf(repeatDay ?: anchor.dayOfMonth, month.lengthOfMonth())),
                         anchor.toLocalTime()
                     )
                 }
@@ -150,6 +156,21 @@ object ReminderRecurrence {
         val latest = if (candidateIndex >= 0) candidate else null
         val next = occurrence(candidateIndex + 1)
         return SurroundingOccurrences(latest, next)
+    }
+
+    /** A clamped cursor imported from Windows can retain a larger calendar day. */
+    internal fun validCalendarAnchor(
+        anchor: LocalDateTime, rule: RepeatRule, repeatDay: Int?, repeatMonth: Int?
+    ): Boolean {
+        if (rule != RepeatRule.MONTHLY && rule != RepeatRule.YEARLY) return true
+        val day = repeatDay ?: anchor.dayOfMonth
+        if (day !in 1..31) return false
+        if (rule == RepeatRule.YEARLY) {
+            val month = repeatMonth ?: anchor.monthValue
+            if (month !in 1..12 || month != anchor.monthValue ||
+                day > YearMonth.of(2000, month).lengthOfMonth()) return false
+        }
+        return anchor.dayOfMonth == minOf(day, YearMonth.from(anchor).lengthOfMonth())
     }
 
     fun isUnseen(lastHandledLocal: String?, slot: LocalDateTime): Boolean {

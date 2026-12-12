@@ -39,6 +39,8 @@ internal fun ReminderEntity.scheduleIssue(): ScheduleIssue? {
     if ((repeatDay != null && repeatDay !in 1..31) || (repeatMonth != null && repeatMonth !in 1..12)) {
         return ScheduleIssue.INVALID_CALENDAR_FIELDS
     }
+    if (!ReminderRecurrence.validCalendarAnchor(anchor, rule, repeatDay, repeatMonth))
+        return ScheduleIssue.INVALID_CALENDAR_FIELDS
     val validWeekdays = if (rule == RepeatRule.CUSTOM_WEEKDAYS) {
         repeatWeekdays != null && ReminderScheduleFilter.validWeekdays(repeatWeekdays)
     } else repeatWeekdays == null
@@ -64,7 +66,8 @@ internal fun ReminderEntity.pendingOccurrences(now: ZonedDateTime): SurroundingO
     val range = ReminderRecurrence.around(
         anchor, RepeatRule.fromKey(repeat), hourInterval, now,
         repeatWeekdays, quietStartHour, quietEndHour,
-        lastHandledLocal?.let(ReminderDates::parseStorage)
+        lastHandledLocal?.let(ReminderDates::parseStorage),
+        repeatDay, repeatMonth
     )
     return range.copy(latestDue = range.latestDue?.takeIf { ReminderRecurrence.isUnseen(lastHandledLocal, it) })
 }

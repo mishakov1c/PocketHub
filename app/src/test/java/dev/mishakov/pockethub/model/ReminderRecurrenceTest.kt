@@ -39,6 +39,21 @@ class ReminderRecurrenceTest {
         assertEquals(date("2026-03-31T10:00:00"), feb.nextDue)
     }
 
+    @Test fun importedClampedCalendarCursorRetainsOriginalDayWithoutInventingPastSlots() {
+        val monthly = date("2027-02-28T09:00")
+        assertEquals(SurroundingOccurrences(null, monthly),
+            ReminderRecurrence.around(monthly, RepeatRule.MONTHLY, null,
+                monthly.minusDays(1), repeatDay = 31))
+        assertEquals(SurroundingOccurrences(monthly, date("2027-03-31T09:00")),
+            ReminderRecurrence.around(monthly, RepeatRule.MONTHLY, null, monthly, repeatDay = 31))
+        val yearly = date("2027-02-28T11:00")
+        assertEquals(SurroundingOccurrences(yearly, date("2028-02-29T11:00")),
+            ReminderRecurrence.around(yearly, RepeatRule.YEARLY, null,
+                yearly.atZone(java.time.ZoneId.of("UTC")), repeatDay = 29, repeatMonth = 2))
+        assertEquals(SurroundingOccurrences(null, null),
+            ReminderRecurrence.around(yearly, RepeatRule.YEARLY, null, yearly, repeatDay = 31, repeatMonth = 2))
+    }
+
     @Test fun leapDayClampsAndReturnsToLeapDay() {
         val a = date("2024-02-29T11:00:00")
         val range = ReminderRecurrence.around(a, RepeatRule.YEARLY, null, date("2027-03-01T00:00:00"))

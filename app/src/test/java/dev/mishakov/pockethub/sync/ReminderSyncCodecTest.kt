@@ -59,6 +59,18 @@ class ReminderSyncCodecTest {
         }
     }
 
+    @Test fun importedClampedSchedulesRetainCalendarMetadata() {
+        val monthly = item.copy(repeat = "monthly", dueLocal = "2027-02-28T09:00:00",
+            repeatDay = 31, hourInterval = null, lastHandledLocal = null)
+        val yearly = monthly.copy(repeat = "yearly", repeatDay = 29, repeatMonth = 2)
+        for (schedule in listOf(monthly, yearly)) {
+            assertEquals(schedule, ReminderSyncCodec.decode(schedule.id, ReminderSyncCodec.encode(schedule)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ReminderSyncCodec.decode(yearly.id, ReminderSyncCodec.encode(yearly.copy(repeatDay = 31)))
+        }
+    }
+
     @Test fun malformedExtendedSchedulesAreRejected() {
         val custom = item.copy(repeat = "custom_weekdays", hourInterval = null)
         val invalid = listOf(

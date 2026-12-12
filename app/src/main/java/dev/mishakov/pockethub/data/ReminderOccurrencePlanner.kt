@@ -54,7 +54,8 @@ private fun ReminderEntity.recurrenceRange(
         repeatWeekdays,
         quietStartHour,
         quietEndHour,
-        lastHandled
+        lastHandled,
+        repeatDay, repeatMonth
     )
 }
 
@@ -249,7 +250,8 @@ internal fun ReminderEntity.isScheduledSlot(slot: LocalDateTime): Boolean {
         slot.minusNanos(1),
         repeatWeekdays,
         quietStartHour,
-        quietEndHour
+        quietEndHour,
+        repeatDay, repeatMonth
     )
     return range.nextDue == slot
 }
