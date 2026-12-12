@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.1 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.2 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -15,11 +15,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.1'
-  BETA_VERSION_CODE: '17'
-  PREVIOUS_VERSION: '0.30.0-beta.1'
-  PREVIOUS_VERSION_CODE: '16'
-  PREVIOUS_APK_SHA256: '7f714d558b1f2afa6a90b889c5eeb87b6b24def92f31814627785d2dc932a388'
+  BETA_VERSION: '0.50.0-beta.2'
+  BETA_VERSION_CODE: '18'
+  PREVIOUS_VERSION: '0.50.0-beta.1'
+  PREVIOUS_VERSION_CODE: '17'
+  PREVIOUS_APK_SHA256: 'cda9a6e463b3fd95fd3c198bc29646e69baa86a6475e1736fb8716a71556cf98'
 
 jobs:
   debug-build:
@@ -267,7 +267,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.30.0-beta.1 to signed 0.50.0-beta.1 on Android 35
+      - name: Upgrade published 0.50.0-beta.1 to signed 0.50.0-beta.2 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
