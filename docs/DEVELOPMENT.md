@@ -2,7 +2,7 @@
 
 Ветка подготовки `0.30.0-beta.1` — [`feature/sync-integration`](https://github.com/mishakov1c/PocketHub/tree/feature/sync-integration). Стек: Kotlin, Jetpack Compose, Room, JDK 17, Android SDK Platform 37, Build Tools 36.0.0 и Gradle 9.6.1.
 
-Сборки и тесты выполняются только в [GitHub Actions](https://github.com/mishakov1c/PocketHub/actions/workflows/android.yml). Сопровождающий вручную запускает **Android CI** для `feature/sync-integration`. Оба параметра по умолчанию выключены:
+Сборки и тесты выполняются только в [GitHub Actions](https://github.com/mishakov1c/PocketHub/actions/workflows/android.yml). Push в `feature/sync-integration` автоматически запускает **Android CI** без публикации. Релиз можно запросить явно первым заголовком коммита `Release beta: ...` или вручную через `workflow_dispatch` с параметром `publish_beta=true`. Публикация по-прежнему происходит только после полной регрессии и проверки подписанного обновления. Оба параметра ручного запуска по умолчанию выключены:
 
 - `publish_beta=false`, `verify_signing=false` — unit-тесты, сборка dev APK, UI-тесты Android 35 и перенос из оригинального APK `0.11.0-dev` на синтетических данных. APK и отчёты доступны в артефактах.
 - `publish_beta=false`, `verify_signing=true` — после регрессии дополнительно проверяются APK `0.20.0-beta.1` (`versionCode=15`), его SHA-256, сертификат и доступ к прежнему ключу.

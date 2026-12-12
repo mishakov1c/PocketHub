@@ -1,6 +1,8 @@
 name: Android CI
 
 on:
+  push:
+    branches: ['feature/sync-integration']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -45,14 +47,22 @@ jobs:
       - name: Test static release feed generator
         run: python3 -m unittest discover -s tools -p test_generate_release_feed.py
 
-      - name: Cache Robolectric instrumented SDKs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore cached Robolectric instrumented SDKs
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-instrumented-4.16.1-i7-v1
 
       - name: Prepare Robolectric instrumented SDKs
         run: bash tools/ci_prepare_robolectric_sdks.sh
+
+      - name: Save verified Robolectric instrumented SDKs
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
 
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
@@ -166,11 +176,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: inputs.publish_beta
+        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: ')))
         run: gradle :app:assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.publish_beta
+        if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: ')))
         with:
           name: PocketHub-beta-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
@@ -178,7 +188,7 @@ jobs:
           if-no-files-found: error
 
   publish-beta:
-    if: inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
+    if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release beta: '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
