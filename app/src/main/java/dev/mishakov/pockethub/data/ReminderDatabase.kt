@@ -5,6 +5,7 @@ import dev.mishakov.pockethub.sync.SyncClockEntity
 import dev.mishakov.pockethub.sync.SyncRecordEntity
 import dev.mishakov.pockethub.sync.SyncOutboxEntity
 import dev.mishakov.pockethub.sync.SyncDao
+import dev.mishakov.pockethub.sync.SyncConnectionEntity
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -25,9 +26,10 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         TabataPresetEntity::class,
         SyncClockEntity::class,
         SyncRecordEntity::class,
-        SyncOutboxEntity::class
+        SyncOutboxEntity::class,
+        SyncConnectionEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
@@ -112,6 +114,14 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        // A durable confirmed space ID is committed with the initial import.
+        // Existing profiles remain disconnected; credentials are not in Room.
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE TABLE IF NOT EXISTS sync_connection (id INTEGER NOT NULL PRIMARY KEY, spaceId TEXT NOT NULL)")
+            }
+        }
+
         @Volatile private var instance: ReminderDatabase? = null
 
         fun getInstance(context: Context): ReminderDatabase =
@@ -121,7 +131,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
                 ).addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
                 ).build().also { instance = it }
             }
     }

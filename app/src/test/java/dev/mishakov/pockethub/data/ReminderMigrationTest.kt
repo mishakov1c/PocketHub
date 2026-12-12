@@ -70,7 +70,7 @@ class ReminderMigrationTest {
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
             .addMigrations(
                 ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
-                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7
+                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8
             )
             .build()
 
@@ -89,7 +89,7 @@ class ReminderMigrationTest {
                 assertNull(it.hourInterval)
                 assertNull(it.lastHandledLocal)
             }
-            assertEquals(7, database.openHelper.writableDatabase.version)
+            assertEquals(8, database.openHelper.writableDatabase.version)
             database.reminderDao().save(updated)
             database.reminderDao().save(weekdays)
             database.reminderDao().save(quiet)

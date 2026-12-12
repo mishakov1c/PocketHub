@@ -32,3 +32,10 @@ internal data class SyncOutboxEntity(
     val payload: String?,
     val schemaVersion: Int
 )
+
+/** No credentials; absent row means the cloud was never confirmed. */
+@Entity(tableName = "sync_connection")
+internal data class SyncConnectionEntity(
+    @PrimaryKey val id: Int = 1,
+    val spaceId: String
+)

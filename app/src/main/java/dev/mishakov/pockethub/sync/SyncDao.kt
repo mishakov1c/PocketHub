@@ -7,6 +7,12 @@ import androidx.room.Query
 
 @Dao
 internal interface SyncDao {
+    @Query("SELECT * FROM sync_connection WHERE id = 1")
+    suspend fun connection(): SyncConnectionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun bindConnection(connection: SyncConnectionEntity)
+
     @Query("SELECT * FROM sync_clock WHERE id = 1")
     suspend fun clock(): SyncClockEntity?
 

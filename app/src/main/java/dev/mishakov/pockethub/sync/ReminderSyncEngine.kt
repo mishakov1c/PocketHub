@@ -36,17 +36,17 @@ internal class ReminderSyncEngine(
         FirstSyncPreview.create(firstSyncIdentity, local, inventory)
     }
 
-    suspend fun confirmFirstSync(preview: FirstSyncPreview): SyncPassResult = sessionLock.withLock {
+    suspend fun confirmFirstSync(preview: FirstSyncPreview, spaceId: String? = null): SyncPassResult = sessionLock.withLock {
         require(preview.owner === firstSyncIdentity && preview.conflicts.isEmpty()) {
             "First sync requires an unambiguous preview for this connection"
         }
         val inventory = readInventory()
         require(inventory == preview.inventory) { "Remote data changed; preview again" }
-        exchange(inventory, preview.local)
+        exchange(inventory, preview.local, spaceId)
     }
 
-    suspend fun synchronize(): SyncPassResult = sessionLock.withLock {
-        exchange(readInventory())
+    suspend fun synchronize(spaceId: String? = null): SyncPassResult = sessionLock.withLock {
+        exchange(readInventory(), spaceId = spaceId)
     }
 
     private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {
@@ -71,7 +71,8 @@ internal class ReminderSyncEngine(
 
     private suspend fun exchange(
         inventory: Map<SyncRevision, SyncEnvelope>,
-        expectedFirstSyncState: FirstSyncState? = null
+        expectedFirstSyncState: FirstSyncState? = null,
+        spaceId: String? = null
     ): SyncPassResult {
         val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
@@ -84,7 +85,7 @@ internal class ReminderSyncEngine(
                 .sortedBy { it.revision }.map { it.change },
             latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
                 .sortedBy { it.revision }.map { it.change },
-            expectedFirstSyncState, inventory
+            expectedFirstSyncState, inventory, spaceId
         )
 
         // Reconcile local side effects after the atomic commit, before any

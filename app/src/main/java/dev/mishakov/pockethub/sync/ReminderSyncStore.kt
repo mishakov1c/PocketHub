@@ -57,15 +57,22 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         reminderChanges: List<SyncChange>,
         occurrenceChanges: List<SyncChange>,
         expectedFirstSyncState: FirstSyncState? = null,
-        inventory: Map<SyncRevision, SyncEnvelope>? = null
+        inventory: Map<SyncRevision, SyncEnvelope>? = null,
+        spaceId: String? = null
     ): SyncAppliedBatch =
         ReminderRepository.mutationLock.withLock {
             database.withTransaction {
+                val dao = database.syncDao()
+                val bound = dao.connection()
+                if (spaceId == null || expectedFirstSyncState != null) {
+                    require(bound == null) { "Database already bound to a cloud space" }
+                } else {
+                    require(bound?.spaceId == spaceId) { "Database not bound to this cloud space" }
+                }
                 if (expectedFirstSyncState != null) {
                     require(firstSyncStateLocked() == expectedFirstSyncState) { "Local data changed; preview again" }
                 }
                 if (inventory != null) {
-                    val dao = database.syncDao()
                     require(knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory).isEmpty()) {
                         "Cloud history is incomplete or does not match the local journal"
                     }
@@ -86,6 +93,9 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                         applied++
                         if (series == null) unknown = true else affected.add(series)
                     }
+                }
+                if (spaceId != null && expectedFirstSyncState != null) {
+                    dao.bindConnection(SyncConnectionEntity(spaceId = spaceId))
                 }
                 SyncAppliedBatch(applied, affected.toSet(), unknown)
             }
