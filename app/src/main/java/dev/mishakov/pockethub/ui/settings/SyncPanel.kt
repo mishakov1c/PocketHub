@@ -289,7 +289,10 @@ internal fun SyncPanel() {
                                 // A later network failure must not return the panel
                                 // to the unconfirmed first-sync state.
                                 connected = true
-                                dev.mishakov.pockethub.sync.ReminderSyncJob.schedulePeriodic(context)
+                                if (SyncPanelTestHooks.storeFactory == null) {
+                                    (context.applicationContext as? dev.mishakov.pockethub.HubApplication)?.startSyncObserver()
+                                    dev.mishakov.pockethub.sync.ReminderSyncJob.schedulePeriodic(context)
+                                }
                                 val config = requireNotNull(previewConfig)
                                 val result = cloud.synchronize(config)
                                 source.save(config)
