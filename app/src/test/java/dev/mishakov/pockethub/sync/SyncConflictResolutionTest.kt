@@ -113,7 +113,7 @@ class SyncConflictResolutionTest {
                 assertEquals(0, again.uploaded)
                 assertEquals(1, b.conflictViews().size)
                 assertEquals(
-                    view.snapshot.detectedAt, b.conflictViews().single().snapshot.detectedAt
+                    view.snapshot!!.detectedAt, b.conflictViews().single().snapshot!!.detectedAt
                 )
             }
         }
@@ -131,7 +131,7 @@ class SyncConflictResolutionTest {
                 b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val view = b.conflictViews().single()
-                val result = right.resolveConflict(id, keepLocal = true, expected = view.snapshot.expectation)
+                val result = right.resolveConflict(id, keepLocal = true, expected = view.snapshot!!.expectation)
                 assertEquals(ConflictOutcome.RESOLVED, result.outcome)
                 assertTrue(b.conflictViews().isEmpty())
                 assertTrue(b.syncDao().pending(10).isEmpty())
@@ -165,7 +165,7 @@ class SyncConflictResolutionTest {
                 left.synchronize(); right.synchronize()
                 val before = cloud.objects.toMap()
                 val view = b.conflictViews().single()
-                val result = right.resolveConflict(id, keepLocal = false, expected = view.snapshot.expectation)
+                val result = right.resolveConflict(id, keepLocal = false, expected = view.snapshot!!.expectation)
                 assertEquals(ConflictOutcome.RESOLVED, result.outcome)
                 assertTrue(b.conflictViews().isEmpty())
                 assertTrue(b.syncDao().pending(10).isEmpty())
@@ -191,7 +191,7 @@ class SyncConflictResolutionTest {
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
                 b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
-                val stale = b.conflictViews().single().snapshot.expectation
+                val stale = b.conflictViews().single().snapshot!!.expectation
                 // The other device changes the same action while the dialog is open.
                 left.synchronize()
                 val moved = ReminderOccurrenceEntity(
@@ -207,8 +207,8 @@ class SyncConflictResolutionTest {
                 assertEquals(ConflictOutcome.STALE, result.outcome)
                 assertEquals(OccurrenceState.COMPLETED.key, b.occurrenceDao().getById(id)?.state)
                 val refreshed = b.conflictViews().single()
-                assertEquals("2026-12-13T21:34:00", ReminderOccurrenceCodec.decode(id, refreshed.snapshot.remotePayload!!).effectiveLocal)
-                assertEquals(refreshed.snapshot.expectation, b.conflictViews().single().snapshot.expectation)
+                assertEquals("2026-12-13T21:34:00", ReminderOccurrenceCodec.decode(id, refreshed.snapshot!!.remotePayload!!).effectiveLocal)
+                assertEquals(refreshed.snapshot!!.expectation, b.conflictViews().single().snapshot!!.expectation)
             }
         }
     }
@@ -224,7 +224,7 @@ class SyncConflictResolutionTest {
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
                 b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
-                val expected = b.conflictViews().single().snapshot.expectation
+                val expected = b.conflictViews().single().snapshot!!.expectation
                 cloud.failRead = true
                 try {
                     right.resolveConflict(id, keepLocal = true, expected = expected)
@@ -304,7 +304,7 @@ class SyncConflictResolutionTest {
             assertEquals(OccurrenceState.SNOOZED.key, db.occurrenceDao().getById(id)?.state)
             assertEquals(1, db.conflictViews().size)
             val view = db.conflictViews().single()
-            val result = engine.resolveConflict(id, keepLocal = true, expected = view.snapshot.expectation)
+            val result = engine.resolveConflict(id, keepLocal = true, expected = view.snapshot!!.expectation)
             assertEquals(ConflictOutcome.RESOLVED, result.outcome)
             assertTrue(db.conflictViews().isEmpty())
             assertEquals(OccurrenceState.SNOOZED.key, db.occurrenceDao().getById(id)?.state)
