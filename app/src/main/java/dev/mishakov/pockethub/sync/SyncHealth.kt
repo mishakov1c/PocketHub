@@ -18,6 +18,7 @@ internal object SyncHealth {
     const val ERRORS = "errors"
     const val STATUS = "status"
     const val BACKGROUND = "background"
+    const val BACKGROUND_OK = "background_ok"
     private val lock = Mutex()
     @Volatile var running = false
         private set
@@ -46,7 +47,7 @@ internal object SyncHealth {
     suspend fun exchange(context: Context, source: String, block: suspend () -> SyncPassResult): SyncPassResult =
         lock.withLock {
             if (source != "first" && source != "manual" && !enabled(context))
-                throw CancellationException("Auto sync disabled")
+                return@withLock SyncPassResult(0, 0, false)
             val prefs = prefs(context)
             running = true
             try {
@@ -54,7 +55,13 @@ internal object SyncHealth {
                 ReminderDiagnostics.record(context, "SYNC_START source=$source")
                 val result = block()
                 val status = if (result.morePending) "Остались неотправленные изменения" else "Успешно"
-                prefs.edit().putLong(LAST, System.currentTimeMillis()).putString(STATUS, status).apply()
+                val update = prefs.edit().putString(STATUS, status)
+                if (!result.morePending) {
+                    val completedAt = System.currentTimeMillis()
+                    update.putLong(LAST, completedAt)
+                    if (source.startsWith("job-")) update.putLong(BACKGROUND_OK, completedAt)
+                }
+                update.apply()
                 ReminderDiagnostics.record(context, "SYNC_OK source=$source applied=${result.applied} uploaded=${result.uploaded} pending=${result.morePending}")
                 result
             } catch (cancelled: CancellationException) {

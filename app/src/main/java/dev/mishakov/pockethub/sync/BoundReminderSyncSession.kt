@@ -38,7 +38,11 @@ internal class BoundReminderSyncSession(
         internal val owner: BoundReminderSyncSession,
         internal val observedSpace: SyncSpaceIdentity?,
         val merge: FirstSyncPreview
-    )
+    ) {
+        internal var confirmedSpaceId: String? = null
+            private set
+        internal fun confirmed(identity: SyncSpaceIdentity) { confirmedSpaceId = identity.id }
+    }
 
     suspend fun prepareFirstSync(): Preview = lock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
@@ -52,6 +56,7 @@ internal class BoundReminderSyncSession(
         require(preview.owner === this && preview.merge.conflicts.isEmpty()) { "First sync requires an unambiguous preview" }
         require(database.syncDao().connection() == null) { "Database already connected" }
         val identity = identityStore.confirm(preview.observedSpace)
+        preview.confirmed(identity)
         active = identity
         try {
             // The local binding commits with the merge, before any upload.

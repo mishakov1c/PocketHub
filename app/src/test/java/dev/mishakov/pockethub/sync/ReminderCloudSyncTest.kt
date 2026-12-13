@@ -51,6 +51,28 @@ class ReminderCloudSyncTest {
         override fun save(config: SyncConfig) { value = config }
     }
 
+    @Test fun onlyCompletedBackgroundPassAdvancesBackgroundSuccess() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = SyncHealth.prefs(context)
+        prefs.edit().clear().commit()
+        try {
+            SyncHealth.exchange(context, "job-8410") { SyncPassResult(0, 100, true) }
+            assertFalse(prefs.contains(SyncHealth.LAST))
+            SyncHealth.exchange(context, "foreground") { SyncPassResult(1, 0, false) }
+            assertTrue(prefs.contains(SyncHealth.LAST))
+            assertFalse(prefs.contains(SyncHealth.BACKGROUND_OK))
+            SyncHealth.exchange(context, "job-8412") { SyncPassResult(0, 0, false) }
+            val background = prefs.getLong(SyncHealth.BACKGROUND_OK, 0)
+            assertTrue(background > 0)
+            prefs.edit().putBoolean(SyncHealth.AUTO, false).commit()
+            SyncHealth.exchange(context, "foreground") { error("Paused sync ran") }
+            SyncHealth.exchange(context, "manual") { SyncPassResult(1, 0, false) }
+            assertEquals(background, prefs.getLong(SyncHealth.BACKGROUND_OK, 0))
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun mailFolderPresetUsesOnlyMailHostAndEscapesSegments() {
         assertEquals("https://webdav.cloud.mail.ru/Reminder%20Sync/child/",
             SyncProvider.MAIL.folderUrl("Reminder Sync/child"))

@@ -73,9 +73,9 @@ import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.data.hasSameSchedule
-import dev.mishakov.pockethub.data.pendingOccurrences
+import dev.mishakov.pockethub.data.reminderListEntries
+import dev.mishakov.pockethub.data.ReminderListEntry
 import dev.mishakov.pockethub.model.OccurrenceState
-import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
@@ -88,7 +88,6 @@ import dev.mishakov.pockethub.ui.theme.HubIconTile
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.HubSwitch
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
-import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -233,6 +232,10 @@ fun RemindersScreen(
     }
     val now = remember(clockRevision, permissionRevision, rows, occurrenceRows) { ZonedDateTime.now() }
 
+    val entries = remember(rows, occurrencesBySeries, now) {
+        reminderListEntries(reminders, occurrencesBySeries, now)
+    }
+
     Scaffold(
         modifier = Modifier.onGloballyPositioned { screenCoordinates = it }.pointerInput(Unit) {
             awaitEachGesture {
@@ -286,7 +289,8 @@ fun RemindersScreen(
                     }
                 }
             } else {
-                items(reminders, key = { it.id }) { item ->
+                items(entries, key = { it.item.id }) { entry ->
+                    val item = entry.item
                     DisposableEffect(item.id) {
                         onDispose { reminderCoordinates.remove(item.id) }
                     }
@@ -303,7 +307,7 @@ fun RemindersScreen(
                         onDelete = { revealedId = null; deleteError = null; deleting = item }
                     ) {
                         ReminderRow(
-                            item = item,
+                            entry = entry,
                             now = now,
                             exceptions = occurrencesBySeries[item.id].orEmpty(),
                             onToggle = { active ->
@@ -457,28 +461,22 @@ private fun PermissionCard(
 
 @Composable
 private fun ReminderRow(
-    item: ReminderEntity,
+    entry: ReminderListEntry,
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>,
     onToggle: (Boolean) -> Unit,
     onActions: () -> Unit
 ) {
+    val item = entry.item
     val rule = RepeatRule.fromKey(item.repeat)
-    val original = ReminderDates.parseStorage(item.dueLocal)
-    val pending = if (item.active) item.pendingOccurrences(now) else null
-    val pendingException = exceptions
-        .filter { it.stateValue()?.isDeliverable == true }
-        .minByOrNull {
-            it.effectiveDateTime()?.atZone(now.zone)?.toInstant() ?: Instant.MAX
-        }
+    val pendingException = entry.exception
+    val shownTime = entry.shownTime
     val skippedToday = exceptions.count {
         it.stateValue() == OccurrenceState.SKIPPED &&
             it.originalDateTime()?.toLocalDate() == now.toLocalDate()
     }
-    val overdue = pending?.latestDue != null
+    val overdue = item.active && shownTime != null && !shownTime.atZone(now.zone).isAfter(now)
     val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null
-    val shownTime = pendingException?.effectiveDateTime()
-        ?: if (item.active) pending?.nextDue ?: pending?.latestDue else original
     val repeatLabel = when (rule) {
         RepeatRule.HOURLY -> buildString {
             append(item.hourInterval?.let { "Каждые $it ч" } ?: rule.title)
@@ -492,7 +490,6 @@ private fun ReminderRow(
         else -> rule.title
     }
     val status = when {
-        pendingException?.deliveredLocal != null -> " · Доставлено на этом устройстве"
         pendingException?.stateValue() == OccurrenceState.MOVED -> " · Перенесено"
         pendingException != null -> " · Отложено"
         skippedToday > 0 -> " · Пропущено сегодня: $skippedToday"

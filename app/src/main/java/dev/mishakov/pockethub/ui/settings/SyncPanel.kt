@@ -136,10 +136,11 @@ internal fun SyncPanel() {
                 }
                 val last = SyncHealth.time(healthData[SyncHealth.LAST] as? Long ?: 0L)
                 val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
+                val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
                 val status = (healthData[SyncHealth.STATUS] as? String).orEmpty().let {
                     if (it == "Обмен…" && !SyncHealth.running) "Обмен прерван" else it
                 }
-                Text("Последний успешный обмен: $last\nПоследний запуск в фоне: $background",
+                Text("Последний успешный обмен: $last\nПоследний запуск в фоне: $background\nПоследний успех в фоне: $backgroundOk",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-times"))
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
                 val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
@@ -154,7 +155,7 @@ internal fun SyncPanel() {
             TextButton(
                 onClick = { providerDialog = true },
                 modifier = Modifier.testTag("sync-provider"),
-                enabled = !connected && !busy
+                enabled = (!connected || existing == null) && !busy
             ) {
                 Text("Провайдер: ${provider.title}")
             }
@@ -169,7 +170,7 @@ internal fun SyncPanel() {
                     )
                 },
                 singleLine = true,
-                enabled = !connected && !busy,
+                enabled = (!connected || existing == null) && !busy,
                 modifier = Modifier.fillMaxWidth().testTag("sync-folder")
             )
             if (provider != SyncProvider.YANDEX) {
@@ -178,7 +179,7 @@ internal fun SyncPanel() {
                     onValueChange = { username = it },
                     label = { Text("Логин WebDAV") },
                     singleLine = true,
-                    enabled = !connected && !busy,
+                    enabled = (!connected || existing == null) && !busy,
                     modifier = Modifier.fillMaxWidth().testTag("sync-username")
                 )
             }
@@ -195,7 +196,7 @@ internal fun SyncPanel() {
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                enabled = !connected && !busy,
+                enabled = (!connected || existing == null) && !busy,
                 modifier = Modifier.fillMaxWidth().testTag("sync-password")
             )
 
@@ -303,7 +304,7 @@ internal fun SyncPanel() {
 
     preview?.let { prepared ->
         AlertDialog(
-            onDismissRequest = { preview = null },
+            onDismissRequest = { preview = null; previewConfig = null },
             title = { Text("Первая синхронизация") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -348,8 +349,9 @@ internal fun SyncPanel() {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                connected = cloud.connected()
-                                if (connected && existing == null && prepared.merge.conflicts.isEmpty()) {
+                                val binding = database.syncDao().connection()
+                                connected = binding != null
+                                if (binding != null && existing == null && prepared.confirmedSpaceId == binding.spaceId) {
                                     previewConfig?.let { config ->
                                         runCatching { source.save(config) }.onSuccess { existing = config; password = "" }
                                     }

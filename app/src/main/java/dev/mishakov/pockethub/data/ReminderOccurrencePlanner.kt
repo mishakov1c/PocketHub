@@ -267,7 +267,7 @@ internal fun ReminderEntity.nextManageableTarget(
 ): PlannedTarget? {
     val candidates = mutableListOf<PlannedTarget>()
     exceptions.forEach { row ->
-        if (row.stateValue()?.isDeliverable != true) return@forEach
+        if (row.stateValue()?.isDeliverable != true || row.deliveredLocal != null) return@forEach
         val original = row.originalDateTime() ?: return@forEach
         val effective = row.effectiveDateTime() ?: return@forEach
         candidates += PlannedTarget(original, effective)
@@ -278,3 +278,29 @@ internal fun ReminderEntity.nextManageableTarget(
         it.effectiveLocal.atZone(now.zone).toInstant()
     }
 }
+
+/** One calculation per row, shared by sorting, labels and the list action target. */
+internal data class ReminderListEntry(
+    val item: ReminderEntity,
+    val shownTime: LocalDateTime?,
+    val exception: ReminderOccurrenceEntity?
+)
+
+internal fun reminderListEntries(
+    rows: List<ReminderEntity>,
+    bySeries: Map<String, List<ReminderOccurrenceEntity>>,
+    now: ZonedDateTime
+): List<ReminderListEntry> = rows.map { item ->
+    val exceptions = bySeries[item.id].orEmpty()
+    val target = if (item.active) item.nextManageableTarget(now, exceptions) else null
+    val time = if (item.active) target?.effectiveLocal else ReminderDates.parseStorage(item.dueLocal)
+    val exception = target?.let { next ->
+        exceptions.firstOrNull { it.originalDateTime() == next.slot }
+    }
+    ReminderListEntry(item, time, exception)
+}.sortedWith(compareBy<ReminderListEntry>(
+    { !it.item.active },
+    { it.shownTime?.atZone(now.zone)?.toInstant() ?: java.time.Instant.MAX },
+    { it.item.title.lowercase() },
+    { it.item.id }
+))

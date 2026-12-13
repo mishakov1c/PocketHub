@@ -42,6 +42,39 @@ class ReminderOccurrencePlannerTest {
         deliveredLocal = delivered?.let(dev.mishakov.pockethub.model.ReminderDates::formatStorage)
     )
 
+    @Test fun listSortsByActualNextSlotInsteadOfSeriesAnchor() {
+        val daily = series(id = "daily", lastHandled = "2026-12-10T09:00:00")
+        val early = series(id = "early", due = "2026-12-11T08:30:00")
+        val disabled = series(id = "off").copy(active = false)
+        val later = series(id = "later", due = "2026-12-11T12:00:00")
+        val rows = listOf(disabled, daily, later, early)
+        val entries = reminderListEntries(rows, emptyMap(), now)
+        assertEquals(listOf("early", "daily", "later", "off"), entries.map { it.item.id })
+        val slot = LocalDateTime.parse("2026-12-11T09:00:00")
+        val skip = occurrence(daily, slot, OccurrenceState.SKIPPED)
+        val skipped = reminderListEntries(rows, mapOf(daily.id to listOf(skip)), now)
+        assertEquals(listOf("early", "later", "daily", "off"), skipped.map { it.item.id })
+        assertEquals(slot.plusDays(1), skipped[2].shownTime)
+    }
+
+    @Test fun listRespectsSnoozeMoveDeliveryAndStableTieBreaks() {
+        val a = series(id = "a", due = "2026-12-11T09:00:00")
+        val b = a.copy(id = "b")
+        val slot = LocalDateTime.parse(a.dueLocal)
+        val snoozed = occurrence(a, slot, OccurrenceState.SNOOZED, slot.plusMinutes(20))
+        val moved = occurrence(b, slot, OccurrenceState.MOVED, slot.plusDays(2))
+        val rows = listOf(b, a)
+        val entries = reminderListEntries(rows, mapOf("a" to listOf(snoozed), "b" to listOf(moved)), now)
+        assertEquals(snoozed, entries.first().exception)
+        assertEquals(slot.plusMinutes(20), entries.first().shownTime)
+        assertNull(entries.last().exception)
+        assertEquals(slot.plusDays(1), entries.last().shownTime)
+        val delivered = snoozed.copy(deliveredLocal = "2026-12-11T09:20:00")
+        val next = reminderListEntries(rows, mapOf("a" to listOf(delivered), "b" to listOf(moved)), now.plusHours(2))
+        assertEquals(listOf("a", "b"), next.map { it.item.id })
+        assertTrue(next.all { it.shownTime == slot.plusDays(1) && it.exception == null })
+    }
+
     @Test fun onlyTheMostRecentMissedOccurrenceIsDelivered() {
         val item = series()
         assertEquals(LocalDateTime.parse("2026-12-10T09:00:00"), item.latestUnseenScheduled(now, emptyList()))
