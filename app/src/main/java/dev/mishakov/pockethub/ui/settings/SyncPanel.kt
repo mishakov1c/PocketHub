@@ -355,7 +355,8 @@ internal fun SyncPanel() {
                         Text("Объединение заблокировано. Разрешите конфликты вручную.")
                     }
                     if (prepared.merge.occurrencesToDownload + prepared.merge.occurrencesToUpload > 0) {
-                        Text("Действия отдельных срабатываний не переносятся между приложениями.")
+                        Text("Переносы, пропуски и отметки о выполнении: " +
+                            "получить — ${prepared.merge.occurrencesToDownload}, отправить — ${prepared.merge.occurrencesToUpload}.")
                     }
                 }
             },
@@ -383,8 +384,9 @@ internal fun SyncPanel() {
                                     dev.mishakov.pockethub.sync.ReminderSyncJob.schedulePeriodic(context)
                                 }
                                 val followUp = cloud.synchronize(config)
-                                success = true
-                                message = "Облако подключено. Получено: ${initial.applied + followUp.applied}, отправлено: ${initial.uploaded + followUp.uploaded}." +
+                                success = followUp.conflicts == 0
+                                message = if (!success) "Облако подключено. Конфликт действий: ${followUp.conflicts}. Местные изменения сохранены."
+                                    else "Облако подключено. Получено: ${initial.applied + followUp.applied}, отправлено: ${initial.uploaded + followUp.uploaded}." +
                                     if (followUp.morePending) " Остались неотправленные изменения." else ""
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
