@@ -38,9 +38,12 @@ import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import dev.mishakov.pockethub.sync.BoundReminderSyncSession
+import dev.mishakov.pockethub.sync.ConflictOutcome
 import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.SyncConfig
+import dev.mishakov.pockethub.sync.SyncConflictView
 import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.sync.loadSyncConflictViews
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubSpacing
@@ -87,6 +90,12 @@ internal fun SyncPanel() {
     var previewConfig by remember { mutableStateOf<SyncConfig?>(null) }
     var detachSpace by remember { mutableStateOf<String?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
+    var conflicts by remember { mutableStateOf<List<SyncConflictView>>(emptyList()) }
+    var activeConflict by remember { mutableStateOf<SyncConflictView?>(null) }
+
+    fun reloadConflicts() { scope.launch { conflicts = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList()) } }
+
+    LaunchedEffect(Unit) { conflicts = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList()) }
 
     LaunchedEffect(Unit) { connected = runCatching { cloud.connected() }.getOrDefault(false) }
 
@@ -108,6 +117,48 @@ internal fun SyncPanel() {
         result
     }.onFailure { success = false; message = if (provider == SyncProvider.MAIL && folder.contains("://")) "Укажите только имя папки Mail.ru" else "Проверьте параметры подключения." }.getOrNull()
 
+    fun resolveConflict(keepLocal: Boolean) {
+        val conflict = activeConflict ?: return
+        busy = true; success = false; message = null
+        scope.launch {
+            try {
+                val result = cloud.resolveConflict(
+                    conflict.snapshot.recordId, keepLocal, conflict.snapshot.expectation
+                )
+                val refreshed = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList())
+                conflicts = refreshed
+                when (result.outcome) {
+                    ConflictOutcome.RESOLVED -> {
+                        success = result.pass?.conflicts == 0
+                        message = (if (keepLocal) "Ваш вариант сохранён и отправлен. "
+                            else "Принят облачный вариант. ") +
+                            "Получено: ${result.pass?.applied ?: 0}, отправлено: ${result.pass?.uploaded ?: 0}."
+                        activeConflict = null
+                    }
+                    ConflictOutcome.STALE, ConflictOutcome.MISSING -> {
+                        success = false
+                        message = "Запись изменилась. Показан актуальный конфликт."
+                        activeConflict = refreshed.firstOrNull {
+                            it.snapshot.recordId == conflict.snapshot.recordId
+                        }
+                    }
+                    ConflictOutcome.UNSUPPORTED -> {
+                        success = false
+                        message = "Срабатывание больше не входит в расписание. Примите облачный вариант."
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                success = false
+                message = "Не удалось разрешить конфликт: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
+                conflicts = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList())
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
         Column(
             modifier = Modifier.padding(HubSpacing.card),
@@ -126,6 +177,19 @@ internal fun SyncPanel() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (conflicts.isNotEmpty()) {
+                Text(
+                    "Конфликты действий: ${conflicts.size}. Напоминания не изменены.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("sync-conflict-count")
+                )
+                TextButton(
+                    modifier = Modifier.testTag("sync-conflict-open"),
+                    onClick = { activeConflict = conflicts.first() }
+                ) { Text("Разрешить конфликты") }
+            }
 
             if (connected) {
                 TextButton(enabled = !busy, modifier = Modifier.testTag("sync-detach"), onClick = {
@@ -269,6 +333,7 @@ internal fun SyncPanel() {
                                     message = "Синхронизация не выполнена: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
                                 } finally {
                                     busy = false
+                                    reloadConflicts()
                                 }
                             }
                         }
@@ -306,7 +371,7 @@ internal fun SyncPanel() {
                             }
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { message = "Не удалось отключить облако. Проверьте подключение." }
-                        finally { busy = false }
+                        finally { busy = false; reloadConflicts() }
                     }
                 }) { Text("Отключить") }
             }
@@ -404,6 +469,7 @@ internal fun SyncPanel() {
                             } finally {
                                 previewConfig = null
                                 busy = false
+                                reloadConflicts()
                             }
                         }
                     }
@@ -414,6 +480,41 @@ internal fun SyncPanel() {
                     modifier = Modifier.testTag("sync-cancel"),
                     onClick = { preview = null; previewConfig = null }
                 ) { Text("Отмена") }
+            }
+        )
+    }
+    activeConflict?.let { conflict ->
+        AlertDialog(
+            onDismissRequest = { activeConflict = null },
+            title = { Text("Конфликт действий") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(conflict.title, style = MaterialTheme.typography.titleSmall)
+                    Text(conflict.original)
+                    Text("На этом устройстве: ${conflict.local}")
+                    Text("В облаке: ${conflict.remote}")
+                    Text("Другое устройство: ${conflict.device}")
+                    Text("Обнаружено: ${conflict.detected}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    modifier = Modifier.testTag("sync-conflict-keep"),
+                    onClick = { resolveConflict(keepLocal = true) }
+                ) { Text("Оставить мой вариант") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        enabled = !busy,
+                        modifier = Modifier.testTag("sync-conflict-accept"),
+                        onClick = { resolveConflict(keepLocal = false) }
+                    ) { Text("Принять облачный вариант") }
+                    TextButton(enabled = !busy, onClick = { activeConflict = null }) {
+                        Text("Решить позже")
+                    }
+                }
             }
         )
     }

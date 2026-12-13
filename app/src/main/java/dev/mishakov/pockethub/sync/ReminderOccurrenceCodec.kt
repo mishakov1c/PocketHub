@@ -11,7 +11,13 @@ import org.json.JSONObject
 internal object ReminderSyncCollections {
     const val REMINDERS = "reminders"
     const val OCCURRENCES = "reminder_occurrences"
+    /** Local metadata collections stored in the journal, never uploaded. */
+    const val LOCAL_OCCURRENCE_BASE = "local_occurrence_base"
+    const val LOCAL_CONFLICT = "local_conflict"
 }
+
+/** Result of a user decision on one detected occurrence conflict. */
+internal enum class ConflictOutcome { RESOLVED, STALE, MISSING, UNSUPPORTED }
 
 /**
  * Deliberate occurrence actions are synchronized; the local delivery marker is

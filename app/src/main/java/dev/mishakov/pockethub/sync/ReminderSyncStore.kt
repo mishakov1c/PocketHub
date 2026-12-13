@@ -107,18 +107,30 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 val pending = dao.pending(Int.MAX_VALUE)
                     .filter { it.collection == ReminderSyncCollections.OCCURRENCES }
                     .associateBy { it.recordId }
+                val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
                 for (change in occurrenceChanges) {
                     val edit = pending[change.recordId]
-                    if (edit?.payload != null && change.payload != null &&
-                        edit.deviceId != change.revision.deviceId
-                    ) {
-                        val base = dao.record("local_occurrence_base", change.recordId)
-                        val known = base?.deviceId == change.revision.deviceId && base.counter == change.revision.counter
-                        val local = ReminderOccurrenceCodec.decode(change.recordId, edit.payload)
-                        val remote = ReminderOccurrenceCodec.decode(change.recordId, change.payload)
-                        val same = local == remote || (local.stateValue()?.isDeliverable == true &&
-                            remote.stateValue()?.isDeliverable == true && local.effectiveLocal == remote.effectiveLocal)
-                        if (!known && !same) {
+                    if (edit?.payload != null && change.payload != null) {
+                        if (edit.deviceId != change.revision.deviceId) {
+                            val base = dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, change.recordId)
+                            val known = base?.deviceId == change.revision.deviceId && base.counter == change.revision.counter
+                            val same = sameDeliverableAction(edit.payload, change.payload, change.recordId)
+                            if (!known && !same) {
+                                conflicts.add(change.recordId)
+                                continue
+                            }
+                        }
+                    } else if (edit == null && change.payload != null) {
+                        // Both devices acted from the same observed state: equal
+                        // logical counters with different device ids. The local
+                        // action was already uploaded, so only this tie check
+                        // prevents a silent last-writer-wins overwrite.
+                        val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
+                        if (record?.payload != null && record.deviceId == clock.deviceId &&
+                            change.revision.deviceId != clock.deviceId &&
+                            record.counter == change.revision.counter &&
+                            !sameDeliverableAction(record.payload, change.payload, change.recordId)
+                        ) {
                             conflicts.add(change.recordId)
                             continue
                         }
@@ -132,6 +144,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 if (spaceId != null && expectedFirstSyncState != null) {
                     dao.bindConnection(SyncConnectionEntity(spaceId = spaceId))
                 }
+                reconcileConflictsLocked(dao, conflicts, pending, remoteByRecord)
                 SyncAppliedBatch(applied, affected.toSet(), unknown, conflicts)
             }
         }
@@ -237,6 +250,153 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         }
         relation
     }
+
+    /**
+     * Keeps the persistent conflict list in sync with one full inventory pass.
+     * A row is refreshed when either side changed and removed as soon as the
+     * records converge or the local action is gone.
+     */
+    private suspend fun reconcileConflictsLocked(
+        dao: SyncDao,
+        conflicts: Set<String>,
+        pending: Map<String, SyncOutboxEntity>,
+        remote: Map<String, SyncChange>
+    ) {
+        val existing = dao.conflicts().associateBy { it.recordId }
+        val detected = mutableSetOf<String>()
+        for (id in conflicts) {
+            val edit = pending[id]
+            val record = if (edit == null) dao.record(ReminderSyncCollections.OCCURRENCES, id) else null
+            val localPayload = edit?.payload ?: record?.payload ?: continue
+            val localCounter = edit?.counter ?: record?.counter ?: continue
+            val localDevice = edit?.deviceId ?: record?.deviceId ?: continue
+            val change = remote[id] ?: continue
+            val previous = existing[id]?.payload?.let { raw ->
+                runCatching { SyncConflictCodec.decode(id, raw) }.getOrNull()
+            }
+            val unchanged = previous != null &&
+                previous.localPayload == localPayload &&
+                previous.localCounter == localCounter &&
+                previous.localDevice == localDevice &&
+                previous.remotePayload == change.payload &&
+                previous.remoteCounter == change.revision.counter &&
+                previous.remoteDevice == change.revision.deviceId
+            val snapshot = SyncConflictSnapshot(
+                recordId = id,
+                localPayload = localPayload,
+                localCounter = localCounter,
+                localDevice = localDevice,
+                remotePayload = change.payload,
+                remoteCounter = change.revision.counter,
+                remoteDevice = change.revision.deviceId,
+                detectedAt = if (unchanged) previous!!.detectedAt else System.currentTimeMillis()
+            )
+            dao.saveRecord(
+                SyncRecordEntity(
+                    collection = ReminderSyncCollections.LOCAL_CONFLICT,
+                    recordId = id,
+                    counter = snapshot.remoteCounter,
+                    deviceId = snapshot.remoteDevice,
+                    payload = SyncConflictCodec.encode(snapshot),
+                    schemaVersion = 1
+                )
+            )
+            detected.add(id)
+        }
+        for (id in existing.keys) {
+            if (id !in detected) dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT, id)
+        }
+    }
+
+    /**
+     * Applies a user decision only if both sides still match what the user saw.
+     * "Keep mine" re-records the local action as a newer revision based on the
+     * remote one; "accept cloud" drops the local action and applies the cloud one.
+     * Nothing is deleted except the superseded local action.
+     */
+    suspend fun resolveOccurrenceConflict(
+        inventory: Map<SyncRevision, SyncEnvelope>,
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncConflictExpectation
+    ): ConflictOutcome = ReminderRepository.mutationLock.withLock {
+        database.withTransaction {
+            val dao = database.syncDao()
+            val stored = dao.record(ReminderSyncCollections.LOCAL_CONFLICT, recordId)
+                ?.payload
+                ?.let { raw -> runCatching { SyncConflictCodec.decode(recordId, raw) }.getOrNull() }
+                ?: return@withTransaction ConflictOutcome.MISSING
+            val remote = latestOccurrence(inventory, recordId)?.change
+                ?: return@withTransaction ConflictOutcome.STALE
+            val pendingRow = dao.pending(Int.MAX_VALUE)
+                .filter { it.collection == ReminderSyncCollections.OCCURRENCES && it.recordId == recordId }
+                .maxWithOrNull(compareBy({ it.counter }, { it.deviceId }))
+            val localRecord = if (pendingRow == null) dao.record(ReminderSyncCollections.OCCURRENCES, recordId) else null
+            val localPayload = pendingRow?.payload ?: localRecord?.payload
+                ?: return@withTransaction ConflictOutcome.STALE
+            val localCounter = pendingRow?.counter ?: localRecord?.counter
+                ?: return@withTransaction ConflictOutcome.STALE
+            val localDevice = pendingRow?.deviceId ?: localRecord?.deviceId
+                ?: return@withTransaction ConflictOutcome.STALE
+            if (stored.expectation != expected ||
+                localPayload != stored.localPayload ||
+                localCounter != stored.localCounter ||
+                localDevice != stored.localDevice ||
+                remote.payload != stored.remotePayload ||
+                remote.revision.counter != stored.remoteCounter ||
+                remote.revision.deviceId != stored.remoteDevice
+            ) return@withTransaction ConflictOutcome.STALE
+            if (keepLocal) {
+                val decoded = ReminderOccurrenceCodec.decode(recordId, stored.localPayload)
+                val series = reminders.getById(decoded.seriesId)
+                val slot = decoded.originalDateTime()
+                // Keeping an action for a slot that no longer exists would be
+                // retired again by every other device; the cloud side is the
+                // only consistent choice there.
+                if (series == null || slot == null || !series.isScheduledSlot(slot)) {
+                    return@withTransaction ConflictOutcome.UNSUPPORTED
+                }
+                val entity = decoded.copy(
+                    deliveredLocal = occurrences.getById(recordId)?.deliveredLocal
+                )
+                dao.deleteOutbox(ReminderSyncCollections.OCCURRENCES, recordId)
+                journal.recordLocal(ReminderSyncCollections.OCCURRENCES, recordId) {
+                    occurrences.save(entity)
+                    ReminderOccurrenceCodec.encode(entity)
+                }
+                dao.saveRecord(
+                    SyncRecordEntity(
+                        collection = ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,
+                        recordId = recordId,
+                        counter = stored.remoteCounter,
+                        deviceId = stored.remoteDevice,
+                        payload = null,
+                        schemaVersion = 1
+                    )
+                )
+            } else {
+                dao.deleteOutbox(ReminderSyncCollections.OCCURRENCES, recordId)
+                dao.deleteRecord(ReminderSyncCollections.OCCURRENCES, recordId)
+                applyOccurrenceRemoteLocked(remote, retireInvalidSlot = true)
+            }
+            dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT, recordId)
+            ConflictOutcome.RESOLVED
+        }
+    }
+
+    private fun sameDeliverableAction(localPayload: String, remotePayload: String, recordId: String): Boolean {
+        val local = ReminderOccurrenceCodec.decode(recordId, localPayload)
+        val remote = ReminderOccurrenceCodec.decode(recordId, remotePayload)
+        return local == remote || (local.stateValue()?.isDeliverable == true &&
+            remote.stateValue()?.isDeliverable == true && local.effectiveLocal == remote.effectiveLocal)
+    }
+
+    private fun latestOccurrence(
+        inventory: Map<SyncRevision, SyncEnvelope>,
+        recordId: String
+    ): SyncEnvelope? = inventory.values
+        .filter { it.collection == ReminderSyncCollections.OCCURRENCES && it.change.recordId == recordId }
+        .maxWithOrNull(compareBy({ it.revision.counter }, { it.revision.deviceId }))
 
     /** The series id affected by a change, used to cancel obsolete notifications. */
     suspend fun affectedSeriesId(change: SyncChange, occurrenceCollection: Boolean): String? {

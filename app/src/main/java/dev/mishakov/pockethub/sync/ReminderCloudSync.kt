@@ -138,6 +138,21 @@ internal class ReminderCloudSync(
     suspend fun synchronize(config: SyncConfig, retries: Int = 3, source: String = "manual"): SyncPassResult =
         SyncHealth.exchange(context, source) { exchange(config, retries) }
 
+    /**
+     * Resolves one occurrence conflict. Requires a reachable cloud: the cloud
+     * revision is verified immediately before the decision is committed.
+     */
+    suspend fun resolveConflict(
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncConflictExpectation
+    ): ConflictResolutionResult = SyncHealth.exclusive {
+        require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
+        val active = session(config())
+        protectActions()
+        active.resolveConflict(recordId, keepLocal, expected)
+    }
+
     private suspend fun exchange(config: SyncConfig, retries: Int): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
         val active = session(config)

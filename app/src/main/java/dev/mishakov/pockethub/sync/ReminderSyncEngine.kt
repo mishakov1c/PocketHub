@@ -11,6 +11,11 @@ internal data class SyncPassResult(
     val conflicts: Int = 0
 )
 
+internal data class ConflictResolutionResult(
+    val outcome: ConflictOutcome,
+    val pass: SyncPassResult?
+)
+
 /**
  * Provider-independent exchange, with no network operations inside a Room
  * transaction. The caller owns credential handling, retries and alarm reconciliation.
@@ -48,6 +53,29 @@ internal class ReminderSyncEngine(
 
     suspend fun synchronize(spaceId: String? = null): SyncPassResult = sessionLock.withLock {
         exchange(readInventory(), spaceId = spaceId)
+    }
+
+    /**
+     * Applies one explicit user decision. The remote revision must still match
+     * the one shown in the conflict; otherwise the actual state is re-read and
+     * the decision is refused so the UI can show the new conflict.
+     */
+    suspend fun resolveConflict(
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncConflictExpectation,
+        spaceId: String? = null
+    ): ConflictResolutionResult = sessionLock.withLock {
+        val inventory = readInventory()
+        val outcome = store.resolveOccurrenceConflict(inventory, recordId, keepLocal, expected)
+        if (outcome == ConflictOutcome.RESOLVED) {
+            ConflictResolutionResult(outcome, exchange(inventory, spaceId = spaceId))
+        } else {
+            // Refresh the persisted conflict list and unrelated changes without
+            // applying the refused decision.
+            val refreshed = runCatching { exchange(inventory, spaceId = spaceId) }
+            ConflictResolutionResult(outcome, refreshed.getOrNull())
+        }
     }
 
     private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {

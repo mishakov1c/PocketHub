@@ -31,8 +31,17 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection = :collection AND recordId = :recordId")
     suspend fun record(collection: String, recordId: String): SyncRecordEntity?
 
-    @Query("SELECT * FROM sync_records WHERE collection != 'local_occurrence_base' ORDER BY collection, recordId")
+    @Query("SELECT * FROM sync_records WHERE collection NOT IN ('local_occurrence_base', 'local_conflict') ORDER BY collection, recordId")
     suspend fun records(): List<SyncRecordEntity>
+
+    @Query("SELECT * FROM sync_records WHERE collection = 'local_conflict' ORDER BY recordId")
+    suspend fun conflicts(): List<SyncRecordEntity>
+
+    @Query("DELETE FROM sync_records WHERE collection = :collection AND recordId = :recordId")
+    suspend fun deleteRecord(collection: String, recordId: String): Int
+
+    @Query("DELETE FROM sync_outbox WHERE collection = :collection AND recordId = :recordId")
+    suspend fun deleteOutbox(collection: String, recordId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveRecord(record: SyncRecordEntity)

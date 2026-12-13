@@ -51,7 +51,7 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         if (collection == ReminderSyncCollections.OCCURRENCES &&
             previous != null && previous.deviceId != clock.deviceId
         ) {
-            dao.saveRecord(previous.copy(collection = "local_occurrence_base", payload = null))
+            dao.saveRecord(previous.copy(collection = ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, payload = null))
         }
         val revision = SyncRevision.next(clock.counter, previous?.counter ?: 0, clock.deviceId)
         // Reserve this revision before the mutation so derived local changes
