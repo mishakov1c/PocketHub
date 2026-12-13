@@ -30,7 +30,10 @@ class ReminderOccurrenceBackupTest {
         originalSlot = "2026-12-11T09:00:00",
         state = OccurrenceState.SNOOZED.key,
         effectiveLocal = "2026-12-11T10:10:00",
-        deliveredLocal = "2026-12-11T10:10:00"
+        deliveredLocal = "2026-12-11T10:10:00",
+        baseCounter = 7,
+        baseDevice = "device-a",
+        changedLocal = "2026-12-11T10:10:00"
     )
 
     @Test fun occurrenceExceptionsRoundTripWithLocalDeliveryState() = runBlocking {

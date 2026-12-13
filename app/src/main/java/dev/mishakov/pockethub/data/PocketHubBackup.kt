@@ -204,7 +204,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             state = row.string("state"),
             effectiveLocal = row.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?,
             deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?,
-            baseCounter = if (row.has("baseCounter")) row.get("baseCounter") as Long else null,
+            baseCounter = if (row.has("baseCounter")) (row.get("baseCounter") as Number).toLong() else null,
             baseDevice = if (row.has("baseDevice")) row.get("baseDevice") as String else null,
             changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null
         ).also(::validateOccurrence)
