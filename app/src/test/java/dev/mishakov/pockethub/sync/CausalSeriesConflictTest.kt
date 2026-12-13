@@ -35,6 +35,8 @@ class CausalSeriesConflictTest {
         try { block(this) } finally { close() }
     }
 
+    private suspend fun ReminderDatabase.conflictViews() = loadSyncConflictViews(this)
+
     private class Cloud : SyncTransport {
         val objects = linkedMapOf<SyncRevision, SyncEnvelope>()
         override suspend fun readAll(): List<SyncEnvelope> = objects.values.reversed()
@@ -236,7 +238,10 @@ class CausalSeriesConflictTest {
                 left.synchronize(); right.synchronize()
                 a.seriesWithHistory()
                 left.synchronize()
-                SyncJournal(b).recordLocal(ReminderSyncCollections.REMINDERS, book.id) { b.reminderDao().delete(book.id) }
+                SyncJournal(b).recordLocal(ReminderSyncCollections.REMINDERS, book.id) {
+                    b.reminderDao().delete(book.id)
+                    null
+                }
                 right.synchronize()
                 assertTrue(left.synchronize().conflicts >= 1)
                 val view = a.conflictViews().first { it.kind == ConflictKind.SERIES }
