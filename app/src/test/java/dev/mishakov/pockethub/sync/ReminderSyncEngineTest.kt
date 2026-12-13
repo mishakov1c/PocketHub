@@ -81,7 +81,13 @@ class ReminderSyncEngineTest {
             assertEquals(SyncPassResult(0, 0, false), engine.synchronize())
             val current = requireNotNull(db.occurrenceDao().getById(id))
             suspend fun edit(time: String) {
-                val row = current.copy(effectiveLocal = time)
+                val base = db.syncDao().record(ReminderSyncCollections.OCCURRENCES, id)
+                val row = current.copy(
+                    effectiveLocal = time,
+                    baseCounter = base?.counter,
+                    baseDevice = base?.deviceId,
+                    changedLocal = ReminderDates.formatStorage(java.time.LocalDateTime.now())
+                )
                 SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES, id) {
                     db.occurrenceDao().save(row)
                     ReminderOccurrenceCodec.encode(row)

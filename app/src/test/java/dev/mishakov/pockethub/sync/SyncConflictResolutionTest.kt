@@ -8,6 +8,7 @@ import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import java.io.IOException
+import java.time.LocalDateTime
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -62,9 +63,12 @@ class SyncConflictResolutionTest {
     ): String {
         val slot = requireNotNull(ReminderDates.parseStorage(item.dueLocal))
         val id = ReminderOccurrenceIdentity.id(item.id, slot)
+        val base = syncDao().record(ReminderSyncCollections.OCCURRENCES, id)
         val row = ReminderOccurrenceEntity(
             id = id, seriesId = item.id, originalSlot = item.dueLocal,
-            state = state.key, effectiveLocal = effective
+            state = state.key, effectiveLocal = effective,
+            baseCounter = base?.counter, baseDevice = base?.deviceId,
+            changedLocal = ReminderDates.formatStorage(LocalDateTime.now())
         )
         SyncJournal(this).recordLocal(ReminderSyncCollections.OCCURRENCES, id) {
             occurrenceDao().save(row)

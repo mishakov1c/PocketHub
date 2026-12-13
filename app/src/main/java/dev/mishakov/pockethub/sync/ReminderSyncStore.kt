@@ -519,7 +519,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         }
     }
 
-    private suspend fun sameDeliverableAction(localPayload: String, remotePayload: String, recordId: String): Boolean {
+    private fun sameDeliverableAction(localPayload: String, remotePayload: String, recordId: String): Boolean {
         val local = ReminderOccurrenceCodec.decode(recordId, localPayload)
         val remote = ReminderOccurrenceCodec.decode(recordId, remotePayload)
         return local == remote || (local.stateValue()?.isDeliverable == true &&
