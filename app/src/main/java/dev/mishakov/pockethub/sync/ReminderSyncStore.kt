@@ -123,7 +123,8 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 }
                 val pending = dao.pending(Int.MAX_VALUE)
                     .filter { it.collection == ReminderSyncCollections.OCCURRENCES }
-                    .associateBy { it.recordId }                val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
+                    .associateBy { it.recordId }
+                val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
                 for (change in occurrenceChanges) {
                     val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
                     val ours = record?.let { JournalRevision(it.counter, it.deviceId, it.payload) }
