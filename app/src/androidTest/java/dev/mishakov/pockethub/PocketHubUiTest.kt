@@ -160,7 +160,16 @@ class PocketHubUiTest {
             compose.onNodeWithText("Напоминания").performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("favorite-$id").performClick()
-            compose.waitUntil(5_000) { runBlocking { database.reminderDao().getById(id)?.favorite == true } }
+            // The Room invalidation can precede the end of the Compose mutation.
+            // Keep the activity alive until the new action is rendered and the
+            // writer has released its lock; teardown must not race the click.
+            compose.waitUntil(5_000) {
+                !ReminderRepository.mutationLock.isLocked &&
+                    compose.onAllNodesWithContentDescription("Убрать из избранного: $title", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            assertEquals(true, runBlocking { database.reminderDao().getById(id)?.favorite })
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
@@ -168,7 +177,16 @@ class PocketHubUiTest {
             compose.onNodeWithText("Напоминания").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("favorite-$id").performClick()
-            compose.waitUntil(5_000) { runBlocking { database.reminderDao().getById(id)?.favorite == false } }
+            // The Room invalidation can precede the end of the Compose mutation.
+            // Keep the activity alive until the new action is rendered and the
+            // writer has released its lock; teardown must not race the click.
+            compose.waitUntil(5_000) {
+                !ReminderRepository.mutationLock.isLocked &&
+                    compose.onAllNodesWithContentDescription("В избранное: $title", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            assertEquals(false, runBlocking { database.reminderDao().getById(id)?.favorite })
         } finally { preferences.edit().putBoolean("stars", original).commit() }
     }
 
