@@ -101,12 +101,19 @@ class ReminderOccurrenceRepository private constructor(
         if (rows.isEmpty() && closeOnce == null && reopenOnce == null) return
         val db = database
         val journal = journal
+        val changed = ReminderDates.formatStorage(now().toLocalDateTime())
         if (db != null && journal != null) {
             db.withTransaction {
                 rows.forEach { row ->
+                    val base = journal.localBase(ReminderSyncCollections.OCCURRENCES, row.id)
+                    val prepared = row.copy(
+                        baseCounter = base?.counter,
+                        baseDevice = base?.deviceId,
+                        changedLocal = changed
+                    )
                     journal.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {
-                        occurrences.save(row)
-                        ReminderOccurrenceCodec.encode(row)
+                        occurrences.save(prepared)
+                        ReminderOccurrenceCodec.encode(prepared)
                     }
                 }
                 closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }

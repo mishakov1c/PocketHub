@@ -39,14 +39,16 @@ internal object SeriesFieldMerge {
         JSONObject(ReminderSyncCodec.encode(item))
             .put("fieldRevisions", revisions.joinToString(";") { encode(it) }).toString()
 
-    fun stamp(change: SyncChange, previous: SyncChange?): SyncChange {
+    fun stamp(change: SyncChange, previous: SyncChange?, forceFields: Set<Int> = emptySet()): SyncChange {
         if (change.payload == null) return change
         val item = ReminderSyncCodec.decode(change.recordId, change.payload)
         val old = previous?.payload?.let { ReminderSyncCodec.decode(change.recordId, it) }
         val oldRevisions = if (old != null) revisions(requireNotNull(previous)) else null
         val fields = if (item.favorite || oldRevisions?.size == 4) 4 else 3
-        return change.copy(payload = withRevisions(item, List(fields) {
-            if (old != null && equal(item, old, it)) oldRevisions?.getOrNull(it) ?: change.revision else change.revision
+        return change.copy(payload = withRevisions(item, List(fields) { index ->
+            if (index in forceFields) change.revision
+            else if (old != null && equal(item, old, index)) oldRevisions?.getOrNull(index) ?: change.revision
+            else change.revision
         }))
     }
 

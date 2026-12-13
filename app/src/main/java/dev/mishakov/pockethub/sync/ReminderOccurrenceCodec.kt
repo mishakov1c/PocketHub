@@ -14,26 +14,39 @@ internal object ReminderSyncCollections {
     /** Local metadata collections stored in the journal, never uploaded. */
     const val LOCAL_OCCURRENCE_BASE = "local_occurrence_base"
     const val LOCAL_CONFLICT = "local_conflict"
+    const val LOCAL_SERIES_CONFLICT = "local_series_conflict"
 }
 
-/** Result of a user decision on one detected occurrence conflict. */
+/** Result of a user decision on one detected conflict. */
 internal enum class ConflictOutcome { RESOLVED, STALE, MISSING, UNSUPPORTED }
 
 /**
  * Deliberate occurrence actions are synchronized; the local delivery marker is
- * not. Applying the same revision twice is idempotent.
+ * not. Every action may carry the revision it was created from and the author's
+ * local time. Legacy beta.4 payloads have neither and stay readable.
  */
 internal object ReminderOccurrenceCodec {
+    private val legacyFields = setOf("id", "seriesId", "originalSlot", "state", "effectiveLocal")
+    private val optionalFields = setOf("baseCounter", "baseDevice", "changedLocal")
+    private val fields = legacyFields + optionalFields
+
     fun encode(item: ReminderOccurrenceEntity): String = JSONObject()
         .put("id", item.id)
         .put("seriesId", item.seriesId)
         .put("originalSlot", item.originalSlot)
         .put("state", item.state)
         .put("effectiveLocal", item.effectiveLocal ?: JSONObject.NULL)
+        .apply {
+            if (item.baseCounter != null && item.baseDevice != null) {
+                put("baseCounter", item.baseCounter.toString())
+                put("baseDevice", item.baseDevice)
+            }
+        }
+        .apply { item.changedLocal?.let { put("changedLocal", it) } }
         .toString()
 
     fun decode(recordId: String, payload: String): ReminderOccurrenceEntity {
-        validateWireFields(payload, setOf("id", "seriesId", "originalSlot", "state", "effectiveLocal"))
+        validateWireFields(payload, fields)
         val json = JSONObject(payload)
         require(json.get("id") == recordId)
         val seriesId = json.get("seriesId") as String
@@ -43,12 +56,27 @@ internal object ReminderOccurrenceCodec {
         val state = json.get("state") as String
         require(OccurrenceState.fromKey(state) != null)
         val effective = json.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?
+        val baseCounter = if (json.has("baseCounter")) {
+            require(json.get("baseCounter") is String)
+            requireNotNull((json.get("baseCounter") as String).toLongOrNull()) { "Invalid origin counter" }
+        } else null
+        val baseDevice = if (json.has("baseDevice")) json.get("baseDevice") as String else null
+        require((baseCounter == null) == (baseDevice == null)) { "Incomplete origin revision" }
+        require(baseCounter == null || (baseCounter > 0 && !baseDevice.isNullOrBlank())) { "Invalid origin revision" }
+        val changed = if (json.has("changedLocal")) {
+            (json.get("changedLocal") as String).also {
+                require(ReminderDates.parseStorage(it) != null) { "Invalid author time" }
+            }
+        } else null
         return ReminderOccurrenceEntity(
             id = recordId,
             seriesId = seriesId,
             originalSlot = originalSlot,
             state = state,
-            effectiveLocal = effective
+            effectiveLocal = effective,
+            baseCounter = baseCounter,
+            baseDevice = baseDevice,
+            changedLocal = changed
         ).also { require(it.occurrenceIssue() == null) { "Invalid occurrence exception" } }
     }
 }

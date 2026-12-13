@@ -34,11 +34,16 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         relation
     }
 
+    /** The last known revision of a record, used as the causal origin. */
+    suspend fun localBase(collection: String, recordId: String): SyncRevision? =
+        database.syncDao().record(collection, recordId)?.let { SyncRevision(it.counter, it.deviceId) }
+
     /** The domain mutation and its outbox entry commit or roll back together. */
     suspend fun recordLocal(
         collection: String,
         recordId: String,
         stampFields: Boolean = false,
+        forceFields: Set<Int> = emptySet(),
         mutation: suspend () -> String?
     ): SyncChange = database.withTransaction {
         require(collection.isNotBlank())
@@ -60,7 +65,7 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         val raw = SyncChange(recordId, revision, mutation())
         val change = if (stampFields) SeriesFieldMerge.stamp(raw, previous?.let {
             SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
-        }) else raw
+        }, forceFields) else raw
         dao.saveRecord(SyncRecordEntity(collection, recordId, revision.counter, revision.deviceId, change.payload, change.schemaVersion))
         // The mutation may journal derived changes (for example occurrence
         // tombstones). Never lower the clock they already advanced.

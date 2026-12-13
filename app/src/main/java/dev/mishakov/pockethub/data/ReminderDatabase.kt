@@ -29,7 +29,7 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         SyncOutboxEntity::class,
         SyncConnectionEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
@@ -128,6 +128,17 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        // Optional causal origin, author time and the local-only series flag.
+        // Existing rows stay compatible: no origin means a legacy beta.4 action.
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE reminder_occurrences ADD COLUMN baseCounter INTEGER")
+                connection.execSQL("ALTER TABLE reminder_occurrences ADD COLUMN baseDevice TEXT")
+                connection.execSQL("ALTER TABLE reminder_occurrences ADD COLUMN changedLocal TEXT")
+                connection.execSQL("ALTER TABLE reminders ADD COLUMN syncLocalOnly INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var instance: ReminderDatabase? = null
 
         fun getInstance(context: Context): ReminderDatabase =
@@ -137,7 +148,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
                 ).addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10
                 ).build().also { instance = it }
             }
     }

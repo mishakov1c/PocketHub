@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import dev.mishakov.pockethub.sync.BoundReminderSyncSession
+import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.ConflictOutcome
 import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.SyncConfig
@@ -122,9 +123,15 @@ internal fun SyncPanel() {
         busy = true; success = false; message = null
         scope.launch {
             try {
-                val result = cloud.resolveConflict(
-                    conflict.snapshot.recordId, keepLocal, conflict.snapshot.expectation
-                )
+                val result = if (conflict.kind == ConflictKind.SERIES) {
+                    cloud.resolveSeriesConflict(
+                        conflict.recordId, keepLocal, requireNotNull(conflict.series).remoteRevision
+                    )
+                } else {
+                    cloud.resolveConflict(
+                        conflict.recordId, keepLocal, requireNotNull(conflict.snapshot).expectation
+                    )
+                }
                 val refreshed = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList())
                 conflicts = refreshed
                 when (result.outcome) {
@@ -138,9 +145,7 @@ internal fun SyncPanel() {
                     ConflictOutcome.STALE, ConflictOutcome.MISSING -> {
                         success = false
                         message = "Запись изменилась. Показан актуальный конфликт."
-                        activeConflict = refreshed.firstOrNull {
-                            it.snapshot.recordId == conflict.snapshot.recordId
-                        }
+                        activeConflict = refreshed.firstOrNull { it.recordId == conflict.recordId }
                     }
                     ConflictOutcome.UNSUPPORTED -> {
                         success = false
@@ -491,10 +496,11 @@ internal fun SyncPanel() {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(conflict.title, style = MaterialTheme.typography.titleSmall)
                     Text(conflict.original)
-                    Text("На этом устройстве: ${conflict.local}")
-                    Text("В облаке: ${conflict.remote}")
+                    Text("На этом устройстве: ${conflict.local} · изменено ${conflict.localChanged}")
+                    Text("В облаке: ${conflict.remote} · изменено ${conflict.remoteChanged}")
                     Text("Другое устройство: ${conflict.device}")
                     Text("Обнаружено: ${conflict.detected}", style = MaterialTheme.typography.bodySmall)
+                    Text(conflict.consequence, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {

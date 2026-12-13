@@ -187,7 +187,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             explicitlyActive = if (row.has("explicitlyActive")) row.get("explicitlyActive") as Boolean else row.get("active") as Boolean,
             repeatWeekdays = row.optionalInt("repeatWeekdays", required = false),
             quietStartHour = row.optionalInt("quietStartHour", required = false),
-            quietEndHour = row.optionalInt("quietEndHour", required = false)
+            quietEndHour = row.optionalInt("quietEndHour", required = false),
+            syncLocalOnly = if (row.has("syncLocalOnly")) row.get("syncLocalOnly") as Boolean else false
         ).also(::validateReminder)
 
         private fun validateReminder(item: ReminderEntity) {
@@ -202,7 +203,10 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             originalSlot = row.string("originalSlot"),
             state = row.string("state"),
             effectiveLocal = row.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?,
-            deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?
+            deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?,
+            baseCounter = if (row.has("baseCounter")) row.get("baseCounter") as Long else null,
+            baseDevice = if (row.has("baseDevice")) row.get("baseDevice") as String else null,
+            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null
         ).also(::validateOccurrence)
 
         private fun validateOccurrence(item: ReminderOccurrenceEntity) {
@@ -266,11 +270,19 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             .put("repeatWeekdays", repeatWeekdays)
             .put("quietStartHour", quietStartHour)
             .put("quietEndHour", quietEndHour)
+            .put("syncLocalOnly", syncLocalOnly)
 
         private fun ReminderOccurrenceEntity.toJson() = JSONObject()
             .put("id", id).put("seriesId", seriesId).put("originalSlot", originalSlot)
             .put("state", state).put("effectiveLocal", effectiveLocal ?: JSONObject.NULL)
             .put("deliveredLocal", deliveredLocal ?: JSONObject.NULL)
+            .apply {
+                if (baseCounter != null && baseDevice != null) {
+                    put("baseCounter", baseCounter)
+                    put("baseDevice", baseDevice)
+                }
+            }
+            .apply { changedLocal?.let { put("changedLocal", it) } }
 
         private fun TabataPresetEntity.toJson() = JSONObject()
             .put("id", id).put("name", name).put("config", config).put("createdAtMs", createdAtMs)

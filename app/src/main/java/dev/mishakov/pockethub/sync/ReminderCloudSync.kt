@@ -153,6 +153,17 @@ internal class ReminderCloudSync(
         active.resolveConflict(recordId, keepLocal, expected)
     }
 
+    suspend fun resolveSeriesConflict(
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncRevision
+    ): ConflictResolutionResult = SyncHealth.exclusive {
+        require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
+        val active = session(config())
+        protectActions()
+        active.resolveSeriesConflict(recordId, keepLocal, expected)
+    }
+
     private suspend fun exchange(config: SyncConfig, retries: Int): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
         val active = session(config)

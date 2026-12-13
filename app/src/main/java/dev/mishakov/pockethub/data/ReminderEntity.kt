@@ -26,7 +26,9 @@ data class ReminderEntity(
     val repeatWeekdays: Int? = null,
     val quietStartHour: Int? = null,
     val quietEndHour: Int? = null,
-    @androidx.room.ColumnInfo(defaultValue = "0") val favorite: Boolean = false
+    @androidx.room.ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    /** Kept only on this device after rejecting a remote deletion. */
+    @androidx.room.ColumnInfo(defaultValue = "0") val syncLocalOnly: Boolean = false
 )
 
 internal enum class ScheduleIssue {

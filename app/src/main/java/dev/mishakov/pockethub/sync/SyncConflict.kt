@@ -21,7 +21,9 @@ internal data class SyncConflictSnapshot(
     val remotePayload: String?,
     val remoteCounter: Long,
     val remoteDevice: String,
-    val detectedAt: Long
+    val detectedAt: Long,
+    val localChanged: String? = null,
+    val remoteChanged: String? = null
 ) {
     val expectation: SyncConflictExpectation
         get() = SyncConflictExpectation(
@@ -48,11 +50,15 @@ internal object SyncConflictCodec {
         .put("remoteCounter", value.remoteCounter)
         .put("remoteDevice", value.remoteDevice)
         .put("detectedAt", value.detectedAt)
+        .apply {
+            value.localChanged?.let { put("localChanged", it) }
+            value.remoteChanged?.let { put("remoteChanged", it) }
+        }
         .toString()
 
     fun decode(recordId: String, payload: String): SyncConflictSnapshot {
         val json = JSONObject(payload)
-        require(json.length() == 7) { "Unexpected conflict record" }
+        require(json.length() in setOf(7, 8, 9)) { "Unexpected conflict record" }
         val localPayload = json.get("localPayload") as String
         val localDevice = json.get("localDevice") as String
         val remoteDevice = json.get("remoteDevice") as String
@@ -65,7 +71,9 @@ internal object SyncConflictCodec {
             remotePayload = rawRemote.takeUnless { it == JSONObject.NULL } as String?,
             remoteCounter = json.getLong("remoteCounter"),
             remoteDevice = remoteDevice,
-            detectedAt = json.getLong("detectedAt")
+            detectedAt = json.getLong("detectedAt"),
+            localChanged = if (json.has("localChanged")) json.get("localChanged") as String else null,
+            remoteChanged = if (json.has("remoteChanged")) json.get("remoteChanged") as String else null
         ).also {
             require(localPayload.isNotBlank() && localDevice.isNotBlank() &&
                 remoteDevice.isNotBlank() && it.localCounter > 0 && it.remoteCounter > 0 &&
@@ -76,15 +84,23 @@ internal object SyncConflictCodec {
     }
 }
 
+internal enum class ConflictKind { OCCURRENCE, SERIES }
+
 /** One conflict as the user sees it. */
 internal data class SyncConflictView(
-    val snapshot: SyncConflictSnapshot,
+    val kind: ConflictKind,
+    val recordId: String,
+    val snapshot: SyncConflictSnapshot?,
+    val series: SeriesConflictSnapshot?,
     val title: String,
     val original: String,
     val local: String,
     val remote: String,
+    val localChanged: String,
+    val remoteChanged: String,
     val device: String,
-    val detected: String
+    val detected: String,
+    val consequence: String
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
@@ -107,27 +123,100 @@ internal fun describeOccurrenceAction(payload: String?, recordId: String): Strin
 internal fun shortDevice(device: String): String =
     if (device.length <= 8) device else device.take(8) + "…"
 
+internal fun describeChanged(value: String?): String {
+    val parsed = value?.let(ReminderDates::parseStorage) ?: return "время не указано"
+    return parsed.format(detectedDisplay)
+}
+
 internal suspend fun loadSyncConflictViews(database: ReminderDatabase): List<SyncConflictView> {
     val dao = database.syncDao()
     val reminders = database.reminderDao()
-    return dao.conflicts().mapNotNull { row ->
+    val occurrences = database.occurrenceDao()
+    val occurrenceViews = dao.conflicts().mapNotNull { row ->
         val snapshot = runCatching { SyncConflictCodec.decode(row.recordId, row.payload.orEmpty()) }
             .getOrNull() ?: return@mapNotNull null
         val original = runCatching {
             ReminderOccurrenceCodec.decode(snapshot.recordId, snapshot.localPayload)
         }.getOrNull()
-        val detected = runCatching {
-            LocalDateTime.ofInstant(Instant.ofEpochMilli(snapshot.detectedAt), ZoneId.systemDefault())
-                .format(detectedDisplay)
-        }.getOrElse { "неизвестно" }
         SyncConflictView(
+            kind = ConflictKind.OCCURRENCE,
+            recordId = snapshot.recordId,
             snapshot = snapshot,
+            series = null,
             title = original?.let { reminders.getById(it.seriesId)?.title } ?: "Напоминание",
             original = original?.originalSlot?.let(ReminderDates::formatDisplay) ?: "срабатывание",
             local = describeOccurrenceAction(snapshot.localPayload, snapshot.recordId),
             remote = describeOccurrenceAction(snapshot.remotePayload, snapshot.recordId),
+            localChanged = describeChanged(snapshot.localChanged),
+            remoteChanged = describeChanged(snapshot.remoteChanged),
             device = shortDevice(snapshot.remoteDevice),
-            detected = detected
+            detected = describeDetected(snapshot.detectedAt),
+            consequence = "Решение отправится всем устройствам. Расписание серии, история и сами напоминания не удаляются."
         )
     }
+    val seriesViews = dao.seriesConflicts().mapNotNull { row ->
+        val snapshot = runCatching { SeriesConflictCodec.decode(row.recordId, row.payload.orEmpty()) }
+            .getOrNull() ?: return@mapNotNull null
+        val local = snapshot.localPayload?.let {
+            runCatching { ReminderSyncCodec.decode(snapshot.recordId, it) }.getOrNull()
+        }
+        val remote = snapshot.remotePayload?.let {
+            runCatching { ReminderSyncCodec.decode(snapshot.recordId, it) }.getOrNull()
+        }
+        val rows = occurrences.getForSeries(snapshot.recordId)
+        val open = rows.count { it.stateValue()?.isDeliverable == true }
+        val closed = rows.size - open
+        val deletion = snapshot.kind == SeriesConflictCodec.DELETE
+        val localText = if (deletion)
+            "напоминание${historySuffix(open, closed)}"
+        else
+            "расписание ${scheduleText(local)}${historySuffix(open, closed)}"
+        SyncConflictView(
+            kind = ConflictKind.SERIES,
+            recordId = snapshot.recordId,
+            snapshot = null,
+            series = snapshot,
+            title = local?.title ?: remote?.title ?: "Напоминание",
+            original = if (deletion) "Удаление напоминания" else "Изменение расписания",
+            local = localText,
+            remote = if (deletion) "удалено на другом устройстве" else "расписание ${scheduleText(remote)}",
+            localChanged = describeChanged(null),
+            remoteChanged = describeChanged(null),
+            device = shortDevice(snapshot.remoteDevice),
+            detected = describeDetected(snapshot.detectedAt),
+            consequence = if (deletion)
+                "Принять удаление: напоминание и его история будут удалены на всех устройствах. " +
+                    "Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться."
+            else
+                "Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, " +
+                    "закрытая история сохранится. Оставить местное: расписание и история останутся, изменение уйдёт на другие устройства."
+        )
+    }
+    return occurrenceViews + seriesViews
+}
+
+private fun historySuffix(open: Int, closed: Int): String {
+    if (open == 0 && closed == 0) return ""
+    return "; срабатываний: открытых $open, закрытых $closed"
+}
+
+private fun scheduleText(item: dev.mishakov.pockethub.data.ReminderEntity?): String {
+    if (item == null) return "нет данных"
+    val repeat = when (item.repeat) {
+        "daily" -> "ежедневно"
+        "weekly" -> "еженедельно"
+        "monthly" -> "ежемесячно"
+        "yearly" -> "ежегодно"
+        "hourly" -> "каждый час"
+        "custom_weekdays" -> "по дням недели"
+        else -> "один раз"
+    }
+    return "${ReminderDates.formatDisplay(item.dueLocal)}, $repeat"
+}
+
+private fun describeDetected(value: Long): String {
+    if (value <= 0) return "неизвестно"
+    return runCatching {
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(value), ZoneId.systemDefault()).format(detectedDisplay)
+    }.getOrElse { "неизвестно" }
 }

@@ -78,6 +78,22 @@ internal class ReminderSyncEngine(
         }
     }
 
+    suspend fun resolveSeriesConflict(
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncRevision,
+        spaceId: String? = null
+    ): ConflictResolutionResult = sessionLock.withLock {
+        val inventory = readInventory()
+        val outcome = store.resolveSeriesConflict(inventory, recordId, keepLocal, expected)
+        if (outcome == ConflictOutcome.RESOLVED) {
+            ConflictResolutionResult(outcome, exchange(inventory, spaceId = spaceId))
+        } else {
+            val refreshed = runCatching { exchange(inventory, spaceId = spaceId) }
+            ConflictResolutionResult(outcome, refreshed.getOrNull())
+        }
+    }
+
     private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {
         // Validate the complete inventory before mutating records. Collapse
         // historical revisions to the latest per record so replay never produces
@@ -127,8 +143,9 @@ internal class ReminderSyncEngine(
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
-        fun blocked(row: SyncOutboxEntity) = row.collection == ReminderSyncCollections.OCCURRENCES &&
-            row.recordId in applied.conflicts
+        fun blocked(row: SyncOutboxEntity) = row.recordId in applied.conflicts &&
+            (row.collection == ReminderSyncCollections.OCCURRENCES ||
+                row.collection == ReminderSyncCollections.REMINDERS)
         val pending = if (applied.conflicts.isEmpty()) dao.pending(uploadLimit)
             else dao.pending(Int.MAX_VALUE).filterNot(::blocked).take(uploadLimit)
         for (row in pending) {

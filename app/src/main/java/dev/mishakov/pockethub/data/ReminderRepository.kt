@@ -17,9 +17,12 @@ class ReminderRepository private constructor(
     )
 
     private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
-        if (journal == null) mutation() else if (dao.getById(id) == null && !allowCreate) {
-            mutation()
-        } else journal.recordLocal(ReminderSyncCollections.REMINDERS, id, stampFields = true) {
+        val current = dao.getById(id)
+        // A series kept only on this device after rejecting a remote deletion
+        // must not re-enter the journal or the outbox.
+        if (journal == null || current?.syncLocalOnly == true) mutation()
+        else if (current == null && !allowCreate) mutation()
+        else journal.recordLocal(ReminderSyncCollections.REMINDERS, id, stampFields = true) {
             mutation()
             dao.getById(id)?.let(ReminderSyncCodec::encode)
         }
@@ -38,7 +41,8 @@ class ReminderRepository private constructor(
         val occurrenceDao = occurrences ?: return
         val rows = occurrenceDao.getForSeries(seriesId).filter { row ->
             val slot = row.originalDateTime()
-            keepValidFor == null || slot == null || !keepValidFor.isScheduledSlot(slot)
+            keepValidFor == null || slot == null ||
+                (!keepValidFor.isScheduledSlot(slot) && row.stateValue()?.isDeliverable == true)
         }
         for (row in rows) {
             val sync = journal

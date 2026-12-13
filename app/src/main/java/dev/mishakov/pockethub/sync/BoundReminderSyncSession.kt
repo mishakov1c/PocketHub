@@ -94,4 +94,20 @@ internal class BoundReminderSyncSession(
             active = null
         }
     }
+
+    suspend fun resolveSeriesConflict(
+        recordId: String,
+        keepLocal: Boolean,
+        expected: SyncRevision
+    ): ConflictResolutionResult = lock.withLock {
+        val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
+        val identity = SyncSpaceIdentity(connection.spaceId)
+        identityStore.requireBound(identity)
+        active = identity
+        try {
+            engine.resolveSeriesConflict(recordId, keepLocal, expected, identity.id)
+        } finally {
+            active = null
+        }
+    }
 }

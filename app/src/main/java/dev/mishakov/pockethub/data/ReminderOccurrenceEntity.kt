@@ -20,7 +20,12 @@ data class ReminderOccurrenceEntity(
     val originalSlot: String,
     val state: String,
     val effectiveLocal: String? = null,
-    val deliveredLocal: String? = null
+    val deliveredLocal: String? = null,
+    /** Origin revision this action was created from; null for legacy actions. */
+    val baseCounter: Long? = null,
+    val baseDevice: String? = null,
+    /** Author's local time, display only; never used to resolve conflicts. */
+    val changedLocal: String? = null
 ) {
     fun stateValue(): OccurrenceState? = OccurrenceState.fromKey(state)
 
@@ -32,7 +37,8 @@ data class ReminderOccurrenceEntity(
 }
 
 internal enum class OccurrenceIssue {
-    INVALID_ID, INVALID_SERIES, INVALID_SLOT, INVALID_STATE, INVALID_EFFECTIVE, INVALID_DELIVERED
+    INVALID_ID, INVALID_SERIES, INVALID_SLOT, INVALID_STATE, INVALID_EFFECTIVE, INVALID_DELIVERED,
+    INVALID_BASE, INVALID_CHANGED
 }
 
 internal fun ReminderOccurrenceEntity.occurrenceIssue(): OccurrenceIssue? {
@@ -43,6 +49,9 @@ internal fun ReminderOccurrenceEntity.occurrenceIssue(): OccurrenceIssue? {
     if (effectiveLocal != null && ReminderDates.parseStorage(effectiveLocal) == null) {
         return OccurrenceIssue.INVALID_EFFECTIVE
     }
+    if ((baseCounter == null) != (baseDevice == null)) return OccurrenceIssue.INVALID_BASE
+    if (baseCounter != null && (baseCounter <= 0 || baseDevice.isNullOrBlank())) return OccurrenceIssue.INVALID_BASE
+    if (changedLocal != null && ReminderDates.parseStorage(changedLocal) == null) return OccurrenceIssue.INVALID_CHANGED
     if (stateValue == OccurrenceState.COMPLETED && deliveredLocal != null) return OccurrenceIssue.INVALID_DELIVERED
     if (stateValue == OccurrenceState.SKIPPED) {
         if (effectiveLocal != null) return OccurrenceIssue.INVALID_EFFECTIVE
