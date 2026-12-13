@@ -1600,7 +1600,7 @@ class PocketHubUiTest {
             compose.onNodeWithTag("sync-confirm").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(
-                    hasText("Объединение не выполнено", substring = true)
+                    hasText("Облако подключено, обмен не завершён", substring = true)
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(1, syncConnectionCount())

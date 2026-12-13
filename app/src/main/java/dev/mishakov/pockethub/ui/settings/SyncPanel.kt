@@ -16,6 +16,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.DisposableEffect
+import dev.mishakov.pockethub.sync.SyncHealth
+import dev.mishakov.pockethub.sync.ReminderSyncJob
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +57,7 @@ internal fun SyncPanel() {
     val context = LocalContext.current
     val database = remember(context) { ReminderDatabase.getInstance(context) }
     val source = remember(context) { AndroidSyncConfigSource(context) }
-    val existing = remember(source) { runCatching { source.load() }.getOrNull() }
+    var existing by remember(source) { mutableStateOf(runCatching { source.load() }.getOrNull()) }
     val testFactory = SyncPanelTestHooks.storeFactory
     val cloud = remember(context, database, source, testFactory) {
         if (testFactory != null) ReminderCloudSync(context, database, source, testFactory)
@@ -68,6 +72,17 @@ internal fun SyncPanel() {
     var username by rememberSaveable { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
+    var success by rememberSaveable { mutableStateOf(false) }
+    val health = remember(context) { SyncHealth.prefs(context) }
+    var healthData by remember(health) { mutableStateOf(health.all.toMap()) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(health) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ ->
+            healthData = prefs.all.toMap()
+        }
+        health.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { health.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var preview by remember { mutableStateOf<BoundReminderSyncSession.Preview?>(null) }
     var previewConfig by remember { mutableStateOf<SyncConfig?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
@@ -75,10 +90,11 @@ internal fun SyncPanel() {
     LaunchedEffect(Unit) { connected = runCatching { cloud.connected() }.getOrDefault(false) }
 
     fun configOrNull(): SyncConfig? = runCatching {
-        val sameTarget = existing != null && existing.provider == provider &&
-            existing.folder == folder.trim() &&
-            existing.username == (if (provider == SyncProvider.YANDEX) "yandex" else username.trim())
-        val value = password.ifBlank { if (sameTarget) existing!!.password else "" }
+        val saved = existing
+        val sameTarget = saved != null && saved.provider == provider &&
+            saved.folder == folder.trim() &&
+            saved.username == (if (provider == SyncProvider.YANDEX) "yandex" else username.trim())
+        val value = password.ifBlank { if (sameTarget) saved!!.password else "" }
         require(value.isNotBlank()) { "Укажите пароль приложения или токен." }
         val result = SyncConfig(
             provider = provider,
@@ -89,7 +105,7 @@ internal fun SyncPanel() {
         // Build the provider store once to validate URL/folder/token before saving.
         cloud.validate(result)
         result
-    }.onFailure { message = it.message ?: "Проверьте параметры подключения." }.getOrNull()
+    }.onFailure { success = false; message = if (provider == SyncProvider.MAIL && folder.contains("://")) "Укажите только имя папки Mail.ru" else "Проверьте параметры подключения." }.getOrNull()
 
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
         Column(
@@ -104,11 +120,36 @@ internal fun SyncPanel() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                if (connected) "Облако подключено. Изменения синхронизируются автоматически; доступен ручной обмен."
+                if (connected) "Облако подключено. Ручной обмен доступен всегда."
                 else "Перед первым объединением будет показан предварительный просмотр без изменения данных.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (connected) {
+                val auto = healthData[SyncHealth.AUTO] as? Boolean ?: true
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Автосинхронизация", modifier = Modifier.weight(1f))
+                    Switch(checked = auto, enabled = !busy, modifier = Modifier.testTag("sync-auto"),
+                        onCheckedChange = { ReminderSyncJob.setEnabled(context, it) })
+                }
+                val last = SyncHealth.time(healthData[SyncHealth.LAST] as? Long ?: 0L)
+                val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
+                val status = (healthData[SyncHealth.STATUS] as? String).orEmpty().let {
+                    if (it == "Обмен…" && !SyncHealth.running) "Обмен прерван" else it
+                }
+                Text("Последний успешный обмен: $last\nПоследний запуск в фоне: $background",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-times"))
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
+                if (errors.isNotBlank()) {
+                    TextButton(onClick = { showErrors = !showErrors }) {
+                        Text(if (showErrors) "Скрыть ошибки" else "Последние ошибки")
+                    }
+                    if (showErrors) Text(errors, style = MaterialTheme.typography.bodySmall)
+                }
+            }
 
             TextButton(
                 onClick = { providerDialog = true },
@@ -169,7 +210,7 @@ internal fun SyncPanel() {
             }
             message?.let {
                 Text(it, modifier = Modifier.testTag("sync-message"),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    style = MaterialTheme.typography.bodySmall, color = if (success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
@@ -180,7 +221,7 @@ internal fun SyncPanel() {
                         onClick = {
                             val config = configOrNull() ?: return@Button
                             busy = true
-                            message = null
+                            success = false; message = null
                             scope.launch {
                                 try {
                                     val prepared = cloud.prepareFirstSync(config)
@@ -206,11 +247,14 @@ internal fun SyncPanel() {
                         onClick = {
                             val config = configOrNull() ?: return@Button
                             busy = true
-                            message = null
+                            success = false; message = null
                             scope.launch {
                                 try {
                                     val result = cloud.synchronize(config)
                                     source.save(config)
+                                    existing = config
+                                    password = ""
+                                    success = true
                                     message = "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
                                     if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
                                 } catch (cancelled: CancellationException) {
@@ -281,27 +325,40 @@ internal fun SyncPanel() {
                     onClick = {
                         preview = null
                         busy = true
-                        message = null
+                        success = false; message = null
                         scope.launch {
                             try {
-                                cloud.confirmFirstSync(prepared)
+                                val initial = cloud.confirmFirstSync(prepared)
                                 // The cloud connection is durable at this point.
                                 // A later network failure must not return the panel
                                 // to the unconfirmed first-sync state.
                                 connected = true
+                                val config = requireNotNull(previewConfig)
+                                source.save(config)
+                                existing = config
+                                password = ""
                                 if (SyncPanelTestHooks.storeFactory == null) {
                                     (context.applicationContext as? dev.mishakov.pockethub.HubApplication)?.startSyncObserver()
                                     dev.mishakov.pockethub.sync.ReminderSyncJob.schedulePeriodic(context)
                                 }
-                                val config = requireNotNull(previewConfig)
-                                val result = cloud.synchronize(config)
-                                source.save(config)
-                                message = "Облако подключено. Получено: ${result.applied}, отправлено: ${result.uploaded}."
+                                val followUp = cloud.synchronize(config)
+                                success = true
+                                message = "Облако подключено. Получено: ${initial.applied + followUp.applied}, отправлено: ${initial.uploaded + followUp.uploaded}." +
+                                    if (followUp.morePending) " Остались неотправленные изменения." else ""
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                message = "Объединение не выполнено: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
+                                connected = cloud.connected()
+                                if (connected && existing == null && prepared.merge.conflicts.isEmpty()) {
+                                    previewConfig?.let { config ->
+                                        runCatching { source.save(config) }.onSuccess { existing = config; password = "" }
+                                    }
+                                }
+                                val reason = dev.mishakov.pockethub.sync.syncErrorMessage(error)
+                                message = if (connected) "Облако подключено, обмен не завершён: $reason"
+                                    else "Объединение не выполнено: $reason"
                             } finally {
+                                previewConfig = null
                                 busy = false
                             }
                         }
@@ -311,7 +368,7 @@ internal fun SyncPanel() {
             dismissButton = {
                 TextButton(
                     modifier = Modifier.testTag("sync-cancel"),
-                    onClick = { preview = null }
+                    onClick = { preview = null; previewConfig = null }
                 ) { Text("Отмена") }
             }
         )

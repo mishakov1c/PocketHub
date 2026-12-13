@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         cloudPoll?.cancel()
         cloudPending?.cancel()
+        if (!isChangingConfigurations && cloudSync.configured())
+            ReminderSyncJob.scheduleFollowUp(applicationContext)
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()
     }

@@ -72,6 +72,7 @@ class ReminderCloudSyncTest {
             ReminderSyncJob.schedulePending(context)
             val jobs = scheduler.allPendingJobs
             assertEquals(2, jobs.size)
+            assertTrue(jobs.all { it.isPersisted })
             val periodic = jobs.single { it.isPeriodic }
             assertEquals(15 * 60_000L, periodic.intervalMillis)
             assertNotNull(periodic.requiredNetwork)
@@ -80,6 +81,65 @@ class ReminderCloudSyncTest {
             assertNotNull(pending.requiredNetwork)
         } finally {
             scheduler.cancelAll()
+        }
+    }
+
+    @Test fun pauseCancelsOnlySyncAndRestoreReinstatesItOnce() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        scheduler.cancelAll()
+        try {
+            ReminderSyncJob.restore(context)
+            ReminderSyncJob.scheduleFollowUp(context)
+            ReminderSyncJob.scheduleFollowUp(context)
+            assertEquals(3, scheduler.allPendingJobs.size)
+            ReminderSyncJob.setEnabled(context, false)
+            ReminderSyncJob.restore(context)
+            ReminderSyncJob.scheduleFollowUp(context)
+            assertTrue(scheduler.allPendingJobs.isEmpty())
+            ReminderSyncJob.setEnabled(context, true)
+            ReminderSyncJob.restore(context)
+            assertEquals(2, scheduler.allPendingJobs.size)
+            assertTrue(scheduler.allPendingJobs.all { it.isPersisted })
+        } finally {
+            SyncHealth.prefs(context).edit().clear().commit()
+            scheduler.cancelAll()
+        }
+    }
+
+    @Test fun retryPolicyAndBoundedDiagnosticsNeverRetainSecrets() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = SyncHealth.prefs(context)
+        prefs.edit().clear().commit()
+        try {
+            for (status in listOf(401, 403, 404)) assertFalse(SyncHealth.retryable(IOException("HTTP $status")))
+            for (status in listOf(408, 429, 503)) assertTrue(SyncHealth.retryable(IOException("HTTP $status")))
+            assertFalse(SyncHealth.retryable(IllegalArgumentException("Invalid space")))
+            repeat(8) { SyncHealth.failed(context, IOException("HTTP 403 https://private.test/?token=secret")) }
+            val errors = prefs.getString(SyncHealth.ERRORS, "")!!
+            assertEquals(5, errors.lines().size)
+            assertFalse(errors.contains("secret"))
+            assertFalse(errors.contains("private.test"))
+            assertFalse(prefs.contains(SyncHealth.LAST))
+        } finally { prefs.edit().clear().commit() }
+    }
+
+    @Test fun pausedAutoStillAllowsExplicitExchange() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val db = database()
+        val store = Store()
+        try {
+            val cloud = ReminderCloudSync(context, db, ConfigSource(config)) { store }
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            ReminderSyncJob.setEnabled(context, false)
+            ReminderRepository(db).save(item)
+            cloud.synchronizeQuietly()
+            assertEquals(1, db.syncDao().pending(10).size)
+            assertEquals(1, cloud.synchronize().uploaded)
+            assertTrue(SyncHealth.prefs(context).getLong(SyncHealth.LAST, 0) > 0L)
+        } finally {
+            SyncHealth.prefs(context).edit().clear().commit()
+            db.close()
         }
     }
 

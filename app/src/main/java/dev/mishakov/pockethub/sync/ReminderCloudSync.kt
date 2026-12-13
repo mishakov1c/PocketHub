@@ -51,6 +51,7 @@ internal class ReminderCloudSync(
         } else {
             for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
         }
+        dev.mishakov.pockethub.notifications.ReminderDiagnostics.record(context, "SYNC_COMMIT applied=${batch.count}")
         ReminderScheduler(
             context, database.reminderDao(), database.occurrenceDao(), Clock.systemUTC()
         ).reconcile("cloud-sync")
@@ -71,15 +72,18 @@ internal class ReminderCloudSync(
         firstSyncLock.withLock {
             val active = requireNotNull(pendingSession) { "Prepare the first sync first" }
             try {
-                active.confirmFirstSync(preview)
+                SyncHealth.exchange(context, "first") { active.confirmFirstSync(preview) }
             } finally {
                 pendingSession = null
             }
         }
 
-    suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
+    suspend fun synchronize(retries: Int = 3, source: String = "manual"): SyncPassResult = synchronize(config(), retries, source)
 
-    suspend fun synchronize(config: SyncConfig, retries: Int = 3): SyncPassResult {
+    suspend fun synchronize(config: SyncConfig, retries: Int = 3, source: String = "manual"): SyncPassResult =
+        SyncHealth.exchange(context, source) { exchange(config, retries) }
+
+    private suspend fun exchange(config: SyncConfig, retries: Int): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
         val active = session(config)
         var attempt = 0
@@ -90,7 +94,7 @@ internal class ReminderCloudSync(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: IOException) {
-                if (attempt >= retries) throw error
+                if (attempt >= retries || !SyncHealth.retryable(error)) throw error
                 // Visible only through the caller's status; never log credentials.
                 delay(2_000L * attempt)
             }
@@ -99,11 +103,11 @@ internal class ReminderCloudSync(
 
     /** Startup/resume best effort: offline use must remain completely local. */
     suspend fun synchronizeQuietly() {
-        if (!autoLock.tryLock()) return
+        if (!SyncHealth.enabled(context) || !autoLock.tryLock()) return
         try {
             if (!configured() || database.syncDao().connection() == null) return
             ReminderSyncJob.schedulePeriodic(context)
-            synchronize()
+            if (synchronize(source = "foreground").morePending) ReminderSyncJob.schedulePending(context)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Offline or unavailable: next scheduled pass retries. */ }
         finally { autoLock.unlock() }
