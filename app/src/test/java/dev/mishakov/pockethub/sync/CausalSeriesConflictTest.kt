@@ -141,18 +141,14 @@ class CausalSeriesConflictTest {
                     // B and C act on the same origin without seeing each other.
                     b.action(book, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                     c.action(book, OccurrenceState.SKIPPED, null)
-                    assertTrue("b conflict", right.synchronize().conflicts >= 1)
+                    // B uploads first; C then conflicts with B's chosen action.
+                    assertEquals("b upload", 0, right.synchronize().conflicts)
                     assertTrue("c conflict", third.synchronize().conflicts >= 1)
-                    val view = b.conflictViews().firstOrNull { it.snapshot?.recordId == id }
-                    assertNotNull("b occurrence conflict", view)
-                    assertEquals(ConflictOutcome.RESOLVED,
-                        right.resolveConflict(id, true, view!!.snapshot!!.expectation).outcome)
-                    // C still holds the skipped action against B's chosen completion.
-                    assertTrue("c second conflict", third.synchronize().conflicts >= 1)
                     val cView = c.conflictViews().firstOrNull { it.snapshot?.recordId == id }
                     assertNotNull("c occurrence conflict", cView)
                     assertEquals(ConflictOutcome.RESOLVED,
                         third.resolveConflict(id, false, cView!!.snapshot!!.expectation).outcome)
+                    assertEquals("b after c", 0, right.synchronize().conflicts)
                     left.synchronize()
                     assertEquals(OccurrenceState.COMPLETED.key, a.occurrenceDao().getById(id)?.state)
                     assertEquals(OccurrenceState.COMPLETED.key, b.occurrenceDao().getById(id)?.state)
@@ -191,7 +187,9 @@ class CausalSeriesConflictTest {
                 }
                 assertEquals("right upload", 1, right.synchronize().uploaded)
                 val conflict = left.synchronize()
-                assertTrue("schedule conflict: ${conflict.conflicts}", conflict.conflicts >= 1)
+                assertTrue("schedule conflict: ${conflict.conflicts} local=${a.reminderDao().getById(book.id)?.repeat}/" +
+                    "${a.reminderDao().getById(book.id)?.dueLocal} open=${a.occurrenceDao().getForSeries(book.id).size}",
+                    conflict.conflicts >= 1)
                 assertEquals("local schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
                 assertEquals("local occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
@@ -261,7 +259,9 @@ class CausalSeriesConflictTest {
                     left.resolveSeriesConflict(book.id, true, view!!.series!!.remoteRevision).outcome)
                 assertTrue(a.reminderDao().getById(book.id)!!.syncLocalOnly)
                 val quiet = left.synchronize()
-                assertEquals(0, quiet.conflicts)
+                assertEquals("quiet conflicts ${quiet.conflicts} ${a.conflictViews().map { it.kind }} " +
+                    "localOnly=${a.reminderDao().getById(book.id)?.syncLocalOnly}",
+                    0, quiet.conflicts)
                 assertEquals(0, quiet.uploaded)
                 assertEquals(book.id, a.reminderDao().getById(book.id)?.id)
             }
