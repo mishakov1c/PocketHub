@@ -160,7 +160,9 @@ class CausalSeriesConflictTest {
 
     private suspend fun ReminderDatabase.seriesWithHistory(): Pair<String, String> {
         reminderDao().save(book)
-        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal)).minusDays(1)
+        // Must be a valid scheduled slot after the anchor, otherwise peers
+        // legitimately retire it instead of keeping the history.
+        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal)).plusDays(1)
         val closed = ReminderOccurrenceEntity(
             id = ReminderOccurrenceIdentity.id(book.id, slot), seriesId = book.id,
             originalSlot = ReminderDates.formatStorage(slot), state = OccurrenceState.COMPLETED.key,

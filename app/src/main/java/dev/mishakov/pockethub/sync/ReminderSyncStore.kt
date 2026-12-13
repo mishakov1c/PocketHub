@@ -91,6 +91,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 val pendingSeries = dao.pending(Int.MAX_VALUE)
                     .filter { it.collection == ReminderSyncCollections.REMINDERS }
                     .mapTo(mutableSetOf()) { it.recordId }
+                val conflicts = mutableSetOf<String>()
                 for ((id, changes) in reminderChanges.groupBy { it.recordId }) {
                     val localSeries = reminders.getById(id)
                     // A series kept here after rejecting a remote deletion never
@@ -104,6 +105,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     val conflict = detectSeriesConflict(change, localSeries, current, pendingSeries.contains(id))
                     if (conflict != null) {
                         saveSeriesConflict(conflict)
+                        conflicts.add(id)
                         continue
                     }
                     dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT, id)
@@ -119,11 +121,9 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                         affected.add(id)
                     }
                 }
-                val conflicts = mutableSetOf<String>()
                 val pending = dao.pending(Int.MAX_VALUE)
                     .filter { it.collection == ReminderSyncCollections.OCCURRENCES }
-                    .associateBy { it.recordId }
-                val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
+                    .associateBy { it.recordId }                val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
                 for (change in occurrenceChanges) {
                     val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
                     val ours = record?.let { JournalRevision(it.counter, it.deviceId, it.payload) }
