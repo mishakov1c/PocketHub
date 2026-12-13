@@ -83,6 +83,42 @@ class ReminderOccurrenceRepositoryTest {
         )
     }
 
+    @Test fun completeClosesOnlyOneSlotAndRejectsLateActions() = runBlocking {
+        val item = series(repeat = "hourly", hourInterval = 2, lastHandled = "2026-12-11T09:00:00").copy(favorite = true)
+        seed(item)
+        val now = clock.instant().atZone(ZoneOffset.UTC)
+        val before = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), emptyList(), now)
+        assertEquals(9, before.today.first().time.hour)
+        assertEquals(9, before.favorites.single().time.hour)
+        assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
+        assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).stale)
+        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 5).stale)
+        val actions = repository.pending(item.id)
+        assertEquals(OccurrenceState.COMPLETED, actions.single().stateValue())
+        assertEquals(item, database.reminderDao().getById(item.id))
+        val after = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now)
+        assertEquals(1, after.done)
+        assertEquals(11, after.today.first().time.hour)
+        assertEquals(before.today.size, after.done + after.today.size)
+        assertEquals(0, dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now.plusDays(1)).done)
+    }
+
+    @Test fun skippedIsNotCompletedAndCompletedOnceCannotRing() = runBlocking {
+        val one = series(repeat = "once")
+        val two = one.copy(id = "s2")
+        seed(one)
+        seed(two)
+        assertTrue(repository.complete(one.id, listOf(one.dueLocal), one.dueLocal).applied)
+        assertTrue(repository.skip(two.id, listOf(two.dueLocal), two.dueLocal).applied)
+        val now = clock.instant().atZone(ZoneOffset.UTC)
+        val agenda = dev.mishakov.pockethub.ui.home.homeAgenda(
+            database.reminderDao().getAllForBackup(), database.occurrenceDao().getAll(), now)
+        assertTrue(agenda.today.isEmpty())
+        assertEquals(1, agenda.done)
+        assertTrue(database.reminderDao().getActive().isEmpty())
+        assertTrue(one.deliveryGroups(now, repository.pending(one.id)).isEmpty())
+    }
+
     @Test fun snoozeKeepsTheSeriesAndSuppressesTheOriginalOccurrence() = runBlocking {
         val item = series(lastHandled = "2026-12-11T09:00:00")
         seed(item)

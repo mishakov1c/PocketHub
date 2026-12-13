@@ -85,6 +85,7 @@ internal fun SyncPanel() {
     }
     var preview by remember { mutableStateOf<BoundReminderSyncSession.Preview?>(null) }
     var previewConfig by remember { mutableStateOf<SyncConfig?>(null) }
+    var detachSpace by remember { mutableStateOf<String?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { connected = runCatching { cloud.connected() }.getOrDefault(false) }
@@ -127,6 +128,9 @@ internal fun SyncPanel() {
             )
 
             if (connected) {
+                TextButton(enabled = !busy, modifier = Modifier.testTag("sync-detach"), onClick = {
+                    scope.launch { detachSpace = cloud.connectionId() }
+                }) { Text("Отключить или сменить облако") }
                 val auto = healthData[SyncHealth.AUTO] as? Boolean ?: true
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -271,6 +275,41 @@ internal fun SyncPanel() {
                 }
             }
         }
+    }
+
+    detachSpace?.let { expected ->
+        AlertDialog(
+            onDismissRequest = { detachSpace = null },
+            title = { Text("Отключить облако?") },
+            text = { Text("Данные входа будут удалены с телефона. Напоминания и файлы в облаке сохранятся. Для смены папки потребуется новое объединение.") },
+            dismissButton = { TextButton(onClick = { detachSpace = null }) { Text("Отмена") } },
+            confirmButton = {
+                TextButton(modifier = Modifier.testTag("sync-detach-confirm"), onClick = {
+                    detachSpace = null
+                    busy = true
+                    success = false
+                    scope.launch {
+                        try {
+                            if (!cloud.disconnect(expected)) {
+                                message = "Сначала отправьте накопленные изменения."
+                            } else {
+                                connected = false
+                                existing = null
+                                previewConfig = null
+                                preview = null
+                                password = ""
+                                folder = ""
+                                username = ""
+                                success = true
+                                message = "Облако отключено. Напоминания сохранены."
+                            }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "Не удалось отключить облако. Проверьте подключение." }
+                        finally { busy = false }
+                    }
+                }) { Text("Отключить") }
+            }
+        )
     }
 
     if (providerDialog) {

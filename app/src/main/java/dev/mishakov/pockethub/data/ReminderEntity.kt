@@ -25,7 +25,8 @@ data class ReminderEntity(
     @androidx.room.ColumnInfo(defaultValue = "1") val explicitlyActive: Boolean = active,
     val repeatWeekdays: Int? = null,
     val quietStartHour: Int? = null,
-    val quietEndHour: Int? = null
+    val quietEndHour: Int? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val favorite: Boolean = false
 )
 
 internal enum class ScheduleIssue {

@@ -196,7 +196,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     incoming.stateValue()?.isDeliverable == true
                 ) previous.deliveredLocal else null
                 occurrences.save(incoming.copy(deliveredLocal = keepDelivered))
-                if (incoming.stateValue() == OccurrenceState.SKIPPED &&
+                if (incoming.stateValue()?.isDeliverable == false &&
                     series.repeat == "once"
                 ) {
                     reminders.closeOnce(series.id, incoming.originalSlot)

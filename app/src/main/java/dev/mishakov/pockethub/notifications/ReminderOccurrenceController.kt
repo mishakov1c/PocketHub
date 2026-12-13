@@ -59,6 +59,9 @@ class ReminderOccurrenceController(
         repository.move(seriesId, slots, expectedEffective, target)
     }
 
+    suspend fun complete(seriesId: String, slots: List<String>, expected: String): OccurrenceActionResult =
+        apply(seriesId) { repository.complete(seriesId, slots, expected) }
+
     suspend fun skip(
         seriesId: String,
         slots: List<String>,

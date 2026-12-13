@@ -43,6 +43,7 @@ internal fun ReminderOccurrenceEntity.occurrenceIssue(): OccurrenceIssue? {
     if (effectiveLocal != null && ReminderDates.parseStorage(effectiveLocal) == null) {
         return OccurrenceIssue.INVALID_EFFECTIVE
     }
+    if (stateValue == OccurrenceState.COMPLETED && deliveredLocal != null) return OccurrenceIssue.INVALID_DELIVERED
     if (stateValue == OccurrenceState.SKIPPED) {
         if (effectiveLocal != null) return OccurrenceIssue.INVALID_EFFECTIVE
     } else if (effectiveLocal == null) {

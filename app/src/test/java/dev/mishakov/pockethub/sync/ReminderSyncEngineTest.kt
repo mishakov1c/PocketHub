@@ -110,6 +110,45 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun favoriteRoundTripAgainstLegacyAndConcurrentRename() = runBlocking {
+        val cloud = Cloud()
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                val repo = ReminderRepository(a)
+                repo.save(item)
+                left.synchronize()
+                right.synchronize()
+                repo.setFavorite(item.id, true)
+                ReminderRepository(b).save(item.copy(title = "Other device"))
+                left.synchronize()
+                right.synchronize()
+                left.synchronize()
+                val expected = item.copy(title = "Other device", favorite = true)
+                assertEquals(expected, a.reminderDao().getById(item.id))
+                assertEquals(expected, b.reminderDao().getById(item.id))
+                repo.setFavorite(item.id, false)
+                left.synchronize()
+                right.synchronize()
+                assertFalse(b.reminderDao().getById(item.id)!!.favorite)
+                assertEquals(SyncPassResult(0, 0, false), right.synchronize())
+            }
+        }
+    }
+
+    @Test fun windowsFavoritePayloadAndLegacyUnawareEditAreCompatible() {
+        val original = SyncChange(item.id, SyncRevision(1, "a"), ReminderSyncCodec.encode(item))
+        val starred = SyncChange(item.id, SyncRevision(2, "b"),
+            """{"id":"r1","title":"Test","dueLocal":"2026-12-10T09:00:00","repeat":"daily","active":true,"favorite":true,"repeatDay":null,"repeatMonth":null,"hourInterval":null,"fieldRevisions":"1:YQ==;1:YQ==;1:YQ==;2:Yg=="}""")
+        val renamed = SeriesFieldMerge.stamp(SyncChange(item.id, SyncRevision(3, "c"),
+            ReminderSyncCodec.encode(item.copy(title = "Renamed"))), original)
+        val change = SeriesFieldMerge.merge(listOf(starred, original, renamed)).change
+        assertEquals(item.copy(title = "Renamed", favorite = true),
+            ReminderSyncCodec.decode(item.id, requireNotNull(change.payload)))
+        assertEquals(SyncRevision(2, "b"), SeriesFieldMerge.revisions(change)[3])
+    }
+
     @Test fun firstPreviewMergesRemoteFieldClocks() = runBlocking {
         val cloud = Cloud()
         val original = SyncChange(item.id, SyncRevision(1, "legacy"), ReminderSyncCodec.encode(item))

@@ -13,6 +13,15 @@ internal interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun bindConnection(connection: SyncConnectionEntity)
 
+    @Query("DELETE FROM sync_connection WHERE id = 1 AND spaceId = :spaceId")
+    suspend fun unbind(spaceId: String): Int
+
+    @Query("DELETE FROM sync_records")
+    suspend fun forgetRecords()
+
+    @Query("DELETE FROM sync_clock")
+    suspend fun forgetClock()
+
     @Query("SELECT * FROM sync_clock WHERE id = 1")
     suspend fun clock(): SyncClockEntity?
 

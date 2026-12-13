@@ -82,7 +82,7 @@ class ReminderOccurrenceRepository private constructor(
             if (row != null) {
                 if (row.seriesId != series.id || row.occurrenceIssue() != null) return null
                 val state = row.stateValue() ?: return null
-                if (state == OccurrenceState.SKIPPED) return null
+                if (!state.isDeliverable) return null
                 if (expected != null && row.effectiveDateTime() != expected) return null
             } else {
                 if (expected != null && expected != slot) return null
@@ -244,6 +244,30 @@ class ReminderOccurrenceRepository private constructor(
             }
         }
         persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
+        OccurrenceActionResult.Applied
+    }
+
+    /** Close only the displayed occurrence, even for an hourly series. */
+    suspend fun complete(
+        seriesId: String,
+        slots: List<String>,
+        expectedEffective: String
+    ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        val targets = resolveTargets(series, slots, expectedEffective)
+            ?: return@withLock OccurrenceActionResult.stale()
+        val today = now().toLocalDate()
+        if (ReminderDates.parseStorage(expectedEffective)?.toLocalDate() != today) {
+            return@withLock OccurrenceActionResult.stale()
+        }
+        val rows = targets.map {
+            ReminderOccurrenceEntity(
+                ReminderOccurrenceIdentity.id(seriesId, it.slot), seriesId,
+                ReminderDates.formatStorage(it.slot), OccurrenceState.COMPLETED.key,
+                effectiveLocal = expectedEffective
+            )
+        }
+        persist(rows, closeOnce = closeOnce(series, rows))
         OccurrenceActionResult.Applied
     }
 

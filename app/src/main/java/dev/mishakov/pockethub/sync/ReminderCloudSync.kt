@@ -1,6 +1,10 @@
 package dev.mishakov.pockethub.sync
 
 import android.content.Context
+import androidx.room.withTransaction
+import dev.mishakov.pockethub.data.ReminderRepository
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
@@ -32,6 +36,31 @@ internal class ReminderCloudSync(
     fun configured(): Boolean = configSource.load() != null
 
     suspend fun connected(): Boolean = database.syncDao().connection() != null
+
+    suspend fun connectionId(): String? = database.syncDao().connection()?.spaceId
+
+    // Serialize with exchanges, edits and delivery. Never move a previous
+    // account's outbox, tombstones or device identity to a new provider.
+    suspend fun disconnect(expected: String): Boolean = SyncHealth.exclusive {
+        ReminderRepository.mutationLock.withLock {
+            withContext(NonCancellable) {
+                val cleared = database.withTransaction {
+                    val dao = database.syncDao()
+                    if (dao.pending(1).isNotEmpty()) return@withTransaction false
+                    check(dao.unbind(expected) == 1)
+                    dao.forgetRecords()
+                    dao.forgetClock()
+                    configSource.clear()
+                    true
+                }
+                if (cleared) {
+                    ReminderSyncJob.setEnabled(context, false)
+                    SyncHealth.prefs(context).edit().clear().apply()
+                }
+                cleared
+            }
+        }
+    }
 
     private fun config(): SyncConfig = requireNotNull(configSource.load()) {
         "Cloud synchronization is not configured"

@@ -31,6 +31,8 @@ internal object SyncHealth {
     fun time(value: Long) = if (value == 0L) "ещё не было"
         else SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(value))
 
+    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+
     @Synchronized fun failed(context: Context, error: Exception) {
         val prefs = prefs(context)
         val offline = error is IOException && runCatching {

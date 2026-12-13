@@ -183,6 +183,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             repeatMonth = row.optionalInt("repeatMonth"),
             hourInterval = row.optionalInt("hourInterval"),
             lastHandledLocal = row.get("lastHandledLocal").takeUnless { it == JSONObject.NULL } as String?,
+            favorite = if (row.has("favorite")) row.get("favorite") as Boolean else false,
             explicitlyActive = if (row.has("explicitlyActive")) row.get("explicitlyActive") as Boolean else row.get("active") as Boolean,
             repeatWeekdays = row.optionalInt("repeatWeekdays", required = false),
             quietStartHour = row.optionalInt("quietStartHour", required = false),
@@ -261,6 +262,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             .put("repeatDay", repeatDay ?: JSONObject.NULL).put("repeatMonth", repeatMonth ?: JSONObject.NULL)
             .put("hourInterval", hourInterval ?: JSONObject.NULL).put("lastHandledLocal", lastHandledLocal ?: JSONObject.NULL)
             .put("explicitlyActive", explicitlyActive)
+            .put("favorite", favorite)
             .put("repeatWeekdays", repeatWeekdays)
             .put("quietStartHour", quietStartHour)
             .put("quietEndHour", quietEndHour)

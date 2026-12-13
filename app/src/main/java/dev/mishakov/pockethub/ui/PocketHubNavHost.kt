@@ -63,6 +63,9 @@ internal fun PocketHubNavHost(
             val activeReminderCount by activeReminders.collectAsState(initial = null)
             HomeScreen(
                 activeReminderCount = activeReminderCount,
+                repository = repository,
+                occurrenceController = occurrenceController,
+                permissionRevision = permissionRevision,
                 timersEnabled = timersEnabled,
                 sessions = timerSessions,
                 onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },

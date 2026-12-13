@@ -15,6 +15,7 @@ internal object ReminderSyncCodec {
         .put("dueLocal", item.dueLocal)
         .put("repeat", item.repeat)
         .put("active", item.explicitlyActive)
+        .apply { if (item.favorite) put("favorite", true) }
         .put("repeatDay", item.repeatDay ?: JSONObject.NULL)
         .put("repeatMonth", item.repeatMonth ?: JSONObject.NULL)
         .put("hourInterval", item.hourInterval ?: JSONObject.NULL)
@@ -25,7 +26,7 @@ internal object ReminderSyncCodec {
 
     fun decode(recordId: String, payload: String): ReminderEntity {
         validateWireFields(payload, setOf("id", "title", "dueLocal", "repeat", "active", "repeatDay",
-            "repeatMonth", "hourInterval", "repeatWeekdays", "quietStartHour", "quietEndHour", "fieldRevisions"))
+            "repeatMonth", "hourInterval", "repeatWeekdays", "quietStartHour", "quietEndHour", "fieldRevisions", "favorite"))
         val json = JSONObject(payload)
         require(!json.has("fieldRevisions") || json.get("fieldRevisions") is String)
         require(recordId.isNotBlank() && json.get("id") == recordId)
@@ -39,6 +40,7 @@ internal object ReminderSyncCodec {
             dueLocal = json.get("dueLocal") as String,
             repeat = json.get("repeat") as String,
             active = json.get("active") as Boolean,
+            favorite = if (json.has("favorite")) json.get("favorite") as Boolean else false,
             repeatDay = nullableInt("repeatDay"),
             repeatMonth = nullableInt("repeatMonth"),
             hourInterval = nullableInt("hourInterval"),

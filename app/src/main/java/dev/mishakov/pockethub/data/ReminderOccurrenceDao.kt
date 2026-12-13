@@ -32,7 +32,7 @@ interface ReminderOccurrenceDao {
     // Atomic local delivery guard; a skipped occurrence is never marked delivered.
     @Query("""
         UPDATE reminder_occurrences SET deliveredLocal = :deliveredLocal
-        WHERE id = :id AND deliveredLocal IS NULL AND state != 'skipped'
+        WHERE id = :id AND deliveredLocal IS NULL AND state IN ('snoozed', 'moved')
     """)
     suspend fun markDelivered(id: String, deliveredLocal: String): Int
 }

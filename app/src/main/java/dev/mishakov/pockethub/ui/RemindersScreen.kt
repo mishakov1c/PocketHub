@@ -310,6 +310,14 @@ fun RemindersScreen(
                             entry = entry,
                             now = now,
                             exceptions = occurrencesBySeries[item.id].orEmpty(),
+                            onFavorite = {
+                                revealedId = null
+                                scope.launch {
+                                    try { repository.setFavorite(item.id, !item.favorite) }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { snackbar.showSnackbar("Не удалось изменить избранное") }
+                                }
+                            },
                             onToggle = { active ->
                                 revealedId = null
                                 scope.launch {
@@ -462,6 +470,7 @@ private fun PermissionCard(
 @Composable
 private fun ReminderRow(
     entry: ReminderListEntry,
+    onFavorite: () -> Unit,
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>,
     onToggle: (Boolean) -> Unit,
@@ -494,6 +503,7 @@ private fun ReminderRow(
         pendingException != null -> " · Отложено"
         skippedToday > 0 -> " · Пропущено сегодня: $skippedToday"
         overdue -> " · Ожидает уведомления"
+        rule == RepeatRule.ONCE && exceptions.any { it.stateValue() == OccurrenceState.COMPLETED } -> " · Выполнено"
         delivered -> " · Доставлено на этом устройстве"
         else -> ""
     }
@@ -504,7 +514,12 @@ private fun ReminderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HubIconTile(HubIcon.CALENDAR)
+        IconButton(onClick = onFavorite, modifier = Modifier.testTag("favorite-${item.id}")) {
+            OutlineIcon(HubIcon.STAR,
+                if (item.favorite) "Убрать из избранного: ${item.title}" else "В избранное: ${item.title}",
+                color = if (item.favorite) androidx.compose.ui.graphics.Color(0xFFE9A425)
+                    else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
             Text(

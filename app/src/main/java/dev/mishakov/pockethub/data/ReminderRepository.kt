@@ -71,6 +71,7 @@ class ReminderRepository private constructor(
             val hasPendingOccurrence = occurrences?.getForSeries(item.id)
                 ?.any { it.stateValue()?.isDeliverable == true } == true
             item.copy(
+                favorite = current.favorite,
                 explicitlyActive = explicitlyActive,
                 active = if (sameSchedule && !activeChanged) current.active
                     else explicitlyActive &&
@@ -85,6 +86,11 @@ class ReminderRepository private constructor(
             dao.save(saved)
             if (scheduleChanged) deleteOccurrenceRows(item.id, keepValidFor = saved)
         }
+    }
+
+    suspend fun setFavorite(id: String, favorite: Boolean) = mutationLock.withLock {
+        val current = dao.getById(id) ?: return@withLock
+        if (current.favorite != favorite) mutate(id) { dao.save(current.copy(favorite = favorite)) }
     }
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {

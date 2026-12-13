@@ -49,6 +49,7 @@ class ReminderCloudSyncTest {
     private class ConfigSource(var value: SyncConfig?) : SyncConfigSource {
         override fun load(): SyncConfig? = value
         override fun save(config: SyncConfig) { value = config }
+        override fun clear() { value = null }
     }
 
     @Test fun onlyCompletedBackgroundPassAdvancesBackgroundSuccess() = runBlocking {
@@ -163,6 +164,33 @@ class ReminderCloudSyncTest {
             SyncHealth.prefs(context).edit().clear().commit()
             db.close()
         }
+    }
+
+    @Test fun disconnectRefusesPendingAndPreservesBothSides() = runBlocking {
+        val db = database()
+        val source = ConfigSource(config)
+        val store = Store()
+        val cloud = ReminderCloudSync(RuntimeEnvironment.getApplication(), db, source) { store }
+        try {
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            val space = requireNotNull(cloud.connectionId())
+            ReminderRepository(db).save(item.copy(favorite = true))
+            assertFalse(cloud.disconnect(space))
+            assertEquals(config, source.load())
+            cloud.synchronize()
+            val original = store.files.toMap()
+            assertTrue(runCatching { cloud.disconnect("wrong-space") }.isFailure)
+            assertTrue(cloud.connected())
+            assertTrue(cloud.disconnect(space))
+            assertNull(source.load())
+            assertFalse(cloud.connected())
+            assertEquals(original, store.files)
+            assertTrue(db.reminderDao().getById(item.id)!!.favorite)
+            assertTrue(db.syncDao().records().isEmpty())
+            assertNull(db.syncDao().clock())
+            val next = ReminderCloudSync(RuntimeEnvironment.getApplication(), db, source) { Store() }
+            assertEquals(1, next.prepareFirstSync(config).merge.remindersToUpload)
+        } finally { db.close() }
     }
 
     @Test fun safeErrorsNeverExposeRawProviderMessage() {

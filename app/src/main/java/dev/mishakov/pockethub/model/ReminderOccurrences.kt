@@ -11,9 +11,10 @@ import java.time.LocalDateTime
 enum class OccurrenceState(val key: String) {
     SNOOZED("snoozed"),
     MOVED("moved"),
-    SKIPPED("skipped");
+    SKIPPED("skipped"),
+    COMPLETED("completed");
 
-    val isDeliverable: Boolean get() = this != SKIPPED
+    val isDeliverable: Boolean get() = this == SNOOZED || this == MOVED
 
     companion object {
         fun fromKey(key: String): OccurrenceState? = entries.firstOrNull { it.key == key }

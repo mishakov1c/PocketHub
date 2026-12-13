@@ -55,6 +55,9 @@ import dev.mishakov.pockethub.ui.timers.title
 @Composable
 internal fun HomeScreen(
     activeReminderCount: Int?,
+    repository: dev.mishakov.pockethub.data.ReminderRepository,
+    occurrenceController: dev.mishakov.pockethub.notifications.ReminderOccurrenceController,
+    permissionRevision: Int,
     timersEnabled: Boolean,
     sessions: List<TimerSession>,
     onOpenReminders: () -> Unit,
@@ -99,6 +102,7 @@ internal fun HomeScreen(
                     highlighted = activeTimers.isNotEmpty(),
                     onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
                 )
+                HomeReminders(repository, occurrenceController, permissionRevision)
                 if (activeTimers.isNotEmpty()) {
                     Text(
                         "Активные таймеры",

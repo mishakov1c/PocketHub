@@ -41,6 +41,7 @@ internal data class SyncConfig(
 internal interface SyncConfigSource {
     fun load(): SyncConfig?
     fun save(config: SyncConfig)
+    fun clear()
 }
 
 internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
@@ -57,6 +58,10 @@ internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
         return runCatching {
             SyncConfig(provider, folder, username, secret.open(sealed))
         }.getOrNull()
+    }
+
+    override fun clear() {
+        check(prefs.edit().clear().commit()) { "Credential cleanup failed" }
     }
 
     override fun save(config: SyncConfig) {

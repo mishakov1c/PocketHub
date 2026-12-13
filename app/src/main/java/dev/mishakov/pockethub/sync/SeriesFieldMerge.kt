@@ -5,7 +5,7 @@ import dev.mishakov.pockethub.data.hasSameSchedule
 import org.json.JSONObject
 import java.util.Base64
 
-/** Independent logical clocks: title, complete schedule, explicit activation. */
+/** Independent logical clocks: title, schedule, activation and optional favorite. */
 internal object SeriesFieldMerge {
     private fun encode(revision: SyncRevision): String =
         "${revision.counter}:${Base64.getEncoder().encodeToString(revision.deviceId.toByteArray(Charsets.UTF_8))}"
@@ -21,16 +21,18 @@ internal object SeriesFieldMerge {
 
     fun revisions(change: SyncChange): List<SyncRevision> {
         val json = JSONObject(requireNotNull(change.payload))
-        if (!json.has("fieldRevisions")) return List(3) { change.revision }
+        val favorite = json.optBoolean("favorite", false)
+        if (!json.has("fieldRevisions")) return List(if (favorite) 4 else 3) { change.revision }
         return (json.get("fieldRevisions") as String).split(';').map(::decode).also {
-            require(it.size == 3 && it.all { revision -> revision <= change.revision })
+            require((it.size == 4 || (it.size == 3 && !favorite)) && it.all { revision -> revision <= change.revision })
         }
     }
 
     private fun equal(a: ReminderEntity, b: ReminderEntity, field: Int): Boolean = when (field) {
         0 -> a.title == b.title
         1 -> a.hasSameSchedule(b)
-        else -> a.explicitlyActive == b.explicitlyActive
+        2 -> a.explicitlyActive == b.explicitlyActive
+        else -> a.favorite == b.favorite
     }
 
     private fun withRevisions(item: ReminderEntity, revisions: List<SyncRevision>): String =
@@ -42,8 +44,9 @@ internal object SeriesFieldMerge {
         val item = ReminderSyncCodec.decode(change.recordId, change.payload)
         val old = previous?.payload?.let { ReminderSyncCodec.decode(change.recordId, it) }
         val oldRevisions = if (old != null) revisions(requireNotNull(previous)) else null
-        return change.copy(payload = withRevisions(item, List(3) {
-            if (old != null && equal(item, old, it)) requireNotNull(oldRevisions)[it] else change.revision
+        val fields = if (item.favorite || oldRevisions?.size == 4) 4 else 3
+        return change.copy(payload = withRevisions(item, List(fields) {
+            if (old != null && equal(item, old, it)) oldRevisions?.getOrNull(it) ?: change.revision else change.revision
         }))
     }
 
@@ -54,20 +57,24 @@ internal object SeriesFieldMerge {
         if (latest.isDeletion) return Selection(latest, false)
         val items = changes.map { ReminderSyncCodec.decode(it.recordId, requireNotNull(it.payload)) }
         val stamps = changes.map(::revisions)
-        val winners = List(3) { field ->
-            changes.indices.maxBy { stamps[it][field] }.also { winner ->
-                require(changes.indices.all {
+        val fields = stamps.maxOf { it.size }
+        val winners = List(fields) { field ->
+            // Absence of the fourth clock in a legacy record is not an unstar.
+            val candidates = changes.indices.filter { field < stamps[it].size }
+            candidates.maxBy { stamps[it][field] }.also { winner ->
+                require(candidates.all {
                     stamps[it][field] != stamps[winner][field] || equal(items[it], items[winner], field)
                 }) { "Inconsistent field revision" }
             }
         }
-        val mergedStamps = List(3) { stamps[winners[it]][it] }
+        val mergedStamps = List(fields) { stamps[winners[it]][it] }
         val latestIndex = changes.indexOf(latest)
         if (mergedStamps == stamps[latestIndex] &&
-            (0..2).all { equal(items[latestIndex], items[winners[it]], it) }) return Selection(latest, false)
+            winners.indices.all { equal(items[latestIndex], items[winners[it]], it) }) return Selection(latest, false)
         val enabled = items[winners[2]].explicitlyActive
         val merged = items[winners[1]].copy(title = items[winners[0]].title,
-            explicitlyActive = enabled, active = enabled)
+            explicitlyActive = enabled, active = enabled,
+            favorite = fields == 4 && items[winners[3]].favorite)
         return Selection(latest.copy(payload = withRevisions(merged, mergedStamps)), true)
     }
 }

@@ -48,10 +48,10 @@ class ReminderOccurrenceMigrationTest {
         )
         try {
             val migrated = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
-                .addMigrations(ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8)
+                .addMigrations(ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9)
                 .build()
             try {
-                assertEquals(8, migrated.openHelper.writableDatabase.version)
+                assertEquals(9, migrated.openHelper.writableDatabase.version)
                 assertEquals(1, migrated.reminderDao().getAllForBackup().size)
                 assertEquals(SyncClockEntity(deviceId = "device-a", counter = 7), migrated.syncDao().clock())
                 assertNull(migrated.occurrenceDao().getById(row.id))

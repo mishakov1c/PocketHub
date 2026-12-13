@@ -149,6 +149,30 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun favoriteAppearsOnHomeAndCanBeRemovedFromList() {
+        val id = "ui-fixture-0"
+        val title = "Избранное на главной"
+        val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
+        val original = preferences.getBoolean("stars", false)
+        try {
+            runBlocking { reminders.save(ReminderEntity(id, title, "2099-12-01T12:00:00", "once", true, null, null)) }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithText("Напоминания").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("favorite-$id").performClick()
+            compose.waitUntil(5_000) { runBlocking { database.reminderDao().getById(id)?.favorite == true } }
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("favorite-$id").performClick()
+            compose.waitUntil(5_000) { runBlocking { database.reminderDao().getById(id)?.favorite == false } }
+        } finally { preferences.edit().putBoolean("stars", original).commit() }
+    }
+
+    @Test
     fun swipeRevealsOneRowAndDeleteRequiresConfirmation() {
         seedReminders()
         openReminders()
