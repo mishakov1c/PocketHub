@@ -85,12 +85,13 @@ class SyncConflictResolutionTest {
                 left.synchronize(); right.synchronize()
                 // PC snoozes the morning occurrence, the phone completes it.
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 assertEquals(1, left.synchronize().uploaded)
                 val conflict = right.synchronize()
                 assertEquals(1, conflict.conflicts)
                 assertEquals(0, conflict.uploaded)
-                assertEquals("2026-12-13T21:04:00", b.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals("2026-12-13T08:05:00", b.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals(OccurrenceState.COMPLETED.key, b.occurrenceDao().getById(id)?.state)
 
                 val views = b.conflictViews()
                 assertEquals(1, views.size)
@@ -123,21 +124,22 @@ class SyncConflictResolutionTest {
                 a.seed(); b.seed()
                 left.synchronize(); right.synchronize()
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val view = b.conflictViews().single()
                 val result = right.resolveConflict(id, keepLocal = true, expected = view.snapshot.expectation)
                 assertEquals(ConflictOutcome.RESOLVED, result.outcome)
                 assertTrue(b.conflictViews().isEmpty())
                 assertTrue(b.syncDao().pending(10).isEmpty())
-                assertEquals("2026-12-13T21:04:00", b.occurrenceDao().getById(id)?.effectiveLocal)
-                assertEquals(OccurrenceState.SNOOZED.key, b.occurrenceDao().getById(id)?.state)
+                assertEquals("2026-12-13T08:05:00", b.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals(OccurrenceState.COMPLETED.key, b.occurrenceDao().getById(id)?.state)
                 assertEquals(0, result.pass?.conflicts)
                 assertEquals(1, result.pass?.uploaded)
 
                 // The decision reaches the other device and stays stable.
                 assertEquals(1, left.synchronize().applied)
-                assertEquals("2026-12-13T21:04:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals(OccurrenceState.COMPLETED.key, a.occurrenceDao().getById(id)?.state)
+                assertEquals("2026-12-13T08:05:00", a.occurrenceDao().getById(id)?.effectiveLocal)
                 assertEquals(SyncPassResult(0, 0, false), left.synchronize())
                 assertEquals(SyncPassResult(0, 0, false), right.synchronize())
                 assertTrue(a.conflictViews().isEmpty())
@@ -155,7 +157,7 @@ class SyncConflictResolutionTest {
                 a.seed(); b.seed()
                 left.synchronize(); right.synchronize()
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val before = cloud.objects.toMap()
                 val view = b.conflictViews().single()
@@ -182,7 +184,7 @@ class SyncConflictResolutionTest {
                 a.seed(); b.seed()
                 left.synchronize(); right.synchronize()
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val stale = b.conflictViews().single().snapshot.expectation
                 // The other device changes the same action while the dialog is open.
@@ -215,7 +217,7 @@ class SyncConflictResolutionTest {
                 a.seed(); b.seed()
                 left.synchronize(); right.synchronize()
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val expected = b.conflictViews().single().snapshot.expectation
                 cloud.failRead = true
@@ -244,7 +246,7 @@ class SyncConflictResolutionTest {
                 ReminderSyncEngine(a, cloud).synchronize()
                 ReminderSyncEngine(b, cloud).synchronize()
                 val id = a.action(series, OccurrenceState.SNOOZED, "2026-12-13T21:04:00")
-                b.action(series, OccurrenceState.COMPLETED, null)
+                b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 ReminderSyncEngine(a, cloud).synchronize()
                 ReminderSyncEngine(b, cloud).synchronize()
                 assertEquals(1, b.conflictViews().size)
@@ -281,14 +283,15 @@ class SyncConflictResolutionTest {
             // Another device produced a different action with the same logical
             // counter and wins a plain revision comparison.
             val localDevice = requireNotNull(db.syncDao().clock()).deviceId
+            val localRecord = requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES, id))
             val remoteDevice = localDevice + "-conflict"
             val remote = ReminderOccurrenceEntity(
                 id = id, seriesId = series.id, originalSlot = series.dueLocal,
-                state = OccurrenceState.COMPLETED.key, effectiveLocal = null
+                state = OccurrenceState.COMPLETED.key, effectiveLocal = "2026-12-13T08:05:00"
             )
             val envelope = SyncEnvelope(
                 ReminderSyncCollections.OCCURRENCES,
-                SyncChange(id, SyncRevision(1, remoteDevice), ReminderOccurrenceCodec.encode(remote))
+                SyncChange(id, SyncRevision(localRecord.counter, remoteDevice), ReminderOccurrenceCodec.encode(remote))
             )
             cloud.objects[envelope.revision] = envelope
             val conflict = engine.synchronize()
