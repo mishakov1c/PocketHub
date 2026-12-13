@@ -84,7 +84,18 @@ internal fun HomeReminders(repository: ReminderRepository, controller: ReminderO
         onDispose { context.unregisterReceiver(receiver) }
     }
     val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
-    if (agenda.today.isEmpty() && agenda.favorites.isEmpty() && agenda.done == 0) return
+    val closed = remember(rows, actions, now) {
+        val series = rows.associateBy { it.id }
+        actions.mapNotNull { action ->
+            val item = series[action.seriesId] ?: return@mapNotNull null
+            val due = action.effectiveDateTime() ?: action.originalDateTime()
+            if (action.stateValue()?.isDeliverable != false || due?.toLocalDate() != now.toLocalDate())
+                return@mapNotNull null
+            item to action
+        }.sortedBy { (_, action) -> action.effectiveLocal ?: action.originalSlot }
+    }
+    var showClosed by rememberSaveable { mutableStateOf(false) }
+    if (agenda.today.isEmpty() && agenda.favorites.isEmpty() && closed.isEmpty()) return
     val prefs = remember(context) { context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE) }
     var stars by rememberSaveable { mutableStateOf(prefs.getBoolean("stars", false)) }
     var expanded by rememberSaveable(stars) { mutableStateOf(false) }
@@ -145,6 +156,26 @@ internal fun HomeReminders(repository: ReminderRepository, controller: ReminderO
             }
             if (visible.size > 3) TextButton(onClick = { expanded = !expanded }) {
                 Text(if (expanded) "Свернуть" else "Показать все (${visible.size})")
+            }
+            if (!stars && closed.isNotEmpty()) {
+                TextButton(onClick = { showClosed = !showClosed }, modifier = Modifier.testTag("home-closed")) {
+                    Text(if (showClosed) "Скрыть завершённые" else "Выполненные и пропущенные (${closed.size})")
+                }
+                if (showClosed) closed.forEach { (item, action) ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, style = MaterialTheme.typography.titleSmall)
+                            val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
+                            Text((action.effectiveLocal ?: action.originalSlot).substring(11, 16) + " · " + label,
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (item.explicitlyActive) IconButton(enabled = !busy, onClick = { runAction {
+                            message = controller.restore(action).message
+                        } }, modifier = Modifier.testTag("home-restore-${action.id}")) {
+                            OutlineIcon(HubIcon.RESET, "Вернуть в дела: ${item.title}")
+                        }
+                    }
+                }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }

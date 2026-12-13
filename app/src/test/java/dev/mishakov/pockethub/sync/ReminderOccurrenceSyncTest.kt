@@ -89,6 +89,21 @@ class ReminderOccurrenceSyncTest {
         assertFalse(pending[1].payload!!.contains("deliveredLocal"))
     }
 
+    @Test fun undoCompletionKeepsOriginalSlotAndDoesNotRingAgain() = runBlocking {
+        ReminderRepository(database).save(item)
+        val repository = ReminderOccurrenceRepository(database, clock)
+        assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
+        val closed = database.occurrenceDao().getAll().single()
+        assertTrue(repository.restore(closed).applied)
+        assertTrue(repository.restore(closed).stale)
+        val restored = database.occurrenceDao().getAll().single()
+        assertEquals(OccurrenceState.MOVED, restored.stateValue())
+        assertEquals(item.dueLocal, restored.originalSlot)
+        assertEquals(item.dueLocal, restored.deliveredLocal)
+        val pending = database.syncDao().pending(10).last()
+        assertEquals(restored.copy(deliveredLocal = null), ReminderOccurrenceCodec.decode(restored.id, pending.payload!!))
+    }
+
     @Test fun remoteOccurrenceApplyIsIdempotentAndNeverEchoes() = runBlocking {
         ReminderRepository(database).save(item)
         val row = occurrence()

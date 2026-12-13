@@ -43,7 +43,7 @@ class ReminderOccurrenceUiTest {
     private val reminders get() = ReminderRepository(database)
     private val snoozeStore get() = SnoozeIntervalStore.get(context)
     private lateinit var activity: ActivityScenario<MainActivity>
-    private val fixtureIds = listOf("ui-occ-move", "ui-occ-skip")
+    private val fixtureIds = listOf("ui-occ-move", "ui-occ-skip", "ui-occ-undo")
 
     @Before
     fun prepare() {
@@ -64,6 +64,32 @@ class ReminderOccurrenceUiTest {
         if (::activity.isInitialized) activity.close()
         snoozeStore.restoreDefaults()
         runBlocking { fixtureIds.forEach { reminders.delete(it) } }
+    }
+
+    @Test
+    fun undoClosedTaskFromTodayDoesNotChangeTheDailySchedule() {
+        val due = LocalDate.now().atTime(12, 0)
+        val time = ReminderDates.formatStorage(due)
+        val id = "ui-occ-undo"
+        seed(ReminderEntity(id, "UI возврат дела", time, "daily", true, null, null))
+        val action = runBlocking {
+            val repository = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(database)
+            assertTrue(repository.complete(id, listOf(time), time).applied)
+            database.occurrenceDao().getForSeries(id).single()
+        }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        fun click(tag: String) {
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        click("home-tab-0")
+        click("home-closed")
+        click("home-restore-${action.id}")
+        compose.waitUntil(5_000) {
+            !ReminderRepository.mutationLock.isLocked &&
+                compose.onAllNodes(hasTestTag("home-done-$id-$due")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(time, runBlocking { database.reminderDao().getById(id)?.dueLocal })
     }
 
     @Test

@@ -248,6 +248,27 @@ class ReminderOccurrenceRepository private constructor(
     }
 
     /** Close only the displayed occurrence, even for an hourly series. */
+    /** Reopen exactly the closed slot shown to the user, never the entire series. */
+    suspend fun restore(expected: ReminderOccurrenceEntity): OccurrenceActionResult =
+        ReminderRepository.mutationLock.withLock {
+            val series = reminders.getById(expected.seriesId)
+                ?: return@withLock OccurrenceActionResult.stale()
+            val slot = expected.originalDateTime() ?: return@withLock OccurrenceActionResult.stale()
+            val time = now().toLocalDateTime()
+            val due = expected.effectiveDateTime() ?: slot
+            if (occurrences.getById(expected.id) != expected || expected.occurrenceIssue() != null ||
+                expected.stateValue()?.isDeliverable != false || !series.explicitlyActive ||
+                !series.isScheduledSlot(slot) || due.toLocalDate() != time.toLocalDate()
+            ) return@withLock OccurrenceActionResult.stale()
+            val reopened = expected.copy(
+                state = OccurrenceState.MOVED.key,
+                effectiveLocal = ReminderDates.formatStorage(due),
+                deliveredLocal = if (due > time) null else ReminderDates.formatStorage(due)
+            )
+            persist(listOf(reopened), reopenOnce = series.id.takeIf { series.repeat == "once" })
+            OccurrenceActionResult.Applied
+        }
+
     suspend fun complete(
         seriesId: String,
         slots: List<String>,

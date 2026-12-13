@@ -129,3 +129,7 @@ cloud objects. Existing local Windows occurrence conflicts remain protected.
 Состояние completed хранит фактический слот дня в effectiveLocal и запрещает повторную доставку. Не меняет расписание; AppShelf не импортирует коллекцию срабатываний. Счётчик — выполненные и ещё доступные срабатывания за текущую дату, не история всех событий.
 
 Отключение требует явного согласия, прежнего spaceId и отсутствия неотправленных изменений. В транзакции сбрасываются только привязка, журнал и часы старого пространства, удаляются локальные данные входа. На сервере ничего не изменяется. Следующая привязка требует нового предварительного просмотра, одинаковые ID с разным содержимым блокируют первое слияние. Перенос прежних tombstone в другое облако не выполняется.
+
+## Candidate beta.5: individual actions with Windows
+
+Identify one slot by the series ID and its original scheduled local minute, never by title, alert time or completion time. A move, snooze or undo uses the deliverable state and effective time. Completed and skipped slots are terminal until an explicit restore. Delivery is not a user edit. The private pre-exchange backup excludes cloud credentials. The last foreign revision retained under local_occurrence_base is not exported or uploaded; it distinguishes editing an already received action from an independent pending edit. A conflicting pending action remains local and does not prevent independent actions from transferring. Concurrent uploads that start from identical inventories still need separate multi-writer conflict handling.

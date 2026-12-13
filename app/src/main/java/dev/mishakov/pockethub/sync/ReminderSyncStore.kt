@@ -211,7 +211,12 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     return@applyRemote
                 }
                 val previous = occurrences.getById(change.recordId)
-                val keepDelivered = if (previous != null &&
+                // Reopening an elapsed task puts it back on the agenda without
+                // firing a second notification for a time that has passed.
+                val undo = previous?.stateValue()?.isDeliverable == false &&
+                    incoming.stateValue() == OccurrenceState.MOVED &&
+                    incoming.effectiveDateTime()?.isAfter(java.time.LocalDateTime.now()) == false
+                val keepDelivered = if (undo) incoming.effectiveLocal else if (previous != null &&
                     previous.effectiveLocal == incoming.effectiveLocal &&
                     incoming.stateValue()?.isDeliverable == true
                 ) previous.deliveredLocal else null
