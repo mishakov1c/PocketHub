@@ -189,22 +189,22 @@ class CausalSeriesConflictTest {
                     b.reminderDao().save(changed)
                     ReminderSyncCodec.encode(changed)
                 }
-                assertEquals(1, right.synchronize().uploaded)
+                assertEquals("right upload", 1, right.synchronize().uploaded)
                 val conflict = left.synchronize()
                 assertTrue("schedule conflict: ${conflict.conflicts}", conflict.conflicts >= 1)
-                assertEquals("2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
-                assertEquals("2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals("local schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
+                assertEquals("local occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
                 assertNotNull("series conflict view", view)
                 val kept = left.resolveSeriesConflict(book.id, true, view!!.series!!.remoteRevision)
-                assertEquals(ConflictOutcome.RESOLVED, kept.outcome)
-                assertEquals("2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
-                assertEquals("2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
-                assertTrue(a.conflictViews().isEmpty())
+                assertEquals("keep outcome ${kept.outcome}", ConflictOutcome.RESOLVED, kept.outcome)
+                assertEquals("kept schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
+                assertEquals("kept occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                assertTrue("conflict cleared", a.conflictViews().isEmpty())
                 val uploaded = cloud.objects.values
                     .filter { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == book.id }
                     .maxBy { it.revision }.change.payload
-                assertEquals("daily", ReminderSyncCodec.decode(book.id, requireNotNull(uploaded)).repeat)
+                assertEquals("uploaded schedule", "daily", ReminderSyncCodec.decode(book.id, requireNotNull(uploaded)).repeat)
             }
         }
     }

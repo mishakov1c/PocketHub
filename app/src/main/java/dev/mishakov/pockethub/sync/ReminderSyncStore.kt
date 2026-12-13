@@ -92,12 +92,15 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     .filter { it.collection == ReminderSyncCollections.REMINDERS }
                     .mapTo(mutableSetOf()) { it.recordId }
                 for ((id, changes) in reminderChanges.groupBy { it.recordId }) {
+                    val localSeries = reminders.getById(id)
+                    // A series kept here after rejecting a remote deletion never
+                    // syncs again; apply nothing and report nothing.
+                    if (localSeries?.syncLocalOnly == true) continue
                     val current = dao.record(ReminderSyncCollections.REMINDERS, id)?.let {
                         SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
                     }
                     val selection = SeriesFieldMerge.merge(changes + listOfNotNull(current))
                     val change = selection.change
-                    val localSeries = reminders.getById(id)
                     val conflict = detectSeriesConflict(change, localSeries, current, pendingSeries.contains(id))
                     if (conflict != null) {
                         saveSeriesConflict(conflict)
