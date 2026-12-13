@@ -259,8 +259,9 @@ internal fun SyncPanel() {
                                     source.save(config)
                                     existing = config
                                     password = ""
-                                    success = true
-                                    message = "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
+                                    success = result.conflicts == 0
+                                    message = if (!success) "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
+                                        else "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
                                     if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled

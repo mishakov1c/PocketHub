@@ -214,7 +214,14 @@ class ReminderCloudSyncTest {
             assertTrue(preview.merge.conflicts.isEmpty())
             assertTrue(store.files.isEmpty()) // Preview did not write the cloud.
             sync.confirmFirstSync(preview)
+            val context = RuntimeEnvironment.getApplication()
+            val name = requireNotNull(SyncHealth.prefs(context).getString("before_actions_v1", null))
+            val backup = java.io.File(context.noBackupFilesDir, name)
+            assertFalse(backup.readText().contains("secret"))
+            val snapshot = backup.inputStream().use { dev.mishakov.pockethub.data.PocketHubBackup.read(it) }
+            assertEquals(item, snapshot.reminders.single())
             sync.synchronize()
+            assertEquals(name, SyncHealth.prefs(context).getString("before_actions_v1", null))
             assertEquals(1, store.files.count { it.key.startsWith("ph1-") })
             assertEquals(0, left.syncDao().pending(10).size)
         } finally {

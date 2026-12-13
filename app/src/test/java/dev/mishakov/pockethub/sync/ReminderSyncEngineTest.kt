@@ -48,6 +48,57 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun windowsActionsReplaceDeliveredDefaultsWithoutMovingTomorrow() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            val book = item.copy(id = "book", dueLocal = "2026-12-13T08:00:00", lastHandledLocal = "2026-12-13T08:00:00")
+            val cats = item.copy(id = "cats", dueLocal = "2026-12-13T10:30:00", lastHandledLocal = "2026-12-13T10:30:00")
+            db.reminderDao().save(book)
+            db.reminderDao().save(cats)
+            engine.synchronize()
+            fun pc(series: ReminderEntity, state: String, time: String, counter: Long): String {
+                val slot = requireNotNull(ReminderDates.parseStorage(series.dueLocal))
+                val id = ReminderOccurrenceIdentity.id(series.id, slot)
+                val json = """{"id":"$id","seriesId":"${series.id}","originalSlot":"${series.dueLocal}","state":"$state","effectiveLocal":"$time"}"""
+                val revision = SyncRevision(counter, "pc")
+                cloud.objects[revision] = SyncEnvelope(ReminderSyncCollections.OCCURRENCES, SyncChange(id, revision, json))
+                return id
+            }
+            val id = pc(book, "snoozed", "2026-12-13T21:04:00", 20)
+            pc(cats, "completed", cats.dueLocal, 21)
+            assertEquals(SyncPassResult(2, 0, false), engine.synchronize())
+            val actionsForAgenda = db.occurrenceDao().getAll()
+            fun agenda(day: Int) = dev.mishakov.pockethub.ui.home.homeAgenda(
+                listOf(book, cats), actionsForAgenda,
+                java.time.ZonedDateTime.parse("2026-12-${day}T18:20:00+07:00")
+            )
+            val today = agenda(13)
+            assertEquals(1, today.done)
+            assertEquals("21:04", today.today.single().time.toLocalTime().toString())
+            assertEquals("08:00", agenda(14).today.first().time.toLocalTime().toString())
+            assertEquals(book, db.reminderDao().getById(book.id))
+            assertEquals(SyncPassResult(0, 0, false), engine.synchronize())
+            val current = requireNotNull(db.occurrenceDao().getById(id))
+            suspend fun edit(time: String) {
+                val row = current.copy(effectiveLocal = time)
+                SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES, id) {
+                    db.occurrenceDao().save(row)
+                    ReminderOccurrenceCodec.encode(row)
+                }
+            }
+            edit("2026-12-13T21:14:00")
+            assertEquals(SyncPassResult(0, 1, false), engine.synchronize())
+            edit("2026-12-13T21:24:00")
+            pc(book, "completed", "2026-12-13T21:14:00", 100)
+            pc(cats, "moved", "2026-12-13T22:00:00", 101)
+            assertEquals(SyncPassResult(1, 0, false, 1), engine.synchronize())
+            assertEquals("2026-12-13T21:24:00", db.occurrenceDao().getById(id)?.effectiveLocal)
+            assertEquals(id, db.syncDao().pending(10).single().recordId)
+            assertEquals(SyncPassResult(0, 0, false, 1), engine.synchronize())
+        }
+    }
+
     @Test fun twoDevicesBootstrapEditDeleteAndReplayWithoutEcho() = runBlocking {
         database().useDatabase { a ->
             database().useDatabase { b ->

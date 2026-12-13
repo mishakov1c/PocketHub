@@ -46,6 +46,13 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         val dao = database.syncDao()
         val clock = dao.clock() ?: SyncClockEntity(deviceId = UUID.randomUUID().toString(), counter = 0)
         val previous = dao.record(collection, recordId)
+        // Preserve the last foreign revision while offline edits replace the
+        // current row. Local metadata never enters the outbox or cloud history.
+        if (collection == ReminderSyncCollections.OCCURRENCES &&
+            previous != null && previous.deviceId != clock.deviceId
+        ) {
+            dao.saveRecord(previous.copy(collection = "local_occurrence_base", payload = null))
+        }
         val revision = SyncRevision.next(clock.counter, previous?.counter ?: 0, clock.deviceId)
         // Reserve this revision before the mutation so derived local changes
         // sort after it and never reuse its outbox counter.

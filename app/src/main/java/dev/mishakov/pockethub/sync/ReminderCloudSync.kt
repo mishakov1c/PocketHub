@@ -62,6 +62,29 @@ internal class ReminderCloudSync(
         }
     }
 
+    // A verified, private, non-cloud backup before upgrading a connected
+    // profile or confirming a new one. Do not copy the WebDAV/OAuth settings.
+    private suspend fun protectActions() = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        ReminderRepository.mutationLock.withLock {
+            val prefs = SyncHealth.prefs(context)
+            val folder = context.noBackupFilesDir
+            val key = "before_actions_v1"
+            val previous = prefs.getString(key, null)
+            if (previous != null && java.io.File(folder, previous).isFile) return@withLock
+            val bytes = dev.mishakov.pockethub.data.PocketHubBackup(context, database).export()
+            val target = java.io.File(folder, "before-actions-${java.util.UUID.randomUUID()}.json")
+            try {
+                java.io.FileOutputStream(target).use { it.write(bytes); it.fd.sync() }
+                check(target.readBytes().contentEquals(bytes))
+                target.inputStream().use { dev.mishakov.pockethub.data.PocketHubBackup.read(it) }
+                check(prefs.edit().putString(key, target.name).commit())
+            } catch (error: Exception) {
+                target.delete()
+                throw error
+            }
+        }
+    }
+
     private fun config(): SyncConfig = requireNotNull(configSource.load()) {
         "Cloud synchronization is not configured"
     }
@@ -101,7 +124,10 @@ internal class ReminderCloudSync(
         firstSyncLock.withLock {
             val active = requireNotNull(pendingSession) { "Prepare the first sync first" }
             try {
-                SyncHealth.exchange(context, "first") { active.confirmFirstSync(preview) }
+                SyncHealth.exchange(context, "first") {
+                    protectActions()
+                    active.confirmFirstSync(preview)
+                }
             } finally {
                 pendingSession = null
             }
@@ -115,6 +141,7 @@ internal class ReminderCloudSync(
     private suspend fun exchange(config: SyncConfig, retries: Int): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
         val active = session(config)
+        protectActions()
         var attempt = 0
         while (true) {
             attempt++

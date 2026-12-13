@@ -56,9 +56,10 @@ internal object SyncHealth {
                 prefs.edit().putString(STATUS, "Обмен…").apply()
                 ReminderDiagnostics.record(context, "SYNC_START source=$source")
                 val result = block()
-                val status = if (result.morePending) "Остались неотправленные изменения" else "Успешно"
+                val status = if (result.conflicts > 0) "Конфликт действий: ${result.conflicts}. Местные изменения сохранены."
+                    else if (result.morePending) "Остались неотправленные изменения" else "Успешно"
                 val update = prefs.edit().putString(STATUS, status)
-                if (!result.morePending) {
+                if (!result.morePending && result.conflicts == 0) {
                     val completedAt = System.currentTimeMillis()
                     update.putLong(LAST, completedAt)
                     if (source.startsWith("job-")) update.putLong(BACKGROUND_OK, completedAt)

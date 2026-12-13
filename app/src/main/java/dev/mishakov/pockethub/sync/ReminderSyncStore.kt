@@ -12,7 +12,8 @@ import kotlinx.coroutines.sync.withLock
 internal data class SyncAppliedBatch(
     val count: Int,
     val affectedSeries: Set<String>,
-    val unknownSeries: Boolean
+    val unknownSeries: Boolean,
+    val conflicts: Set<String> = emptySet()
 )
 
 internal class ReminderSyncStore(private val database: ReminderDatabase) {
@@ -102,7 +103,26 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                         affected.add(id)
                     }
                 }
+                val conflicts = mutableSetOf<String>()
+                val pending = dao.pending(Int.MAX_VALUE)
+                    .filter { it.collection == ReminderSyncCollections.OCCURRENCES }
+                    .associateBy { it.recordId }
                 for (change in occurrenceChanges) {
+                    val edit = pending[change.recordId]
+                    if (edit?.payload != null && change.payload != null &&
+                        edit.deviceId != change.revision.deviceId
+                    ) {
+                        val base = dao.record("local_occurrence_base", change.recordId)
+                        val known = base?.deviceId == change.revision.deviceId && base.counter == change.revision.counter
+                        val local = ReminderOccurrenceCodec.decode(change.recordId, edit.payload)
+                        val remote = ReminderOccurrenceCodec.decode(change.recordId, change.payload)
+                        val same = local == remote || (local.stateValue()?.isDeliverable == true &&
+                            remote.stateValue()?.isDeliverable == true && local.effectiveLocal == remote.effectiveLocal)
+                        if (!known && !same) {
+                            conflicts.add(change.recordId)
+                            continue
+                        }
+                    }
                     val series = affectedSeriesId(change, occurrenceCollection = true)
                     if (applyOccurrenceRemoteLocked(change, retireInvalidSlot = true) == ChangeRelation.NEWER) {
                         applied++
@@ -112,7 +132,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 if (spaceId != null && expectedFirstSyncState != null) {
                     dao.bindConnection(SyncConnectionEntity(spaceId = spaceId))
                 }
-                SyncAppliedBatch(applied, affected.toSet(), unknown)
+                SyncAppliedBatch(applied, affected.toSet(), unknown, conflicts)
             }
         }
 

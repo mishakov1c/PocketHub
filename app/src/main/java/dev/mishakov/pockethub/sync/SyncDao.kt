@@ -31,7 +31,7 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection = :collection AND recordId = :recordId")
     suspend fun record(collection: String, recordId: String): SyncRecordEntity?
 
-    @Query("SELECT * FROM sync_records ORDER BY collection, recordId")
+    @Query("SELECT * FROM sync_records WHERE collection != 'local_occurrence_base' ORDER BY collection, recordId")
     suspend fun records(): List<SyncRecordEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -7,7 +7,8 @@ import kotlinx.coroutines.sync.withLock
 internal data class SyncPassResult(
     val applied: Int,
     val uploaded: Int,
-    val morePending: Boolean
+    val morePending: Boolean,
+    val conflicts: Int = 0
 )
 
 /**
@@ -98,12 +99,17 @@ internal class ReminderSyncEngine(
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
-        val pending = dao.pending(uploadLimit)
+        fun blocked(row: SyncOutboxEntity) = row.collection == ReminderSyncCollections.OCCURRENCES &&
+            row.recordId in applied.conflicts
+        val pending = if (applied.conflicts.isEmpty()) dao.pending(uploadLimit)
+            else dao.pending(Int.MAX_VALUE).filterNot(::blocked).take(uploadLimit)
         for (row in pending) {
             transport.putImmutable(row.toEnvelope())
             dao.acknowledge(row.deviceId, row.counter)
         }
-        return SyncPassResult(applied.count, pending.size, dao.pending(1).isNotEmpty())
+        val more = if (applied.conflicts.isEmpty()) dao.pending(1).isNotEmpty()
+            else dao.pending(Int.MAX_VALUE).any { !blocked(it) }
+        return SyncPassResult(applied.count, pending.size, more, applied.conflicts.size)
     }
 
     companion object {
