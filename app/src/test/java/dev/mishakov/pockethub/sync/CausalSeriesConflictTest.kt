@@ -186,9 +186,14 @@ class CausalSeriesConflictTest {
                     ReminderSyncCodec.encode(changed)
                 }
                 assertEquals("right upload", 1, right.synchronize().uploaded)
+                val weeklyUploaded = cloud.objects.values
+                    .filter { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == book.id }
+                    .maxBy { it.revision }.change.payload
+                assertEquals("uploaded weekly", "weekly", ReminderSyncCodec.decode(book.id, requireNotNull(weeklyUploaded)).repeat)
                 val conflict = left.synchronize()
                 assertTrue("schedule conflict: ${conflict.conflicts} local=${a.reminderDao().getById(book.id)?.repeat}/" +
-                    "${a.reminderDao().getById(book.id)?.dueLocal} open=${a.occurrenceDao().getForSeries(book.id).size}",
+                    "${a.reminderDao().getById(book.id)?.dueLocal} open=${a.occurrenceDao().getForSeries(book.id).size} " +
+                    "series=${a.syncDao().seriesConflicts().map { it.recordId }}",
                     conflict.conflicts >= 1)
                 assertEquals("local schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
                 assertEquals("local occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
@@ -260,6 +265,7 @@ class CausalSeriesConflictTest {
                 assertTrue(a.reminderDao().getById(book.id)!!.syncLocalOnly)
                 val quiet = left.synchronize()
                 assertEquals("quiet conflicts ${quiet.conflicts} ${a.conflictViews().map { it.kind }} " +
+                    "records=${a.syncDao().conflicts().map { it.recordId }} " +
                     "localOnly=${a.reminderDao().getById(book.id)?.syncLocalOnly}",
                     0, quiet.conflicts)
                 assertEquals(0, quiet.uploaded)
