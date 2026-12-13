@@ -126,6 +126,11 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     .associateBy { it.recordId }
                 val remoteByRecord = occurrenceChanges.associateBy { it.recordId }
                 for (change in occurrenceChanges) {
+                    // A series kept only on this device ignores every remote
+                    // action and retirement for its slots.
+                    val seriesId = affectedSeriesId(change, occurrenceCollection = true)
+                    if (seriesId != null && reminders.getById(seriesId)?.syncLocalOnly == true) continue
+                    if (seriesId != null && seriesId in conflicts) continue
                     val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
                     val ours = record?.let { JournalRevision(it.counter, it.deviceId, it.payload) }
                     val chain = occurrenceChain(inventory, change.recordId, ours)

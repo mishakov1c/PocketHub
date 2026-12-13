@@ -239,8 +239,16 @@ class ReminderSyncEngineTest {
                     ReminderRepository(a).delete(item.id)
                     ReminderRepository(b).save(item.copy(title = "Edited"))
                     ReminderRepository(b).save(item.copy(title = "Higher counter edit"))
-                    if (deleteFirst) { left.synchronize(); right.synchronize() }
-                    else { right.synchronize(); left.synchronize() }
+                    if (deleteFirst) {
+                        left.synchronize()
+                        val conflict = right.synchronize()
+                        assertTrue(conflict.conflicts >= 1)
+                        val view = loadSyncConflictViews(b).first { it.kind == ConflictKind.SERIES }
+                        assertEquals(ConflictOutcome.RESOLVED,
+                            right.resolveSeriesConflict(item.id, false, view.series!!.remoteRevision).outcome)
+                    } else {
+                        right.synchronize(); left.synchronize()
+                    }
                     left.synchronize()
                     right.synchronize()
                     assertNull(a.reminderDao().getById(item.id))
