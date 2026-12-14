@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,9 +26,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +56,8 @@ private const val DENIED = "Нет доступа к камере. Можно в
 @Composable
 internal fun WalletScreen(
     onBack: () -> Unit,
-    readPhoto: (ContentResolver, Uri) -> WalletCode? = ::readWalletPhoto
+    readPhoto: (ContentResolver, Uri) -> WalletCode? = ::readWalletPhoto,
+    readIcon: (ContentResolver, Uri) -> WalletThumbnail = ::readWalletIcon
 ) {
     val context = LocalContext.current
     val window = LocalActivity.current?.window
@@ -66,7 +72,8 @@ internal fun WalletScreen(
     var cards by remember { mutableStateOf<List<WalletCard>?>(null) }
     // Never put names, image URIs or payloads into saved instance state.
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<WalletCard?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = cards?.firstOrNull { it.id.toString() == editingId }
     var removing by remember { mutableStateOf<WalletCard?>(null) }
     var imported by remember { mutableStateOf<WalletCode?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -76,7 +83,7 @@ internal fun WalletScreen(
 
     fun closeEditor() {
         adding = false
-        editing = null
+        editingId = null
         imported = null
         removing = null
         error = null
@@ -158,7 +165,7 @@ internal fun WalletScreen(
     }
     val title = when {
         camera -> "Сканирование"
-        editing != null -> "Название карты"
+        editing != null -> "Изменить карту"
         adding -> "Новая карта"
         else -> "Кошелёк"
     }
@@ -191,8 +198,11 @@ internal fun WalletScreen(
                         Text("Другой способ")
                     }
                 }
-                old != null || draft != null -> WalletEditor(old, draft, busy) { name, code ->
-                    change { if (old == null) store.add(name, code) else store.rename(old, name) }
+                old != null || draft != null -> WalletEditor(old, draft, busy, store, readIcon) { name, code, favorite, icon ->
+                    change {
+                        if (old == null) store.add(name, code, favorite, icon)
+                        else store.edit(old, name, favorite, icon)
+                    }
                 }
                 adding -> WalletImport(busy, onScan = {
                     error = null
@@ -219,8 +229,9 @@ internal fun WalletScreen(
                     Text("Добавьте постоянный штрихкод или QR-код, чтобы показывать его без интернета.")
                     Button(onClick = { adding = true }) { Text("Добавить карту") }
                 }
-                else -> WalletList(list, busy, onShow = { selected = it.id.toString() },
-                    onRename = { error = null; editing = it }, onRemove = { removing = it })
+                else -> WalletList(list, busy, store, onShow = { selected = it.id.toString() },
+                    onFavorite = { card, favorite -> change { store.edit(card, card.name, favorite) } },
+                    onEdit = { error = null; editingId = it.id.toString() }, onRemove = { removing = it })
             }
         }
     }
@@ -267,25 +278,133 @@ private fun WalletImport(busy: Boolean, onScan: () -> Unit, onPick: () -> Unit) 
 }
 
 @Composable
-private fun WalletEditor(
-    old: WalletCard?, draft: WalletCode?, busy: Boolean, onSave: (String, WalletCode) -> Unit
+private fun WalletAvatar(
+    store: WalletStore, name: String, card: WalletCard?, tag: String,
+    change: WalletIconChange = WalletIconChange.Keep
 ) {
+    val id = card?.iconId
+    key(id, change) {
+        val image by produceState<android.graphics.Bitmap?>(null, store, id, change) {
+            value = when (change) {
+                WalletIconChange.Keep -> id?.let { store.thumbnail(it) }
+                WalletIconChange.Remove -> null
+                is WalletIconChange.Replace -> withContext(Dispatchers.IO) { change.image.preview() }
+            }
+        }
+        val bitmap = image
+        Surface(
+            modifier = Modifier.size(42.dp).testTag(tag + if (bitmap == null) "-letter" else "-image"),
+            shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                val label = name.trimStart()
+                when {
+                    bitmap != null -> Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+                    label.isNotEmpty() -> Text(
+                        label.substring(0, Character.charCount(label.codePointAt(0))).uppercase(),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                    else -> OutlineIcon(HubIcon.WALLET)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteStar(
+    checked: Boolean, enabled: Boolean, name: String, tag: String, onChange: (Boolean) -> Unit
+) {
+    val action = if (checked) "Убрать из избранного" else "Добавить в избранное"
+    IconToggleButton(
+        checked = checked, onCheckedChange = onChange, enabled = enabled,
+        modifier = Modifier.testTag(tag).semantics {
+            contentDescription = if (name.isBlank()) action else "$action: $name"
+        }
+    ) {
+        if (checked) {
+            Canvas(Modifier.size(24.dp)) {
+                scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
+                    drawPath(HubIcon.STAR.path, Color(0xFFE9A425))
+                }
+            }
+        } else OutlineIcon(HubIcon.STAR, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun WalletEditor(
+    old: WalletCard?, draft: WalletCode?, busy: Boolean, store: WalletStore,
+    readIcon: (ContentResolver, Uri) -> WalletThumbnail,
+    onSave: (String, WalletCode, Boolean, WalletIconChange) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by remember(old, draft) { mutableStateOf(old?.name.orEmpty()) }
     var code by remember(old, draft) { mutableStateOf(old?.code ?: requireNotNull(draft)) }
+    var favorite by remember(old, draft) { mutableStateOf(old?.favorite == true) }
+    var icon by remember(old, draft) { mutableStateOf<WalletIconChange>(WalletIconChange.Keep) }
+    var reading by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    // A separate picker, scoped to this editor. An icon is never scanned as a card code.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && !reading && !busy) {
+            reading = true
+            problem = null
+            scope.launch {
+                try {
+                    val thumbnail = withContext(Dispatchers.IO) { readIcon(context.contentResolver, uri) }
+                    icon = WalletIconChange.Replace(thumbnail)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    problem = "Не удалось открыть значок. Выберите другое изображение до 8 МБ и 32 Мп."
+                } finally { reading = false }
+            }
+        }
+    }
+    val enabled = !busy && !reading
+    val hasIcon = icon is WalletIconChange.Replace || (icon == WalletIconChange.Keep && old?.iconId != null)
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(HubSpacing.page),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(code.format.title, style = MaterialTheme.typography.titleMedium)
         if (old == null) code.alternate()?.let { alternate ->
             Text("Одинаковые полосы читаются как UPC-A или EAN-13. Выберите формат по числу цифр на карте.",
                 style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { code = alternate }, enabled = !busy) {
+            OutlinedButton(onClick = { code = alternate }, enabled = enabled) {
                 Text("Использовать " + alternate.format.title + " (" + alternate.payload.length + " цифр)")
             }
         }
         OutlinedTextField(value = name, onValueChange = { if (it.length <= 60) name = it }, singleLine = true,
             label = { Text("Название карты") }, placeholder = { Text("Например, книжный магазин") },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("wallet-name"))
-        Button(onClick = { onSave(name, code) }, enabled = !busy && validCardName(name),
+            enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("wallet-name"))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FavoriteStar(favorite, enabled, name, "wallet-editor-favorite") { favorite = it }
+            Text("Избранное", style = MaterialTheme.typography.bodyLarge)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WalletAvatar(store, name, old, "wallet-preview", icon)
+            Column(Modifier.weight(1f)) {
+                OutlinedButton(onClick = {
+                    problem = null
+                    try { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    catch (_: Exception) { problem = "Не удалось открыть выбор изображений." }
+                }, enabled = enabled, modifier = Modifier.testTag("wallet-icon-pick")) {
+                    Text(if (hasIcon) "Заменить значок" else "Выбрать значок")
+                }
+                if (hasIcon) TextButton(onClick = { icon = WalletIconChange.Remove; problem = null },
+                    enabled = enabled, modifier = Modifier.testTag("wallet-icon-remove")) {
+                    Text("Убрать значок")
+                }
+            }
+        }
+        if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("wallet-icon-error")) }
+        Text("Сохранится только миниатюра на этом телефоне. Без значка будет первая буква названия.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = { onSave(name, code, favorite, icon) }, enabled = enabled && validCardName(name),
             modifier = Modifier.fillMaxWidth().testTag("wallet-save")) {
             Text("Сохранить")
         }
@@ -294,12 +413,16 @@ private fun WalletEditor(
 
 @Composable
 private fun WalletList(
-    cards: List<WalletCard>, busy: Boolean, onShow: (WalletCard) -> Unit,
-    onRename: (WalletCard) -> Unit, onRemove: (WalletCard) -> Unit
+    cards: List<WalletCard>, busy: Boolean, store: WalletStore, onShow: (WalletCard) -> Unit,
+    onFavorite: (WalletCard, Boolean) -> Unit, onEdit: (WalletCard) -> Unit, onRemove: (WalletCard) -> Unit
 ) {
+    val config = LocalConfiguration.current
+    val locale = config.locales[0] ?: java.util.Locale.getDefault()
+    val ordered = remember(cards, locale) { cards.walletOrder(locale) }
+    val narrow = config.screenWidthDp < 390 || config.fontScale > 1.15f
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(HubSpacing.page),
         verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-        itemsIndexed(cards, key = { _, card -> card.id.toString() }) { i, card ->
+        itemsIndexed(ordered, key = { _, card -> card.id.toString() }) { i, card ->
             HubCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -308,7 +431,7 @@ private fun WalletList(
                         .heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlineIcon(HubIcon.SCAN, color = MaterialTheme.colorScheme.primary)
+                        WalletAvatar(store, card.name, card, "wallet-avatar-" + i)
                         Column(Modifier.weight(1f)) {
                             Text(card.name, style = MaterialTheme.typography.titleMedium,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -316,14 +439,18 @@ private fun WalletList(
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    IconButton(onClick = { onRename(card) }, enabled = !busy,
-                        modifier = Modifier.testTag("wallet-edit-" + i)) {
-                        OutlineIcon(HubIcon.EDIT, "Переименовать карту " + card.name)
+                    FavoriteStar(card.favorite, !busy, card.name, "wallet-favorite-" + i) { onFavorite(card, it) }
+                    val actions: @Composable () -> Unit = {
+                        IconButton(onClick = { onEdit(card) }, enabled = !busy,
+                            modifier = Modifier.testTag("wallet-edit-" + i)) {
+                            OutlineIcon(HubIcon.EDIT, "Изменить карту " + card.name)
+                        }
+                        IconButton(onClick = { onRemove(card) }, enabled = !busy,
+                            modifier = Modifier.testTag("wallet-delete-" + i)) {
+                            OutlineIcon(HubIcon.DELETE, "Удалить карту " + card.name)
+                        }
                     }
-                    IconButton(onClick = { onRemove(card) }, enabled = !busy,
-                        modifier = Modifier.testTag("wallet-delete-" + i)) {
-                        OutlineIcon(HubIcon.DELETE, "Удалить карту " + card.name)
-                    }
+                    if (narrow) Column { actions() } else actions()
                 }
             }
         }
