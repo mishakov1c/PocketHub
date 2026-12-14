@@ -19,7 +19,16 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.mishakov.pockethub.modules.PocketHubModule
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
+import dev.mishakov.pockethub.sync.transport.WorkoutDirectory
 import dev.mishakov.pockethub.workout.WorkoutStore
+import dev.mishakov.pockethub.workout.WorkoutBinding
+import dev.mishakov.pockethub.workout.WorkoutCloud
+import dev.mishakov.pockethub.workout.WorkoutCloudTestHooks
+import dev.mishakov.pockethub.workout.WorkoutDraft
+import dev.mishakov.pockethub.workout.WorkoutEndpoint
+import dev.mishakov.pockethub.workout.WorkoutRow
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -148,6 +157,97 @@ class WorkoutJournalUiTest {
         } finally {
             PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
             file.delete()
+        }
+    }
+
+    @Test fun workoutCloudIsOptInPreviewsMergesAndResolvesWithoutRealCredentials() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        val backup = File(file.path + ".before-sync")
+        val module = PocketHubModule.WORKOUT
+        assertFalse(file.exists())
+        assertFalse(backup.exists())
+        assertFalse(PocketHubModule.isEnabled(app, module))
+        val space = "00000000-0000-4000-8000-000000000001"
+        val workout = "00000000-0000-4000-8000-000000000002"
+        val event = "00000000-0000-4000-8000-000000000010"
+        val filename = "phw1-" + event + ".json"
+        val files = java.util.concurrent.ConcurrentHashMap<String, String>()
+        files[filename] = """{"schemaVersion":1,"spaceId":"$space","eventId":"$event","workoutId":"$workout","parents":[],"workout":{"id":"$workout","localDate":"2026-02-01","updatedAtUtc":"2026-02-01T04:05:06Z","entries":[{"exerciseId":"00000000-0000-4000-8000-000000000003","nameAtTime":"С устройства Б","sets":[{"reps":4,"weightGrams":null}]}],"restSeconds":90}}"""
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val parent = object : ImmutableObjectStore {
+            override suspend fun listNames(): List<String> = error("No reminder listing")
+            override suspend fun createIfAbsent(name: String, content: String): Unit = error("No writes to parent")
+            override suspend fun read(name: String): String {
+                reads.incrementAndGet()
+                assertEquals(SyncSpaceIdentity.OBJECT_NAME, name)
+                return SyncSpaceIdentity(space).encode()
+            }
+        }
+        val folder = object : WorkoutDirectory {
+            override suspend fun listNames() = files.keys.toList()
+            override suspend fun listIfPresent() = listNames()
+            override suspend fun createFolder(): Unit = error("Already exists")
+            override suspend fun read(name: String) = files.getValue(name)
+            override suspend fun createIfAbsent(name: String, content: String) {
+                files.putIfAbsent(name, content)
+            }
+        }
+        val local = WorkoutStore(file)
+        val cloud = WorkoutCloud(local) { WorkoutEndpoint(WorkoutBinding(space, "a", "initial"),
+            "Облако для теста", parent, folder) { true } }
+        try {
+            WorkoutCloudTestHooks.factory = { cloud }
+            runBlocking {
+                local.save(WorkoutDraft(id = java.util.UUID.fromString(workout),
+                    rows = listOf(WorkoutRow("С устройства А", listOf("7")))))
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                toggleModule(true)
+                openJournal()
+                tag("workout-sync-now").assertDoesNotExist()
+                assertEquals(0, reads.get())
+                tag("workout-cloud-settings").performClick()
+                fun toggle() = tag("workout-sync-toggle").performScrollTo()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("workout-sync-toggle")).fetchSemanticsNodes()
+                        .firstOrNull()?.config?.contains(SemanticsProperties.Disabled) == false
+                }
+                toggle().assertIsOff().performClick()
+                waitFor("workout-sync-confirm")
+                assertEquals(1, files.size)
+                compose.onNodeWithText("Отмена").performClick()
+                toggle().assertIsOff().performClick()
+                waitFor("workout-sync-confirm")
+                tag("workout-sync-confirm").performClick()
+                waitFor("workout-conflicts")
+                toggle().assertIsOn()
+                assertEquals(2, files.size)
+                tag("workout-conflicts").performScrollTo().performClick()
+                waitFor("workout-variant-0")
+                tag("workout-variant-0").performScrollTo().performClick()
+                tag("workout-resolve").performClick()
+                compose.waitUntil(10_000) {
+                    files.size == 3 && compose.onAllNodes(hasTestTag("workout-conflicts")).fetchSemanticsNodes().isEmpty()
+                }
+                assertEquals(1, runBlocking { local.load() }.size)
+                back()
+                waitFor("workout-new")
+                waitFor("workout-sync-now")
+                tag("workout-cloud-settings").performClick()
+                waitFor("workout-sync-now")
+                toggle().assertIsOn().performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasTestTag("workout-sync-now")).fetchSemanticsNodes().isEmpty()
+                }
+                toggle().assertIsOff()
+                assertEquals(3, files.size)
+                assertFalse(runBlocking { cloud.status() }.enabled)
+            }
+        } finally {
+            WorkoutCloudTestHooks.factory = null
+            PocketHubModule.setEnabled(app, module, false)
+            file.delete()
+            backup.delete()
         }
     }
 

@@ -1,5 +1,7 @@
 package dev.mishakov.pockethub.sync.transport
 
+import dev.mishakov.pockethub.sync.SyncConfig
+import dev.mishakov.pockethub.sync.SyncProvider
 import dev.mishakov.pockethub.sync.SyncChange
 import dev.mishakov.pockethub.sync.SyncEnvelope
 import dev.mishakov.pockethub.sync.SyncRevision
@@ -179,6 +181,79 @@ class CloudTransportTest {
             fail("Expected rejection of non-Yandex URL")
         } catch (_: IllegalArgumentException) {}
         assertEquals(1, requests)
+    }
+
+    @Test fun journalDavHasItsOwnFolderAndCannotWriteReminderNames() = runBlocking {
+        val dir = "/PocketHub/workout-v1/"
+        val file = "phw1-00000000-0000-4000-8000-000000000010.json"
+        var created = false
+        var uploaded = false
+        val http = FakeHttp { request ->
+            assertTrue(request.auth!!.startsWith("Basic "))
+            when (request.method) {
+                "PROPFIND" -> {
+                    assertEquals(dir, request.url.encodedPath)
+                    if (!created) SyncHttpResponse(404, "")
+                    else SyncHttpResponse(207, multistatus(dir, if (uploaded) file else null))
+                }
+                "MKCOL" -> {
+                    assertEquals(dir, request.url.encodedPath)
+                    created = true
+                    SyncHttpResponse(201, "")
+                }
+                "PUT" -> {
+                    assertEquals(dir + file, request.url.encodedPath)
+                    assertEquals("*", request.headers["If-None-Match"])
+                    uploaded = true
+                    SyncHttpResponse(201, "")
+                }
+                else -> error("Unexpected request")
+            }
+        }
+        for (provider in listOf(SyncProvider.MAIL, SyncProvider.NEXTCLOUD, SyncProvider.WEBDAV)) {
+            created = false
+            uploaded = false
+            val path = if (provider == SyncProvider.MAIL) "PocketHub" else "https://example.test/PocketHub/"
+            val folder = workoutDirectory(SyncConfig(provider, path, "user", "pw"), http)
+            assertNull(folder.listIfPresent())
+            assertFalse(created)
+            assertTrue(runCatching { folder.createIfAbsent(name, "x") }.isFailure)
+            folder.createFolder()
+            assertTrue(folder.listNames().isEmpty())
+            folder.createIfAbsent(file, "x")
+            assertEquals(listOf(file), folder.listNames())
+        }
+        val parent = WebDavObjectStore("https://example.test/PocketHub/", "user", "pw", http)
+        assertTrue(runCatching { parent.createIfAbsent(file, "x") }.isFailure)
+        assertTrue(runCatching { parent.createFolder() }.isFailure)
+    }
+
+    @Test fun journalYandexCreatesOnlyChildAndFailsOnRepeatedOrInconsistentPages() = runBlocking {
+        val path = "disk:/PocketHub/workout-v1"
+        val file = "phw1-00000000-0000-4000-8000-000000000010.json"
+        var exists = false
+        var changed = false
+        val http = FakeHttp { request ->
+            assertEquals(path, request.url.queryParameter("path"))
+            when (request.method) {
+                "PUT" -> { exists = true; SyncHttpResponse(201, "") }
+                "GET" -> if (!exists) SyncHttpResponse(404, "") else {
+                    val offset = request.url.queryParameter("offset")!!.toInt()
+                    val total = if (changed && offset == 1) 3 else 2
+                    val items = JSONArray().put(JSONObject().put("name", file).put("type", "file"))
+                    SyncHttpResponse(200, page(offset, total, items))
+                }
+                else -> error("Unexpected API")
+            }
+        }
+        val folder = workoutDirectory(SyncConfig(SyncProvider.YANDEX, "disk:/PocketHub", "", "token"), http)
+        assertNull(folder.listIfPresent())
+        folder.createFolder()
+        assertTrue(exists)
+        assertTrue(runCatching { folder.listNames() }.isFailure)
+        changed = true
+        assertTrue(runCatching { folder.listNames() }.isFailure)
+        assertTrue(runCatching { folder.read("../" + name) }.isFailure)
     }
 
     private fun link(url: String, method: String) = JSONObject()

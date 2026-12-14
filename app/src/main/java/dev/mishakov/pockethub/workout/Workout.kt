@@ -29,7 +29,9 @@ internal data class Workout(
     val id: UUID,
     val localDate: LocalDate,
     val updatedAtUtc: Instant,
-    val entries: List<WorkoutEntry>
+    val entries: List<WorkoutEntry>,
+    val sourceHash: String? = null,
+    val restSeconds: Int? = null
 ) {
     init { require(entries.isNotEmpty()) }
 
@@ -48,7 +50,7 @@ internal data class Workout(
                 }
             }
         }
-        return WorkoutDraft(id, localDate, updatedAtUtc, rows)
+        return WorkoutDraft(id, localDate, updatedAtUtc, rows, sourceHash)
     }
 }
 
@@ -83,7 +85,8 @@ internal data class WorkoutDraft(
     val id: UUID = UUID.randomUUID(),
     val localDate: LocalDate = LocalDate.now(),
     val originalStamp: Instant? = null,
-    val rows: List<WorkoutRow> = listOf(WorkoutRow())
+    val rows: List<WorkoutRow> = listOf(WorkoutRow()),
+    val sourceHash: String? = null
 ) : Serializable {
     val valid: Boolean get() = rows.size in 1..MAX_WORKOUT_ROWS && rows.all { it.valid }
 }

@@ -1,0 +1,344 @@
+package dev.mishakov.pockethub.workout
+
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
+import dev.mishakov.pockethub.sync.transport.WorkoutDirectory
+import java.io.File
+import java.io.IOException
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WorkoutCloudTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val space = "00000000-0000-4000-8000-000000000001"
+    private val file get() = File(folder.root, "journal.json")
+    private val store get() = WorkoutStore(file)
+    private val fixture by lazy {
+        val raw = requireNotNull(javaClass.getResourceAsStream("/tests/fixtures/workout-v1.json"))
+            .bufferedReader().use { it.readText() }
+        assertEquals("59403ab523ed4a452118ec67f40ee2b09393b4671261fd4618349d2a74632586", digest(raw))
+        val data = JSONObject(raw).getJSONArray("events")
+        List(data.length()) { i ->
+            val obj = data.getJSONObject(i)
+            WorkoutEvent.decode(space, workoutFileName(obj.getString("eventId")), obj.toString())
+        }
+    }
+
+    private class Directory : WorkoutDirectory {
+        var exists = false
+        var lists = 0
+        var writes = 0
+        var afterPut: (suspend () -> Unit)? = null
+        var afterList: (() -> Unit)? = null
+        var beforePut: (() -> Unit)? = null
+        val files = linkedMapOf<String, String>()
+        fun add(event: WorkoutEvent) { exists = true; files[event.name] = event.json().toString() }
+        override suspend fun listIfPresent() = if (exists) listNames() else null
+        override suspend fun createFolder() { check(!exists); exists = true }
+        override suspend fun listNames(): List<String> {
+            check(exists)
+            lists++
+            val result = files.keys.reversed()
+            afterList?.invoke()
+            return result
+        }
+        override suspend fun read(name: String) = files.getValue(name)
+        override suspend fun createIfAbsent(name: String, content: String) {
+            check(exists && isWorkoutFile(name))
+            beforePut?.invoke()
+            writes++
+            files.putIfAbsent(name, content)
+            afterPut?.invoke()
+        }
+    }
+
+    private val dir = Directory()
+    private var marker = space
+    private var valid = true
+    private var binding = WorkoutBinding(space, "a", "initial")
+    private val parent = object : ImmutableObjectStore {
+        override suspend fun listNames(): List<String> = error("No reminder inventory access")
+        override suspend fun read(name: String): String {
+            assertEquals(SyncSpaceIdentity.OBJECT_NAME, name)
+            return SyncSpaceIdentity(marker).encode()
+        }
+        override suspend fun createIfAbsent(name: String, content: String): Unit = error("Parent is read-only")
+    }
+    private fun client(local: WorkoutStore = store) = WorkoutCloud(local) {
+        WorkoutEndpoint(binding, "Test", parent, dir) { valid }
+    }
+    private fun draft(id: UUID = UUID.randomUUID()) = WorkoutDraft(id, LocalDate.of(2026, 2, 1),
+        rows = listOf(WorkoutRow("Пример A", listOf("7"))))
+    private fun events() = dir.files.map { WorkoutEvent.decode(space, it.key, it.value) }
+
+    @Test fun sharedFixturePreservesUnknownAndRestAndValidatesAllHeads() = runBlocking {
+        val (a, b, c, d) = fixture
+        assertEquals(listOf(b, c), WorkoutGraph(listOf(c, a, b, a)).heads.getValue(a.key))
+        assertEquals(listOf(d), WorkoutGraph(fixture.reversed()).heads.getValue(a.key))
+        dir.add(a)
+        val cloud = client()
+        assertFalse(cloud.status().enabled)
+        val preview = cloud.preview()
+        assertFalse(file.exists())
+        assertEquals(0, dir.writes)
+        assertEquals(1, cloud.confirm(preview).received)
+        val row = store.load().single()
+        assertEquals(90, row.restSeconds)
+        assertEquals(listOf(null, 1250), row.entries.single().sets.map { it.weightGrams })
+        val edit = row.edit()
+        store.save(edit.copy(rows = edit.rows.map { it.copy(name = "Новое имя") }))
+        cloud.synchronize()
+        val updated = events().single { it.id != a.id }
+        val payload = JSONObject(requireNotNull(updated.payload))
+        assertEquals(listOf(a.id), updated.parents)
+        assertEquals(90, payload.getInt("restSeconds"))
+        assertTrue(payload.getJSONObject("future").getBoolean("flag"))
+        assertEquals("set", payload.getJSONArray("entries").getJSONObject(0)
+            .getJSONArray("sets").getJSONObject(0).getString("extra"))
+        assertFalse(payload.has(SYNC_STATE))
+        assertFalse(payload.has("exercises"))
+    }
+
+    @Test fun firstUnionAcrossTwoStoresIsReadOnlyUntilConfirmedAndIdempotent() = runBlocking {
+        val remote = WorkoutStore(File(folder.root, "other.json"))
+        val first = remote.save(draft()).single()
+        val other = client(remote)
+        val preview = other.preview()
+        assertFalse(dir.exists)
+        assertFalse(other.status().enabled)
+        assertTrue(runCatching { other.synchronize() }.isFailure)
+        other.confirm(preview)
+        val second = store.save(draft()).single()
+        val mine = client()
+        val sameDay = mine.preview()
+        assertEquals(1, sameDay.local)
+        assertEquals(1, sameDay.cloud)
+        assertEquals(0, sameDay.conflicts)
+        mine.confirm(sameDay)
+        assertTrue(File(file.path + ".before-sync").isFile)
+        other.synchronize()
+        assertEquals(setOf(first.id, second.id), remote.load().map { it.id }.toSet())
+        assertEquals(setOf(first.id, second.id), store.load().map { it.id }.toSet())
+        assertEquals(2, store.load().map { it.entries.first().exerciseId }.distinct().size)
+        assertEquals(0, mine.synchronize().sent)
+        assertEquals(0, other.synchronize().sent)
+        assertEquals(2, dir.writes)
+        val saved = store.load().first()
+        store.delete(saved)
+        mine.synchronize()
+        other.synchronize()
+        assertEquals(1, remote.load().size)
+        assertNotEquals(saved.id, remote.load().single().id)
+        assertEquals(1, events().count { it.payload == null })
+    }
+
+    @Test fun firstSameUuidDifferentContentsConflictAndExplicitResolutionJoinsBoth() = runBlocking {
+        val a = fixture.first()
+        dir.add(a)
+        val local = store.save(draft(UUID.fromString(a.key))).single()
+        val mine = client()
+        val preview = mine.preview()
+        assertEquals(1, preview.conflicts)
+        assertEquals(0, dir.writes)
+        val conflict = mine.confirm(preview).conflicts.single()
+        assertEquals(local, store.load().single())
+        assertEquals(1, mine.status().conflicts)
+        assertEquals(2, conflict.variants.size)
+        assertEquals(1, conflict.local.size)
+        val decision = WorkoutChoice(conflict, a.id)
+        assertTrue(mine.synchronize(decision).conflicts.isEmpty())
+        assertEquals(90, store.load().single().restSeconds)
+        assertEquals(conflict.variants.map { it.id }, events().last().parents)
+        assertEquals(3, dir.files.size)
+        assertTrue(runCatching { mine.synchronize(decision) }.exceptionOrNull() is WorkoutChanged)
+        assertEquals(3, dir.files.size)
+    }
+
+    @Test fun concurrentUpdateAndDeleteAreNotResolvedByWallClockAndStaleDraftIsRejected() = runBlocking {
+        val (a, b, c, d) = fixture
+        dir.add(a)
+        val mine = client()
+        mine.confirm(mine.preview())
+        val stale = store.load().single()
+        dir.add(b); dir.add(c)
+        val conflict = mine.synchronize().conflicts.single()
+        assertEquals(stale, store.load().single())
+        dir.add(d)
+        assertTrue(runCatching { mine.synchronize(WorkoutChoice(conflict, c.id)) }.exceptionOrNull() is WorkoutChanged)
+        mine.synchronize()
+        val actual = store.load().single()
+        assertEquals(stale.updatedAtUtc, actual.updatedAtUtc)
+        assertEquals(8, actual.entries.single().sets.single().reps)
+        assertTrue(runCatching { store.save(stale.edit()) }.exceptionOrNull() is WorkoutChanged)
+        assertTrue(runCatching { store.delete(stale) }.exceptionOrNull() is WorkoutChanged)
+        assertEquals(0, dir.writes)
+    }
+
+    @Test fun failureBeforeAndAfterPersistenceReusesTheExactEventAfterReopen() = runBlocking {
+        store.save(draft())
+        val mine = client()
+        dir.beforePut = { throw IOException() }
+        assertTrue(runCatching { mine.confirm(mine.preview()) }.isFailure)
+        assertEquals(1, mine.status().pending)
+        val pending = JSONObject(store.snapshot()).getJSONObject(SYNC_STATE).getJSONObject("spaces")
+            .getJSONObject(binding.scope).getJSONArray("pending").getJSONObject(0)
+        dir.beforePut = null
+        dir.afterPut = { throw CancellationException() }
+        assertTrue(runCatching { client().synchronize() }.exceptionOrNull() is CancellationException)
+        assertEquals(1, mine.status().pending)
+        assertEquals(pending.getString("eventId"), events().single().id)
+        dir.afterPut = null
+        assertEquals(0, client().synchronize().sent)
+        assertEquals(0, mine.status().pending)
+        assertEquals(1, dir.writes)
+    }
+
+    @Test fun localEditDuringUploadAndStalePreviewsLeaveBothRecordsRecoverable() = runBlocking {
+        store.save(draft())
+        val mine = client()
+        val preview = mine.preview()
+        dir.add(fixture.first())
+        assertTrue(runCatching { mine.confirm(preview) }.exceptionOrNull() is WorkoutChanged)
+        assertFalse(mine.status().enabled)
+        val second = mine.preview()
+        dir.afterPut = { store.save(draft()) }
+        assertTrue(runCatching { mine.confirm(second) }.exceptionOrNull() is WorkoutChanged)
+        assertEquals(3, store.load().size)
+        dir.afterPut = null
+        mine.synchronize()
+        assertEquals(3, dir.files.size)
+        assertEquals(0, mine.status().pending)
+    }
+
+    @Test fun disconnectAndRebindNeverReuseConsentOrIssueImplicitTombstones() = runBlocking {
+        dir.add(fixture.first())
+        val mine = client()
+        mine.confirm(mine.preview())
+        mine.disable()
+        store.delete(store.load().single())
+        assertTrue(runCatching { mine.synchronize() }.isFailure)
+        mine.confirm(mine.preview())
+        assertEquals(1, store.load().size)
+        assertEquals(0, dir.writes)
+        binding = binding.copy(generation = "reconnected")
+        assertFalse(mine.status().enabled)
+        assertTrue(runCatching { mine.synchronize() }.isFailure)
+        binding = binding.copy(profile = "new-provider")
+        assertFalse(mine.status().enabled)
+        val preview = mine.preview()
+        marker = UUID.randomUUID().toString()
+        assertTrue(runCatching { mine.confirm(preview) }.exceptionOrNull() is WorkoutDisconnected)
+        assertEquals(1, store.load().size)
+        assertEquals(0, dir.writes)
+    }
+
+    @Test fun copiedMarkerInAnotherAccountDoesNotInheritConsentOrPendingDeletion() = runBlocking {
+        dir.add(fixture.first())
+        val mine = client()
+        mine.confirm(mine.preview())
+        store.delete(store.load().single())
+        assertEquals(1, mine.status().pending)
+        val oldScope = binding.scope
+        // Same provider, username, path and copied cloud space ID. Disconnect recreated the device identity.
+        binding = binding.copy(generation = "fresh-local-device")
+        assertNotEquals(oldScope, binding.scope)
+        assertFalse(mine.status().enabled)
+        assertTrue(runCatching { mine.synchronize() }.isFailure)
+        mine.confirm(mine.preview())
+        assertTrue(mine.status().enabled)
+        assertEquals(0, mine.status().pending)
+        assertEquals(0, dir.writes)
+        assertEquals(1, store.load().size)
+        val previous = JSONObject(store.snapshot()).getJSONObject(SYNC_STATE).getJSONObject("spaces")
+            .getJSONObject(oldScope).getJSONArray("pending")
+        assertEquals(1, previous.length())
+        assertTrue(previous.getJSONObject(0).isNull("workout"))
+    }
+
+    @Test fun previousEmptyFolderMustNotBeSilentlyRecreated() = runBlocking {
+        val mine = client()
+        mine.confirm(mine.preview())
+        mine.disable()
+        dir.exists = false
+        assertTrue(runCatching { mine.preview() }.exceptionOrNull() is IncompleteWorkoutHistory)
+        assertFalse(dir.exists)
+        assertEquals(0, dir.writes)
+    }
+
+    @Test fun rejectedMissingChangedOrTruncatedCloudDoesNotRewriteLocalOrUpload() = runBlocking {
+        val (a, b) = fixture
+        dir.add(a)
+        val mine = client()
+        mine.confirm(mine.preview())
+        val original = store.snapshot()
+        dir.files.clear()
+        assertTrue(runCatching { mine.synchronize() }.exceptionOrNull() is IncompleteWorkoutHistory)
+        dir.add(a.copy(payload = b.payload))
+        assertTrue(runCatching { mine.synchronize() }.exceptionOrNull() is IncompleteWorkoutHistory)
+        dir.add(a)
+        dir.afterList = { dir.add(b) }
+        assertTrue(runCatching { mine.synchronize() }.exceptionOrNull() is IncompleteWorkoutHistory)
+        dir.afterList = null
+        dir.files.remove(a.name)
+        assertTrue(runCatching { mine.synchronize() }.isFailure)
+        assertEquals(original, store.snapshot())
+        assertEquals(0, dir.writes)
+    }
+
+    @Test fun offlineEditVersusDeleteKeepsHistoryEvenWhenChoosingDeletion() = runBlocking {
+        dir.add(fixture.first())
+        val mine = client()
+        mine.confirm(mine.preview())
+        val original = store.load().single()
+        valid = false
+        store.save(original.edit())
+        assertTrue(runCatching { mine.synchronize() }.isFailure)
+        dir.add(fixture[2])
+        valid = true
+        val conflict = mine.synchronize().conflicts.single()
+        assertEquals(1, store.load().size)
+        mine.synchronize(WorkoutChoice(conflict, fixture[2].id))
+        assertTrue(store.load().isEmpty())
+        assertEquals(4, dir.files.size)
+        assertEquals(2, events().last().parents.size)
+        assertEquals(0, mine.synchronize().sent)
+    }
+
+    @Test fun duplicateIdsCyclesDanglingParentsUnknownSchemaAndBadPayloadsFailClosed() {
+        val (a, b, c) = fixture
+        fun rejected(action: () -> Any) = assertTrue(runCatching(action).isFailure)
+        rejected { WorkoutGraph(listOf(a, a.copy(payload = b.payload))) }
+        rejected { WorkoutGraph(listOf(a.copy(parents = listOf(b.id)), b)) }
+        rejected { WorkoutGraph(listOf(b)) }
+        rejected { WorkoutGraph(listOf(a, b.copy(key = UUID.randomUUID().toString()))) }
+        rejected { WorkoutGraph(List(65) { a.copy(id = UUID.randomUUID().toString()) }) }
+        rejected { c.copy(parents = emptyList()) }
+        val body = a.json().toString()
+        fun reject(value: String) = rejected { WorkoutEvent.decode(space, a.name, value) }
+        reject(body + "{}")
+        reject(body.replace("\"reps\":3", "\"reps\":3,\"reps\":3"))
+        reject(body.replace("\"schemaVersion\":1", "\"schemaVersion\":2"))
+        reject(body.replace("\"restSeconds\":90", "\"restSeconds\":6000"))
+        reject(body.replace("\"weightGrams\":1250", "\"weightGrams\":0"))
+        reject(body.replace("\"reps\":3", "\"reps\":3.5"))
+        reject(body.replace("\"eventId\"", "\"unknownField\""))
+        reject(body.replace("\"future\"", "\"futureLost\":123456789012345678901,\"future\""))
+        reject(" ".repeat(OBJECT_LIMIT + 1))
+        rejected { WorkoutEvent.decode(space, b.name, body) }
+        rejected { WorkoutEvent.decode(UUID.randomUUID().toString(), a.name, body) }
+        assertFalse(isWorkoutFile("phw1-../outside.json"))
+    }
+}

@@ -21,12 +21,16 @@ internal class UnsupportedJournal : IllegalStateException()
 internal class JournalFull : IOException()
 
 /** Private, single-process store. No access to reminder storage, jobs, credentials or backup. */
-internal class WorkoutStore(private val file: File) {
-    constructor(context: Context) : this(File(context.noBackupFilesDir, "workouts-v1.json"))
+internal class WorkoutStore(private val file: File, private val generation: (suspend () -> String?)? = null) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "workouts-v1.json"), {
+        workoutGeneration(context)
+    })
 
     companion object {
         private val lock = Any()
         private const val MAX_BYTES = 4L * 1024 * 1024
+        // Keep the original user-data budget separate from opt-in bookkeeping/outbox space.
+        private const val MAX_FILE_BYTES = MAX_BYTES * 3
     }
 
     suspend fun load(): List<Workout> = transaction()
@@ -35,7 +39,8 @@ internal class WorkoutStore(private val file: File) {
         require(draft.valid)
         val index = records.indexOfFirst { it.id == draft.id }
         val old = records.getOrNull(index)
-        if (old?.updatedAtUtc != draft.originalStamp) throw WorkoutChanged()
+        if (old?.updatedAtUtc != draft.originalStamp ||
+            old?.sourceHash != draft.sourceHash) throw WorkoutChanged()
         val timestamp = Instant.now().let { now ->
             if (old != null && now <= old.updatedAtUtc) old.updatedAtUtc.plusMillis(1) else now
         }
@@ -53,9 +58,8 @@ internal class WorkoutStore(private val file: File) {
                 catalog.exerciseId(name)
             }
             // Preserve additive v1 fields on edited objects, including individual sets.
-            val same = source?.takeIf { it.getString("exerciseId") == exerciseId }
-            val entry = if (same == null) JSONObject() else JSONObject(same.toString())
-            val before = same?.getJSONArray("sets")
+            val entry = if (source == null) JSONObject() else JSONObject(source.toString())
+            val before = entry.optJSONArray("sets")
             val sets = JSONArray()
             val grams = loadGrams(row.weight)
             row.repetitions.forEachIndexed { offset, input ->
@@ -70,11 +74,39 @@ internal class WorkoutStore(private val file: File) {
         if (old == null) workouts.put(item)
     }
 
-    suspend fun delete(workout: Workout): List<Workout> = transaction { root, records ->
-        val index = records.indexOfFirst { it.id == workout.id }
-        if (records.getOrNull(index)?.updatedAtUtc != workout.updatedAtUtc) throw WorkoutChanged()
-        root.getJSONArray("workouts").remove(index)
+    suspend fun delete(workout: Workout): List<Workout> {
+        val epoch = when {
+            generation == null -> null
+            JSONObject(snapshot()).optJSONObject(SYNC_STATE)?.has("active") != true -> ""
+            else -> generation.invoke().orEmpty()
+        }
+        return transaction { root, records ->
+            val index = records.indexOfFirst { it.id == workout.id }
+            if (records.getOrNull(index)?.sourceHash != workout.sourceHash || index < 0) throw WorkoutChanged()
+            if (root.has(SYNC_STATE)) recordWorkoutDeletion(root, workout.id.toString(), epoch)
+            root.getJSONArray("workouts").remove(index)
+        }
     }
+
+    /** Network calls never hold the journal lock. A changed snapshot invalidates a prepared merge. */
+    internal suspend fun snapshot(): String = withContext(Dispatchers.IO) {
+        synchronized(lock) { read().also { it.records() }.toString() }
+    }
+
+    internal suspend fun commit(expected: String, next: JSONObject, protect: Boolean = false) =
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                val current = read()
+                if (current.toString() != expected) throw WorkoutChanged()
+                next.records()
+                if (protect && current.getJSONArray("workouts").length() > 0) {
+                    val backup = File(requireNotNull(file.parentFile), file.name + ".before-sync")
+                    if (!backup.exists()) writeAtomic(backup, expected.encodeToByteArray())
+                    require(backup.isFile && backup.length() > 0L)
+                }
+                replace(next)
+            }
+        }
 
     private suspend fun transaction(
         change: ((JSONObject, List<Workout>) -> Unit)? = null
@@ -98,21 +130,32 @@ internal class WorkoutStore(private val file: File) {
         val size = try { Files.size(path) } catch (_: NoSuchFileException) {
             return JSONObject().put("schemaVersion", 1).put("exercises", JSONArray()).put("workouts", JSONArray())
         }
-        if (size > MAX_BYTES) throw JournalFull()
+        if (size > MAX_FILE_BYTES) throw JournalFull()
         val parser = JSONTokener(Files.readAllBytes(path).decodeToString(throwOnInvalidSequence = true))
         val root = parser.nextValue() as JSONObject
         require(parser.nextClean() == '\u0000')
         if (root.get("schemaVersion") != 1) throw UnsupportedJournal()
+        if (size > MAX_BYTES && root.userBytes() > MAX_BYTES) throw JournalFull()
         return root
+    }
+
+    private fun JSONObject.userBytes(): Int {
+        val user = JSONObject()
+        keys().forEach { key -> if (key != SYNC_STATE) user.put(key, get(key)) }
+        return user.toString().encodeToByteArray().size
     }
 
     private fun replace(root: JSONObject) {
         val bytes = root.toString().encodeToByteArray()
-        if (bytes.size > MAX_BYTES) throw JournalFull()
+        if (bytes.size > MAX_FILE_BYTES || (bytes.size > MAX_BYTES && root.userBytes() > MAX_BYTES)) throw JournalFull()
+        writeAtomic(file, bytes)
+    }
+
+    private fun writeAtomic(target: File, bytes: ByteArray) {
         val temp = File.createTempFile("workout-", ".tmp", requireNotNull(file.parentFile))
         try {
             FileOutputStream(temp).use { it.write(bytes); it.fd.sync() }
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             temp.delete()
         }
@@ -148,17 +191,20 @@ private fun JSONObject.records(): List<Workout> {
     require(ids.size == exercises.size)
     val seen = hashSetOf<UUID>()
     return rows("workouts") { item ->
-        val id = item.uuid("id")
-        require(seen.add(id))
-        val entries = item.rows("entries") { entry ->
-            val exerciseId = entry.uuid("exerciseId")
-            require(exerciseId in ids)
-            val sets = entry.rows("sets") { set ->
-                val weight = if (set.isNull("weightGrams")) null else set.get("weightGrams") as Int
-                WorkoutSet(set.get("reps") as Int, weight)
-            }
-            WorkoutEntry(exerciseId, entry.get("nameAtTime") as String, sets)
+        item.workoutRecord().also { record ->
+            require(seen.add(record.id) && record.entries.all { it.exerciseId in ids })
         }
-        Workout(id, LocalDate.parse(item.getString("localDate")), Instant.parse(item.getString("updatedAtUtc")), entries)
     }
+}
+
+internal fun JSONObject.workoutRecord(): Workout {
+    val entries = rows("entries") { entry ->
+        val sets = entry.rows("sets") { set ->
+            val weight = if (set.isNull("weightGrams")) null else set.get("weightGrams") as Int
+            WorkoutSet(set.get("reps") as Int, weight)
+        }
+        WorkoutEntry(entry.uuid("exerciseId"), entry.get("nameAtTime") as String, sets)
+    }
+    return Workout(uuid("id"), LocalDate.parse(getString("localDate")), Instant.parse(getString("updatedAtUtc")),
+        entries, digest(toString()), opt("restSeconds") as? Int)
 }

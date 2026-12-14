@@ -2,6 +2,8 @@ package dev.mishakov.pockethub.ui.workout
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,6 +69,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     val store = remember(context) { WorkoutStore(context) }
     val scope = rememberCoroutineScope()
     var workouts by remember { mutableStateOf<List<Workout>?>(null) }
+    var cloudSettings by rememberSaveable { mutableStateOf(false) }
+    var cloudRefresh by remember { mutableStateOf(0) }
     var loadAttempt by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf<WorkoutDraft?>(null) }
@@ -109,6 +113,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
         scope.launch {
             try {
                 workouts = operation()
+                cloudRefresh++
                 edit(null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -124,6 +129,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     fun back() {
         if (saving) return
         when {
+            cloudSettings -> { cloudSettings = false; workouts = null; loadAttempt++ }
             draft == null -> onBack()
             dirty -> discard = true
             else -> edit(null)
@@ -133,7 +139,18 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
 
     val current = draft
     val records = workouts
-    if (current != null && records != null) {
+    if (cloudSettings) {
+        Scaffold { insets ->
+            Column(Modifier.fillMaxSize().padding(insets)) {
+                HubHeader("Облако дневника", onBack = ::back)
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HubSpacing.page)) {
+                    HubCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(HubSpacing.card)) { WorkoutSyncPanel(moduleEnabled = true) }
+                    }
+                }
+            }
+        }
+    } else if (current != null && records != null) {
         WorkoutEditor(
             current, records.firstOrNull(), saving, error, ::back,
             onChange = { if (!saving) { draft = it; dirty = true; error = null } },
@@ -142,7 +159,10 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     } else {
         Scaffold { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
-                HubHeader("Дневник тренировок", onBack = ::back)
+                HubHeader("Дневник тренировок", onBack = ::back) {
+                    TextButton(onClick = { cloudSettings = true }, enabled = !saving && records != null,
+                        modifier = Modifier.testTag("workout-cloud-settings")) { Text("Облако") }
+                }
                 error?.let {
                     Text(it, Modifier.padding(horizontal = HubSpacing.page), color = MaterialTheme.colorScheme.error)
                 }
@@ -150,6 +170,9 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
                     if (error == null) Text("Открываем дневник…", Modifier.padding(HubSpacing.page))
                     else TextButton(onClick = { loadAttempt++ }) { Text("Повторить") }
                 } else {
+                    WorkoutSyncPanel(moduleEnabled = true, refresh = cloudRefresh) {
+                        if (!saving) workouts = store.load()
+                    }
                     WorkoutHistory(records, saving, onNew = { edit(WorkoutDraft()) },
                         onOpen = { edit(it.edit()) }, onDelete = { deleting = it })
                 }
@@ -186,7 +209,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     }
 }
 
-private fun WorkoutEntry.summary(): String {
+internal fun WorkoutEntry.summary(): String {
     val weight = sets.first().weightGrams
     val details = if (sets.all { it.weightGrams == weight }) {
         sets.joinToString(" / ") { it.reps.toString() } + (weight?.let { " · " + kgText(it) + " кг" } ?: "")
