@@ -1,10 +1,15 @@
 package dev.mishakov.pockethub
 
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -15,10 +20,17 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextRange
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.mishakov.pockethub.modules.PocketHubModule
+import dev.mishakov.pockethub.workout.MAX_WORKOUT_SETS
+import dev.mishakov.pockethub.workout.WorkoutDraft
+import dev.mishakov.pockethub.workout.WorkoutRow
 import dev.mishakov.pockethub.workout.WorkoutStore
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -84,6 +96,7 @@ class WorkoutJournalUiTest {
                 input("workout-name-0", "Движение А")
                 input("workout-reps-0-0", "9")
                 tag("workout-add-set-0").performScrollTo().performClick()
+                tag("workout-reps-0-1").assertIsFocused()
                 input("workout-reps-0-1", "6")
                 input("workout-weight-0", "4,25")
                 scenario.recreate()
@@ -107,6 +120,7 @@ class WorkoutJournalUiTest {
                 assertEquals("Движение А", field("workout-name-0"))
                 assertEquals("Движение Б", field("workout-name-1"))
                 assertEquals("", field("workout-reps-0-0"))
+                tag("workout-reps-0-0").assertIsNotFocused()
                 tag("workout-reps-0-1").assertDoesNotExist()
                 assertEquals("", field("workout-weight-0"))
                 tag("workout-remove-row-1").performScrollTo().performClick()
@@ -145,6 +159,128 @@ class WorkoutJournalUiTest {
                 assertEquals("4,25", field("workout-weight-0"))
                 assertEquals(timers, PocketHubModule.isEnabled(app, PocketHubModule.TIMERS))
             }
+        } finally {
+            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+            file.delete()
+        }
+    }
+
+    private fun keyboardTop(scenario: ActivityScenario<MainActivity>): Int {
+        var top = 0
+        scenario.onActivity { screen ->
+            val root = screen.window.decorView
+            val insets = ViewCompat.getRootWindowInsets(root)
+            if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+                top = root.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            }
+        }
+        return top
+    }
+
+    private fun tap(id: String) = tag(id).performScrollTo().assertIsDisplayed().performTouchInput { click() }
+
+    // Inject a real key: performTextInput could focus the field itself and hide the regression.
+    private fun addAndType(scenario: ActivityScenario<MainActivity>, row: Int, position: Int, digit: Int) {
+        tap("workout-add-set-$row")
+        val id = "workout-reps-$row-$position"
+        val cell = tag(id)
+        // Do not scroll, click or request focus on the new cell.
+        compose.waitUntil(15_000) {
+            val node = cell.fetchSemanticsNode()
+            val bounds = node.boundsInWindow
+            val top = keyboardTop(scenario)
+            top > 0 && node.config[SemanticsProperties.Focused] &&
+                bounds.height + 2 >= node.size.height && bounds.bottom <= top + 1
+        }
+        cell.assertIsDisplayed().assertIsFocused()
+        assertEquals("", field(id))
+        assertEquals(TextRange.Zero, cell.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit)
+        compose.waitUntil(5_000) { field(id) == digit.toString() }
+        cell.assertIsFocused()
+        assertEquals(TextRange(1), cell.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+    }
+
+    @Test
+    fun addedSetTakesInputAcrossWrappedRowsAndNeverStealsItBack() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        assertFalse(file.exists())
+        assertFalse(PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                toggleModule(true)
+                openJournal()
+                tag("workout-new").performClick()
+                tag("workout-reps-0-0").assertIsNotFocused()
+                input("workout-name-0", "Пример")
+                input("workout-weight-0", "2,5")
+                tap("workout-reps-0-0").performTextInput("8")
+                compose.waitUntil(15_000) { keyboardTop(scenario) > 0 }
+                addAndType(scenario, 0, 1, 7)
+                addAndType(scenario, 0, 2, 6)
+                addAndType(scenario, 0, 3, 5)
+                addAndType(scenario, 0, 4, 4)
+                assertEquals(listOf("8", "7", "6", "5", "4"), (0..4).map { field("workout-reps-0-$it") })
+                assertEquals("2,5", field("workout-weight-0"))
+                capture("workout-focus-wrapped")
+
+                tap("workout-add-row")
+                input("workout-name-1", "Пример")
+                tap("workout-reps-1-0").performTextInput("3")
+                addAndType(scenario, 1, 1, 2)
+                addAndType(scenario, 0, 5, 1)
+                assertEquals("2", field("workout-reps-1-1"))
+                tag("workout-reps-1-1").assertIsNotFocused()
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                tag("workout-reps-0-5").assertIsNotFocused()
+
+                tap("workout-reps-1-0").assertIsFocused()
+                compose.waitUntil(15_000) { keyboardTop(scenario) > 0 }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                compose.waitUntil(10_000) { keyboardTop(scenario) == 0 }
+                compose.onNodeWithText("Выйти без сохранения?").assertDoesNotExist()
+                tag("workout-reps-0-5").assertIsNotFocused()
+                tap("workout-remove-row-0")
+                assertEquals("3", field("workout-reps-0-0"))
+                assertEquals("2", field("workout-reps-0-1"))
+                addAndType(scenario, 0, 2, 9)
+                scenario.recreate()
+                waitFor("workout-reps-0-2")
+                assertEquals("9", field("workout-reps-0-2"))
+                tag("workout-reps-0-2").assertIsNotFocused()
+            }
+        } finally {
+            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test
+    fun openingFullExerciseDoesNotFocusOrAppendPastLimit() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        assertFalse(file.exists())
+        assertFalse(PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT))
+        try {
+            val row = WorkoutRow("Пример", List(MAX_WORKOUT_SETS) { "12" })
+            val saved = runBlocking { WorkoutStore(app).save(WorkoutDraft(rows = listOf(row))) }
+            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, true)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                openJournal()
+                tag("workout-open-0").performClick()
+                val last = MAX_WORKOUT_SETS - 1
+                tag("workout-reps-0-$last").assertIsNotFocused()
+                tag("workout-add-set-0").assertIsNotEnabled()
+                tap("workout-add-set-0")
+                tag("workout-reps-0-$MAX_WORKOUT_SETS").assertDoesNotExist()
+                tag("workout-reps-0-$last").assertIsNotFocused()
+                assertEquals("12", field("workout-reps-0-$last"))
+                tap("workout-remove-set-0")
+                tag("workout-reps-0-$last").assertDoesNotExist()
+                addAndType(scenario, 0, last, 8)
+                tag("workout-add-set-0").assertIsNotEnabled()
+                assertEquals("12", field("workout-reps-0-${last - 1}"))
+            }
+            assertEquals(saved, runBlocking { WorkoutStore(app).load() })
         } finally {
             PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
             file.delete()

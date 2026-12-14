@@ -1,0 +1,174 @@
+name: Workout focus Android CI
+
+# Isolated debug-only branch. No signing, release secrets, tags or publication.
+on:
+  push:
+    branches: ['feature/workout-focus-new-set']
+
+jobs:
+  debug-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+
+      - name: Test static release feed generator
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Restore cached Robolectric instrumented SDKs
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Prepare Robolectric instrumented SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+
+      - name: Save verified Robolectric instrumented SDKs
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Run unit tests and build debug APK
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Audit resolved Gradle dependencies against OSV
+        run: |
+          mkdir -p build
+          gradle :app:dependencies --configuration releaseRuntimeClasspath --no-daemon > build/dependencies.txt
+          python3 tools/check_dependencies.py build/dependencies.txt
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-unit-tests
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch the original 0.11.0-dev APK
+        run: |
+          mkdir -p build/legacy
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 \
+            -o build/legacy/legacy-transfer-fixture.zip \
+            'https://github.com/mishakov1c/PocketHub/releases/download/v0.12.0-beta.1/legacy-transfer-fixture.zip'
+          echo '47d04f96006875a3ec2bf4dccbc04e8f0b2b8f9e17ce6b10d90223e3a203bed4  build/legacy/legacy-transfer-fixture.zip' | sha256sum --check
+          unzip -q build/legacy/legacy-transfer-fixture.zip -d build/legacy
+
+      - name: Run Compose UI tests on Android 35
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          # The emulator action executes each line in a separate shell.
+          script: |
+            adb shell cmd uimode night yes
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            gradle :app:assembleDebugAndroidTest --no-daemon
+            bash tools/ci_install_transfer_apks.sh
+            python3 tools/ci_prepare_dev_transfer.py build/legacy/app-debug.apk
+            python3 tools/export_dev_data.py build/legacy/before.json
+            adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p files
+            adb shell -T "run-as dev.mishakov.pockethub.release.dev sh -c 'cat > files/transfer-fixture.json'" < build/legacy/before.json
+            adb shell am instrument -w -e legacyTransfer true -e class dev.mishakov.pockethub.DevDataTransferTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/legacy-transfer-test.txt
+            cat build/legacy-transfer-test.txt
+            grep -F 'OK (1 test)' build/legacy-transfer-test.txt
+            python3 tools/export_dev_data.py build/legacy/after.json
+            cmp build/legacy/before.json build/legacy/after.json
+            adb uninstall dev.mishakov.pockethub.release.dev.test
+            adb uninstall dev.mishakov.pockethub.release.dev
+            bash -c 'mkdir -p build/ui-diagnostics; adb logcat -c; adb logcat -v threadtime > build/ui-diagnostics/logcat.txt 2>&1 & logger=$!; trap "kill $logger 2>/dev/null || true" EXIT; status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys activity activities > build/ui-diagnostics/activities.txt 2>&1 || true; timeout 20s adb shell dumpsys activity processes > build/ui-diagnostics/processes.txt 2>&1 || true; timeout 20s adb shell dumpsys window > build/ui-diagnostics/window.txt 2>&1 || true; timeout 20s adb exec-out run-as dev.mishakov.pockethub.release.dev cat files/reminder-diagnostics.log > build/ui-diagnostics/reminder-diagnostics.txt 2>&1 || true; fi; exit "$status"'
+            if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
+            adb shell wm size 720x1440
+            adb shell wm density 360
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
+            cat build/compact-ui-tests.txt
+            grep -F 'OK (3 tests)' build/compact-ui-tests.txt
+            python3 tools/ci_collect_compact_screenshots.py
+            adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-tests.txt
+            cat build/compact-wallet-tests.txt
+            grep -F 'OK (2 tests)' build/compact-wallet-tests.txt
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class dev.mishakov.pockethub.WorkoutJournalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-workout-tests.txt
+            cat build/compact-workout-tests.txt
+            grep -F 'OK (3 tests)' build/compact-workout-tests.txt
+            python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("workout-focus-wrapped")'
+
+      - name: Count unit and connected UI test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          reports = {
+              "JUnit": "app/build/test-results/testDebugUnitTest",
+              "Compose UI": "app/build/outputs/androidTest-results/connected",
+          }
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for label, directory in reports.items():
+                  suites = [ElementTree.parse(path).getroot() for path in
+                            Path(directory).rglob("TEST-*.xml")]
+                  if not suites:
+                      continue
+                  totals = {key: sum(int(suite.get(key, 0)) for suite in suites)
+                            for key in ("tests", "failures", "errors", "skipped")}
+                  line = f"{label}: " + ", ".join(f"{count} {key}" for key, count in totals.items())
+                  print(line)
+                  print(line, file=summary)
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: PocketHub-ui-tests
+          path: |
+            app/build/reports/androidTests/connected/debug/
+            build/compact-ui-tests.txt
+            build/compact-wallet-tests.txt
+            build/compact-workout-tests.txt
+            build/legacy-transfer-test.txt
+            build/ui-diagnostics/
+            app/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: PocketHub-ui-screenshots
+          path: build/ui-screenshots/
+          if-no-files-found: ignore
