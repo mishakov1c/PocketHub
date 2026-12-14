@@ -66,6 +66,7 @@ private enum class SettingsSection(val tag: String, val title: String, val subti
     SYNC("sync", "Синхронизация", "Облако и конфликты", HubIcon.REPEAT),
     TIMERS("timers", "Таймеры", "Включение и звук", HubIcon.TIMER),
     WORKOUT("workout", "Дневник тренировок", "Включение и хранение записей", HubIcon.DUMBBELL),
+    WALLET("wallet", "Кошелёк", "Карты со штрихкодами и QR", HubIcon.WALLET),
     ABOUT("about", "О приложении", "Обновления и перенос данных", HubIcon.INFO)
 }
 
@@ -104,6 +105,7 @@ internal fun SettingsScreen(
                         SettingsSection.SYNC -> SyncPanel()
                         SettingsSection.TIMERS -> TimerSettings(timersEnabled, activeTimerCount, onTimersEnabledChange)
                         SettingsSection.WORKOUT -> WorkoutSettings()
+                        SettingsSection.WALLET -> WalletSettings()
                         SettingsSection.ABOUT -> {
                             UpdatePanel(updates, versionName, permissionRevision)
                             BackupPanel(onDataRestored)
@@ -183,6 +185,34 @@ private fun WorkoutSettings() {
             Text("При отключении дневника записи сохранятся.", style = MaterialTheme.typography.bodyMedium)
             Text(
                 "Записи хранятся только на этом телефоне и не входят в синхронизацию или резервную копию напоминаний.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun WalletSettings() {
+    val context = LocalContext.current
+    val module = PocketHubModule.WALLET
+    var enabled by remember(context) { mutableStateOf(PocketHubModule.isEnabled(context, module)) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Row(
+                Modifier.fillMaxWidth().testTag("settings-wallet-enabled")
+                    .toggleable(value = enabled, role = Role.Switch) { value ->
+                        PocketHubModule.setEnabled(context, module, value)
+                        enabled = PocketHubModule.isEnabled(context, module)
+                    }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Показывать на главной", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            Text("При отключении кошелька карты сохранятся.", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Карты остаются на этом телефоне и не входят в резервную копию напоминаний. " +
+                    "После удаления приложения их нужно будет добавить заново.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal']
+    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -139,6 +139,9 @@ jobs:
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
             python3 tools/ci_collect_compact_screenshots.py
+            adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-tests.txt
+            cat build/compact-wallet-tests.txt
+            grep -F 'OK (2 tests)' build/compact-wallet-tests.txt
 
       - name: Count unit and connected UI test results
         if: always()
@@ -172,6 +175,7 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
+            build/compact-wallet-tests.txt
             build/legacy-transfer-test.txt
             build/ui-diagnostics/
             app/build/outputs/androidTest-results/connected/

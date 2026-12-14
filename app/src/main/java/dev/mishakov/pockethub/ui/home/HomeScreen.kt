@@ -76,6 +76,7 @@ internal fun HomeScreen(
     onOpenReminders: () -> Unit,
     onOpenTimers: (TimerKind) -> Unit,
     onOpenWorkout: (() -> Unit)?,
+    onOpenWallet: (() -> Unit)?,
     onToggleTimer: (TimerSession) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -134,6 +135,12 @@ internal fun HomeScreen(
                     ModuleTile(
                         "Дневник тренировок", HubIcon.DUMBBELL, "Новая запись и история",
                         highlighted = false, onClick = onOpenWorkout
+                    )
+                }
+                if (onOpenWallet != null) {
+                    ModuleTile(
+                        "Кошелёк", HubIcon.WALLET, "Карты со штрихкодами и QR",
+                        highlighted = false, onClick = onOpenWallet
                     )
                 }
                 HomeSyncConflicts()

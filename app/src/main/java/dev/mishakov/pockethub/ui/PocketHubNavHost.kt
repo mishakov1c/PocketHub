@@ -22,6 +22,7 @@ import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
+import dev.mishakov.pockethub.ui.wallet.WalletScreen
 import dev.mishakov.pockethub.ui.workout.WorkoutScreen
 import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ internal fun PocketHubNavHost(
 
     when (val current = navigation.current) {
         PocketHubDestination.Home -> {
+            val walletEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WALLET) }
             val workoutEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT) }
             val rows by repository.reminders.collectAsState(initial = null)
             HomeScreen(
@@ -70,6 +72,7 @@ internal fun PocketHubNavHost(
                 sessions = timerSessions,
                 onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },
                 onOpenTimers = { navigation.navigate(PocketHubDestination.Timers(it)) },
+                onOpenWallet = if (walletEnabled) ({ navigation.navigate(PocketHubDestination.Wallet) }) else null,
                 onOpenWorkout = if (workoutEnabled) ({ navigation.navigate(PocketHubDestination.Workout) }) else null,
                 onToggleTimer = { toggleTimer(context, it) },
                 onOpenSettings = { navigation.navigate(PocketHubDestination.Settings) }
@@ -98,6 +101,14 @@ internal fun PocketHubNavHost(
             // A restored navigation stack is not permission to open a disabled module.
             if (PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT)) {
                 WorkoutScreen(onBack = { navigation.back() })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
+
+        PocketHubDestination.Wallet -> {
+            if (PocketHubModule.isEnabled(context, PocketHubModule.WALLET)) {
+                WalletScreen(onBack = { navigation.back() })
             } else {
                 LaunchedEffect(navigation) { navigation.back() }
             }
