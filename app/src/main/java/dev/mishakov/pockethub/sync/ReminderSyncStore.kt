@@ -164,7 +164,13 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         }
 
     suspend fun applyRemote(change: SyncChange): ChangeRelation =
-        ReminderRepository.mutationLock.withLock { applyRemoteLocked(change) }
+        ReminderRepository.mutationLock.withLock {
+            // A series kept only on this device ignores remote live revisions.
+            if (change.collection == ReminderSyncCollections.REMINDERS &&
+                reminders.getById(change.recordId)?.syncLocalOnly == true
+            ) return@withLock ChangeRelation.IDENTICAL
+            applyRemoteLocked(change)
+        }
 
     private suspend fun applyRemoteLocked(change: SyncChange): ChangeRelation =
         journal.applyRemote(ReminderSyncCollections.REMINDERS, change) { payload ->
@@ -207,6 +213,11 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         change: SyncChange,
         retireInvalidSlot: Boolean = false
     ): ChangeRelation = ReminderRepository.mutationLock.withLock {
+        // Occurrence changes for a series kept only on this device stay local.
+        val seriesId = affectedSeriesId(change, occurrenceCollection = true)
+        if (seriesId != null && reminders.getById(seriesId)?.syncLocalOnly == true) {
+            return@withLock ChangeRelation.IDENTICAL
+        }
         applyOccurrenceRemoteLocked(change, retireInvalidSlot)
     }
 

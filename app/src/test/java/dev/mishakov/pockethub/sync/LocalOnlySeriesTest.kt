@@ -131,6 +131,35 @@ class LocalOnlySeriesTest {
         }
     }
 
+    @Test fun directRemoteApplyIgnoresLocalOnlySeries() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            val store = ReminderSyncStore(db)
+            val changed = book.copy(title = "Облако")
+            assertEquals(
+                ChangeRelation.IDENTICAL,
+                store.applyRemote(
+                    SyncChange(book.id, SyncRevision(5, "remote"), ReminderSyncCodec.encode(changed))
+                )
+            )
+            assertEquals(book, db.reminderDao().getById(book.id))
+            val slot = requireNotNull(LocalDateTime.parse(due))
+            val id = ReminderOccurrenceIdentity.id(book.id, slot)
+            val action = ReminderOccurrenceEntity(
+                id = id, seriesId = book.id, originalSlot = due,
+                state = OccurrenceState.COMPLETED.key, effectiveLocal = "2027-12-13T08:05:00"
+            )
+            assertEquals(
+                ChangeRelation.IDENTICAL,
+                store.applyOccurrenceRemote(
+                    SyncChange(id, SyncRevision(6, "remote"), ReminderOccurrenceCodec.encode(action))
+                )
+            )
+            assertNull(db.occurrenceDao().getById(id))
+            assertTrue(db.syncDao().pending(10).isEmpty())
+        }
+    }
+
     @Test fun localOnlySeriesIsStillVisibleLocally() = runBlocking {
         database().use { db ->
             db.reminderDao().save(book)
