@@ -30,13 +30,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import dev.mishakov.pockethub.R
+import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSession
+import dev.mishakov.pockethub.ui.settings.SyncConflictEntry
+import dev.mishakov.pockethub.ui.settings.rememberSyncCloud
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubColors
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -102,6 +107,7 @@ internal fun HomeScreen(
                     highlighted = activeTimers.isNotEmpty(),
                     onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
                 )
+                HomeSyncConflicts()
                 HomeReminders(repository, occurrenceController, permissionRevision)
                 if (activeTimers.isNotEmpty()) {
                     Text(
@@ -116,6 +122,45 @@ internal fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun HomeSyncConflicts() {
+    val context = LocalContext.current
+    val database = remember(context) { ReminderDatabase.getInstance(context) }
+    SyncConflictEntry(database, rememberSyncCloud(database)) { count, open ->
+        val colors = MaterialTheme.colorScheme
+        HubCard(Modifier.fillMaxWidth(), bordered = true, borderColor = colors.error.copy(alpha = 0.5f)) {
+            Row(
+                Modifier.fillMaxWidth().testTag("home-sync-conflicts")
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (count == 1) "Открыть конфликт" else "Открыть конфликты",
+                        onClick = open
+                    )
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlineIcon(HubIcon.INFO, size = 20.dp, color = colors.error)
+                Text(
+                    syncConflictLabel(count), modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+internal fun syncConflictLabel(count: Int): String {
+    val noun = when {
+        count % 100 in 11..14 -> "конфликтов"
+        count % 10 == 1 -> "конфликт"
+        count % 10 in 2..4 -> "конфликта"
+        else -> "конфликтов"
+    }
+    return "$count $noun синхронизации"
 }
 
 @Composable

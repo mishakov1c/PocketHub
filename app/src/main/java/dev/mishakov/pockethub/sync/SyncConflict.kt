@@ -7,6 +7,10 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
 /**
@@ -128,11 +132,27 @@ internal fun describeChanged(value: String?): String {
     return parsed.format(detectedDisplay)
 }
 
+// Observe the same decodable records the chooser can actually display. Unrelated
+// changes to the journal should not cause lookups of every reminder and its history.
+internal fun observeSyncConflictViews(database: ReminderDatabase) =
+    database.syncDao().observeConflicts().distinctUntilChanged().map { rows ->
+        val (actions, series) = rows.partition { it.collection == ReminderSyncCollections.LOCAL_CONFLICT }
+        conflictViews(database, actions, series)
+    }.flowOn(Dispatchers.Default)
+
 internal suspend fun loadSyncConflictViews(database: ReminderDatabase): List<SyncConflictView> {
     val dao = database.syncDao()
+    return conflictViews(database, dao.conflicts(), dao.seriesConflicts())
+}
+
+private suspend fun conflictViews(
+    database: ReminderDatabase,
+    actions: List<SyncRecordEntity>,
+    series: List<SyncRecordEntity>
+): List<SyncConflictView> {
     val reminders = database.reminderDao()
     val occurrences = database.occurrenceDao()
-    val occurrenceViews = dao.conflicts().mapNotNull { row ->
+    val occurrenceViews = actions.mapNotNull { row ->
         val snapshot = runCatching { SyncConflictCodec.decode(row.recordId, row.payload.orEmpty()) }
             .getOrNull() ?: return@mapNotNull null
         val original = runCatching {
@@ -154,7 +174,7 @@ internal suspend fun loadSyncConflictViews(database: ReminderDatabase): List<Syn
             consequence = "Решение отправится всем устройствам. Расписание серии, история и сами напоминания не удаляются."
         )
     }
-    val seriesViews = dao.seriesConflicts().mapNotNull { row ->
+    val seriesViews = series.mapNotNull { row ->
         val snapshot = runCatching { SeriesConflictCodec.decode(row.recordId, row.payload.orEmpty()) }
             .getOrNull() ?: return@mapNotNull null
         val local = snapshot.localPayload?.let {

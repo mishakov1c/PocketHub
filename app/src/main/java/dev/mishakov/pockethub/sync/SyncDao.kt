@@ -34,6 +34,9 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection NOT IN ('local_occurrence_base', 'local_conflict', 'local_series_conflict') ORDER BY collection, recordId")
     suspend fun records(): List<SyncRecordEntity>
 
+    @Query("SELECT * FROM sync_records WHERE collection IN ('local_conflict', 'local_series_conflict') ORDER BY collection, recordId")
+    fun observeConflicts(): kotlinx.coroutines.flow.Flow<List<SyncRecordEntity>>
+
     @Query("SELECT * FROM sync_records WHERE collection = 'local_conflict' ORDER BY recordId")
     suspend fun conflicts(): List<SyncRecordEntity>
 

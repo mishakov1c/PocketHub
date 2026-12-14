@@ -1,0 +1,110 @@
+package dev.mishakov.pockethub.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import dev.mishakov.pockethub.sync.ConflictKind
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
+import dev.mishakov.pockethub.sync.SyncConflictView
+
+@Composable
+internal fun SyncConflictDialog(
+    conflict: SyncConflictView,
+    busy: Boolean,
+    onResolve: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    feedback: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val deletion = conflict.series?.kind == SeriesConflictCodec.DELETE
+    val scroll = rememberScrollState()
+    LaunchedEffect(conflict, feedback) {
+        if (feedback != null) scroll.scrollTo(0)
+    }
+    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        Surface(
+            modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column {
+                // Stay visible even when the user selected an action at the end of a long dialog.
+                if (busy) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        "Применяем решение…",
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+                // The title, details and all three choices share a single scroll range.
+                // A fixed AlertDialog button row can exceed the viewport at large font scales.
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (conflict.kind == ConflictKind.SERIES) "Конфликт напоминания" else "Конфликт действий",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    if (!busy && feedback != null) {
+                        Text(
+                            feedback,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Text(conflict.title, style = MaterialTheme.typography.titleSmall)
+                    Text(conflict.original)
+                    Text("На этом устройстве: ${conflict.local} · изменено ${conflict.localChanged}")
+                    Text("В облаке: ${conflict.remote} · изменено ${conflict.remoteChanged}")
+                    Text("Другое устройство: ${conflict.device}")
+                    Text("Обнаружено: ${conflict.detected}", style = MaterialTheme.typography.bodySmall)
+                    Text(conflict.consequence, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("sync-conflict-keep"),
+                        onClick = { onResolve(true) }
+                    ) {
+                        Text(if (deletion) "Оставить здесь" else "Оставить мой вариант", textAlign = TextAlign.Center)
+                    }
+                    OutlinedButton(
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("sync-conflict-accept"),
+                        onClick = { onResolve(false) }
+                    ) {
+                        Text(if (deletion) "Принять удаление" else "Принять облачный вариант", textAlign = TextAlign.Center)
+                    }
+                    TextButton(
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().testTag("sync-conflict-later"),
+                        onClick = onDismiss
+                    ) { Text("Решить позже") }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,176 @@
+package dev.mishakov.pockethub.ui.settings
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
+import dev.mishakov.pockethub.sync.ConflictKind
+import dev.mishakov.pockethub.sync.ConflictOutcome
+import dev.mishakov.pockethub.sync.ReminderCloudSync
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
+import dev.mishakov.pockethub.sync.SyncConflictView
+import dev.mishakov.pockethub.sync.loadSyncConflictViews
+import dev.mishakov.pockethub.sync.observeSyncConflictViews
+import dev.mishakov.pockethub.sync.syncErrorMessage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun rememberSyncCloud(
+    database: ReminderDatabase,
+    source: AndroidSyncConfigSource? = null
+): ReminderCloudSync {
+    val context = LocalContext.current
+    val testFactory = SyncPanelTestHooks.storeFactory
+    return remember(context, database, source, testFactory) {
+        val config = source ?: AndroidSyncConfigSource(context)
+        if (testFactory != null) ReminderCloudSync(context, database, config, testFactory)
+        else ReminderCloudSync(context, database, config)
+    }
+}
+
+/** Home and Settings share one picker, one captured decision and one resolution path. */
+@Composable
+internal fun SyncConflictEntry(
+    database: ReminderDatabase,
+    cloud: ReminderCloudSync,
+    busyState: MutableState<Boolean> = remember { mutableStateOf(false) },
+    onResult: (Boolean, String?) -> Unit = { _, _ -> },
+    trigger: @Composable (count: Int, open: () -> Unit) -> Unit
+) {
+    val conflicts by remember(database) { observeSyncConflictViews(database) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val scope = rememberCoroutineScope()
+    var busy by busyState
+    var showConflictList by remember { mutableStateOf(false) }
+    var activeConflict by remember { mutableStateOf<SyncConflictView?>(null) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    // A background sync can remove a conflict while the picker is open. Never
+    // replace a displayed decision silently or leave an empty picker on screen.
+    LaunchedEffect(conflicts, busy, activeConflict) {
+        if (!busy) {
+            if (conflicts.isEmpty()) showConflictList = false
+            activeConflict?.let { selected ->
+                if (conflicts.none { it.kind == selected.kind && it.recordId == selected.recordId }) {
+                    activeConflict = null
+                }
+            }
+        }
+    }
+
+    fun resolveConflict(conflict: SyncConflictView, keepLocal: Boolean) {
+        if (busy || activeConflict != conflict) return
+        busy = true
+        feedback = null
+        onResult(false, null)
+        scope.launch {
+            try {
+                val result = if (conflict.kind == ConflictKind.SERIES) {
+                    cloud.resolveSeriesConflict(
+                        conflict.recordId, keepLocal, requireNotNull(conflict.series)
+                    )
+                } else {
+                    cloud.resolveConflict(
+                        conflict.recordId, keepLocal, requireNotNull(conflict.snapshot).expectation
+                    )
+                }
+                when (result.outcome) {
+                    ConflictOutcome.RESOLVED -> {
+                        activeConflict = null
+                        val message = when {
+                            keepLocal && conflict.series?.kind == SeriesConflictCodec.DELETE ->
+                                "Напоминание сохранено только на этом устройстве. "
+                            keepLocal -> "Ваш вариант сохранён. "
+                            else -> "Принят облачный вариант. "
+                        } +
+                            "Получено: ${result.pass?.applied ?: 0}, отправлено: ${result.pass?.uploaded ?: 0}."
+                        onResult(result.pass?.conflicts == 0, message)
+                    }
+                    ConflictOutcome.STALE, ConflictOutcome.MISSING -> {
+                        activeConflict = loadSyncConflictViews(database).firstOrNull {
+                            it.kind == conflict.kind && it.recordId == conflict.recordId
+                        }
+                        feedback = if (activeConflict == null) "Конфликт уже устранён."
+                            else "Запись изменилась. Показан актуальный конфликт."
+                    }
+                    ConflictOutcome.UNSUPPORTED -> {
+                        feedback = "Срабатывание больше не входит в расписание. Примите облачный вариант."
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                feedback = "Не удалось разрешить конфликт: ${syncErrorMessage(error)}"
+            } finally {
+                feedback?.let { onResult(false, it) }
+                busy = false
+            }
+        }
+    }
+
+    if (conflicts.isNotEmpty()) {
+        trigger(conflicts.size) {
+            if (!busy && conflicts.isNotEmpty()) {
+                feedback = null
+                activeConflict = conflicts.singleOrNull()
+                showConflictList = conflicts.size > 1
+            }
+        }
+    }
+    if (showConflictList && conflicts.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showConflictList = false },
+            title = { Text("Выберите конфликт") },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    items(conflicts, key = { "${it.kind}:${it.recordId}" }) { item ->
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                if (showConflictList && !busy && item in conflicts) {
+                                    activeConflict = item
+                                    showConflictList = false
+                                }
+                            }
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall)
+                                Text(item.original, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConflictList = false }) { Text("Закрыть") }
+            }
+        )
+    }
+    activeConflict?.let { conflict ->
+        SyncConflictDialog(
+            conflict = conflict,
+            busy = busy,
+            feedback = feedback,
+            onResolve = { keepLocal -> resolveConflict(conflict, keepLocal) },
+            onDismiss = { if (!busy) activeConflict = null }
+        )
+    }
+}

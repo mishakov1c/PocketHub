@@ -54,6 +54,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.Lifecycle
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.ExerciseNameSize
@@ -64,6 +65,7 @@ import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerEngine
@@ -72,10 +74,13 @@ import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
 import dev.mishakov.pockethub.sync.SeriesConflictCodec
 import dev.mishakov.pockethub.sync.SeriesConflictSnapshot
+import dev.mishakov.pockethub.sync.SyncConflictCodec
+import dev.mishakov.pockethub.sync.SyncConflictSnapshot
 import dev.mishakov.pockethub.sync.SyncRecordEntity
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.timers.TimerService
@@ -1613,7 +1618,7 @@ class PocketHubUiTest {
                 compose.onNodeWithText(title).performClick()
                 compose.onNodeWithText(title).assertIsDisplayed()
                 compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Оставить здесь")
-                compose.onNodeWithText("Решить позже").performClick()
+                compose.onNodeWithText("Решить позже").performScrollTo().assertIsDisplayed().performClick()
             }
             assertEquals(2, runBlocking { database.syncDao().seriesConflicts().size })
         } finally {
@@ -1701,6 +1706,69 @@ class PocketHubUiTest {
             assertEquals(1, syncConnectionCount())
         } finally {
             SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun homeConflictsTrackRoomAndOpenTheResolverWithoutSettings() {
+        resetSyncState()
+        val dao = database.syncDao()
+        val tag = "home-sync-conflicts"
+        val item = ReminderEntity("home-series", "Прогулка", "2026-12-13T08:00:00", "daily", true, null, null)
+        val series = SeriesConflictSnapshot(
+            item.id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null, 10L, "pc", 5L, "phone", 1L
+        )
+        val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal)))
+        val action = ReminderOccurrenceEntity(id, item.id, item.dueLocal, "completed", item.dueLocal)
+        val conflict = SyncConflictSnapshot(
+            id, ReminderOccurrenceCodec.encode(action), 6L, "phone",
+            ReminderOccurrenceCodec.encode(action.copy(state = "skipped", effectiveLocal = null)), 11L, "pc", 1L
+        )
+        fun open(label: String) {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(tag).performScrollTo().assertTextEquals(label).performClick()
+            compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+        }
+        try {
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithTag(tag).assertDoesNotExist()
+            runBlocking {
+                // A malformed local entry must not inflate the count or open an empty chooser.
+                dao.saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT, "bad", 1L, "pc", "{}", 1))
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id, 10L, "pc", SeriesConflictCodec.encode(series), 1
+                ))
+            }
+            open("1 конфликт синхронизации")
+            compose.onNodeWithText("Конфликт напоминания").assertIsDisplayed()
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+
+            activity.moveToState(Lifecycle.State.CREATED)
+            runBlocking {
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_CONFLICT, id, 11L, "pc", SyncConflictCodec.encode(conflict), 1
+                ))
+            }
+            activity.moveToState(Lifecycle.State.RESUMED)
+            open("2 конфликта синхронизации")
+            compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+            compose.onNodeWithText("Напоминание").performClick()
+            compose.onNodeWithText("Конфликт действий").assertIsDisplayed()
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+
+            // Both choices were deferred. Another sync can clear the records while the picker is open.
+            open("2 конфликта синхронизации")
+            compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+            runBlocking {
+                dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT, id)
+                dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id)
+            }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithText("Выберите конфликт").assertDoesNotExist()
+            compose.onNodeWithTag("sync-conflict-keep").assertDoesNotExist()
+            compose.onNodeWithText("Напоминания").performScrollTo().assertIsDisplayed()
+        } finally {
             resetSyncState()
         }
     }

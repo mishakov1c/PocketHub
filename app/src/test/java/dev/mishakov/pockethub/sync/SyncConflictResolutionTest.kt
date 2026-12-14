@@ -9,6 +9,7 @@ import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import java.io.IOException
 import java.time.LocalDateTime
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -131,8 +132,11 @@ class SyncConflictResolutionTest {
                 b.action(series, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
                 left.synchronize(); right.synchronize()
                 val view = b.conflictViews().single()
+                val home = observeSyncConflictViews(b)
+                assertEquals(listOf(view), home.first())
                 val result = right.resolveConflict(id, keepLocal = true, expected = view.snapshot!!.expectation)
                 assertEquals(ConflictOutcome.RESOLVED, result.outcome)
+                assertTrue(home.first().isEmpty())
                 assertTrue(b.conflictViews().isEmpty())
                 assertTrue(b.syncDao().pending(10).isEmpty())
                 assertEquals("2026-12-13T08:05:00", b.occurrenceDao().getById(id)?.effectiveLocal)
