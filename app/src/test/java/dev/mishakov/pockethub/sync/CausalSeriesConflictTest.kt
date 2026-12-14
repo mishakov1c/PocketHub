@@ -342,6 +342,41 @@ class CausalSeriesConflictTest {
         }
     }
 
+    @Test fun reconnectSkipsRetainedSeriesAndItsHistoryButStillChecksUnrelatedReminders() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            val history = db.seriesWithHistory().first
+            engine.synchronize()
+            val series = ReminderSyncCollections.REMINDERS
+            cloud.putImmutable(SyncEnvelope(series, SyncChange(book.id, SyncRevision(20L, "pc"), null)))
+            engine.synchronize()
+            val conflict = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, conflict).outcome)
+            // Disconnect drops the old space's journal, but retains local-only data.
+            val dao = db.syncDao()
+            assertTrue(dao.pending(1).isEmpty())
+            dao.forgetRecords()
+            dao.forgetClock()
+            val other = book.copy(id = "other", title = "Прогулка")
+            db.reminderDao().save(other)
+            val empty = ReminderSyncEngine(db, Cloud()).prepareFirstSync()
+            assertEquals(1, empty.remindersToUpload)
+            assertEquals(0, empty.occurrencesToUpload)
+            val preview = engine.prepareFirstSync()
+            assertTrue(preview.conflicts.isEmpty())
+            assertEquals(1, preview.remindersToUpload)
+            assertEquals(0, preview.occurrencesToDownload)
+            assertEquals(0, preview.occurrencesToUpload)
+            val pass = engine.confirmFirstSync(preview)
+            assertEquals(1, pass.uploaded)
+            assertEquals(0, pass.conflicts)
+            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+            assertNotNull(db.occurrenceDao().getById(history))
+            assertEquals(other.id, cloud.objects.values.last().change.recordId)
+        }
+    }
+
     @Test fun legacyAndEnrichedOccurrencePayloadsStayStrict() {
         val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal))
         val id = ReminderOccurrenceIdentity.id(book.id, slot)

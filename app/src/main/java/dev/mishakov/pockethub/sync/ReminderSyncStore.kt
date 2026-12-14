@@ -52,12 +52,16 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         database.withTransaction { firstSyncStateLocked() }
     }
 
-    private suspend fun firstSyncStateLocked() = FirstSyncState(
-        reminders.getAllForBackup().associate { it.id to ReminderSyncCodec.encode(it) },
-        occurrences.getAll().associate { it.id to ReminderOccurrenceCodec.encode(it) },
-        database.syncDao().records(),
-        database.syncDao().pending(Int.MAX_VALUE)
-    )
+    private suspend fun firstSyncStateLocked(): FirstSyncState {
+        val all = reminders.getAllForBackup()
+        return FirstSyncState(
+            all.associate { it.id to ReminderSyncCodec.encode(it) },
+            occurrences.getAll().associate { it.id to ReminderOccurrenceCodec.encode(it) },
+            database.syncDao().records(),
+            database.syncDao().pending(Int.MAX_VALUE),
+            all.filter { it.syncLocalOnly }.mapTo(mutableSetOf()) { it.id }
+        )
+    }
 
     /** A complete incoming batch, including legacy bootstrap, commits as one unit. */
     suspend fun applyBatch(

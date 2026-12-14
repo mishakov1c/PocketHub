@@ -7,7 +7,8 @@ internal data class FirstSyncState(
     val reminders: Map<String, String>,
     val occurrences: Map<String, String>,
     val records: List<SyncRecordEntity>,
-    val pending: List<SyncOutboxEntity>
+    val pending: List<SyncOutboxEntity>,
+    val localOnlySeries: Set<String> = emptySet()
 )
 
 /**
@@ -33,7 +34,7 @@ internal class FirstSyncPreview private constructor(
         ): FirstSyncPreview {
             val remote = inventory.values
                 .groupBy { it.collection to it.change.recordId }
-                .mapValues { (key, changes) ->
+                .mapValuesTo(mutableMapOf()) { (key, changes) ->
                     if (key.first == ReminderSyncCollections.REMINDERS)
                         SeriesFieldMerge.merge(changes.map { it.change }).change.payload
                     else changes.winningEnvelope().change.payload
@@ -47,6 +48,21 @@ internal class FirstSyncPreview private constructor(
             }
             for ((id, payload) in local.occurrences) {
                 localPayloads[ReminderSyncCollections.OCCURRENCES to id] = payload
+            }
+            // A retained series and its slots are isolated on this device. Match
+            // bootstrap/applyBatch, but keep the full inventory for history checks
+            // and for detecting changes between preview and confirmation.
+            if (local.localOnlySeries.isNotEmpty()) {
+                val excluded = local.localOnlySeries.mapTo(mutableSetOf()) {
+                    ReminderSyncCollections.REMINDERS to it
+                }
+                for ((key, payload) in localPayloads.asSequence() + remote.asSequence()) {
+                    if (key.first == ReminderSyncCollections.OCCURRENCES && payload != null &&
+                        ReminderOccurrenceCodec.decode(key.second, payload).seriesId in local.localOnlySeries
+                    ) excluded.add(key)
+                }
+                localPayloads.keys.removeAll(excluded)
+                remote.keys.removeAll(excluded)
             }
             fun canonical(key: Pair<String, String>, payload: String?): String? =
                 payload?.let {
