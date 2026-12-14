@@ -493,8 +493,14 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 remote.revision.counter != stored.remoteCounter ||
                 remote.revision.deviceId != stored.remoteDevice
             ) return@withTransaction ConflictOutcome.STALE
+            val localAction = runCatching {
+                ReminderOccurrenceCodec.decode(recordId, stored.localPayload)
+            }.getOrNull()
+            if (localAction != null && reminders.getById(localAction.seriesId)?.syncLocalOnly == true) {
+                return@withTransaction ConflictOutcome.UNSUPPORTED
+            }
             if (keepLocal) {
-                val decoded = ReminderOccurrenceCodec.decode(recordId, stored.localPayload)
+                val decoded = localAction ?: return@withTransaction ConflictOutcome.STALE
                 val series = reminders.getById(decoded.seriesId)
                 // A series that still shows the old schedule keeps this slot
                 // valid locally; the series conflict carries the schedule

@@ -90,6 +90,28 @@ class LocalOnlySeriesTest {
         }
     }
 
+    @Test fun backupRestoreKeepsLocalOnlySeriesOffTheQueue() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val source = database()
+        val target = database()
+        try {
+            source.reminderDao().save(book)
+            source.occurrenceDao().save(occurrence())
+            val backup = dev.mishakov.pockethub.data.PocketHubBackup(context, source)
+                .export().inputStream().use { dev.mishakov.pockethub.data.PocketHubBackup.read(it) }
+            dev.mishakov.pockethub.data.PocketHubBackup(context, target).restore(backup)
+            assertNotNull(target.reminderDao().getById(book.id))
+            assertEquals(1, target.occurrenceDao().getForSeries(book.id).size)
+            assertTrue(
+                "Restoring a local-only series queued synchronization changes",
+                target.syncDao().pending(10).isEmpty()
+            )
+        } finally {
+            source.close()
+            target.close()
+        }
+    }
+
     @Test fun localOnlySeriesIsStillVisibleLocally() = runBlocking {
         database().use { db ->
             db.reminderDao().save(book)

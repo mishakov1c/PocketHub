@@ -72,9 +72,13 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                         if (existing == null) {
                             // A stale manual backup must not resurrect a synchronized deletion.
                             if (database.syncDao().record(ReminderSyncCollections.REMINDERS, it.id) != null) throw BackupConflict()
-                            journal.recordLocal(ReminderSyncCollections.REMINDERS, it.id, stampFields = true) {
+                            if (it.syncLocalOnly) {
                                 reminderDao.save(it)
-                                ReminderSyncCodec.encode(it)
+                            } else {
+                                journal.recordLocal(ReminderSyncCollections.REMINDERS, it.id, stampFields = true) {
+                                    reminderDao.save(it)
+                                    ReminderSyncCodec.encode(it)
+                                }
                             }
                         }
                     }
@@ -88,9 +92,13 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                             val series = reminderDao.getById(it.seriesId) ?: throw BackupConflict()
                             val original = it.originalDateTime() ?: throw BackupConflict()
                             if (!series.isScheduledSlot(original)) throw BackupConflict()
-                            journal.recordLocal(ReminderSyncCollections.OCCURRENCES, it.id) {
+                            if (series.syncLocalOnly) {
                                 occurrenceDao.save(it)
-                                ReminderOccurrenceCodec.encode(it)
+                            } else {
+                                journal.recordLocal(ReminderSyncCollections.OCCURRENCES, it.id) {
+                                    occurrenceDao.save(it)
+                                    ReminderOccurrenceCodec.encode(it)
+                                }
                             }
                         }
                     }
