@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.12 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.13 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.12'
-  BETA_VERSION_CODE: '28'
-  PREVIOUS_VERSION: '0.50.0-beta.11'
-  PREVIOUS_VERSION_CODE: '27'
-  PREVIOUS_APK_SHA256: '205d5557d1a2716d77008402f90f4d091fabbe47568fc11aa154d0630e7e891d'
+  BETA_VERSION: '0.50.0-beta.13'
+  BETA_VERSION_CODE: '29'
+  PREVIOUS_VERSION: '0.50.0-beta.12'
+  PREVIOUS_VERSION_CODE: '28'
+  PREVIOUS_APK_SHA256: '33d8c0fce417b141cced966ddbd293056dd3b12c92af68909f8c3c57089137a6'
 
 jobs:
   debug-build:
@@ -150,6 +150,10 @@ jobs:
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
             python3 tools/ci_collect_compact_screenshots.py
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#repeatMarkersKeepHomeAndListActionsOnCompactScreens' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-reminder-repeat.txt
+            cat build/compact-reminder-repeat.txt
+            grep -F 'OK (1 test)' build/compact-reminder-repeat.txt
+            python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("repeat-home-320"); collect("repeat-list-320")'
             adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-tests.txt
             cat build/compact-wallet-tests.txt
             grep -F 'OK (2 tests)' build/compact-wallet-tests.txt
@@ -190,6 +194,7 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
+            build/compact-reminder-repeat.txt
             build/compact-wallet-tests.txt
             build/compact-workout-tests.txt
             build/legacy-transfer-test.txt
@@ -304,7 +309,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.11 to signed 0.50.0-beta.12 on Android 35
+      - name: Upgrade published 0.50.0-beta.12 to signed 0.50.0-beta.13 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

@@ -52,6 +52,7 @@ internal fun ReminderOccurrenceDialogs(
     listTarget: OccurrenceTarget?,
     notificationRequest: ReminderActionRequest?,
     intervals: List<Int>,
+    scheduleSummary: String? = null,
     seriesActions: (@Composable () -> Unit)? = null,
     onFinished: () -> Unit
 ) {
@@ -157,6 +158,11 @@ internal fun ReminderOccurrenceDialogs(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (scheduleSummary != null) {
+                        Text(scheduleSummary, modifier = Modifier.testTag("occurrence-schedule"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (current.intervals.isNotEmpty()) {
                         TextButton(
                             modifier = Modifier.testTag("occurrence-snooze").fillMaxWidth(),

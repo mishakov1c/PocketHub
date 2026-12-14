@@ -1,8 +1,13 @@
-"""Verify signed in-place upgrade, timer preference and a non-empty local journal on a disposable emulator."""
+"""Verify signed in-place upgrade, timer preference, local journal and wallet card on a disposable emulator."""
+import os
 import re
+import struct
 import subprocess
 import sys
+import tempfile
 import time
+import zlib
+from pathlib import Path
 from xml.etree import ElementTree
 
 PACKAGE = "dev.mishakov.pockethub.release"
@@ -163,6 +168,96 @@ def seed_workout():
     verify_workout()
 
 
+def fixture_image():
+    # Synthetic EAN-8 96385074, matching the Compose wallet test. Plain grayscale, no photo or metadata.
+    left = ("0001101", "0011001", "0010011", "0111101", "0100011",
+            "0110001", "0101111", "0111011", "0110111", "0001011")
+    a = "".join(left[int(c)] for c in "9638")
+    b = "".join(left[int(c)] for c in "5074").translate(str.maketrans("01", "10"))
+    bits = "0" * 12 + "101" + a + "01010" + b + "101" + "0" * 12
+    scanline = b"\0" + b"".join((b"\0" if bit == "1" else b"\xff") * 6 for bit in bits)
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    header = struct.pack(">IIBBBBB", len(scanline) - 1, 240, 8, 0, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            chunk(b"IDAT", zlib.compress(scanline * 240)) + chunk(b"IEND", b""))
+
+
+def install_only_test_image():
+    # Never select from a real gallery. Refuse even a CI emulator if it already contains media.
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not any(
+            adb("shell", "getprop", key).strip() == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu")):
+        raise RuntimeError("The wallet fixture requires a disposable CI emulator")
+
+    def index():
+        return adb("shell", "content", "query", "--uri", "content://media/external/images/media",
+                   "--projection", "_id:_display_name")
+
+    if "No result found" not in index():
+        raise RuntimeError("Expected an empty image library on the CI emulator")
+    filename = "pockethub-upgrade-ean8.png"
+    target = "/sdcard/Pictures/" + filename
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / filename
+        path.write_bytes(fixture_image())
+        adb("push", str(path), target)
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+        "-d", "file://" + target)
+    for _ in range(20):
+        rows = [line for line in index().splitlines() if line.startswith("Row:")]
+        if len(rows) == 1 and "_display_name=" + filename in rows[0]:
+            return
+        time.sleep(0.5)
+    raise RuntimeError("The synthetic barcode was not the sole indexed image")
+
+
+def picker_thumbnail(nodes):
+    # The Android 35 system picker exposes icon_thumbnail; do not tap fixed coordinates or any other app.
+    images = [node for node in nodes
+              if re.fullmatch(r"com(?:\.google)?\.android\.providers\.media(?:\.module)?", node.get("package", ""))
+              and node.get("resource-id", "").endswith(":id/icon_thumbnail")]
+    return images[0] if len(images) == 1 else None
+
+
+def open_wallet():
+    tap(wait_for_ui(lambda nodes: label(nodes, "Кошелёк") if label(nodes, "PocketHub") is not None else None))
+
+
+def verify_wallet():
+    # FLAG_SECURE stays on. Check the named card, format and the successfully rendered barcode via semantics.
+    tap(wait_for_ui(lambda nodes: label(nodes, "CIWallet") if label(nodes, "EAN-8") is not None else None))
+    wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                and node.get("content-desc") == "Код карты, EAN-8"), None)
+                if label(nodes, "CIWallet") is not None else None)
+    print("Non-empty wallet verified via list and barcode viewer: CIWallet, EAN-8")
+
+
+def seed_wallet():
+    install_only_test_image()
+    adb("shell", "am", "force-stop", PACKAGE)
+    open_settings()
+    tap(wait_for_ui(lambda nodes: section(nodes, "Кошелёк")))
+    wait_for_ui(lambda nodes: label(nodes, "Показывать на главной"))
+    tap(wait_for_ui(lambda nodes: only_switch(nodes, "false")))
+    wait_for_ui(lambda nodes: only_switch(nodes, "true"))
+    back()
+    wait_for_ui(lambda nodes: section(nodes, "Кошелёк"))
+    back()
+    open_wallet()
+    wait_for_ui(lambda nodes: label(nodes, "Первая карта"))
+    tap(wait_for_ui(lambda nodes: label(nodes, "Добавить карту")))
+    tap(wait_for_ui(lambda nodes: label(nodes, "Выбрать изображение")))
+    tap(wait_for_ui(picker_thumbnail))
+    tap(wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                     and node.get("class") == "android.widget.EditText" and node.get("enabled") == "true"), None)
+                     if label(nodes, "EAN-8") is not None else None))
+    adb("shell", "input", "text", "CIWallet")
+    tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить") if label(nodes, "CIWallet") is not None else None))
+    verify_wallet()
+
+
 def check_version(name, code):
     package = adb("shell", "dumpsys", "package", PACKAGE)
     names = re.findall(r"(?m)^[ \t]*versionName=(\S+)[ \t]*$", package)
@@ -180,6 +275,8 @@ if __name__ == "__main__":
     timer_switch("true", previous_sections)
     if int(previous_code) >= 27:
         seed_workout()
+    if int(previous_code) >= 28:
+        seed_wallet()
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
     check_version(candidate_version, candidate_code)
@@ -193,4 +290,11 @@ if __name__ == "__main__":
         open_journal()
         verify_workout()
         print(f"Non-empty journal retained through signed {previous_version} -> {candidate_version}")
+    if int(previous_code) >= 28:
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/dev.mishakov.pockethub.MainActivity")
+        open_wallet()
+        wait_for_ui(lambda nodes: label(nodes, "Добавить в избранное: CIWallet"))
+        verify_wallet()
+        print(f"Non-empty wallet retained through signed {previous_version} -> {candidate_version}")
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

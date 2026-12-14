@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -300,6 +301,9 @@ fun RemindersScreen(
     ReminderOccurrenceDialogs(
         controller = occurrenceController,
         listTarget = actionTarget,
+        scheduleSummary = actionTarget?.let { target ->
+            reminders.firstOrNull { it.id == target.seriesId }?.scheduleSummary()
+        },
         notificationRequest = if (actionTarget == null) reminderAction else null,
         intervals = snoozeStore.intervals(),
         onFinished = {
@@ -388,18 +392,7 @@ private fun ReminderRow(
     }
     val overdue = item.active && shownTime != null && !shownTime.atZone(now.zone).isAfter(now)
     val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null
-    val repeatLabel = when (rule) {
-        RepeatRule.HOURLY -> buildString {
-            append(item.hourInterval?.let { "Каждые $it ч" } ?: rule.title)
-            if (item.quietStartHour != null && item.quietEndHour != null) {
-                append(" · Тихие часы ${quietHourLabel(item.quietStartHour)}–${quietHourLabel(item.quietEndHour)}")
-            }
-        }
-        RepeatRule.CUSTOM_WEEKDAYS -> weekdayLabels.filterIndexed { index, _ ->
-            ((item.repeatWeekdays ?: 0) and (1 shl index)) != 0
-        }.joinToString(", ").ifEmpty { rule.title }
-        else -> rule.title
-    }
+    val repeat = item.repeatLabel()
     val status = when {
         pendingException?.stateValue() == OccurrenceState.MOVED -> " · Перенесено"
         pendingException != null -> " · Отложено"
@@ -424,14 +417,9 @@ private fun ReminderRow(
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
+            ReminderWhen(shownTime?.atZone(now.zone)?.toLocalDateTime(), now.toLocalDate(), repeat)
             Text(
-                shownTime?.let { shortWhen(it.atZone(now.zone).toLocalDateTime(), now.toLocalDate()) }
-                    ?: "Нет ближайшего срабатывания",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                repeatLabel + status,
+                (repeat?.full ?: rule.title) + status,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -457,11 +445,26 @@ private val shortDate = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguage
 private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru-RU"))
 private val reminderTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
-private fun shortWhen(dateTime: LocalDateTime, today: LocalDate): String {
+@Composable
+private fun ReminderWhen(dateTime: LocalDateTime?, today: LocalDate, repeat: ReminderRepeat?) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    if (dateTime == null) {
+        ReminderTimeLine("Нет ближайшего срабатывания", repeat, color)
+        return
+    }
     val day = when (dateTime.toLocalDate()) {
         today -> "Сегодня"
         today.plusDays(1) -> "Завтра"
         else -> dateTime.format(if (dateTime.year == today.year) shortDate else longDate)
     }
-    return "$day · ${dateTime.format(reminderTime)}"
+    val time = dateTime.format(reminderTime)
+    if (repeat == null) {
+        ReminderTimeLine("$day · $time", null, color)
+        return
+    }
+    // Let the date use the entire text column; the marker and time wrap as one unit.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(day, style = MaterialTheme.typography.bodyMedium, color = color)
+        ReminderTimeLine(time, repeat, color)
+    }
 }

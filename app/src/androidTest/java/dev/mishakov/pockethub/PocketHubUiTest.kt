@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -96,6 +97,8 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -205,6 +208,96 @@ class PocketHubUiTest {
             compose.waitForIdle()
             assertEquals(false, runBlocking { database.reminderDao().getById(id)?.favorite })
         } finally { preferences.edit().putBoolean("stars", original).commit() }
+    }
+
+    @Test
+    fun repeatMarkersKeepHomeAndListActionsOnCompactScreens() {
+        val due = LocalDate.now().plusDays(2).atTime(10, 30)
+        val daily = ReminderEntity("ui-fixture-0", "Прогулка", ReminderDates.formatStorage(due),
+            "daily", true, null, null, favorite = true)
+        val once = daily.copy(id = "ui-fixture-1", title = "Забрать заказ",
+            dueLocal = ReminderDates.formatStorage(due.plusHours(1)), repeat = "once")
+        val disabled = daily.copy(id = "ui-fixture-2", title = "Длинное название для проверки переноса",
+            active = false, explicitlyActive = false, repeat = "custom_weekdays", repeatWeekdays = 21)
+        val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
+        val original = preferences.getBoolean("stars", false)
+        val density = context.resources.displayMetrics.density
+        val compactWidth = (320 * density).toInt()
+        fun marker(parent: String) = compose.onNode(
+            hasTestTag("reminder-repeat") and hasAnyAncestor(hasTestTag(parent)), useUnmergedTree = true
+        )
+        fun checkMarker(parent: String, description: String) {
+            val icon = marker(parent).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(description, icon.config[SemanticsProperties.StateDescription])
+            assertTrue(!icon.config.contains(SemanticsActions.OnClick))
+            assertEquals(16f * density, icon.size.width.toFloat(), 1f)
+            assertEquals(icon.size.width, icon.size.height)
+        }
+        fun checkMenu(summary: String) {
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("occurrence-schedule")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("occurrence-schedule").assertTextEquals(summary).assertIsDisplayed()
+            compose.onNodeWithTag("occurrence-move").assertExists()
+            compose.onNodeWithTag("occurrence-skip").assertExists()
+            compose.onNodeWithText("Закрыть").performClick()
+        }
+        try {
+            runBlocking { listOf(daily, once, disabled).forEach { reminders.save(it) } }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            activity.onActivity { host ->
+                // Constrain the real activity's Compose root, not a stand-in rendering of a row.
+                val root = host.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+                root.layoutParams = root.layoutParams.apply { width = compactWidth }
+            }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            val homeDaily = "home-actions-${daily.id}-$due"
+            val homeOnce = "home-actions-${once.id}-${due.plusHours(1)}"
+            compose.onNodeWithTag(homeOnce).performScrollTo().assertIsDisplayed()
+            marker(homeOnce).assertDoesNotExist()
+            checkMarker("home-actions-${disabled.id}-series", "Повтор: Пн, Ср, Пт")
+            checkMarker(homeDaily, "Повтор: Ежедневно")
+            compose.onNodeWithText("10:30 · Ежедневно", substring = true).assertIsDisplayed()
+            val row = compose.onNodeWithTag(homeDaily).fetchSemanticsNode()
+            assertEquals("Повтор: Ежедневно", row.config[SemanticsProperties.StateDescription])
+            assertTrue(compose.onNodeWithTag("home-reminders").fetchSemanticsNode().size.width <= compactWidth)
+            capture("repeat-home-320")
+            marker(homeDaily).performTouchInput { click() }
+            checkMenu("Повтор: Ежедневно")
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(daily.title)).fetchSemanticsNodes().isNotEmpty() }
+            val list = compose.onNodeWithTag("reminder-list")
+            assertTrue(list.fetchSemanticsNode().size.width <= compactWidth)
+            list.performScrollToNode(hasText(daily.title))
+            val cardTag = "reminder-card-${daily.id}"
+            checkMarker(cardTag, "Повтор: Ежедневно")
+            val inside = hasAnyAncestor(hasTestTag(cardTag))
+            val day = due.format(DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru-RU")))
+            val dateNode = compose.onNode(hasText(day, substring = true) and inside, useUnmergedTree = true)
+                .fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            val read = dateNode.config[SemanticsActions.GetTextLayoutResult]
+            compose.runOnIdle { assertTrue(read.action!!.invoke(layouts)) }
+            val dateLayout = layouts.single()
+            assertTrue(!dateLayout.hasVisualOverflow)
+            assertEquals(0, dateLayout.getLineForOffset(day.lastIndex))
+            val clock = compose.onNode(hasText("10:30") and inside, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val icon = marker(cardTag).fetchSemanticsNode().boundsInRoot
+            assertTrue(dateNode.boundsInRoot.bottom <= clock.top + 1f)
+            assertTrue(icon.right <= clock.left)
+            assertEquals(icon.top, clock.top, 1f)
+            capture("repeat-list-320")
+            list.performScrollToNode(hasText(once.title))
+            compose.onNodeWithTag("reminder-card-${once.id}").assertIsDisplayed()
+            marker("reminder-card-${once.id}").assertDoesNotExist()
+            compose.onNodeWithTag("occurrence-actions-${once.id}", useUnmergedTree = true)
+                .performScrollTo().performClick()
+            checkMenu("Без повтора")
+            list.performScrollToNode(hasText(disabled.title))
+            checkMarker("reminder-card-${disabled.id}", "Повтор: Пн, Ср, Пт")
+        } finally {
+            preferences.edit().putBoolean("stars", original).commit()
+        }
     }
 
     @Test

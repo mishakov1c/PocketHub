@@ -37,6 +37,15 @@ class ReleaseVersionTest {
         assertNull(selectUpdate(candidate.version, catalog, true))
         assertNull(selectUpdate(v("0.50.0-beta.13"), catalog, true))
     }
+    @Test fun walletAndRepeatUpdateIsOfferedOnlyWithBetasEnabled() {
+        val installed = v("0.50.0-beta.12")
+        val candidate = release("v0.50.0-beta.13")
+        val catalog = listOf(release("v0.50.0-beta.11"), candidate, release("v0.50.0-beta.12"))
+        assertEquals(candidate, selectUpdate(installed, catalog, true))
+        assertNull(selectUpdate(installed, catalog, false))
+        assertNull(selectUpdate(candidate.version, catalog, true))
+        assertNull(selectUpdate(v("0.50.0-beta.14"), catalog, true))
+    }
     @Test fun invalidVersions() {
         listOf("", "0.12", "0.12.0-dev", "0.12.0-beta.0", "0.12.0-beta.01",
             "0.12.0-beta.9999999999", "00.12.0").forEach {
