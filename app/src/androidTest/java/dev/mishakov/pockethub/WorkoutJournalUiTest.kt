@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -67,6 +68,15 @@ class WorkoutJournalUiTest {
         else toggle.assertIsOn().performClick().assertIsOff()
         back()
         back()
+    }
+
+    private fun finishSyntheticRun() {
+        PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+        // The last test can finish just before the runner exits. A synchronous barrier on
+        // the same preferences waits for setEnabled's apply() before the compact process starts.
+        val preferences = app.getSharedPreferences("pockethub-modules", Context.MODE_PRIVATE)
+        assertTrue(preferences.edit().commit())
+        assertFalse(PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT))
     }
 
     private fun openJournal() {
@@ -160,7 +170,7 @@ class WorkoutJournalUiTest {
                 assertEquals(timers, PocketHubModule.isEnabled(app, PocketHubModule.TIMERS))
             }
         } finally {
-            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+            finishSyntheticRun()
             file.delete()
         }
     }
@@ -250,7 +260,7 @@ class WorkoutJournalUiTest {
                 tag("workout-reps-0-2").assertIsNotFocused()
             }
         } finally {
-            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+            finishSyntheticRun()
             assertFalse(file.exists())
         }
     }
@@ -282,7 +292,7 @@ class WorkoutJournalUiTest {
             }
             assertEquals(saved, runBlocking { WorkoutStore(app).load() })
         } finally {
-            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
+            finishSyntheticRun()
             file.delete()
         }
     }
