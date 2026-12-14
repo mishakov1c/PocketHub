@@ -1,0 +1,104 @@
+package dev.mishakov.pockethub.sync
+
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
+import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class LocalOnlySeriesTest {
+    private val due = "2027-12-13T08:00:00"
+    private val book = ReminderEntity(
+        "book", "Книга", due, "daily", true, null, null, syncLocalOnly = true
+    )
+    private val clock: Clock = Clock.fixed(Instant.parse("2027-12-13T06:00:00Z"), ZoneOffset.UTC)
+
+    private fun database() = Room.inMemoryDatabaseBuilder(
+        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
+    ).build()
+
+    private suspend fun ReminderDatabase.use(block: suspend (ReminderDatabase) -> Unit) {
+        try { block(this) } finally { close() }
+    }
+
+    private fun occurrence(): ReminderOccurrenceEntity {
+        val slot = requireNotNull(LocalDateTime.parse(due))
+        return ReminderOccurrenceEntity(
+            id = ReminderOccurrenceIdentity.id(book.id, slot), seriesId = book.id,
+            originalSlot = due, state = OccurrenceState.COMPLETED.key,
+            effectiveLocal = "2027-12-13T08:05:00"
+        )
+    }
+
+    @Test fun actionsOnLocalOnlySeriesAreNotQueued() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            val repository = ReminderOccurrenceRepository(db, clock)
+            assertTrue(repository.complete(book.id, listOf(due), due).applied)
+            assertEquals(1, db.occurrenceDao().getForSeries(book.id).size)
+            assertTrue(
+                "A local-only occurrence action entered the outbox",
+                db.syncDao().pending(10).none { it.collection == ReminderSyncCollections.OCCURRENCES }
+            )
+        }
+    }
+
+    @Test fun bootstrapDoesNotQueueOccurrencesOfLocalOnlySeries() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            db.occurrenceDao().save(occurrence())
+            ReminderSyncStore(db).bootstrap()
+            assertTrue(
+                "Bootstrap queued a local-only occurrence",
+                db.syncDao().pending(10).none { it.collection == ReminderSyncCollections.OCCURRENCES }
+            )
+            assertEquals(1, db.occurrenceDao().getForSeries(book.id).size)
+        }
+    }
+
+    @Test fun deletingALocalOnlySeriesDoesNotQueueOccurrenceTombstones() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            val row = occurrence()
+            db.occurrenceDao().save(row)
+            ReminderRepository(db).delete(book.id)
+            assertNull(db.reminderDao().getById(book.id))
+            assertTrue(db.occurrenceDao().getForSeries(book.id).isEmpty())
+            assertTrue(
+                "Deleting a local-only series queued synchronization changes",
+                db.syncDao().pending(10).isEmpty()
+            )
+        }
+    }
+
+    @Test fun localOnlySeriesIsStillVisibleLocally() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            val repository = ReminderOccurrenceRepository(db, clock)
+            assertTrue(repository.complete(book.id, listOf(due), due).applied)
+            val stored = db.reminderDao().getById(book.id)
+            assertNotNull("Local-only series disappeared", stored)
+            assertTrue(stored!!.syncLocalOnly)
+            assertEquals(book.title, stored.title)
+        }
+    }
+}

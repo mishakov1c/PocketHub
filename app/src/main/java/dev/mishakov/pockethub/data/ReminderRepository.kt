@@ -44,9 +44,11 @@ class ReminderRepository private constructor(
             keepValidFor == null || slot == null ||
                 (!keepValidFor.isScheduledSlot(slot) && row.stateValue()?.isDeliverable == true)
         }
+        // A series kept only on this device must not create sync tombstones.
+        val localOnly = reminders.getById(seriesId)?.syncLocalOnly == true
         for (row in rows) {
             val sync = journal
-            if (sync == null) {
+            if (sync == null || localOnly) {
                 occurrenceDao.delete(row.id)
             } else {
                 sync.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {

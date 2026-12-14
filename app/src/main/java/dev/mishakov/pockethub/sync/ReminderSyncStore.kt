@@ -28,8 +28,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     }
 
     private suspend fun bootstrapLocked() {
-        for (item in reminders.getAllForBackup()) {
-            if (item.syncLocalOnly) continue
+        val allReminders = reminders.getAllForBackup()
+        val localOnly = allReminders.filter { it.syncLocalOnly }.mapTo(mutableSetOf()) { it.id }
+        for (item in allReminders) {
+            if (item.id in localOnly) continue
             if (database.syncDao().record(ReminderSyncCollections.REMINDERS, item.id) == null) {
                 journal.recordLocal(ReminderSyncCollections.REMINDERS, item.id, stampFields = true) {
                     ReminderSyncCodec.encode(item)
@@ -37,6 +39,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
             }
         }
         for (item in occurrences.getAll()) {
+            if (item.seriesId in localOnly) continue
             if (database.syncDao().record(ReminderSyncCollections.OCCURRENCES, item.id) == null) {
                 journal.recordLocal(ReminderSyncCollections.OCCURRENCES, item.id) {
                     ReminderOccurrenceCodec.encode(item)

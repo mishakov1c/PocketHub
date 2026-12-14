@@ -104,6 +104,11 @@ class ReminderOccurrenceRepository private constructor(
         val changed = ReminderDates.formatStorage(now().toLocalDateTime())
         if (db != null && journal != null) {
             db.withTransaction {
+                val localOnly = mutableMapOf<String, Boolean>()
+                fun isLocalOnly(seriesId: String): Boolean =
+                    localOnly.getOrPut(seriesId) {
+                        reminders.getById(seriesId)?.syncLocalOnly == true
+                    }
                 rows.forEach { row ->
                     val base = journal.localBase(ReminderSyncCollections.OCCURRENCES, row.id)
                     val prepared = row.copy(
@@ -111,9 +116,14 @@ class ReminderOccurrenceRepository private constructor(
                         baseDevice = base?.deviceId,
                         changedLocal = changed
                     )
-                    journal.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {
+                    // A series kept only on this device must not enqueue actions.
+                    if (isLocalOnly(row.seriesId)) {
                         occurrences.save(prepared)
-                        ReminderOccurrenceCodec.encode(prepared)
+                    } else {
+                        journal.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {
+                            occurrences.save(prepared)
+                            ReminderOccurrenceCodec.encode(prepared)
+                        }
                     }
                 }
                 closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
