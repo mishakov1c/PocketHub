@@ -92,7 +92,7 @@ private fun UpdateControls(controller: UpdateController, permissionRevision: Int
     if (cached) Text("Сохранённые данные. Актуальность не подтверждена.")
     if (release != null) {
         Text("Доступная версия: ${release.tag.removePrefix("v")}", style = MaterialTheme.typography.titleSmall)
-        if (release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall)
+        if (release.notes.isNotBlank()) ReleaseNotes(release.notes)
     }
     when (current) {
         UpdateState.Idle -> Unit

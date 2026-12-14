@@ -47,6 +47,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
@@ -1624,21 +1625,8 @@ class PocketHubUiTest {
         val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
             client = UpdateClient { """{"schema":1,"repository":"mishakov1c/PocketHub","releases":[]}""" })
         val automatic = controller.preferences.automaticCheck
-        val scheduler = ReminderScheduler(context, database.reminderDao(), database.occurrenceDao())
-        activity = ActivityScenario.launch(MainActivity::class.java)
         try {
-            activity.onActivity { host ->
-                host.setContent {
-                    PocketHubTheme {
-                        SettingsScreen(
-                            onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
-                            permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
-                            onTimersEnabledChange = {}, onDataRestored = {}
-                        )
-                    }
-                }
-            }
-            compose.onNodeWithTag("settings-about").performScrollTo().performClick()
+            openUpdateSettings(version, controller)
             compose.onNodeWithText("Текущая версия: $version").assertIsDisplayed()
             compose.onNodeWithText("Проверить обновления").assertIsDisplayed().performClick()
             val current = "Установлена актуальная версия для выбранного канала."
@@ -1650,6 +1638,87 @@ class PocketHubUiTest {
         } finally {
             feed.edit().putString("json", previous).commit()
         }
+    }
+
+    @Test
+    fun aboutFormatsReleaseNotesFromCatalogAndCacheAndKeepsDownloadReachable() {
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "0.50.0-beta.7"
+        val target = "0.50.0-beta.8"
+        val notes = buildString {
+            appendLine("# PocketHub $target")
+            appendLine()
+            appendLine("## Что изменилось")
+            appendLine("- **Напоминания:** настройка интервалов")
+            appendLine("* Таймеры и звук")
+            appendLine("1. Установите обновление поверх прежней версии.")
+            repeat(24) { appendLine("- Дополнительный пункт $it") }
+        }
+        val body = org.json.JSONObject.quote(notes)
+        val digest = "d".repeat(64)
+        val catalog = """
+            {"schema":1,"repository":"mishakov1c/PocketHub","releases":[{
+              "tag_name":"v$target","draft":false,"prerelease":true,"body":$body,"assets":[{
+                "name":"PocketHub-$target.apk",
+                "browser_download_url":"https://github.com/mishakov1c/PocketHub/releases/download/v$target/PocketHub-$target.apk",
+                "size":1000,"digest":"sha256:$digest"
+              }]
+            }]}
+        """.trimIndent()
+        var checks = 0
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { if (++checks == 1) catalog else throw IOException("offline") },
+            fetchApk = { _, _, _ -> throw IOException("test download") })
+        val beta = controller.preferences.includeBeta
+        try {
+            controller.preferences.includeBeta = true
+            openUpdateSettings(version, controller)
+            compose.onNodeWithTag("update-check").performClick()
+            val title = "PocketHub $target"
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+            compose.onNode(hasText(title) and heading).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Что изменилось") and heading).performScrollTo().assertIsDisplayed()
+            val item = "• Напоминания: настройка интервалов"
+            val text = compose.onNodeWithText(item).performScrollTo().assertIsDisplayed()
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            assertTrue(text.spanStyles.any {
+                it.item.fontWeight == FontWeight.Bold && text.text.substring(it.start, it.end) == "Напоминания:"
+            })
+            compose.onNodeWithText("• Таймеры и звук").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("1. Установите обновление поверх прежней версии.").performScrollTo().assertIsDisplayed()
+            capture("settings-update-notes")
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed()
+
+            // A second manual check is offline. The cached body must use exactly the same renderer.
+            compose.onNodeWithTag("update-check").performScrollTo().performClick()
+            val offline = "Сохранённые данные. Актуальность не подтверждена."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(offline)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(item).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Скачать заново")).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            controller.preferences.includeBeta = beta
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    private fun openUpdateSettings(version: String, controller: UpdateController) {
+        val scheduler = ReminderScheduler(context, database.reminderDao(), database.occurrenceDao())
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        activity.onActivity { host ->
+            host.setContent {
+                PocketHubTheme {
+                    SettingsScreen(
+                        onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
+                        permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
+                        onTimersEnabledChange = {}, onDataRestored = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("settings-about").performScrollTo().performClick()
     }
 
     @Test
