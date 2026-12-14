@@ -367,6 +367,72 @@ class WorkoutCloudTest {
         assertEquals(0, mine.synchronize().sent)
     }
 
+    /** Captured by the AppShelf .NET 8 journal Save → Push path, not handcrafted Android events. */
+    @Test fun appShelfAndPocketHubExchangeBothHistoriesAndReturnAReplayableConflictDecision() = runBlocking {
+        val history = requireNotNull(javaClass.getResourceAsStream("/tests/fixtures/duplex-windows-v1.jsonl"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertEquals("f60da1286fc022b97e17a1bacdca7fc07ab62ac932f4d13808eb8e1d4e862473", digest(history))
+        val lines = history.trimEnd().lines()
+        assertEquals(2, lines.size)
+        fun admit(body: String): WorkoutEvent {
+            val name = workoutFileName(JSONObject(body).getString("eventId"))
+            val event = WorkoutEvent.decode(space, name, body)
+            dir.exists = true
+            dir.files[name] = body
+            return event
+        }
+        val pc = admit(lines.first())
+        val phoneId = UUID.fromString("70000000-0000-4000-8000-000000000022")
+        val own = store.save(WorkoutDraft(phoneId, LocalDate.of(2026, 2, 1),
+            rows = listOf(WorkoutRow("Test A", listOf("4", "6", "8"), "2,75")))).single()
+        val phone = client()
+        val initial = phone.confirm(phone.preview())
+        assertEquals(1, initial.received)
+        assertEquals(1, initial.sent)
+        assertTrue(initial.conflicts.isEmpty())
+        val received = store.load().single { it.id.toString() == pc.key }
+        assertEquals(own.localDate, received.localDate)
+        assertEquals(75, received.restSeconds)
+        assertEquals("Test W", received.entries.single().nameAtTime)
+        assertEquals(WorkoutSet(5, 1500), received.entries.single().sets.single())
+
+        // Each client edits W1 independently, using precisely the original W1 as parent.
+        val edit = received.edit()
+        store.save(edit.copy(rows = listOf(edit.rows.single().copy(repetitions = listOf("9")))))
+        val pcEdit = admit(lines.last())
+        val conflict = client().synchronize().conflicts.single()
+        assertEquals(2, conflict.variants.size)
+        val mobile = conflict.variants.single { it.id != pcEdit.id }
+        assertEquals(listOf(pc.id), mobile.parents)
+        assertEquals(mobile.parents, pcEdit.parents)
+        assertEquals(listOf(mobile.id), conflict.local)
+        assertEquals(4, dir.files.size)
+        val choice = WorkoutChoice(conflict, mobile.id)
+        assertTrue(client().synchronize(choice).conflicts.isEmpty())
+        val result = events().last()
+        assertEquals(listOf(pcEdit.id, mobile.id).sorted(), result.parents)
+        assertEquals(mobile.payload, result.payload)
+        val reopened = store.load()
+        assertEquals(2, reopened.size)
+        assertEquals(own, reopened.single { it.id == phoneId })
+        val resolved = reopened.single { it.id == received.id }
+        assertEquals(75, resolved.restSeconds)
+        assertEquals(WorkoutSet(9, 1500), resolved.entries.single().sets.single())
+        assertEquals(5, dir.files.size)
+        val stable = dir.files.toMap()
+        assertEquals(WorkoutReport(0, 0, emptyList()), client().synchronize())
+        assertEquals(stable, dir.files)
+        assertEquals(3, dir.writes)
+
+        // Only these five in-memory, synthetic objects may leave the test. No vault or local metadata.
+        val output = File(System.getenv("GITHUB_WORKSPACE") ?: ".", "build/workout-interop/roundtrip.jsonl")
+        requireNotNull(output.parentFile).mkdirs()
+        val body = dir.files.values.joinToString("\n", postfix = "\n")
+        require(!body.contains(SYNC_STATE))
+        output.writeText(body, Charsets.UTF_8)
+        assertEquals(digest(body), digest(output.readText(Charsets.UTF_8)))
+    }
+
     @Test fun duplicateIdsCyclesDanglingParentsUnknownSchemaAndBadPayloadsFailClosed() {
         val (a, b, c) = fixture
         fun rejected(action: () -> Any) = assertTrue(runCatching(action).isFailure)

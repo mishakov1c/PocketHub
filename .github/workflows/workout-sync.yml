@@ -51,6 +51,17 @@ jobs:
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
+      - name: Verify the synthetic AppShelf return fixture
+        run: |
+          test "$(wc -l < build/workout-interop/roundtrip.jsonl)" -eq 5
+          sha256sum build/workout-interop/roundtrip.jsonl
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-workout-interop
+          path: build/workout-interop/roundtrip.jsonl
+          if-no-files-found: error
+
       - name: Audit resolved Gradle dependencies against OSV
         run: |
           mkdir -p build

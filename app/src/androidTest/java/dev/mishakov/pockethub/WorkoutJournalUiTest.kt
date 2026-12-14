@@ -1,6 +1,18 @@
 package dev.mishakov.pockethub
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import dev.mishakov.pockethub.ui.workout.WorkoutHistoryHeader
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -160,6 +172,33 @@ class WorkoutJournalUiTest {
         }
     }
 
+    @Test fun narrowHeadersKeepFullPaneNamesAndCloudControlsInRussianAndEnglish() {
+        var taps = 0
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    PocketHubTheme {
+                        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                            Column(Modifier.width(280.dp).padding(top = 40.dp)) {
+                                WorkoutHistoryHeader("Дневник тренировок", "Дневник", "Облако", true, {}) { taps++ }
+                                WorkoutHistoryHeader("Workout journal", "Journal", "Cloud", true, {}) { taps++ }
+                            }
+                        }
+                    }
+                }
+            }
+            for (name in listOf("Дневник тренировок", "Workout journal")) {
+                compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, name)).assertIsDisplayed()
+            }
+            compose.onNodeWithText("Дневник").assertIsDisplayed()
+            compose.onNodeWithText("Journal").assertIsDisplayed()
+            compose.onNodeWithText("Облако").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Cloud").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(2, taps)
+        }
+    }
+
     @Test fun workoutCloudIsOptInPreviewsMergesAndResolvesWithoutRealCredentials() {
         val file = File(app.noBackupFilesDir, "workouts-v1.json")
         val backup = File(file.path + ".before-sync")
@@ -215,6 +254,7 @@ class WorkoutJournalUiTest {
                 toggle().assertIsOff().performClick()
                 waitFor("workout-sync-confirm")
                 assertEquals(1, files.size)
+                capture("workout-cloud-preview")
                 compose.onNodeWithText("Отмена").performClick()
                 toggle().assertIsOff().performClick()
                 waitFor("workout-sync-confirm")
@@ -225,6 +265,7 @@ class WorkoutJournalUiTest {
                 tag("workout-conflicts").performScrollTo().performClick()
                 waitFor("workout-variant-0")
                 tag("workout-variant-0").performScrollTo().performClick()
+                capture("workout-cloud-conflict")
                 tag("workout-resolve").performClick()
                 compose.waitUntil(10_000) {
                     files.size == 3 && compose.onAllNodes(hasTestTag("workout-conflicts")).fetchSemanticsNodes().isEmpty()

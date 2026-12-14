@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,8 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -159,10 +165,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     } else {
         Scaffold { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
-                HubHeader("Дневник тренировок", onBack = ::back) {
-                    TextButton(onClick = { cloudSettings = true }, enabled = !saving && records != null,
-                        modifier = Modifier.testTag("workout-cloud-settings")) { Text("Облако") }
-                }
+                WorkoutHistoryHeader("Дневник тренировок", "Дневник", "Облако", !saving && records != null,
+                    onBack = ::back, onCloud = { cloudSettings = true })
                 error?.let {
                     Text(it, Modifier.padding(horizontal = HubSpacing.page), color = MaterialTheme.colorScheme.error)
                 }
@@ -206,6 +210,27 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { edit(null) }) { Text("Выйти") } },
             dismissButton = { TextButton(onClick = { discard = false }) { Text("Остаться") } }
         )
+    }
+}
+
+/** Keep the full accessible pane name while making room for the visible cloud action. */
+@Composable
+internal fun WorkoutHistoryHeader(
+    title: String, compact: String, cloud: String, enabled: Boolean, onBack: () -> Unit, onCloud: () -> Unit
+) {
+    val measure = rememberTextMeasurer()
+    val heading = MaterialTheme.typography.titleLarge
+    val button = MaterialTheme.typography.labelLarge
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics { paneTitle = title }) {
+        // Reserve the shared header paddings, back target and text button insets.
+        val controls = with(LocalDensity.current) { 100.dp.roundToPx() }
+        val full = measure.measure(AnnotatedString(title), style = heading, softWrap = false).size.width
+        val label = measure.measure(AnnotatedString(cloud), style = button, softWrap = false).size.width
+        HubHeader(if (full + label + controls <= constraints.maxWidth) title else compact, onBack = onBack) {
+            TextButton(onClick = onCloud, enabled = enabled, modifier = Modifier.testTag("workout-cloud-settings")) {
+                Text(cloud)
+            }
+        }
     }
 }
 
