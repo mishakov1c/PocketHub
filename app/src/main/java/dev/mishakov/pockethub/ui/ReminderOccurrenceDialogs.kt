@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,7 +42,7 @@ private sealed interface OccurrenceStage {
 }
 
 /**
- * One place for the occurrence action dialogs used both from the reminder list
+ * One place for the occurrence action dialogs used on Home, in the reminder list
  * and from notification actions. All availability checks are repeated against
  * the current database state, not against stale notification data.
  */
@@ -49,6 +52,7 @@ internal fun ReminderOccurrenceDialogs(
     listTarget: OccurrenceTarget?,
     notificationRequest: ReminderActionRequest?,
     intervals: List<Int>,
+    seriesActions: (@Composable () -> Unit)? = null,
     onFinished: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -142,7 +146,7 @@ internal fun ReminderOccurrenceDialogs(
             onDismissRequest = onFinished,
             title = { Text("Срабатывание напоминания") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         current.target.title.ifBlank { "Ближайшее срабатывание" },
                         style = MaterialTheme.typography.titleSmall
@@ -181,6 +185,10 @@ internal fun ReminderOccurrenceDialogs(
                             }
                         }
                     ) { Text("Пропустить") }
+                    if (seriesActions != null) {
+                        HorizontalDivider()
+                        seriesActions()
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } }
@@ -190,7 +198,7 @@ internal fun ReminderOccurrenceDialogs(
             onDismissRequest = onFinished,
             title = { Text("Отложить на") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         "Показаны только интервалы, допустимые для этого срабатывания.",
                         style = MaterialTheme.typography.bodySmall,

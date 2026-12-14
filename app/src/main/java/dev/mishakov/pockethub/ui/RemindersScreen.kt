@@ -10,7 +10,6 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,16 +32,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +48,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,17 +63,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.mishakov.pockethub.data.OccurrenceTarget
-import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
-import dev.mishakov.pockethub.data.hasSameSchedule
 import dev.mishakov.pockethub.data.reminderListEntries
 import dev.mishakov.pockethub.data.ReminderListEntry
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.RepeatRule
-import dev.mishakov.pockethub.notifications.ReminderDiagnostics
-import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.ui.theme.HubCard
@@ -95,7 +86,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,12 +109,8 @@ fun RemindersScreen(
     val context = LocalContext.current
     val snoozeStore = remember(context) { SnoozeIntervalStore.get(context) }
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    var editorOpen by rememberSaveable { mutableStateOf(false) }
-    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf<ReminderEntity?>(null) }
-    var deleteInProgress by remember { mutableStateOf(false) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    val series = rememberReminderSeriesActions(repository, scheduler)
+    val snackbar = series.snackbar
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var revealedId by remember { mutableStateOf<String?>(null) }
     var actionTarget by remember { mutableStateOf<OccurrenceTarget?>(null) }
@@ -138,8 +124,7 @@ fun RemindersScreen(
         if (rows == null) return@LaunchedEffect
         if (reminders.any { it.id == id }) {
             revealedId = null
-            editingId = id
-            editorOpen = true
+            series.edit(id)
         }
         onOpenReminderHandled()
     }
@@ -155,55 +140,8 @@ fun RemindersScreen(
         }
     }
 
-    suspend fun changeAndReschedule(change: suspend () -> Unit): Boolean =
-        withContext(Dispatchers.IO + NonCancellable) {
-            // Database transactions and scheduler work must not inherit Compose's
-            // frame dispatcher. Finish a committed edit even if the editor closes.
-            // Never wait for a snackbar in this context.
-            ReminderDiagnostics.record(context, "UI_MUTATION_START")
-            change()
-            ReminderDiagnostics.record(context, "UI_MUTATION_COMMITTED")
-            try {
-                scheduler.reconcile("ui-change")
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.e("PocketHubReminder", "Unable to update schedule after mutation", error)
-                false
-            }
-        }
-
-    fun warnIfNotScheduled(success: Boolean) {
-        if (!success) scope.launch {
-            snackbar.showSnackbar("Запись сохранена, но не удалось обновить расписание")
-        }
-    }
-
-    if (editorOpen) {
-        val id = editingId
-        val initial = reminders.firstOrNull { it.id == id }
-        if (id == null || initial != null) {
-            ReminderEditorScreen(
-                initial = initial,
-                onClose = { editorOpen = false },
-                onSave = { item, activityChanged ->
-                    val scheduleChanged = initial == null || !initial.hasSameSchedule(item)
-                    if (scheduleChanged) ReminderNotifications.cancelSeries(context, item.id)
-                    val scheduled = changeAndReschedule { repository.save(item, activeChanged = activityChanged) }
-                    editorOpen = false
-                    warnIfNotScheduled(scheduled)
-                }
-            )
-        } else {
-            BackHandler { editorOpen = false }
-            Scaffold { padding ->
-                Column(Modifier.fillMaxSize().padding(padding)) {
-                    HubHeader("Редактирование", onBack = { editorOpen = false })
-                    if (rows != null) Text("Напоминание не найдено", Modifier.padding(HubSpacing.page))
-                }
-            }
-        }
+    if (series.editorOpen) {
+        series.Editor(rows)
         if (reminderAction != null) {
             ReminderOccurrenceDialogs(
                 controller = occurrenceController,
@@ -263,7 +201,7 @@ fun RemindersScreen(
                     IconButton(onClick = { revealedId = null; diagnosticsOpen = true }) {
                         OutlineIcon(HubIcon.INFO, "Диагностика уведомлений", color = MaterialTheme.colorScheme.onSurfaceVariant, size = 20.dp)
                     }
-                    IconButton(onClick = { revealedId = null; editingId = null; editorOpen = true }) {
+                    IconButton(onClick = { revealedId = null; series.edit() }) {
                         OutlineIcon(HubIcon.ADD, "Добавить напоминание")
                     }
                 }
@@ -303,8 +241,8 @@ fun RemindersScreen(
                         modifier = Modifier.testTag("reminder-card-${item.id}").onGloballyPositioned { coordinates ->
                             reminderCoordinates[item.id] = coordinates
                         },
-                        onEdit = { revealedId = null; editingId = item.id; editorOpen = true },
-                        onDelete = { revealedId = null; deleteError = null; deleting = item }
+                        onEdit = { revealedId = null; series.edit(item.id) },
+                        onDelete = { revealedId = null; series.requestDelete(item) }
                     ) {
                         ReminderRow(
                             entry = entry,
@@ -322,9 +260,7 @@ fun RemindersScreen(
                                 revealedId = null
                                 scope.launch {
                                     try {
-                                        warnIfNotScheduled(changeAndReschedule {
-                                            repository.setActive(item.id, active)
-                                        })
+                                        series.setActive(item.id, active)
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (_: Exception) {
@@ -359,41 +295,7 @@ fun RemindersScreen(
         ReminderDiagnosticsDialog(scheduler, onDismiss = { diagnosticsOpen = false })
     }
 
-    deleting?.let { item ->
-        AlertDialog(
-            onDismissRequest = { if (!deleteInProgress) deleting = null },
-            title = { Text("Удалить напоминание?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("«" + item.title + "» будет удалено с этого устройства.")
-                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !deleteInProgress, onClick = {
-                    deleteInProgress = true
-                    deleteError = null
-                    scope.launch {
-                        try {
-                            val scheduled = changeAndReschedule { repository.delete(item.id) }
-                            ReminderNotifications.cancelSeries(context, item.id)
-                            deleting = null
-                            warnIfNotScheduled(scheduled)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            deleteError = "Не удалось удалить напоминание. Попробуйте ещё раз."
-                        } finally {
-                            deleteInProgress = false
-                        }
-                    }
-                }) { Text(if (deleteInProgress) "Удаление…" else "Удалить") }
-            },
-            dismissButton = {
-                TextButton(enabled = !deleteInProgress, onClick = { deleting = null }) { Text("Отмена") }
-            }
-        )
-    }
+    series.DeleteDialog()
 
     ReminderOccurrenceDialogs(
         controller = occurrenceController,

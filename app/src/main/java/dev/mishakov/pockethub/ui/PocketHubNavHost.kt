@@ -22,7 +22,6 @@ import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
 import dev.mishakov.pockethub.update.UpdateController
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -57,12 +56,10 @@ internal fun PocketHubNavHost(
 
     when (val current = navigation.current) {
         PocketHubDestination.Home -> {
-            val activeReminders = remember(repository) {
-                repository.reminders.map { reminders -> reminders.count { it.active } }
-            }
-            val activeReminderCount by activeReminders.collectAsState(initial = null)
+            val rows by repository.reminders.collectAsState(initial = null)
             HomeScreen(
-                activeReminderCount = activeReminderCount,
+                rows = rows,
+                scheduler = scheduler,
                 repository = repository,
                 occurrenceController = occurrenceController,
                 permissionRevision = permissionRevision,

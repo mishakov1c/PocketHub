@@ -19,12 +19,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LongState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -36,10 +38,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSession
+import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.ui.rememberReminderSeriesActions
 import dev.mishakov.pockethub.ui.settings.SyncConflictEntry
 import dev.mishakov.pockethub.ui.settings.rememberSyncCloud
 import dev.mishakov.pockethub.ui.theme.HubCard
@@ -59,9 +66,10 @@ import dev.mishakov.pockethub.ui.timers.title
 
 @Composable
 internal fun HomeScreen(
-    activeReminderCount: Int?,
-    repository: dev.mishakov.pockethub.data.ReminderRepository,
-    occurrenceController: dev.mishakov.pockethub.notifications.ReminderOccurrenceController,
+    rows: List<ReminderEntity>?,
+    repository: ReminderRepository,
+    scheduler: ReminderScheduler,
+    occurrenceController: ReminderOccurrenceController,
     permissionRevision: Int,
     timersEnabled: Boolean,
     sessions: List<TimerSession>,
@@ -70,12 +78,21 @@ internal fun HomeScreen(
     onToggleTimer: (TimerSession) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val series = rememberReminderSeriesActions(repository, scheduler)
+    val scroll = rememberScrollState()
+    val reminderState = rememberSaveableStateHolder()
+    if (series.editorOpen) {
+        series.Editor(rows)
+        return
+    }
+    series.DeleteDialog()
+    val activeReminderCount = rows?.count { it.active }
     val activeTimers = remember(sessions, timersEnabled) {
         if (timersEnabled) sessions.filter { it.isActive }.sortedBy { it.kind } else emptyList()
     }
     val clock = rememberTimerClock(activeTimers)
     val frames = rememberProgressFrames(activeTimers.any { it.isRunning })
-    Scaffold { insets ->
+    Scaffold(snackbarHost = { SnackbarHost(series.snackbar) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
             HubHeader("PocketHub", leading = {
                 Image(
@@ -87,7 +104,7 @@ internal fun HomeScreen(
                 IconButton(onClick = onOpenSettings) { OutlineIcon(HubIcon.SETTINGS, "Настройки") }
             }
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                Modifier.fillMaxWidth().verticalScroll(scroll)
                     .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
                 verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
             ) {
@@ -95,7 +112,12 @@ internal fun HomeScreen(
                     "Напоминания", HubIcon.BELL,
                     activeReminderCount?.let { "Активных: $it" } ?: "Расписание и уведомления",
                     highlighted = (activeReminderCount ?: 0) > 0,
-                    onClick = onOpenReminders
+                    onClick = onOpenReminders,
+                    trailing = {
+                        IconButton(onClick = { series.edit() }, modifier = Modifier.testTag("home-add")) {
+                            OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 )
                 ModuleTile(
                     "Таймеры", HubIcon.TIMER,
@@ -108,7 +130,9 @@ internal fun HomeScreen(
                     onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
                 )
                 HomeSyncConflicts()
-                HomeReminders(repository, occurrenceController, permissionRevision)
+                reminderState.SaveableStateProvider("home-reminders") {
+                    HomeReminders(rows.orEmpty(), occurrenceController, permissionRevision, series)
+                }
                 if (activeTimers.isNotEmpty()) {
                     Text(
                         "Активные таймеры",
@@ -169,7 +193,8 @@ private fun ModuleTile(
     icon: HubIcon,
     subtitle: String,
     highlighted: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     HubCard(
@@ -186,7 +211,8 @@ private fun ModuleTile(
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
+            if (trailing != null) trailing()
+            else OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
         }
     }
 }

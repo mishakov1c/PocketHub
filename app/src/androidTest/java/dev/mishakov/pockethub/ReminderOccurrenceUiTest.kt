@@ -2,6 +2,7 @@ package dev.mishakov.pockethub
 
 import android.Manifest
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -9,18 +10,22 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.model.SnoozeIntervals
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
@@ -28,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -43,10 +49,13 @@ class ReminderOccurrenceUiTest {
     private val reminders get() = ReminderRepository(database)
     private val snoozeStore get() = SnoozeIntervalStore.get(context)
     private lateinit var activity: ActivityScenario<MainActivity>
-    private val fixtureIds = listOf("ui-occ-move", "ui-occ-skip", "ui-occ-undo")
+    private val fixtureIds = listOf("ui-occ-move", "ui-occ-skip", "ui-occ-undo", "ui-home-star", "ui-home-slots")
+    private val homePrefs get() = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
+    private var originalStars = false
 
     @Before
     fun prepare() {
+        originalStars = homePrefs.getBoolean("stars", false)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
             context.packageName, Manifest.permission.POST_NOTIFICATIONS
@@ -62,6 +71,7 @@ class ReminderOccurrenceUiTest {
     @After
     fun cleanUp() {
         if (::activity.isInitialized) activity.close()
+        homePrefs.edit().putBoolean("stars", originalStars).commit()
         snoozeStore.restoreDefaults()
         runBlocking { fixtureIds.forEach { reminders.delete(it) } }
     }
@@ -90,6 +100,130 @@ class ReminderOccurrenceUiTest {
                 compose.onAllNodes(hasTestTag("home-done-$id-$due")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(time, runBlocking { database.reminderDao().getById(id)?.dueLocal })
+    }
+
+    @Test
+    fun homePlusCreatesInTheSharedEditorAndReturnsHome() {
+        val title = "UI создание с главной " + System.nanoTime()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            tap("home-add")
+            compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-title").performTextInput(title)
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            tap("setting-Дата")
+            compose.onNodeWithTag("date-tomorrow").performClick()
+            compose.onNodeWithText("Готово").performClick()
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            awaitTag("home-add")
+            compose.onNodeWithTag("reminder-list").assertDoesNotExist()
+            val item = runBlocking { reminders.dao.getAllForBackup().single { it.title == title } }
+            assertTrue(item.active)
+        } finally {
+            runBlocking {
+                reminders.dao.getAllForBackup().filter { it.title == title }.forEach { reminders.delete(it.id) }
+            }
+        }
+    }
+
+    @Test
+    fun homeFavoritesEditSkipAndConfirmDeletionWithoutInventingAnotherSlot() {
+        val id = "ui-home-star"
+        val due = LocalDate.now().plusDays(2).atTime(12, 0)
+        val time = ReminderDates.formatStorage(due)
+        seed(ReminderEntity(id, "UI избранное", time, "once", true, null, null, favorite = true))
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-1")
+        tap("home-actions-$id-$due")
+        awaitTag("home-edit")
+        compose.onNodeWithTag("occurrence-snooze").assertDoesNotExist()
+        tap("home-edit")
+        compose.onNodeWithTag("reminder-title").performTextClearance()
+        compose.onNodeWithTag("reminder-title").performTextInput("UI новое название")
+        compose.onNodeWithTag("reminder-title").performImeAction()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        awaitTag("home-actions-$id-$due")
+        val edited = runBlocking { database.reminderDao().getById(id)!! }
+        assertEquals("UI новое название", edited.title)
+        assertEquals(time, edited.dueLocal)
+        assertTrue(edited.favorite)
+
+        tap("home-actions-$id-$due")
+        tap("occurrence-skip")
+        awaitTag("home-actions-$id-series")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("occurrence-skip")).fetchSemanticsNodes().isEmpty()
+        }
+        val exception = runBlocking { database.occurrenceDao().getForSeries(id).single() }
+        assertEquals(time, exception.originalSlot)
+        assertEquals(OccurrenceState.SKIPPED.key, exception.state)
+        tap("home-actions-$id-series")
+        compose.onNodeWithTag("occurrence-skip").assertDoesNotExist()
+        compose.onNodeWithTag("occurrence-move").assertDoesNotExist()
+        compose.onNodeWithTag("occurrence-snooze").assertDoesNotExist()
+        tap("home-delete")
+        compose.onNodeWithText("Удалить напоминание?").assertIsDisplayed()
+        compose.onNodeWithText("Отмена").performClick()
+        assertNotNull(runBlocking { database.reminderDao().getById(id) })
+        tap("home-actions-$id-series")
+        tap("home-delete")
+        compose.onNodeWithText("Удалить").performClick()
+        compose.waitUntil(5_000) {
+            !ReminderRepository.mutationLock.isLocked &&
+                compose.onAllNodes(hasText("Удалить напоминание?")).fetchSemanticsNodes().isEmpty()
+        }
+        assertNull(runBlocking { database.reminderDao().getById(id) })
+        assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
+    }
+
+    @Test
+    fun homeMovesTheSelectedOriginalSlotEvenWhenTwoOccurrencesHaveTheSameTime() {
+        val day = LocalDate.now()
+        val id = "ui-home-slots"
+        val first = day.minusDays(2).atStartOfDay()
+        val second = day.minusDays(1).atStartOfDay()
+        val anchor = ReminderDates.formatStorage(first)
+        val effective = ReminderDates.formatStorage(day.atStartOfDay())
+        seed(ReminderEntity(id, "UI два срабатывания", anchor, "daily", true, null, null, lastHandledLocal = effective))
+        runBlocking {
+            for (slot in listOf(first, second)) {
+                database.occurrenceDao().save(ReminderOccurrenceEntity(
+                    id = ReminderOccurrenceIdentity.id(id, slot), seriesId = id,
+                    originalSlot = ReminderDates.formatStorage(slot), state = OccurrenceState.MOVED.key,
+                    effectiveLocal = effective, deliveredLocal = effective
+                ))
+            }
+        }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-0")
+        awaitTag("home-done-$id-$first")
+        awaitTag("home-snooze-$id-$second")
+        tap("home-actions-$id-$second")
+        tap("occurrence-move")
+        compose.onNodeWithTag("date-tomorrow").performClick()
+        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithText("Готово").performClick()
+        val target = ReminderDates.formatStorage(day.plusDays(1).atStartOfDay())
+        compose.waitUntil(5_000) {
+            !ReminderRepository.mutationLock.isLocked &&
+                compose.onAllNodes(hasText("Время")).fetchSemanticsNodes().isEmpty() &&
+                runBlocking { database.occurrenceDao().getById(ReminderOccurrenceIdentity.id(id, second))?.effectiveLocal == target }
+        }
+        val stored = runBlocking { database.occurrenceDao().getForSeries(id) }
+        assertEquals(2, stored.size)
+        assertEquals(effective, stored.first().effectiveLocal)
+        assertEquals(ReminderDates.formatStorage(second), stored.last().originalSlot)
+        assertEquals(target, stored.last().effectiveLocal)
+        assertEquals(anchor, runBlocking { database.reminderDao().getById(id)?.dueLocal })
+    }
+
+    private fun awaitTag(tag: String) {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun tap(tag: String) {
+        awaitTag(tag)
+        compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
     }
 
     @Test
