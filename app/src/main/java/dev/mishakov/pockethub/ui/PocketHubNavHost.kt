@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,7 @@ import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
+import dev.mishakov.pockethub.ui.workout.WorkoutScreen
 import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.launch
 
@@ -56,6 +58,7 @@ internal fun PocketHubNavHost(
 
     when (val current = navigation.current) {
         PocketHubDestination.Home -> {
+            val workoutEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT) }
             val rows by repository.reminders.collectAsState(initial = null)
             HomeScreen(
                 rows = rows,
@@ -67,6 +70,7 @@ internal fun PocketHubNavHost(
                 sessions = timerSessions,
                 onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },
                 onOpenTimers = { navigation.navigate(PocketHubDestination.Timers(it)) },
+                onOpenWorkout = if (workoutEnabled) ({ navigation.navigate(PocketHubDestination.Workout) }) else null,
                 onToggleTimer = { toggleTimer(context, it) },
                 onOpenSettings = { navigation.navigate(PocketHubDestination.Settings) }
             )
@@ -89,6 +93,15 @@ internal fun PocketHubNavHost(
             initialTab = current.tab,
             onBack = { navigation.back() }
         )
+
+        PocketHubDestination.Workout -> {
+            // A restored navigation stack is not permission to open a disabled module.
+            if (PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT)) {
+                WorkoutScreen(onBack = { navigation.back() })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
 
         PocketHubDestination.Settings -> SettingsScreen(
             onBack = { navigation.back() },
