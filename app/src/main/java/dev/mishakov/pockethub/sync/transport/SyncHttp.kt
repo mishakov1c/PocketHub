@@ -29,7 +29,7 @@ internal interface SyncHttp {
 }
 
 /** Never follow redirects or send authentication outside the explicit request URL. */
-internal class OkHttpSyncHttp : SyncHttp {
+internal class OkHttpSyncHttp(private val strictUtf8: Boolean = false) : SyncHttp {
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -53,7 +53,9 @@ internal class OkHttpSyncHttp : SyncHttp {
                 val source = responseBody.source()
                 val max = 8L * 1024 * 1024
                 if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
-                SyncHttpResponse(response.code, source.readUtf8())
+                SyncHttpResponse(response.code, if (strictUtf8) {
+                    source.readByteArray().decodeToString(throwOnInvalidSequence = true)
+                } else source.readUtf8())
             }
         } catch (_: java.net.SocketTimeoutException) {
             throw java.net.SocketTimeoutException("Cloud request timed out")

@@ -1,4 +1,4 @@
-"""Verify the signed in-place upgrade and a persisted timer setting on a disposable emulator."""
+"""Verify signed in-place upgrade, timer preference and a non-empty local journal on a disposable emulator."""
 import re
 import subprocess
 import sys
@@ -109,6 +109,60 @@ def open_settings():
     tap(wait_for_ui(lambda nodes: next((node for node in nodes if node.get("content-desc") == "Настройки"), None)))
 
 
+def back():
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
+def open_journal():
+    # The settings row has the same title. Only click the Home tile.
+    tap(wait_for_ui(lambda nodes: label(nodes, "Дневник тренировок")
+                    if label(nodes, "PocketHub") is not None else None))
+    return wait_for_ui(lambda nodes: label(nodes, "Записать тренировку"))
+
+
+def workout_fields(nodes):
+    fields = [node for node in nodes if node.get("package") == PACKAGE
+              and node.get("class") == "android.widget.EditText" and node.get("enabled") == "true"]
+    if len(fields) != 3:
+        return None
+    return sorted(fields, key=lambda x: int(re.findall(r"\d+", x.attrib["bounds"])[1]))
+
+
+def verify_workout():
+    # Check the on-disk record through the actual history and editor, not just the module toggle.
+    expected = "CITest: 7 · 2 кг"
+    item = wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                         and any(expected.casefold() in node.get(attr, "").casefold()
+                                 for attr in ("text", "content-desc"))), None))
+    tap(item)
+    fields = wait_for_ui(workout_fields)
+    for field, value in zip(fields, ("CITest", "7", "2")):
+        if field.get("text", "").strip().casefold() != value.casefold():
+            raise RuntimeError(f"Unexpected synthetic journal field: {field.attrib}")
+    print("Non-empty workout verified via history and editor: CITest, 7 reps, 2 kg")
+
+
+def seed_workout():
+    # A disposable AVD only. Create the fixture with the previous official APK's own UI.
+    if not any(adb("shell", "getprop", key).strip() == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu")):
+        raise RuntimeError("The journal upgrade fixture requires the CI emulator")
+    back()
+    tap(wait_for_ui(lambda nodes: section(nodes, "Дневник тренировок")))
+    wait_for_ui(lambda nodes: label(nodes, "Показывать на главной"))
+    tap(wait_for_ui(lambda nodes: only_switch(nodes, "false")))
+    wait_for_ui(lambda nodes: only_switch(nodes, "true"))
+    back()
+    wait_for_ui(lambda nodes: section(nodes, "Дневник тренировок"))
+    back()
+    tap(open_journal())
+    adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+    for position, text in enumerate(("CITest", "7", "2")):
+        tap(wait_for_ui(workout_fields)[position])
+        adb("shell", "input", "text", text)
+    tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить")))
+    verify_workout()
+
+
 def check_version(name, code):
     package = adb("shell", "dumpsys", "package", PACKAGE)
     names = re.findall(r"(?m)^[ \t]*versionName=(\S+)[ \t]*$", package)
@@ -124,6 +178,8 @@ if __name__ == "__main__":
     previous_sections = open_timer_settings(previous_code)
     tap(timer_switch("false", previous_sections))
     timer_switch("true", previous_sections)
+    if int(previous_code) >= 27:
+        seed_workout()
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
     check_version(candidate_version, candidate_code)
@@ -131,4 +187,10 @@ if __name__ == "__main__":
     timer_switch("true", candidate_sections)
     if candidate_sections:
         verify_update_entry(candidate_version)
+    if int(previous_code) >= 27:
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/dev.mishakov.pockethub.MainActivity")
+        open_journal()
+        verify_workout()
+        print(f"Non-empty journal retained through signed {previous_version} -> {candidate_version}")
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

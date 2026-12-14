@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.11 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.12 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.11'
-  BETA_VERSION_CODE: '27'
-  PREVIOUS_VERSION: '0.50.0-beta.10'
-  PREVIOUS_VERSION_CODE: '26'
-  PREVIOUS_APK_SHA256: '431c6aa24342711b427832216f42530eae0e3ad92001dc992d9c0cc3c7b8a3e4'
+  BETA_VERSION: '0.50.0-beta.12'
+  BETA_VERSION_CODE: '28'
+  PREVIOUS_VERSION: '0.50.0-beta.11'
+  PREVIOUS_VERSION_CODE: '27'
+  PREVIOUS_APK_SHA256: '205d5557d1a2716d77008402f90f4d091fabbe47568fc11aa154d0630e7e891d'
 
 jobs:
   debug-build:
@@ -70,6 +70,17 @@ jobs:
 
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Verify the synthetic AppShelf return fixture
+        run: |
+          test "$(wc -l < build/workout-interop/roundtrip.jsonl)" -eq 5
+          sha256sum build/workout-interop/roundtrip.jsonl
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-workout-interop
+          path: build/workout-interop/roundtrip.jsonl
+          if-no-files-found: error
 
       - name: Audit resolved Gradle dependencies against OSV
         run: |
@@ -142,6 +153,10 @@ jobs:
             adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-tests.txt
             cat build/compact-wallet-tests.txt
             grep -F 'OK (2 tests)' build/compact-wallet-tests.txt
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class dev.mishakov.pockethub.WorkoutJournalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-workout-tests.txt
+            cat build/compact-workout-tests.txt
+            grep -F 'OK (6 tests)' build/compact-workout-tests.txt
+            python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("workout-focus-wrapped"); collect("workout-cloud-preview"); collect("workout-cloud-conflict")'
 
       - name: Count unit and connected UI test results
         if: always()
@@ -176,6 +191,7 @@ jobs:
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
             build/compact-wallet-tests.txt
+            build/compact-workout-tests.txt
             build/legacy-transfer-test.txt
             build/ui-diagnostics/
             app/build/outputs/androidTest-results/connected/
@@ -288,7 +304,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.10 to signed 0.50.0-beta.11 on Android 35
+      - name: Upgrade published 0.50.0-beta.11 to signed 0.50.0-beta.12 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

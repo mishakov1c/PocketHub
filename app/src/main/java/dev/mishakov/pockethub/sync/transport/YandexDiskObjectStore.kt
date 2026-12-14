@@ -12,8 +12,9 @@ import org.json.JSONObject
 internal class YandexDiskObjectStore(
     private val folder: String,
     token: String,
-    private val http: SyncHttp = OkHttpSyncHttp()
-) : ImmutableObjectStore {
+    private val http: SyncHttp = OkHttpSyncHttp(),
+    private val journal: Boolean = false
+) : WorkoutDirectory {
     private val auth = "OAuth $token"
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
@@ -22,25 +23,48 @@ internal class YandexDiskObjectStore(
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
 
-    override suspend fun listNames(): List<String> {
+    override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
+
+    override suspend fun listIfPresent(): List<String>? {
+        require(journal)
+        return inventory(true)
+    }
+
+    override suspend fun createFolder() {
+        require(journal)
+        val url = base.newBuilder().addQueryParameter("path", folder).build()
+        http.request("PUT", url, auth, body = "").expect(201, 409)
+    }
+
+    private suspend fun inventory(allowMissing: Boolean): List<String>? {
         var offset = 0
         val names = linkedSetOf<String>()
+        val seen = hashSetOf<String>()
+        var firstTotal: Int? = null
         while (true) {
             val url = base.newBuilder().addQueryParameter("path", folder)
                 .addQueryParameter("limit", "100")
                 .addQueryParameter("offset", offset.toString())
                 .addQueryParameter("sort", "name").build()
-            val root = JSONObject(http.request("GET", url, auth).expect(200).body)
+            val response = http.request("GET", url, auth)
+            if (allowMissing && offset == 0 && response.status == 404) return null
+            val root = JSONObject(response.expect(200).body)
             require(root.getString("type") == "dir")
             val embedded = root.getJSONObject("_embedded")
             require(embedded.getInt("offset") == offset)
             val items = embedded.getJSONArray("items")
             val total = embedded.getInt("total")
             require(total >= 0 && items.length() <= 100)
+            if (journal) {
+                require(total <= dev.mishakov.pockethub.workout.EVENT_LIMIT && offset + items.length() <= total)
+                require(firstTotal == null || firstTotal == total)
+                firstTotal = total
+            }
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
-                if (name.startsWith("ph1-") || name == SyncSpaceIdentity.OBJECT_NAME) {
+                if (journal) require(seen.add(name))
+                if (inventoryObject(name, journal)) {
                     require(item.getString("type") == "file")
                     names.add(name)
                 }
@@ -74,7 +98,7 @@ internal class YandexDiskObjectStore(
         parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(SyncWire.isChangeName(name) || name == SyncSpaceIdentity.OBJECT_NAME)
+        require(acceptsCloudObject(name, journal))
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }

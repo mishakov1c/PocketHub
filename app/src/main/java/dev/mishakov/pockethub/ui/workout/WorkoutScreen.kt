@@ -2,7 +2,10 @@ package dev.mishakov.pockethub.ui.workout
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,8 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -67,6 +75,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     val store = remember(context) { WorkoutStore(context) }
     val scope = rememberCoroutineScope()
     var workouts by remember { mutableStateOf<List<Workout>?>(null) }
+    var cloudSettings by rememberSaveable { mutableStateOf(false) }
+    var cloudRefresh by remember { mutableStateOf(0) }
     var loadAttempt by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf<WorkoutDraft?>(null) }
@@ -109,6 +119,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
         scope.launch {
             try {
                 workouts = operation()
+                cloudRefresh++
                 edit(null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -124,6 +135,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     fun back() {
         if (saving) return
         when {
+            cloudSettings -> { cloudSettings = false; workouts = null; loadAttempt++ }
             draft == null -> onBack()
             dirty -> discard = true
             else -> edit(null)
@@ -133,7 +145,18 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
 
     val current = draft
     val records = workouts
-    if (current != null && records != null) {
+    if (cloudSettings) {
+        Scaffold { insets ->
+            Column(Modifier.fillMaxSize().padding(insets)) {
+                HubHeader("Облако дневника", onBack = ::back)
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HubSpacing.page)) {
+                    HubCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(HubSpacing.card)) { WorkoutSyncPanel(moduleEnabled = true) }
+                    }
+                }
+            }
+        }
+    } else if (current != null && records != null) {
         WorkoutEditor(
             current, records.firstOrNull(), saving, error, ::back,
             onChange = { if (!saving) { draft = it; dirty = true; error = null } },
@@ -142,7 +165,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     } else {
         Scaffold { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
-                HubHeader("Дневник тренировок", onBack = ::back)
+                WorkoutHistoryHeader("Дневник тренировок", "Дневник", "Облако", !saving && records != null,
+                    onBack = ::back, onCloud = { cloudSettings = true })
                 error?.let {
                     Text(it, Modifier.padding(horizontal = HubSpacing.page), color = MaterialTheme.colorScheme.error)
                 }
@@ -150,6 +174,9 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
                     if (error == null) Text("Открываем дневник…", Modifier.padding(HubSpacing.page))
                     else TextButton(onClick = { loadAttempt++ }) { Text("Повторить") }
                 } else {
+                    WorkoutSyncPanel(moduleEnabled = true, refresh = cloudRefresh) {
+                        if (!saving) workouts = store.load()
+                    }
                     WorkoutHistory(records, saving, onNew = { edit(WorkoutDraft()) },
                         onOpen = { edit(it.edit()) }, onDelete = { deleting = it })
                 }
@@ -186,7 +213,28 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     }
 }
 
-private fun WorkoutEntry.summary(): String {
+/** Keep the full accessible pane name while making room for the visible cloud action. */
+@Composable
+internal fun WorkoutHistoryHeader(
+    title: String, compact: String, cloud: String, enabled: Boolean, onBack: () -> Unit, onCloud: () -> Unit
+) {
+    val measure = rememberTextMeasurer()
+    val heading = MaterialTheme.typography.titleLarge
+    val button = MaterialTheme.typography.labelLarge
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics { paneTitle = title }) {
+        // Reserve the shared header paddings, back target and text button insets.
+        val controls = with(LocalDensity.current) { 100.dp.roundToPx() }
+        val full = measure.measure(AnnotatedString(title), style = heading, softWrap = false).size.width
+        val label = measure.measure(AnnotatedString(cloud), style = button, softWrap = false).size.width
+        HubHeader(if (full + label + controls <= constraints.maxWidth) title else compact, onBack = onBack) {
+            TextButton(onClick = onCloud, enabled = enabled, modifier = Modifier.testTag("workout-cloud-settings")) {
+                Text(cloud)
+            }
+        }
+    }
+}
+
+internal fun WorkoutEntry.summary(): String {
     val weight = sets.first().weightGrams
     val details = if (sets.all { it.weightGrams == weight }) {
         sets.joinToString(" / ") { it.reps.toString() } + (weight?.let { " · " + kgText(it) + " кг" } ?: "")

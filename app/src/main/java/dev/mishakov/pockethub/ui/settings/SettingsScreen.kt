@@ -184,7 +184,7 @@ private fun WorkoutSettings() {
             }
             Text("При отключении дневника записи сохранятся.", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Записи хранятся только на этом телефоне и не входят в синхронизацию или резервную копию напоминаний.",
+                "По умолчанию записи остаются на телефоне. Синхронизация включается отдельно: «Дневник» → «Облако». В резервную копию напоминаний тренировки не входят.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

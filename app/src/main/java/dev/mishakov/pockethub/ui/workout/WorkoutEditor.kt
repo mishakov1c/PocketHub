@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -24,12 +26,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -51,6 +57,13 @@ import dev.mishakov.pockethub.workout.repCount
 import dev.mishakov.pockethub.workout.validExerciseName
 import java.time.LocalDate
 
+// A tap, never a set count: restoring, copying or loading a draft must not summon the keyboard.
+private class AddedSetFocus(val rowKey: Any, val position: Int) {
+    val requester = FocusRequester()
+    val reveal = BringIntoViewRequester()
+    var placed by mutableStateOf(false)
+}
+
 @Composable
 internal fun WorkoutEditor(
     draft: WorkoutDraft,
@@ -63,6 +76,25 @@ internal fun WorkoutEditor(
 ) {
     var dateOpen by remember { mutableStateOf(false) }
     var checkFields by rememberSaveable { mutableStateOf(false) }
+    // Row names may repeat and change. Keep keys local to this editor, not in the stored workout.
+    var rowKeys by remember(draft.id) { mutableStateOf(draft.rows.map { Any() }) }
+    var pending by remember(draft.id) { mutableStateOf<AddedSetFocus?>(null) }
+    val target = pending
+    if (target != null) {
+        val valid = !busy && draft.rows.getOrNull(rowKeys.indexOf(target.rowKey))
+            ?.repetitions?.lastIndex == target.position
+        if (!valid || target.placed) {
+            LaunchedEffect(target, valid) {
+                try {
+                    if (valid && pending === target && target.requester.requestFocus()) {
+                        target.reveal.bringIntoView()
+                    }
+                } finally {
+                    if (pending === target) pending = null
+                }
+            }
+        }
+    }
     val scroll = rememberScrollState()
     var scrollToNew by remember { mutableStateOf(false) }
     LaunchedEffect(scrollToNew, scroll.maxValue) {
@@ -98,22 +130,33 @@ internal fun WorkoutEditor(
                 if (previous != null && previous.entries.size <= MAX_WORKOUT_ROWS &&
                     draft.originalStamp == null) {
                     OutlinedButton(
-                        onClick = { onChange(draft.copy(rows = previous.emptyRows())) },
+                        onClick = {
+                            val rows = previous.emptyRows()
+                            rowKeys = rows.map { Any() }
+                            onChange(draft.copy(rows = rows))
+                        },
                         enabled = !busy && draft.rows == listOf(WorkoutRow()),
                         modifier = Modifier.fillMaxWidth().testTag("workout-copy")
                     ) { Text("Названия из прошлой тренировки") }
                 }
                 draft.rows.forEachIndexed { index, row ->
-                    WorkoutRowEditor(row, index, draft.rows.size > 1, checkFields, busy,
-                        onChange = { replacement ->
-                            onChange(draft.copy(rows = draft.rows.toMutableList().apply { set(index, replacement) }))
-                        },
-                        onRemove = {
-                            onChange(draft.copy(rows = draft.rows.toMutableList().apply { removeAt(index) }))
-                        })
+                    val rowKey = rowKeys[index]
+                    key(rowKey) {
+                        WorkoutRowEditor(row, index, draft.rows.size > 1, checkFields, busy,
+                            focus = target?.takeIf { it.rowKey === rowKey },
+                            onAddSet = { pending = AddedSetFocus(rowKey, row.repetitions.size) },
+                            onChange = { replacement ->
+                                onChange(draft.copy(rows = draft.rows.toMutableList().apply { set(index, replacement) }))
+                            },
+                            onRemove = {
+                                rowKeys = rowKeys - rowKey
+                                onChange(draft.copy(rows = draft.rows.toMutableList().apply { removeAt(index) }))
+                            })
+                    }
                 }
                 if (draft.rows.size < MAX_WORKOUT_ROWS) {
                     OutlinedButton(onClick = {
+                        rowKeys = rowKeys + Any()
                         onChange(draft.copy(rows = draft.rows + WorkoutRow()))
                         scrollToNew = true
                     }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("workout-add-row")) {
@@ -148,6 +191,8 @@ private fun WorkoutRowEditor(
     removable: Boolean,
     checkFields: Boolean,
     busy: Boolean,
+    focus: AddedSetFocus?,
+    onAddSet: () -> Unit,
     onChange: (WorkoutRow) -> Unit,
     onRemove: () -> Unit
 ) {
@@ -173,22 +218,35 @@ private fun WorkoutRowEditor(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 row.repetitions.forEachIndexed { position, value ->
-                    OutlinedTextField(
-                        value = value, onValueChange = { next ->
-                            if (next.length <= 12) onChange(row.copy(repetitions = row.repetitions.toMutableList().apply {
-                                set(position, next)
-                            }))
-                        },
-                        label = { Text("№ " + (position + 1)) }, singleLine = true, enabled = !busy,
-                        isError = (checkFields || value.isNotEmpty()) && repCount(value) == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(80.dp).testTag("workout-reps-$index-$position")
-                    )
+                    // Sets only append/drop at the end, so the position is stable within its keyed row.
+                    key(position) {
+                        val target = focus?.takeIf { it.position == position }
+                        val focusModifier = if (target == null) Modifier else Modifier
+                            .focusRequester(target.requester)
+                            .bringIntoViewRequester(target.reveal)
+                            .onGloballyPositioned { target.placed = true }
+                        OutlinedTextField(
+                            value = value, onValueChange = { next ->
+                                if (next.length <= 12) onChange(row.copy(repetitions = row.repetitions.toMutableList().apply {
+                                    set(position, next)
+                                }))
+                            },
+                            label = { Text("№ " + (position + 1)) }, singleLine = true, enabled = !busy,
+                            isError = (checkFields || value.isNotEmpty()) && repCount(value) == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(80.dp).then(focusModifier).testTag("workout-reps-$index-$position")
+                        )
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    onClick = { onChange(row.copy(repetitions = row.repetitions + "")) },
+                    onClick = {
+                        if (!busy && row.repetitions.size < MAX_WORKOUT_SETS) {
+                            onAddSet()
+                            onChange(row.copy(repetitions = row.repetitions + ""))
+                        }
+                    },
                     enabled = !busy && row.repetitions.size < MAX_WORKOUT_SETS,
                     modifier = Modifier.testTag("workout-add-set-$index")
                 ) {

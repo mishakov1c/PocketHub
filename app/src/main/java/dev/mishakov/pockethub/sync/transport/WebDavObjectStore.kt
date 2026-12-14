@@ -15,8 +15,9 @@ internal class WebDavObjectStore(
     folderUrl: String,
     username: String,
     password: String,
-    private val http: SyncHttp = OkHttpSyncHttp()
-) : ImmutableObjectStore {
+    private val http: SyncHttp = OkHttpSyncHttp(),
+    private val journal: Boolean = false
+) : WorkoutDirectory {
     private val folder = folderUrl.toHttpUrl().let { url ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
             url.query == null && url.fragment == null)
@@ -28,13 +29,26 @@ internal class WebDavObjectStore(
         require(username.isNotBlank() && !username.contains(':') && password.isNotBlank())
     }
 
-    override suspend fun listNames(): List<String> {
+    override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
+
+    override suspend fun listIfPresent(): List<String>? {
+        require(journal)
+        return inventory(true)
+    }
+
+    override suspend fun createFolder() {
+        require(journal)
+        http.request("MKCOL", folder, auth).expect(201, 405)
+    }
+
+    private suspend fun inventory(allowMissing: Boolean): List<String>? {
         val response = http.request(
             "PROPFIND", folder, auth, mapOf("Depth" to "1"),
             """<?xml version="1.0" encoding="UTF-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>""",
             "application/xml"
-        ).expect(207)
-        return parseInventory(response.body)
+        )
+        if (allowMissing && response.status == 404) return null
+        return parseInventory(response.expect(207).body)
     }
 
     override suspend fun read(name: String): String =
@@ -48,7 +62,7 @@ internal class WebDavObjectStore(
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(SyncWire.isChangeName(name) || name == SyncSpaceIdentity.OBJECT_NAME)
+        require(acceptsCloudObject(name, journal))
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -107,7 +121,7 @@ internal class WebDavObjectStore(
                 } else {
                     require(path.size == basePath.size + 1 && path.dropLast(1) == basePath)
                     val name = path.last()
-                    if (name.startsWith("ph1-") || name == SyncSpaceIdentity.OBJECT_NAME) {
+                    if (inventoryObject(name, journal)) {
                         require(!collection)
                         names += name
                     }
