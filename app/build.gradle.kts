@@ -47,6 +47,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("com.google.zxing:core:3.5.4")
+    // CameraX's transitive Guava predates the fix; keep the normal OSV gate for all artifacts.
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("GHSA-xxph-c9ww-hj94 is fixed from 33.7.2-android")
+        }
+    }
     val cameraX = "1.6.2"
     implementation("androidx.camera:camera-camera2:$cameraX")
     implementation("androidx.camera:camera-lifecycle:$cameraX")
