@@ -45,7 +45,7 @@ class ReminderRepository private constructor(
                 (!keepValidFor.isScheduledSlot(slot) && row.stateValue()?.isDeliverable == true)
         }
         // A series kept only on this device must not create sync tombstones.
-        val localOnly = reminders.getById(seriesId)?.syncLocalOnly == true
+        val localOnly = dao.getById(seriesId)?.syncLocalOnly == true
         for (row in rows) {
             val sync = journal
             if (sync == null || localOnly) {
