@@ -25,6 +25,7 @@ internal class WorkoutEndpoint(
     val title: String,
     val parent: ImmutableObjectStore,
     val directory: WorkoutDirectory,
+    val sameAccount: () -> Boolean = { true },
     val current: suspend () -> Boolean
 )
 
@@ -74,7 +75,7 @@ internal class WorkoutCloud(
         currentCoroutineContext().ensureActive()
         if (!current()) throw WorkoutDisconnected()
         val marker = SyncSpaceIdentity.decode(parent.read(SyncSpaceIdentity.OBJECT_NAME))
-        if (marker.id != binding.space || !current()) throw WorkoutDisconnected()
+        if (marker.id != binding.space || !current() || !sameAccount()) throw WorkoutDisconnected()
     }
 
     private suspend fun WorkoutEndpoint.inventory(preview: Boolean): List<WorkoutEvent>? {
@@ -180,7 +181,7 @@ internal fun workoutCloud(context: Context): WorkoutCloud {
         val scope = digest(listOf(space, config.provider.id, config.folder, config.username)
             .joinToString("") { it.length.toString() + ":" + it })
         WorkoutEndpoint(WorkoutBinding(space, scope, generation), config.provider.title,
-            markerReader(config), workoutDirectory(config)) {
+            markerReader(config), workoutDirectory(config), sameAccount = { source.load() == config }) {
             PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT) &&
                 source.savedProvider() == config.provider &&
                 dao.connection()?.spaceId == space && generation == dao.clock()?.deviceId?.let(::digest)

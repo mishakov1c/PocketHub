@@ -5,6 +5,7 @@ import android.util.JsonToken
 import java.io.StringReader
 import java.math.BigDecimal
 import java.security.MessageDigest
+import java.time.OffsetDateTime
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,7 +18,7 @@ internal const val EVENT_LIMIT = 4096
 internal const val BYTE_LIMIT = 16 * 1024 * 1024
 internal const val OBJECT_LIMIT = 1024 * 1024
 private const val HEAD_LIMIT = 64
-private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+private val uuid = Regex("(?!00000000-0000-0000-0000-000000000000)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 private val timestamp = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z""")
 private val eventKeys = setOf("schemaVersion", "spaceId", "eventId", "workoutId", "parents", "workout")
 
@@ -41,7 +42,9 @@ private fun checkJson(reader: JsonReader, depth: Int) {
             reader.beginObject()
             val keys = hashSetOf<String>()
             while (reader.hasNext()) {
-                require(keys.add(reader.nextName()))
+                val key = reader.nextName()
+                key.encodeToByteArray(throwOnInvalidSequence = true)
+                require(key != "__type" && keys.add(key))
                 checkJson(reader, depth + 1)
             }
             reader.endObject()
@@ -58,6 +61,7 @@ private fun checkJson(reader: JsonReader, depth: Int) {
             if (raw.toLongOrNull() == null) {
                 val parsed = raw.toDouble()
                 require(parsed.isFinite() && BigDecimal(raw).compareTo(BigDecimal.valueOf(parsed)) == 0)
+                require(JSONObject.numberToString(parsed) == raw)
             }
         }
         JsonToken.STRING -> reader.nextString().encodeToByteArray(throwOnInvalidSequence = true)
@@ -120,12 +124,14 @@ internal data class WorkoutEvent(
             val parents = List(raw.length()) { raw.get(it) as String }
             val payload = if (obj.isNull("workout")) null else obj.getJSONObject("workout").also { item ->
                 require(item.get("id") == key && timestamp.matches(item.get("updatedAtUtc") as String))
+                require(OffsetDateTime.parse(item.getString("updatedAtUtc")).year in 1..9999)
                 require(item.get("localDate") is String)
                 if (!item.isNull("restSeconds")) require((item.get("restSeconds") as Int) in 0..5999)
                 val record = item.workoutRecord()
                 require(record.localDate.year in 1..9999 && record.entries.size in 1..MAX_WORKOUT_ROWS)
                 val rows = item.getJSONArray("entries")
                 record.entries.forEachIndexed { index, row ->
+                    require(uuid.matches(row.exerciseId.toString()))
                     require(rows.getJSONObject(index).get("exerciseId") == row.exerciseId.toString())
                     require(row.sets.size in 1..MAX_WORKOUT_SETS)
                 }

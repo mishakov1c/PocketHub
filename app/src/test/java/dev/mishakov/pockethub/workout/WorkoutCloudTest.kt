@@ -68,6 +68,7 @@ class WorkoutCloudTest {
     private val dir = Directory()
     private var marker = space
     private var valid = true
+    private var sameAccount = true
     private var binding = WorkoutBinding(space, "a", "initial")
     private val parent = object : ImmutableObjectStore {
         override suspend fun listNames(): List<String> = error("No reminder inventory access")
@@ -78,7 +79,7 @@ class WorkoutCloudTest {
         override suspend fun createIfAbsent(name: String, content: String): Unit = error("Parent is read-only")
     }
     private fun client(local: WorkoutStore = store) = WorkoutCloud(local) {
-        WorkoutEndpoint(binding, "Test", parent, dir) { valid }
+        WorkoutEndpoint(binding, "Test", parent, dir, sameAccount = { sameAccount }) { valid }
     }
     private fun draft(id: UUID = UUID.randomUUID()) = WorkoutDraft(id, LocalDate.of(2026, 2, 1),
         rows = listOf(WorkoutRow("Пример A", listOf("7"))))
@@ -268,6 +269,55 @@ class WorkoutCloudTest {
         assertTrue(previous.getJSONObject(0).isNull("workout"))
     }
 
+    @Test fun noLocalRecordDoesNotSelectAnArbitraryRemoteConflict() = runBlocking {
+        val (a, b) = fixture
+        val secondEdit = WorkoutEvent.create(space, a.key, listOf(a.id), JSONObject(requireNotNull(a.payload)))
+        dir.add(a); dir.add(b); dir.add(secondEdit)
+        val mine = client()
+        val conflict = mine.confirm(mine.preview()).conflicts.single()
+        assertTrue(store.load().isEmpty())
+        assertEquals(0, dir.writes)
+        mine.synchronize(WorkoutChoice(conflict, b.id))
+        assertEquals(8, store.load().single().entries.single().sets.single().reps)
+        assertEquals(1, dir.writes)
+    }
+
+    @Test fun equivalentHeadsJoinOnNextEditAndNeverLeakAdjacentSetExtras() = runBlocking {
+        val a = fixture.first()
+        val payload = JSONObject(requireNotNull(a.payload))
+        val sets = payload.getJSONArray("entries").getJSONObject(0).getJSONArray("sets")
+        sets.getJSONObject(1).put("secondOnly", true)
+        payload.remove("restSeconds")
+        val first = WorkoutEvent.create(space, a.key, emptyList(), payload)
+        payload.put("restSeconds", JSONObject.NULL)
+        sets.getJSONObject(0).remove("weightGrams")
+        val second = WorkoutEvent.create(space, a.key, emptyList(), payload)
+        dir.add(first); dir.add(second)
+        val mine = client()
+        assertTrue(mine.confirm(mine.preview()).conflicts.isEmpty())
+        val edit = store.load().single().edit()
+        val row = edit.rows.first()
+        store.save(edit.copy(rows = listOf(row.copy(repetitions = row.repetitions + "2"), edit.rows.last())))
+        mine.synchronize()
+        val event = events().last()
+        assertEquals(listOf(first.id, second.id).sorted(), event.parents)
+        val entries = JSONObject(requireNotNull(event.payload)).getJSONArray("entries")
+        assertFalse(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(1).has("secondOnly"))
+        assertTrue(entries.getJSONObject(1).getJSONArray("sets").getJSONObject(0).getBoolean("secondOnly"))
+    }
+
+    @Test fun accountChangedWhileReadingNeverCommitsOrWrites() = runBlocking {
+        dir.add(fixture.first())
+        val mine = client()
+        store.save(draft())
+        val preview = mine.preview()
+        val before = store.snapshot()
+        dir.afterList = { sameAccount = false }
+        assertTrue(runCatching { mine.confirm(preview) }.exceptionOrNull() is WorkoutDisconnected)
+        assertEquals(before, store.snapshot())
+        assertEquals(0, dir.writes)
+    }
+
     @Test fun previousEmptyFolderMustNotBeSilentlyRecreated() = runBlocking {
         val mine = client()
         mine.confirm(mine.preview())
@@ -329,6 +379,11 @@ class WorkoutCloudTest {
         val body = a.json().toString()
         fun reject(value: String) = rejected { WorkoutEvent.decode(space, a.name, value) }
         reject(body + "{}")
+        reject(body.replace("2026-02-01T04", "0000-02-01T04"))
+        reject(body.replace("T04:05:06", "T24:00:00"))
+        reject(body.replace("00000000-0000-4000-8000-000000000003", "00000000-0000-0000-0000-000000000000"))
+        reject(body.replace("flag", "__type"))
+        assertFalse(isWorkoutFile("phw1-00000000-0000-0000-0000-000000000000.json"))
         reject(body.replace("\"reps\":3", "\"reps\":3,\"reps\":3"))
         reject(body.replace("\"schemaVersion\":1", "\"schemaVersion\":2"))
         reject(body.replace("\"restSeconds\":90", "\"restSeconds\":6000"))
