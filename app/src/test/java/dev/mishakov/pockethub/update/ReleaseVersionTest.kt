@@ -12,6 +12,14 @@ class ReleaseVersionTest {
         assertTrue(v("0.13.0-beta.1") > v("0.12.9"))
         assertEquals(v("0.12.0"), v("v0.12.0"))
     }
+    @Test fun tenthBetaIsOfferedOverNinthOnlyWithBetaUpdatesEnabled() {
+        val installed = v("0.50.0-beta.9")
+        val candidate = release("v0.50.0-beta.10")
+        val catalog = listOf(release("v0.50.0-beta.9"), candidate)
+        assertEquals(candidate, selectUpdate(installed, catalog, true))
+        assertNull(selectUpdate(installed, catalog, false))
+        assertNull(selectUpdate(candidate.version, catalog, true))
+    }
     @Test fun invalidVersions() {
         listOf("", "0.12", "0.12.0-dev", "0.12.0-beta.0", "0.12.0-beta.01",
             "0.12.0-beta.9999999999", "00.12.0").forEach {

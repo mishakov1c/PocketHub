@@ -1,0 +1,218 @@
+package dev.mishakov.pockethub.ui.workout
+
+import android.app.DatePickerDialog
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubHeader
+import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
+import dev.mishakov.pockethub.workout.MAX_EXERCISE_NAME
+import dev.mishakov.pockethub.workout.MAX_WORKOUT_ROWS
+import dev.mishakov.pockethub.workout.MAX_WORKOUT_SETS
+import dev.mishakov.pockethub.workout.Workout
+import dev.mishakov.pockethub.workout.WorkoutDraft
+import dev.mishakov.pockethub.workout.WorkoutRow
+import dev.mishakov.pockethub.workout.loadGrams
+import dev.mishakov.pockethub.workout.repCount
+import dev.mishakov.pockethub.workout.validExerciseName
+import java.time.LocalDate
+
+@Composable
+internal fun WorkoutEditor(
+    draft: WorkoutDraft,
+    previous: Workout?,
+    busy: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    onChange: (WorkoutDraft) -> Unit,
+    onSave: () -> Unit
+) {
+    var dateOpen by remember { mutableStateOf(false) }
+    var checkFields by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var scrollToNew by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollToNew, scroll.maxValue) {
+        if (scrollToNew && scroll.maxValue != Int.MAX_VALUE) {
+            scroll.scrollTo(scroll.maxValue)
+            scrollToNew = false
+        }
+    }
+    Scaffold { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
+            HubHeader(if (draft.originalStamp == null) "Новая запись" else "Изменить", onBack = onBack) {
+                TextButton(
+                    enabled = !busy, modifier = Modifier.testTag("workout-save"),
+                    onClick = { if (draft.valid) onSave() else checkFields = true }
+                ) { Text(if (busy) "Сохраняем…" else "Сохранить") }
+            }
+            if (error != null || (checkFields && !draft.valid)) {
+                Text(
+                    error ?: "Проверьте название, повторы и вес в отмеченных полях.",
+                    modifier = Modifier.padding(horizontal = HubSpacing.page).testTag("workout-error"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
+                )
+            }
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
+                verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+            ) {
+                TextButton(onClick = { dateOpen = true }, enabled = !busy, modifier = Modifier.testTag("workout-date")) {
+                    OutlineIcon(HubIcon.CALENDAR)
+                    Text(workoutDate.format(draft.localDate), Modifier.padding(start = 8.dp))
+                }
+                // Never replace a draft with the previous exercise list after the user has started typing.
+                if (previous != null && previous.entries.size <= MAX_WORKOUT_ROWS &&
+                    draft.originalStamp == null) {
+                    OutlinedButton(
+                        onClick = { onChange(draft.copy(rows = previous.emptyRows())) },
+                        enabled = !busy && draft.rows == listOf(WorkoutRow()),
+                        modifier = Modifier.fillMaxWidth().testTag("workout-copy")
+                    ) { Text("Названия из прошлой тренировки") }
+                }
+                draft.rows.forEachIndexed { index, row ->
+                    WorkoutRowEditor(row, index, draft.rows.size > 1, checkFields, busy,
+                        onChange = { replacement ->
+                            onChange(draft.copy(rows = draft.rows.toMutableList().apply { set(index, replacement) }))
+                        },
+                        onRemove = {
+                            onChange(draft.copy(rows = draft.rows.toMutableList().apply { removeAt(index) }))
+                        })
+                }
+                if (draft.rows.size < MAX_WORKOUT_ROWS) {
+                    OutlinedButton(onClick = {
+                        onChange(draft.copy(rows = draft.rows + WorkoutRow()))
+                        scrollToNew = true
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("workout-add-row")) {
+                        Text("Добавить упражнение")
+                    }
+                }
+            }
+        }
+    }
+    if (dateOpen) {
+        val context = LocalContext.current
+        DisposableEffect(context) {
+            val date = draft.localDate
+            val dialog = DatePickerDialog(
+                context, { _, year, month, day -> onChange(draft.copy(localDate = LocalDate.of(year, month + 1, day))) },
+                date.year, date.monthValue - 1, date.dayOfMonth
+            )
+            dialog.setOnDismissListener { dateOpen = false }
+            dialog.show()
+            onDispose {
+                dialog.setOnDismissListener(null)
+                dialog.dismiss()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutRowEditor(
+    row: WorkoutRow,
+    index: Int,
+    removable: Boolean,
+    checkFields: Boolean,
+    busy: Boolean,
+    onChange: (WorkoutRow) -> Unit,
+    onRemove: () -> Unit
+) {
+    HubCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = row.name, onValueChange = { if (it.length <= MAX_EXERCISE_NAME) onChange(row.copy(name = it)) },
+                    label = { Text("Упражнение " + (index + 1)) },
+                    enabled = !busy, singleLine = true,
+                    isError = checkFields && !validExerciseName(row.name),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f).testTag("workout-name-$index")
+                )
+                if (removable) IconButton(onClick = onRemove, enabled = !busy,
+                    modifier = Modifier.testTag("workout-remove-row-$index")) {
+                    OutlineIcon(HubIcon.CLOSE, "Убрать упражнение " + (index + 1))
+                }
+            }
+            Text("Повторы по подходам", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                row.repetitions.forEachIndexed { position, value ->
+                    OutlinedTextField(
+                        value = value, onValueChange = { next ->
+                            if (next.length <= 12) onChange(row.copy(repetitions = row.repetitions.toMutableList().apply {
+                                set(position, next)
+                            }))
+                        },
+                        label = { Text("№ " + (position + 1)) }, singleLine = true, enabled = !busy,
+                        isError = (checkFields || value.isNotEmpty()) && repCount(value) == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.width(80.dp).testTag("workout-reps-$index-$position")
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { onChange(row.copy(repetitions = row.repetitions + "")) },
+                    enabled = !busy && row.repetitions.size < MAX_WORKOUT_SETS,
+                    modifier = Modifier.testTag("workout-add-set-$index")
+                ) {
+                    OutlineIcon(HubIcon.ADD)
+                    Text("Подход")
+                }
+                if (row.repetitions.size > 1) IconButton(
+                    onClick = { onChange(row.copy(repetitions = row.repetitions.dropLast(1))) },
+                    enabled = !busy, modifier = Modifier.testTag("workout-remove-set-$index")
+                ) { OutlineIcon(HubIcon.MINUS, "Убрать последний подход") }
+            }
+            val badLoad = row.weight.isNotBlank() && loadGrams(row.weight) == null
+            OutlinedTextField(
+                value = row.weight,
+                onValueChange = { if (it.length <= 16) onChange(row.copy(weight = it)) },
+                label = { Text("Доп. вес, кг") },
+                placeholder = { Text("Необязательно") },
+                supportingText = {
+                    Text(if (badLoad) "Положительное число, до 3 знаков после запятой" else "Для всех подходов этого упражнения")
+                },
+                isError = badLoad, singleLine = true, enabled = !busy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth().testTag("workout-weight-$index")
+            )
+        }
+    }
+}

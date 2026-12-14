@@ -10,7 +10,8 @@ import android.content.Context
  */
 enum class PocketHubModule(val id: String, val title: String, val core: Boolean) {
     REMINDERS("reminders", "Напоминания", true),
-    TIMERS("timers", "Таймеры", false);
+    TIMERS("timers", "Таймеры", false),
+    WORKOUT("workout", "Дневник тренировок", false);
 
     companion object {
         private const val PREFS = "pockethub-modules"

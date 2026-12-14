@@ -75,6 +75,7 @@ internal fun HomeScreen(
     sessions: List<TimerSession>,
     onOpenReminders: () -> Unit,
     onOpenTimers: (TimerKind) -> Unit,
+    onOpenWorkout: (() -> Unit)?,
     onToggleTimer: (TimerSession) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -129,6 +130,12 @@ internal fun HomeScreen(
                     highlighted = activeTimers.isNotEmpty(),
                     onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
                 )
+                if (onOpenWorkout != null) {
+                    ModuleTile(
+                        "Дневник тренировок", HubIcon.DUMBBELL, "Новая запись и история",
+                        highlighted = false, onClick = onOpenWorkout
+                    )
+                }
                 HomeSyncConflicts()
                 reminderState.SaveableStateProvider("home-reminders") {
                     HomeReminders(rows.orEmpty(), occurrenceController, permissionRevision, series)

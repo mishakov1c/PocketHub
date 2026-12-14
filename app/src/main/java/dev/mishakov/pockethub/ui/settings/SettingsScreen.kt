@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import dev.mishakov.pockethub.sync.observeSyncConflictViews
@@ -63,6 +65,7 @@ private enum class SettingsSection(val tag: String, val title: String, val subti
     REMINDERS("reminders", "Напоминания", "Уведомления и откладывание", HubIcon.BELL),
     SYNC("sync", "Синхронизация", "Облако и конфликты", HubIcon.REPEAT),
     TIMERS("timers", "Таймеры", "Включение и звук", HubIcon.TIMER),
+    WORKOUT("workout", "Дневник тренировок", "Включение и хранение записей", HubIcon.DUMBBELL),
     ABOUT("about", "О приложении", "Обновления и перенос данных", HubIcon.INFO)
 }
 
@@ -100,6 +103,7 @@ internal fun SettingsScreen(
                         SettingsSection.REMINDERS -> ReminderSettingsPanel(scheduler, permissionRevision)
                         SettingsSection.SYNC -> SyncPanel()
                         SettingsSection.TIMERS -> TimerSettings(timersEnabled, activeTimerCount, onTimersEnabledChange)
+                        SettingsSection.WORKOUT -> WorkoutSettings()
                         SettingsSection.ABOUT -> {
                             UpdatePanel(updates, versionName, permissionRevision)
                             BackupPanel(onDataRestored)
@@ -154,6 +158,33 @@ private fun SettingsMenu(onOpen: (SettingsSection) -> Unit) {
                     OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutSettings() {
+    val context = LocalContext.current
+    val module = PocketHubModule.WORKOUT
+    var enabled by remember(context) { mutableStateOf(PocketHubModule.isEnabled(context, module)) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Row(
+                Modifier.fillMaxWidth().testTag("settings-workout-enabled")
+                    .toggleable(value = enabled, role = Role.Switch) { value ->
+                        PocketHubModule.setEnabled(context, module, value)
+                        enabled = PocketHubModule.isEnabled(context, module)
+                    }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Показывать на главной", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            Text("При отключении дневника записи сохранятся.", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Записи хранятся только на этом телефоне и не входят в синхронизацию или резервную копию напоминаний.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
