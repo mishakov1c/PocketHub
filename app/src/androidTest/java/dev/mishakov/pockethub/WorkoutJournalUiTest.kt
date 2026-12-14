@@ -439,7 +439,7 @@ class WorkoutJournalUiTest {
             }
         } finally {
             WorkoutCloudTestHooks.factory = null
-            PocketHubModule.setEnabled(app, module, false)
+            finishSyntheticRun()
             file.delete()
             backup.delete()
         }
