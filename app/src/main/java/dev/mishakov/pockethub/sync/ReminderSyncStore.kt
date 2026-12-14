@@ -166,9 +166,9 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     suspend fun applyRemote(change: SyncChange): ChangeRelation =
         ReminderRepository.mutationLock.withLock {
             // A series kept only on this device ignores remote live revisions.
-            if (change.collection == ReminderSyncCollections.REMINDERS &&
-                reminders.getById(change.recordId)?.syncLocalOnly == true
-            ) return@withLock ChangeRelation.IDENTICAL
+            if (reminders.getById(change.recordId)?.syncLocalOnly == true) {
+                return@withLock ChangeRelation.IDENTICAL
+            }
             applyRemoteLocked(change)
         }
 
