@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -462,9 +463,18 @@ private fun ReminderWhen(dateTime: LocalDateTime?, today: LocalDate, repeat: Rem
         ReminderTimeLine("$day · $time", null, color)
         return
     }
-    // Let the date use the entire text column; the marker and time wrap as one unit.
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(day, style = MaterialTheme.typography.bodyMedium, color = color)
-        ReminderTimeLine(time, repeat, color)
+    // Use the actual space left by the row actions, not the device's screen width.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 160.dp) {
+            Column {
+                Text(day, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, color = color)
+                ReminderTimeLine(time, repeat, color)
+            }
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(day, style = MaterialTheme.typography.bodyMedium, color = color)
+                ReminderTimeLine(time, repeat, color)
+            }
+        }
     }
 }
