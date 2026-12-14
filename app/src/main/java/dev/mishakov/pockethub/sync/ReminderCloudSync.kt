@@ -29,7 +29,6 @@ internal class ReminderCloudSync(
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
     private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
 ) {
-    private companion object { val autoLock = Mutex() }
     private val firstSyncLock = Mutex()
     private var pendingSession: BoundReminderSyncSession? = null
 
@@ -89,8 +88,8 @@ internal class ReminderCloudSync(
         "Cloud synchronization is not configured"
     }
 
-    private fun session(config: SyncConfig): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), onCommitted = ::afterRemoteCommit)
+    private fun session(config: SyncConfig, beforeInventory: () -> Unit = {}): BoundReminderSyncSession =
+        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, ::afterRemoteCommit)
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
@@ -133,10 +132,15 @@ internal class ReminderCloudSync(
             }
         }
 
-    suspend fun synchronize(retries: Int = 3, source: String = "manual"): SyncPassResult = synchronize(config(), retries, source)
+    suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
 
-    suspend fun synchronize(config: SyncConfig, retries: Int = 3, source: String = "manual"): SyncPassResult =
-        SyncHealth.exchange(context, source) { exchange(config, retries) }
+    suspend fun synchronize(config: SyncConfig, retries: Int = 3): SyncPassResult =
+        SyncHealth.exchange(context, "manual") { exchange(config, retries) }
+
+    suspend fun synchronizeAutomatically(jobId: Int? = null): SyncPassResult =
+        SyncHealth.automatic(context, database, configSource, jobId) { current, beforeInventory ->
+            exchange(current, if (jobId == null) 3 else 1, beforeInventory)
+        }
 
     /**
      * Resolves one occurrence conflict. Requires a reachable cloud: the cloud
@@ -164,9 +168,9 @@ internal class ReminderCloudSync(
         active.resolveSeriesConflict(recordId, keepLocal, expected)
     }
 
-    private suspend fun exchange(config: SyncConfig, retries: Int): SyncPassResult {
+    private suspend fun exchange(config: SyncConfig, retries: Int, beforeInventory: () -> Unit = {}): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
-        val active = session(config)
+        val active = session(config, beforeInventory)
         protectActions()
         var attempt = 0
         while (true) {
@@ -185,14 +189,13 @@ internal class ReminderCloudSync(
 
     /** Startup/resume best effort: offline use must remain completely local. */
     suspend fun synchronizeQuietly() {
-        if (!SyncHealth.enabled(context) || !autoLock.tryLock()) return
+        if (!SyncHealth.enabled(context)) return
         try {
             if (!configured() || database.syncDao().connection() == null) return
             ReminderSyncJob.schedulePeriodic(context)
-            if (synchronize(source = "foreground").morePending) ReminderSyncJob.schedulePending(context)
+            if (synchronizeAutomatically().morePending) ReminderSyncJob.schedulePending(context)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Offline or unavailable: next scheduled pass retries. */ }
-        finally { autoLock.unlock() }
     }
 }
 

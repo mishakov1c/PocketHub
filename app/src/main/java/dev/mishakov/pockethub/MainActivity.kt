@@ -26,6 +26,7 @@ import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -124,6 +125,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_RESUME")
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Diagnostics must not block local reminders or a foreground exchange.
+            runCatching { ReminderSyncJob.recordOnResume(applicationContext) }
+        }
         permissionRevision.intValue++
         cloudPoll?.cancel()
         cloudPoll = lifecycleScope.launch {

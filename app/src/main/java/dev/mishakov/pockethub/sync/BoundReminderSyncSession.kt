@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 internal class BoundReminderSyncSession(
     private val database: ReminderDatabase,
     objects: ImmutableObjectStore,
+    private val beforeInventory: () -> Unit = {},
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
     private val identityStore = SyncSpaceIdentityStore(objects)
@@ -22,6 +23,7 @@ internal class BoundReminderSyncSession(
     private val guardedTransport = object : SyncTransport {
         override suspend fun readAll(): List<SyncEnvelope> {
             active?.let { identityStore.requireBound(it) }
+            beforeInventory()
             return transport.readAll()
         }
 

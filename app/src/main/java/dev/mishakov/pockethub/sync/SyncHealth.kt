@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import android.content.Context
+import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import android.net.ConnectivityManager
 import java.io.IOException
@@ -8,8 +9,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Local-only telemetry. No provider text, identifiers, URLs or reminder content. */
 internal object SyncHealth {
@@ -19,7 +20,10 @@ internal object SyncHealth {
     const val STATUS = "status"
     const val BACKGROUND = "background"
     const val BACKGROUND_OK = "background_ok"
-    private val lock = Mutex()
+    private data class Target(val database: ReminderDatabase, val space: String, val config: SyncConfig) {
+        override fun toString() = "Automatic sync target"
+    }
+    private val gate = AutomaticSyncGate<Target>()
     @Volatile var running = false
         private set
 
@@ -31,7 +35,7 @@ internal object SyncHealth {
     fun time(value: Long) = if (value == 0L) "ещё не было"
         else SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(value))
 
-    suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+    suspend fun <T> exclusive(block: suspend () -> T): T = gate.exclusive(block)
 
     @Synchronized fun failed(context: Context, error: Exception) {
         val prefs = prefs(context)
@@ -47,35 +51,71 @@ internal object SyncHealth {
     }
 
     suspend fun exchange(context: Context, source: String, block: suspend () -> SyncPassResult): SyncPassResult =
-        lock.withLock {
+        exclusive {
             if (source != "first" && source != "manual" && !enabled(context))
-                return@withLock SyncPassResult(0, 0, false)
-            val prefs = prefs(context)
-            running = true
-            try {
-                prefs.edit().putString(STATUS, "Обмен…").apply()
-                ReminderDiagnostics.record(context, "SYNC_START source=$source")
-                val result = block()
-                val status = if (result.conflicts > 0) "Конфликт действий: ${result.conflicts}. Местные изменения сохранены."
-                    else if (result.morePending) "Остались неотправленные изменения" else "Успешно"
-                val update = prefs.edit().putString(STATUS, status)
-                if (!result.morePending && result.conflicts == 0) {
-                    val completedAt = System.currentTimeMillis()
-                    update.putLong(LAST, completedAt)
-                    if (source.startsWith("job-")) update.putLong(BACKGROUND_OK, completedAt)
-                }
-                update.apply()
-                ReminderDiagnostics.record(context, "SYNC_OK source=$source applied=${result.applied} uploaded=${result.uploaded} pending=${result.morePending}")
-                result
-            } catch (cancelled: CancellationException) {
-                prefs.edit().putString(STATUS, "Обмен прерван").apply()
-                ReminderDiagnostics.record(context, "SYNC_CANCEL source=$source")
-                throw cancelled
-            } catch (error: Exception) {
-                failed(context, error)
-                throw error
-            } finally { running = false }
+                return@exclusive SyncPassResult(0, 0, false)
+            track(context, source, block)
         }
+
+    suspend fun automatic(
+        context: Context,
+        database: ReminderDatabase,
+        configSource: SyncConfigSource,
+        jobId: Int?,
+        block: suspend (SyncConfig, () -> Unit) -> SyncPassResult
+    ): SyncPassResult {
+        fun phase(name: String) {
+            val event = if (jobId == null) "SYNC_FOREGROUND_$name" else "SYNC_JOB_$name id=$jobId"
+            ReminderDiagnostics.record(context, event)
+        }
+        val dao = database.syncDao()
+        return gate.automatic(
+            target = {
+                if (!enabled(context)) null
+                else dao.connection()?.let {
+                    val config = configSource.load() ?: throw IOException("Cloud configuration unavailable")
+                    Target(database, it.spaceId, config)
+                }
+            },
+            pending = { dao.pending(1).isNotEmpty() },
+            onWait = { phase("WAIT") },
+            onJoined = { phase("JOINED") }
+        ) { target, beforeInventory ->
+            phase("REAL")
+            track(context, jobId?.let { "job-$it" } ?: "foreground") {
+                block(target.config, beforeInventory)
+            }
+        }
+    }
+
+    private suspend fun track(context: Context, source: String, block: suspend () -> SyncPassResult): SyncPassResult {
+        val prefs = prefs(context)
+        running = true
+        try {
+            prefs.edit().putString(STATUS, "Обмен…").apply()
+            ReminderDiagnostics.record(context, "SYNC_START source=$source")
+            val result = block()
+            currentCoroutineContext().ensureActive()
+            val status = if (result.conflicts > 0) "Конфликт действий: ${result.conflicts}. Местные изменения сохранены."
+                else if (result.morePending) "Остались неотправленные изменения" else "Успешно"
+            val update = prefs.edit().putString(STATUS, status)
+            if (!result.morePending && result.conflicts == 0) {
+                val completedAt = System.currentTimeMillis()
+                update.putLong(LAST, completedAt)
+                if (source.startsWith("job-")) update.putLong(BACKGROUND_OK, completedAt)
+            }
+            update.apply()
+            ReminderDiagnostics.record(context, "SYNC_OK source=$source applied=${result.applied} uploaded=${result.uploaded} pending=${result.morePending}")
+            return result
+        } catch (cancelled: CancellationException) {
+            prefs.edit().putString(STATUS, "Обмен прерван").apply()
+            ReminderDiagnostics.record(context, "SYNC_CANCEL source=$source")
+            throw cancelled
+        } catch (error: Exception) {
+            failed(context, error)
+            throw error
+        } finally { running = false }
+    }
 
     fun retryable(error: Exception): Boolean {
         if (error !is IOException) return false

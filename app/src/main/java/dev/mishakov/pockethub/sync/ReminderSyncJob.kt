@@ -26,6 +26,7 @@ class ReminderSyncJob : JobService() {
                 withContext(Dispatchers.IO) {
                     SyncHealth.prefs(context).edit().putLong(SyncHealth.BACKGROUND, System.currentTimeMillis()).apply()
                     ReminderDiagnostics.recordState(context, "SYNC_JOB_START id=$id")
+                    SyncJobDiagnostics.record(context, id)
                     val cloud = ReminderCloudSync(context, ReminderDatabase.getInstance(context))
                     if (!cloud.connected()) {
                         ReminderDiagnostics.record(context, "SYNC_JOB_UNBOUND id=$id")
@@ -33,13 +34,14 @@ class ReminderSyncJob : JobService() {
                         ReminderDiagnostics.record(context, "SYNC_JOB_CONFIG_UNAVAILABLE id=$id")
                         retry = true
                     } else if (SyncHealth.enabled(context)) {
-                        retry = cloud.synchronize(retries = 1, source = "job-$id").morePending
+                        retry = cloud.synchronizeAutomatically(id).morePending
                     }
                 }
             } catch (cancelled: CancellationException) {
                 if (running[id] === coroutineContext[Job]) {
                     running.remove(id)
-                    jobFinished(params, false)
+                    // onStopJob removes its own entry and returns the retry decision.
+                    jobFinished(params, SyncHealth.enabled(context))
                 }
                 throw cancelled
             } catch (error: Exception) {
@@ -59,7 +61,7 @@ class ReminderSyncJob : JobService() {
         running.remove(params.jobId)?.cancel()
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
         val retry = SyncHealth.enabled(applicationContext)
-        ReminderDiagnostics.record(this, "SYNC_JOB_STOP id=${params.jobId} reason=$reason retry=$retry")
+        ReminderDiagnostics.recordState(this, "SYNC_JOB_STOP id=${params.jobId} reason=$reason retry=$retry")
         return retry
     }
 
@@ -74,6 +76,12 @@ class ReminderSyncJob : JobService() {
         private const val FOLLOW_UP = 8412
 
         private fun scheduler(context: Context) = context.getSystemService(JobScheduler::class.java)
+
+        internal fun recordOnResume(context: Context) {
+            if (!SyncHealth.enabled(context) || AndroidSyncConfigSource(context).savedProvider() == null) return
+            for (id in listOf(PERIODIC, PENDING, FOLLOW_UP))
+                SyncJobDiagnostics.record(context, id, onResume = true)
+        }
 
         @Synchronized internal fun setEnabled(context: Context, enabled: Boolean) {
             SyncHealth.prefs(context).edit().putBoolean(SyncHealth.AUTO, enabled).apply()

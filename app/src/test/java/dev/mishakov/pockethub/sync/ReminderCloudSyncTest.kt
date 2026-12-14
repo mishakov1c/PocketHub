@@ -6,7 +6,11 @@ import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,8 +31,10 @@ class ReminderCloudSyncTest {
     private class Store : ImmutableObjectStore {
         val files = linkedMapOf<String, String>()
         var failReads = 0
+        var beforeList: suspend () -> Unit = {}
 
         override suspend fun listNames(): List<String> {
+            beforeList()
             if (failReads > 0) {
                 failReads--
                 throw IOException("Offline")
@@ -50,6 +56,64 @@ class ReminderCloudSyncTest {
         override fun load(): SyncConfig? = value
         override fun save(config: SyncConfig) { value = config }
         override fun clear() { value = null }
+    }
+
+    @Test fun realForegroundAndJobShareOnePassWithoutReportingJobSuccess() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = SyncHealth.prefs(context)
+        prefs.edit().clear().commit()
+        val db = database()
+        val store = Store()
+        val source = ConfigSource(config)
+        var sessions = 0
+        fun client() = ReminderCloudSync(context, db, source) { sessions++; store }
+        val foreground = client()
+        val background = client()
+        try {
+            foreground.confirmFirstSync(foreground.prepareFirstSync())
+            sessions = 0
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            store.beforeList = { entered.complete(Unit); resume.await() }
+            withTimeout(15_000) {
+                val owner = async { foreground.synchronizeQuietly() }
+                entered.await()
+                val job = async(start = CoroutineStart.UNDISPATCHED) {
+                    background.synchronizeAutomatically(8412)
+                }
+                resume.complete(Unit)
+                owner.await()
+                assertFalse(job.await().morePending)
+            }
+            assertEquals(1, sessions)
+            assertFalse(prefs.contains(SyncHealth.BACKGROUND_OK))
+            val trace = dev.mishakov.pockethub.notifications.ReminderDiagnostics.read(context)
+            assertTrue(trace.contains("SYNC_FOREGROUND_REAL"))
+            assertTrue(trace.contains("SYNC_JOB_WAIT id=8412"))
+            assertTrue(trace.contains("SYNC_JOB_JOINED id=8412"))
+            assertFalse(trace.contains(config.folder))
+            background.synchronizeAutomatically(8412)
+            assertEquals(2, sessions)
+            assertTrue(prefs.contains(SyncHealth.BACKGROUND_OK))
+        } finally {
+            context.getSystemService(android.app.job.JobScheduler::class.java).cancelAll()
+            prefs.edit().clear().commit()
+            db.close()
+        }
+    }
+
+    @Test @Config(sdk = [33, 35])
+    fun delaySnapshotDoesNotModifyExistingJob() {
+        val context = RuntimeEnvironment.getApplication()
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        scheduler.cancelAll()
+        try {
+            ReminderSyncJob.schedulePeriodic(context)
+            SyncJobDiagnostics.record(context, 8410, onResume = true)
+            val trace = dev.mishakov.pockethub.notifications.ReminderDiagnostics.read(context)
+            assertTrue(trace.contains("SYNC_JOB_PENDING id=8410 at=resume"))
+            assertEquals(15 * 60_000L, scheduler.allPendingJobs.single().intervalMillis)
+        } finally { scheduler.cancelAll() }
     }
 
     @Test fun onlyCompletedBackgroundPassAdvancesBackgroundSuccess() = runBlocking {

@@ -305,7 +305,7 @@ internal fun SyncPanel() {
         ) {
             val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
             val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
-            Text("Последний запуск в фоне: $background\nПоследний успех в фоне: $backgroundOk",
+            Text("Запуск задания Android: $background\nУспешный обмен заданием: $backgroundOk",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-background-times"))
             if (errors.isNotBlank()) {
                 Text("Последние ошибки", style = MaterialTheme.typography.titleSmall)
