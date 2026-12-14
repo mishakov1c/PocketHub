@@ -71,6 +71,13 @@ class WalletCodeTest {
         assertNull(decodeCode(ByteArray(200 * 200), 200, 200))
     }
 
+    @Test fun code128DoesNotConfuseFunctionSymbolsWithDigitsOrChecksum() {
+        assertTrue(plainCode128(byteArrayOf(105, 96, 97, 98, 99, 102, 106)))
+        assertFalse(plainCode128(byteArrayOf(104, 96, 12, 72, 106)))
+        assertFalse(plainCode128(byteArrayOf(104, 102, 10, 11, 106)))
+        assertFalse(plainCode128(byteArrayOf(105, 96, 100, 97, 12, 106)))
+    }
+
     @Test fun cameraLumaHandlesPaddingStrideAndNonzeroBufferPosition() {
         val data = ByteBuffer.wrap(byteArrayOf(0, 1, 0, 2, 0, 0, 3, 0, 4))
         data.position(1)

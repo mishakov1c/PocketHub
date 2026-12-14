@@ -74,19 +74,37 @@ private fun isPaymentOrSecret(text: String): Boolean {
             .any { value.contains(it) }
 }
 
+// ZXing drops some function symbols from Result.text. Reject those instead of making a different card.
+internal fun plainCode128(raw: ByteArray): Boolean {
+    if (raw.size < 4 || raw.first().toInt() !in 103..105 || raw.last().toInt() != 106) return false
+    var set = raw.first().toInt() - 103 // A=0, B=1, C=2. In set C, 96..99 are two literal digits.
+    for (i in 1 until raw.size - 2) { // exclude checksum and stop
+        when (raw[i].toInt()) {
+            in 0..95, 98 -> Unit
+            96, 97 -> if (set != 2) return false
+            99 -> set = 2
+            100 -> if (set == 1) return false else set = 1
+            101 -> if (set == 0) return false else set = 0
+            else -> return false
+        }
+    }
+    return true
+}
+
 private fun scanned(result: Result): WalletCode {
     val format = CardFormat.entries.firstOrNull { it.kind == result.barcodeFormat } ?: throw UnsupportedCode()
     val metadata = result.resultMetadata
     // Do not silently drop GS1 separators, structured append, or unsupported character encodings.
     if (metadata?.containsKey(ResultMetadataType.STRUCTURED_APPEND_SEQUENCE) == true) throw UnsupportedCode()
     val sym = metadata?.get(ResultMetadataType.SYMBOLOGY_IDENTIFIER) as? String
-    if (format == CardFormat.CODE128 && sym != null && sym != "]C0") throw UnsupportedCode()
+    if (format == CardFormat.CODE128 && !plainCode128(result.rawBytes ?: throw UnsupportedCode())) throw UnsupportedCode()
     if (format == CardFormat.QR) {
         if (sym != null && sym !in setOf("]Q1", "]Q2")) throw UnsupportedCode()
         val segments = metadata?.get(ResultMetadataType.BYTE_SEGMENTS) as? List<*>
         segments?.forEach {
             val bytes = it as? ByteArray ?: throw UnsupportedCode()
-            if (runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.isFailure) throw UnsupportedCode()
+            val literal = runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+            if (literal == null || literal !in result.text) throw UnsupportedCode()
         }
     }
     return WalletCode(format, result.text).also { it.modules() }
@@ -128,8 +146,13 @@ internal fun lumaPlane(buffer: ByteBuffer, width: Int, height: Int, stride: Int,
     val bytes = ByteArray(width * height)
     for (r in 0 until height) {
         val base = start + r * stride
-        if (step == 1) data.position(base).get(bytes, r * width, width)
-        else for (col in 0 until width) bytes[r * width + col] = data.get(base + col * step)
+        if (step == 1) {
+            // Android's Buffer.position(Int) does not return ByteBuffer on all API levels.
+            data.position(base)
+            data.get(bytes, r * width, width)
+        } else {
+            for (col in 0 until width) bytes[r * width + col] = data.get(base + col * step)
+        }
     }
     return bytes
 }
