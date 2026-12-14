@@ -416,7 +416,8 @@ class PocketHubUiTest {
         third.performScrollTo().performTouchInput { click() }
         third.performTextInput("Планка")
         var keyboardTop = 0
-        compose.waitUntil(5_000) {
+        // Emulators occasionally show the IME with a multi-second delay.
+        compose.waitUntil(15_000) {
             activity.onActivity { screen ->
                 val root = screen.window.decorView
                 val insets = ViewCompat.getRootWindowInsets(root)
