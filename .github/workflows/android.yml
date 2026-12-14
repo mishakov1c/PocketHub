@@ -138,8 +138,7 @@ jobs:
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
-            if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-screenshots/ build/ui-screenshots/320x640-dp; else echo "No compact screenshots were captured"; fi
-            bash -ec 'for name in 06-tabata-exercise-editor 06a-tabata-exercise-editor-keyboard 07-tabata-named-exercises 08-tabata-next-exercise 17-phone-tabata-landscape; do test -s "build/ui-screenshots/320x640-dp/$name.png"; done'
+            python3 tools/ci_collect_compact_screenshots.py
 
       - name: Count unit and connected UI test results
         if: always()
