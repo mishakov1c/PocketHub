@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration']
+    branches: ['feature/sync-integration', 'feature/workout-journal']
   workflow_dispatch:
     inputs:
       publish_beta:
