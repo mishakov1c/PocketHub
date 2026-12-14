@@ -28,6 +28,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.SnoozeIntervals
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.ui.ReminderDiagnosticsDialog
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.HubPreferenceRow
@@ -35,28 +37,47 @@ import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
 
 @Composable
-internal fun ReminderSettingsPanel() {
+internal fun ReminderSettingsPanel(scheduler: ReminderScheduler, permissionRevision: Int) {
     val app = LocalContext.current.applicationContext
     val store = remember(app) { SnoozeIntervalStore.get(app) }
     var intervals by remember(store) { mutableStateOf(store.intervals()) }
     var open by remember { mutableStateOf(false) }
 
+    var diagnostics by remember { mutableStateOf(false) }
+    val notifications = remember(scheduler, permissionRevision) { scheduler.canNotify() }
+    val exact = remember(scheduler, permissionRevision) { scheduler.canScheduleExactly() }
+
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
-        Column {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Text("Основной модуль всегда включён", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Напоминания",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = HubSpacing.card, top = HubSpacing.card)
+                when {
+                    !notifications -> "Уведомления отключены в Android."
+                    !exact -> "Уведомления разрешены, но могут приходить с задержкой."
+                    else -> "Уведомления и точное расписание разрешены."
+                },
+                style = MaterialTheme.typography.bodyMedium
             )
-            HubPreferenceRow(
-                HubIcon.CLOCK,
-                "Интервалы откладывания",
-                intervals.joinToString(", ") + " мин",
-                onClick = { open = true },
-                subtitle = "Настройка действует только на этом устройстве",
-                modifier = Modifier.testTag("snooze-intervals")
-            )
+            if (!notifications || !exact) {
+                Text("Проверить разрешения можно в разделе «Напоминания» на главной.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { diagnostics = true }, modifier = Modifier.testTag("settings-notification-diagnostics")) {
+                Text("Диагностика уведомлений")
+            }
         }
+    }
+    if (diagnostics) ReminderDiagnosticsDialog(scheduler, onDismiss = { diagnostics = false })
+
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        HubPreferenceRow(
+            HubIcon.CLOCK,
+            "Интервалы откладывания",
+            intervals.joinToString(", ") + " мин",
+            onClick = { open = true },
+            subtitle = "Настройка действует только на этом устройстве",
+            modifier = Modifier.testTag("snooze-intervals")
+        )
     }
 
     if (open) {

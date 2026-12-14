@@ -50,8 +50,11 @@ internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
     )
     private val secret = SyncSecretStore()
 
+    /** Display-only lookup; the settings index must not load or decrypt credentials. */
+    fun savedProvider(): SyncProvider? = SyncProvider.fromId(prefs.getString("provider", null))
+
     override fun load(): SyncConfig? {
-        val provider = SyncProvider.fromId(prefs.getString("provider", null)) ?: return null
+        val provider = savedProvider() ?: return null
         val folder = prefs.getString("folder", null)?.takeIf { it.isNotBlank() } ?: return null
         val username = prefs.getString("username", null).orEmpty()
         val sealed = prefs.getString("password", null)?.takeIf { it.isNotBlank() } ?: return null

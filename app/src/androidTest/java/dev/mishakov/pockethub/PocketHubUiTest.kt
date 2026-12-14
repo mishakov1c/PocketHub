@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.WindowManager
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -84,7 +85,12 @@ import dev.mishakov.pockethub.sync.SyncConflictSnapshot
 import dev.mishakov.pockethub.sync.SyncRecordEntity
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.timers.TimerService
+import dev.mishakov.pockethub.ui.settings.SettingsScreen
 import dev.mishakov.pockethub.ui.settings.SyncPanelTestHooks
+import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import dev.mishakov.pockethub.update.ReleaseVersion
+import dev.mishakov.pockethub.update.UpdateClient
+import dev.mishakov.pockethub.update.UpdateController
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -1168,12 +1174,16 @@ class PocketHubUiTest {
         activity = ActivityScenario.launch(MainActivity::class.java)
         try {
             compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-timers").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-timers-enabled").assertIsOn()
             val setting = compose.onNodeWithTag("timer-volume-channel")
             setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Будильник")
             setting.performClick()
             compose.onNodeWithText("Мультимедиа").performClick()
             activity.recreate()
             setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Мультимедиа")
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithTag("settings-menu").assertIsDisplayed()
             compose.onNodeWithContentDescription("Назад").performClick()
             compose.onNodeWithText("Таймеры").performClick()
             clearTimerLog()
@@ -1582,9 +1592,105 @@ class PocketHubUiTest {
     }
 
     @Test
-    fun syncPanelOffersPreviewWithoutAutomaticCredentials() {
+    fun settingsIndexOpensBackupAndSystemBackReturnsToIndexBeforeHome() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithContentDescription("Настройки").performClick()
+        listOf("reminders", "sync", "timers", "about").forEach { section ->
+            compose.onNodeWithTag("settings-$section").performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+        compose.onNodeWithTag("timer-volume-channel").assertDoesNotExist()
+        compose.onNodeWithTag("snooze-intervals").assertDoesNotExist()
+        compose.onNodeWithTag("settings-version").assertDoesNotExist()
+        capture("settings-sections")
+        compose.onNodeWithTag("settings-about").performClick()
+        compose.onNodeWithTag("settings-version").assertIsDisplayed()
+        compose.onNodeWithText("Экспортировать данные").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Импортировать данные").performScrollTo().assertIsDisplayed()
+        activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings-menu").assertIsDisplayed()
+        compose.onNodeWithText("Импортировать данные").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithContentDescription("Настройки").assertIsDisplayed()
+    }
+
+    @Test
+    fun aboutOffersManualCheckAtTheTopEvenWithNoPendingUpdate() {
+        // Debug builds have no production updater. Exercise the release controls
+        // with an in-memory feed, without requesting an APK or using the network.
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "1.2.3"
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { """{"schema":1,"repository":"mishakov1c/PocketHub","releases":[]}""" })
+        val automatic = controller.preferences.automaticCheck
+        val scheduler = ReminderScheduler(context, database.reminderDao(), database.occurrenceDao())
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            activity.onActivity { host ->
+                host.setContent {
+                    PocketHubTheme {
+                        SettingsScreen(
+                            onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
+                            permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
+                            onTimersEnabledChange = {}, onDataRestored = {}
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithTag("settings-about").performScrollTo().performClick()
+            compose.onNodeWithText("Текущая версия: $version").assertIsDisplayed()
+            compose.onNodeWithText("Проверить обновления").assertIsDisplayed().performClick()
+            val current = "Установлена актуальная версия для выбранного канала."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(current)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("update-check").assertIsDisplayed()
+            compose.onNodeWithText("Проверять обновления при запуске").assertExists()
+            compose.onNodeWithText("Получать бета-версии").assertExists()
+            assertEquals(automatic, controller.preferences.automaticCheck)
+        } finally {
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    @Test
+    fun settingsSyncSummaryShowsOnlyProviderAndLiveActionableConflicts() {
+        resetSyncState()
+        val dao = database.syncDao()
+        val item = ReminderEntity("settings-series", "Прогулка", "2026-12-13T08:00:00", "daily", true, null, null)
+        val conflict = SeriesConflictSnapshot(
+            item.id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null, 10L, "pc", 5L, "phone", 1L
+        )
+        fun expect(label: String) {
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("settings-sync").assertTextEquals("Синхронизация", label)
+        }
+        try {
+            // No credentials are needed to render the provider on the settings index.
+            syncPreferences().edit().putString("provider", "mail").commit()
+            runBlocking {
+                dao.bindConnection(dev.mishakov.pockethub.sync.SyncConnectionEntity(spaceId = "test-space"))
+                dao.saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT, "bad", 1L, "pc", "{}", 1))
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            expect("Облако Mail.ru")
+            runBlocking {
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id, 10L, "pc",
+                    SeriesConflictCodec.encode(conflict), 1
+                ))
+            }
+            expect("Облако Mail.ru · 1 конфликт")
+            runBlocking { dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id) }
+            expect("Облако Mail.ru")
+        } finally {
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelOffersPreviewWithoutAutomaticCredentials() {
+        openSyncPanel()
         compose.onNodeWithText("Синхронизация напоминаний").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Проверить и показать объединение").assertExists()
         compose.onNodeWithText("Провайдер: WebDAV").assertExists()
@@ -1694,7 +1800,17 @@ class PocketHubUiTest {
             }
             assertEquals(1, syncConnectionCount())
             assertTrue(fake.markerCreated)
-            compose.onNodeWithTag("sync-now").assertExists()
+            compose.onNodeWithTag("sync-now").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-times").assertExists()
+            compose.onNodeWithTag("sync-auto").assertExists()
+            compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+            compose.onNodeWithTag("sync-background-times").assertDoesNotExist()
+            compose.onNodeWithTag("sync-config-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-folder").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithTag("sync-detach").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-config-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-background-times").performScrollTo().assertIsDisplayed()
 
             fake.failAfterMarker = false
             compose.onNodeWithTag("sync-now").performScrollTo().performClick()
@@ -1776,6 +1892,10 @@ class PocketHubUiTest {
     private fun openSyncPanel() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithTag("settings-sync").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("sync-folder")).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("sync-folder").performScrollTo().assertIsDisplayed()
     }
 

@@ -1,5 +1,7 @@
 package dev.mishakov.pockethub.ui.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,31 +22,54 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
+import dev.mishakov.pockethub.sync.observeSyncConflictViews
+import dev.mishakov.pockethub.ui.home.syncConflictLabel
 import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubDivider
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.HubIconTile
 import dev.mishakov.pockethub.ui.theme.HubPreferenceRow
 import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import dev.mishakov.pockethub.update.UpdateController
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.data.timer.TimerVolumeChannel
 import dev.mishakov.pockethub.timers.TimerAudio
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+private enum class SettingsSection(val tag: String, val title: String, val subtitle: String, val icon: HubIcon) {
+    REMINDERS("reminders", "Напоминания", "Уведомления и откладывание", HubIcon.BELL),
+    SYNC("sync", "Синхронизация", "Облако и конфликты", HubIcon.REPEAT),
+    TIMERS("timers", "Таймеры", "Включение и звук", HubIcon.TIMER),
+    ABOUT("about", "О приложении", "Обновления и перенос данных", HubIcon.INFO)
+}
 
 @Composable
 internal fun SettingsScreen(
     onBack: () -> Unit,
+    scheduler: ReminderScheduler,
     versionName: String,
     updates: UpdateController?,
     permissionRevision: Int,
@@ -53,77 +78,122 @@ internal fun SettingsScreen(
     onTimersEnabledChange: (Boolean) -> Unit,
     onDataRestored: () -> Unit
 ) {
-    var confirmDisable by remember { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    val menuScroll = rememberScrollState()
+    fun back() {
+        if (section == null) onBack() else section = null
+    }
+    BackHandler(enabled = section != null) { back() }
 
     Scaffold { insets ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
-        ) {
-            HubHeader("Настройки", onBack)
-
-            HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
-                Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                    Text("Модули", style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Напоминания", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Основной модуль, отключить нельзя",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+        Column(Modifier.fillMaxSize().padding(insets)) {
+            HubHeader(section?.title ?: "Настройки", onBack = ::back)
+            // Keep the header accessible and avoid inheriting another section's scroll position.
+            key(section) {
+                val scroll = if (section == null) menuScroll else rememberScrollState()
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = HubSpacing.gap, bottom = HubSpacing.page),
+                    verticalArrangement = Arrangement.spacedBy(HubSpacing.card)
+                ) {
+                    when (section) {
+                        null -> SettingsMenu { section = it }
+                        SettingsSection.REMINDERS -> ReminderSettingsPanel(scheduler, permissionRevision)
+                        SettingsSection.SYNC -> SyncPanel()
+                        SettingsSection.TIMERS -> TimerSettings(timersEnabled, activeTimerCount, onTimersEnabledChange)
+                        SettingsSection.ABOUT -> {
+                            UpdatePanel(updates, versionName, permissionRevision)
+                            BackupPanel(onDataRestored)
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Таймеры", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                if (activeTimerCount > 0) {
-                                    "Активных таймеров: $activeTimerCount"
-                                } else {
-                                    "Помодоро и табата"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = timersEnabled,
-                            onCheckedChange = { checked ->
-                                if (!checked && activeTimerCount > 0) confirmDisable = true
-                                else onTimersEnabledChange(checked)
-                            }
-                        )
-                    }
-                    Text(
-                        "Отключение модуля не удаляет его данные и останавливает его фоновые задачи.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            TimerVolumePreference()
-            ReminderSettingsPanel()
-            SyncPanel()
-            BackupPanel(onDataRestored)
-
-            if (updates != null) UpdatePanel(updates, versionName, permissionRevision)
-
-            HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page).padding(bottom = HubSpacing.page)) {
-                Column(modifier = Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("О приложении", style = MaterialTheme.typography.titleMedium)
-                    Text("PocketHub $versionName", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Напоминания и таймеры на этом устройстве.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SettingsMenu(onOpen: (SettingsSection) -> Unit) {
+    val context = LocalContext.current
+    val database = remember(context) { ReminderDatabase.getInstance(context) }
+    val conflicts by remember(database) { observeSyncConflictViews(database).map { it.size } }
+        .collectAsStateWithLifecycle(initialValue = 0)
+    val provider by produceState<String?>(null, database, context) {
+        // A successful preview can save credentials even if the user cancels the merge.
+        // Only a confirmed binding identifies the active provider.
+        if (database.syncDao().connection() != null) {
+            value = runCatching { AndroidSyncConfigSource(context).savedProvider()?.title }.getOrNull()
+        }
+    }
+    val syncSubtitle = when {
+        conflicts > 0 -> listOfNotNull(provider, syncConflictLabel(conflicts, compact = true)).joinToString(" · ")
+        else -> provider ?: SettingsSection.SYNC.subtitle
+    }
+
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page).testTag("settings-menu")) {
+        Column {
+            SettingsSection.entries.forEachIndexed { index, item ->
+                if (index > 0) HubDivider()
+                Row(
+                    Modifier.fillMaxWidth().testTag("settings-${item.tag}")
+                        .clickable(role = Role.Button) { onOpen(item) }
+                        .heightIn(min = 72.dp).padding(horizontal = HubSpacing.card, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HubIconTile(item.icon)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                        val sync = item == SettingsSection.SYNC
+                        Text(
+                            if (sync) syncSubtitle else item.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (sync && conflicts > 0) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimerSettings(
+    timersEnabled: Boolean,
+    activeTimerCount: Int,
+    onTimersEnabledChange: (Boolean) -> Unit
+) {
+    var confirmDisable by rememberSaveable { mutableStateOf(false) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Включить таймеры", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (activeTimerCount > 0) "Активных таймеров: $activeTimerCount" else "Помодоро и Табата",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = timersEnabled,
+                    modifier = Modifier.testTag("settings-timers-enabled")
+                        .semantics { contentDescription = "Включить таймеры" },
+                    onCheckedChange = { checked ->
+                        if (!checked && activeTimerCount > 0) confirmDisable = true
+                        else onTimersEnabledChange(checked)
+                    }
+                )
+            }
+            Text(
+                "При отключении таймеры остановятся. Пресеты и настройки сохранятся.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+    TimerVolumePreference()
 
     if (confirmDisable) {
         AlertDialog(

@@ -230,6 +230,8 @@ class ReminderOccurrenceUiTest {
     fun settingsEditAndRestoreSnoozeIntervals() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithTag("settings-reminders").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-notification-diagnostics").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("snooze-intervals").performScrollTo().performClick()
         compose.onNodeWithTag("snooze-add-input").performTextInput("25")
         compose.onNodeWithTag("snooze-add").performClick()

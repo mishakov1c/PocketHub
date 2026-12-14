@@ -92,6 +92,7 @@ internal fun PocketHubNavHost(
 
         PocketHubDestination.Settings -> SettingsScreen(
             onBack = { navigation.back() },
+            scheduler = scheduler,
             versionName = versionName,
             updates = updates,
             permissionRevision = permissionRevision,

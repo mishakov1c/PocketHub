@@ -177,14 +177,14 @@ private fun HomeSyncConflicts() {
     }
 }
 
-internal fun syncConflictLabel(count: Int): String {
+internal fun syncConflictLabel(count: Int, compact: Boolean = false): String {
     val noun = when {
         count % 100 in 11..14 -> "конфликтов"
         count % 10 == 1 -> "конфликт"
         count % 10 in 2..4 -> "конфликта"
         else -> "конфликтов"
     }
-    return "$count $noun синхронизации"
+    return if (compact) "$count $noun" else "$count $noun синхронизации"
 }
 
 @Composable

@@ -1,9 +1,11 @@
 package dev.mishakov.pockethub.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -32,6 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -42,7 +48,9 @@ import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.ui.theme.HubCard
+import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -61,6 +69,7 @@ internal fun SyncPanel() {
     val scope = rememberCoroutineScope()
 
     var connected by remember { mutableStateOf(false) }
+    var connectionRead by remember { mutableStateOf(false) }
     val busyState = remember { mutableStateOf(false) }
     var busy by busyState
     var provider by remember { mutableStateOf(existing?.provider ?: SyncProvider.WEBDAV) }
@@ -71,7 +80,6 @@ internal fun SyncPanel() {
     var success by rememberSaveable { mutableStateOf(false) }
     val health = remember(context) { SyncHealth.prefs(context) }
     var healthData by remember(health) { mutableStateOf(health.all.toMap()) }
-    var showErrors by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(health) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ ->
             healthData = prefs.all.toMap()
@@ -84,7 +92,15 @@ internal fun SyncPanel() {
     var detachSpace by remember { mutableStateOf<String?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { connected = runCatching { cloud.connected() }.getOrDefault(false) }
+    LaunchedEffect(Unit) {
+        connected = runCatching { cloud.connected() }.getOrDefault(false)
+        connectionRead = true
+    }
+    // Avoid flashing the saved username and folder before Room returns the binding.
+    if (!connectionRead) {
+        Text("Загружаем настройки…", modifier = Modifier.padding(horizontal = HubSpacing.page))
+        return
+    }
 
     fun configOrNull(): SyncConfig? = runCatching {
         val saved = existing
@@ -105,23 +121,52 @@ internal fun SyncPanel() {
     }.onFailure { success = false; message = if (provider == SyncProvider.MAIL && folder.contains("://")) "Укажите только имя папки Mail.ru" else "Проверьте параметры подключения." }.getOrNull()
 
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
-        Column(
-            modifier = Modifier.padding(HubSpacing.card),
-            verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
-        ) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
             Text("Синхронизация напоминаний", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Личное облако без регистрации. Создайте папку в облаке и укажите её HTTPS-адрес WebDAV " +
-                    "или папку Яндекс Диска. Пароль хранится в Android Keystore.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Text(
                 if (connected) "Облако подключено. Ручной обмен доступен всегда."
                 else "Перед первым объединением будет показан предварительный просмотр без изменения данных.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (connected) {
+                val last = SyncHealth.time(healthData[SyncHealth.LAST] as? Long ?: 0L)
+                val status = (healthData[SyncHealth.STATUS] as? String).orEmpty().let {
+                    if (it == "Обмен…" && !SyncHealth.running) "Обмен прерван" else it
+                }
+                Text("Последний успешный обмен: $last", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("sync-times"))
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                Button(
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("sync-now"),
+                    onClick = {
+                        val config = configOrNull() ?: return@Button
+                        busy = true
+                        success = false; message = null
+                        scope.launch {
+                            try {
+                                val result = cloud.synchronize(config)
+                                source.save(config)
+                                existing = config
+                                password = ""
+                                success = result.conflicts == 0
+                                message = if (!success) "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
+                                    else "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
+                                if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                message = "Синхронизация не выполнена: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) { Text("Синхронизировать сейчас") }
+                SyncFeedback(busy, message, success)
+            }
 
             SyncConflictEntry(database, cloud, busyState, onResult = { ok, text ->
                 success = ok
@@ -141,152 +186,130 @@ internal fun SyncPanel() {
             }
 
             if (connected) {
-                TextButton(enabled = !busy, modifier = Modifier.testTag("sync-detach"), onClick = {
-                    scope.launch { detachSpace = cloud.connectionId() }
-                }) { Text("Отключить или сменить облако") }
                 val auto = healthData[SyncHealth.AUTO] as? Boolean ?: true
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("Автосинхронизация", modifier = Modifier.weight(1f))
-                    Switch(checked = auto, enabled = !busy, modifier = Modifier.testTag("sync-auto"),
+                    Switch(checked = auto, enabled = !busy,
+                        modifier = Modifier.testTag("sync-auto").semantics { contentDescription = "Автосинхронизация" },
                         onCheckedChange = { ReminderSyncJob.setEnabled(context, it) })
                 }
-                val last = SyncHealth.time(healthData[SyncHealth.LAST] as? Long ?: 0L)
-                val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
-                val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
-                val status = (healthData[SyncHealth.STATUS] as? String).orEmpty().let {
-                    if (it == "Обмен…" && !SyncHealth.running) "Обмен прерван" else it
-                }
-                Text("Последний успешный обмен: $last\nПоследний запуск в фоне: $background\nПоследний успех в фоне: $backgroundOk",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-times"))
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
-                val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
-                if (errors.isNotBlank()) {
-                    TextButton(onClick = { showErrors = !showErrors }) {
-                        Text(if (showErrors) "Скрыть ошибки" else "Последние ошибки")
-                    }
-                    if (showErrors) Text(errors, style = MaterialTheme.typography.bodySmall)
-                }
             }
+        }
+    }
 
-            TextButton(
-                onClick = { providerDialog = true },
-                modifier = Modifier.testTag("sync-provider"),
-                enabled = (!connected || existing == null) && !busy
-            ) {
-                Text("Провайдер: ${provider.title}")
-            }
-            OutlinedTextField(
-                value = folder,
-                onValueChange = { folder = it },
-                label = {
-                    Text(
-                        if (provider == SyncProvider.YANDEX) "Папка, например disk:/PocketHub"
-                        else if (provider == SyncProvider.MAIL) "Имя папки в Облаке Mail.ru"
-                        else "HTTPS-папка WebDAV"
-                    )
-                },
-                singleLine = true,
-                enabled = (!connected || existing == null) && !busy,
-                modifier = Modifier.fillMaxWidth().testTag("sync-folder")
+    // Only collapse credentials after a durable binding exists. A device with
+    // missing credentials must still be able to supply them and recover.
+    SyncDetailsCard(
+        title = if (connected) "Подключение" else "Подключить облако",
+        subtitle = provider.title,
+        tag = "sync-config-toggle",
+        alwaysOpen = !connected || existing == null
+    ) {
+        if (!connected || existing == null) {
+            Text(
+                "Для WebDAV укажите HTTPS-адрес папки. Для Яндекс Диска и Облака Mail.ru укажите папку. " +
+                    "Пароль хранится в Android Keystore.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (provider != SyncProvider.YANDEX) {
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Логин WebDAV") },
-                    singleLine = true,
-                    enabled = (!connected || existing == null) && !busy,
-                    modifier = Modifier.fillMaxWidth().testTag("sync-username")
+        }
+        TextButton(
+            onClick = { providerDialog = true },
+            modifier = Modifier.testTag("sync-provider"),
+            enabled = (!connected || existing == null) && !busy
+        ) {
+            Text("Провайдер: ${provider.title}")
+        }
+        OutlinedTextField(
+            value = folder,
+            onValueChange = { folder = it },
+            label = {
+                Text(
+                    if (provider == SyncProvider.YANDEX) "Папка, например disk:/PocketHub"
+                    else if (provider == SyncProvider.MAIL) "Имя папки в Облаке Mail.ru"
+                    else "HTTPS-папка WebDAV"
                 )
-            }
+            },
+            singleLine = true,
+            enabled = (!connected || existing == null) && !busy,
+            modifier = Modifier.fillMaxWidth().testTag("sync-folder")
+        )
+        if (provider != SyncProvider.YANDEX) {
             OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = {
-                    Text(
-                        if (provider == SyncProvider.YANDEX) "OAuth-токен"
-                        else if (existing != null) "Пароль приложения (пусто — оставить прежний)"
-                        else "Пароль приложения"
-                    )
-                },
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("Логин WebDAV") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 enabled = (!connected || existing == null) && !busy,
-                modifier = Modifier.fillMaxWidth().testTag("sync-password")
+                modifier = Modifier.fillMaxWidth().testTag("sync-username")
             )
+        }
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = {
+                Text(
+                    if (provider == SyncProvider.YANDEX) "OAuth-токен"
+                    else if (existing != null) "Пароль приложения (пусто — оставить прежний)"
+                    else "Пароль приложения"
+                )
+            },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            enabled = (!connected || existing == null) && !busy,
+            modifier = Modifier.fillMaxWidth().testTag("sync-password")
+        )
 
-            if (busy) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.padding(4.dp))
-                    Text("Выполняется…", style = MaterialTheme.typography.bodySmall)
+        if (connected) {
+            TextButton(enabled = !busy, modifier = Modifier.testTag("sync-detach"), onClick = {
+                scope.launch { detachSpace = cloud.connectionId() }
+            }) { Text("Отключить или сменить облако") }
+        } else {
+            SyncFeedback(busy, message, success)
+            Button(
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().testTag("sync-preview"),
+                onClick = {
+                    val config = configOrNull() ?: return@Button
+                    busy = true
+                    success = false; message = null
+                    scope.launch {
+                        try {
+                            val prepared = cloud.prepareFirstSync(config)
+                            preview = prepared
+                            previewConfig = config
+                            // Credentials are persisted only after the provider
+                            // completed a successful preview.
+                            source.save(config)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            message = "Не удалось проверить облако: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
+                        } finally {
+                            busy = false
+                        }
+                    }
                 }
-            }
-            message?.let {
-                Text(it, modifier = Modifier.testTag("sync-message"),
-                    style = MaterialTheme.typography.bodySmall, color = if (success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            }
+            ) { Text("Проверить и показать объединение") }
+        }
+    }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-                if (!connected) {
-                    Button(
-                        enabled = !busy,
-                        modifier = Modifier.testTag("sync-preview"),
-                        onClick = {
-                            val config = configOrNull() ?: return@Button
-                            busy = true
-                            success = false; message = null
-                            scope.launch {
-                                try {
-                                    val prepared = cloud.prepareFirstSync(config)
-                                    preview = prepared
-                                    previewConfig = config
-                                    // Credentials are persisted only after the provider
-                                    // completed a successful preview.
-                                    source.save(config)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    message = "Не удалось проверить облако: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }
-                    ) { Text("Проверить и показать объединение") }
-                } else {
-                    Button(
-                        enabled = !busy,
-                        modifier = Modifier.testTag("sync-now"),
-                        onClick = {
-                            val config = configOrNull() ?: return@Button
-                            busy = true
-                            success = false; message = null
-                            scope.launch {
-                                try {
-                                    val result = cloud.synchronize(config)
-                                    source.save(config)
-                                    existing = config
-                                    password = ""
-                                    success = result.conflicts == 0
-                                    message = if (!success) "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
-                                        else "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
-                                    if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    message = "Синхронизация не выполнена: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }
-                    ) { Text("Синхронизировать сейчас") }
-                }
+    if (connected) {
+        val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
+        SyncDetailsCard(
+            title = "Диагностика",
+            subtitle = if (errors.isBlank()) "Фоновый обмен" else "Фоновый обмен и последние ошибки",
+            tag = "sync-diagnostics-toggle"
+        ) {
+            val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
+            val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
+            Text("Последний запуск в фоне: $background\nПоследний успех в фоне: $backgroundOk",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-background-times"))
+            if (errors.isNotBlank()) {
+                Text("Последние ошибки", style = MaterialTheme.typography.titleSmall)
+                Text(errors, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -429,5 +452,57 @@ internal fun SyncPanel() {
                 ) { Text("Отмена") }
             }
         )
+    }
+}
+
+@Composable
+private fun SyncFeedback(busy: Boolean, message: String?, success: Boolean) {
+    if (busy) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap)
+        ) {
+            CircularProgressIndicator(modifier = Modifier.padding(4.dp))
+            Text("Выполняется…", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    message?.let {
+        Text(it, modifier = Modifier.testTag("sync-message"),
+            style = MaterialTheme.typography.bodySmall, color = if (success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun SyncDetailsCard(
+    title: String,
+    subtitle: String,
+    tag: String,
+    alwaysOpen: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    var expanded by rememberSaveable(alwaysOpen) { mutableStateOf(false) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            if (alwaysOpen) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().testTag(tag)
+                        .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
+                        .clickable(role = Role.Button, onClickLabel = if (expanded) "Свернуть" else "Развернуть") {
+                            expanded = !expanded
+                        }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlineIcon(if (expanded) HubIcon.UP else HubIcon.DOWN, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            if (alwaysOpen || expanded) content()
+        }
     }
 }

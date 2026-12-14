@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubSpacing
@@ -31,7 +32,23 @@ import dev.mishakov.pockethub.update.UpdateState
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun UpdatePanel(controller: UpdateController, versionName: String, permissionRevision: Int) {
+internal fun UpdatePanel(controller: UpdateController?, versionName: String, permissionRevision: Int) {
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Text("PocketHub", style = MaterialTheme.typography.titleMedium)
+            Text("Текущая версия: $versionName", modifier = Modifier.testTag("settings-version"))
+            if (controller != null) {
+                UpdateControls(controller, permissionRevision)
+            } else {
+                Text("Напоминания и таймеры на этом устройстве.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateControls(controller: UpdateController, permissionRevision: Int) {
     val context = LocalContext.current
     val activity = LocalActivity.current as? ComponentActivity
     val scope = rememberCoroutineScope()
@@ -58,70 +75,65 @@ internal fun UpdatePanel(controller: UpdateController, versionName: String, perm
         else -> false
     }
 
-    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
-        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-            Text("Обновления", style = MaterialTheme.typography.titleMedium)
-            Text("Текущая версия: $versionName")
-            UpdateSwitch("Проверять обновления при запуске", automatic) {
-                automatic = it
-                controller.preferences.automaticCheck = it
-            }
-            UpdateSwitch("Получать бета-версии", controller.preferences.includeBeta, enabled = !busy) {
-                launchMessage = null
-                controller.requestChannel(it)
-            }
-            TextButton(enabled = !busy, onClick = {
-                launchMessage = null
-                controller.requestCheck()
-            }) { Text("Проверить обновления") }
+    TextButton(enabled = !busy, modifier = Modifier.testTag("update-check"), onClick = {
+        launchMessage = null
+        controller.requestCheck()
+    }) { Text("Проверить обновления") }
 
-            if (cached) Text("Сохранённые данные. Актуальность не подтверждена.")
-            if (release != null) {
-                Text("Доступная версия: ${release.tag.removePrefix("v")}", style = MaterialTheme.typography.titleSmall)
-                if (release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall)
-            }
-            when (current) {
-                UpdateState.Idle -> Unit
-                UpdateState.Checking -> Text("Проверяем обновления…")
-                is UpdateState.Current -> Text(if (cached) "В каталоге из кеша нет подходящего обновления."
-                    else "Установлена актуальная версия для выбранного канала.")
-                is UpdateState.Available -> TextButton(onClick = controller::requestDownload) { Text("Скачать APK") }
-                is UpdateState.Downloading -> {
-                    val fraction = (current.bytes.toFloat() / current.release.size).coerceIn(0f, 1f)
-                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                    Text("Загрузка: ${(fraction * 100).toInt()}%")
-                    TextButton(onClick = controller::cancelDownload) { Text("Отменить загрузку") }
-                }
-                is UpdateState.Ready -> {
-                    if (!allowedToInstall) Text("Для установки разрешите PocketHub устанавливать приложения из этого источника.")
-                    TextButton(onClick = {
-                        launchMessage = null
-                        scope.launch {
-                            val host = activity ?: return@launch
-                            val intent = controller.installationIntent() ?: return@launch
-                            if (host.lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
-                            try {
-                                host.startActivity(ApkInstaller.systemInstallerIntent(context, intent))
-                            } catch (_: RuntimeException) {
-                                launchMessage = "Не удалось открыть системный экран установки."
-                            }
-                        }
-                    }) { Text(if (allowedToInstall) "Установить" else "Открыть настройки разрешения") }
-                }
-                is UpdateState.PreparingInstallation -> Text("Проверяем скачанный APK…")
-                is UpdateState.Failed -> {
-                    val message = when (current.operation) {
-                        UpdateState.Operation.CHECK -> "Не удалось проверить обновления. Проверьте подключение и повторите попытку."
-                        UpdateState.Operation.DOWNLOAD -> "Не удалось загрузить или проверить APK. Повторите загрузку."
-                        UpdateState.Operation.INSTALL -> "Не удалось подготовить APK к установке. Скачайте файл заново."
+    UpdateSwitch("Проверять обновления при запуске", automatic) {
+        automatic = it
+        controller.preferences.automaticCheck = it
+    }
+    UpdateSwitch("Получать бета-версии", controller.preferences.includeBeta, enabled = !busy) {
+        launchMessage = null
+        controller.requestChannel(it)
+    }
+
+    if (cached) Text("Сохранённые данные. Актуальность не подтверждена.")
+    if (release != null) {
+        Text("Доступная версия: ${release.tag.removePrefix("v")}", style = MaterialTheme.typography.titleSmall)
+        if (release.notes.isNotBlank()) Text(release.notes, style = MaterialTheme.typography.bodySmall)
+    }
+    when (current) {
+        UpdateState.Idle -> Unit
+        UpdateState.Checking -> Text("Проверяем обновления…")
+        is UpdateState.Current -> Text(if (cached) "В каталоге из кеша нет подходящего обновления."
+            else "Установлена актуальная версия для выбранного канала.")
+        is UpdateState.Available -> TextButton(onClick = controller::requestDownload) { Text("Скачать APK") }
+        is UpdateState.Downloading -> {
+            val fraction = (current.bytes.toFloat() / current.release.size).coerceIn(0f, 1f)
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            Text("Загрузка: ${(fraction * 100).toInt()}%")
+            TextButton(onClick = controller::cancelDownload) { Text("Отменить загрузку") }
+        }
+        is UpdateState.Ready -> {
+            if (!allowedToInstall) Text("Для установки разрешите PocketHub устанавливать приложения из этого источника.")
+            TextButton(onClick = {
+                launchMessage = null
+                scope.launch {
+                    val host = activity ?: return@launch
+                    val intent = controller.installationIntent() ?: return@launch
+                    if (host.lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
+                    try {
+                        host.startActivity(ApkInstaller.systemInstallerIntent(context, intent))
+                    } catch (_: RuntimeException) {
+                        launchMessage = "Не удалось открыть системный экран установки."
                     }
-                    Text(message, color = MaterialTheme.colorScheme.error)
-                    if (release != null) TextButton(onClick = controller::requestDownload) { Text("Скачать заново") }
                 }
+            }) { Text(if (allowedToInstall) "Установить" else "Открыть настройки разрешения") }
+        }
+        is UpdateState.PreparingInstallation -> Text("Проверяем скачанный APK…")
+        is UpdateState.Failed -> {
+            val message = when (current.operation) {
+                UpdateState.Operation.CHECK -> "Не удалось проверить обновления. Проверьте подключение и повторите попытку."
+                UpdateState.Operation.DOWNLOAD -> "Не удалось загрузить или проверить APK. Повторите загрузку."
+                UpdateState.Operation.INSTALL -> "Не удалось подготовить APK к установке. Скачайте файл заново."
             }
-            launchMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Text(message, color = MaterialTheme.colorScheme.error)
+            if (release != null) TextButton(onClick = controller::requestDownload) { Text("Скачать заново") }
         }
     }
+    launchMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable
