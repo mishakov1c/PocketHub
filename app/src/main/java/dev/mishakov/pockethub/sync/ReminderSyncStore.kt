@@ -107,7 +107,11 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     val change = selection.change
                     val conflict = detectSeriesConflict(change, localSeries, current, pendingSeries.contains(id))
                     if (conflict != null) {
-                        saveSeriesConflict(conflict)
+                        // The merged payload may carry the revision of an unsent local edit.
+                        val cloudWinner = SeriesFieldMerge.winner(changes).revision
+                        saveSeriesConflict(conflict.copy(
+                            remoteCounter = cloudWinner.counter, remoteDevice = cloudWinner.deviceId
+                        ))
                         conflicts.add(id)
                         continue
                     }
@@ -330,13 +334,13 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
 
     /**
      * Applies one explicit decision for a series conflict. Both the local
-     * journal revision and the exact foreign revision are verified first.
+     * journal and the merged snapshot shown to the user must still match.
      */
     suspend fun resolveSeriesConflict(
         inventory: Map<SyncRevision, SyncEnvelope>,
         recordId: String,
         keepLocal: Boolean,
-        expectedRemote: SyncRevision
+        expected: SeriesConflictSnapshot
     ): ConflictOutcome = ReminderRepository.mutationLock.withLock {
         database.withTransaction {
             val dao = database.syncDao()
@@ -344,14 +348,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                 ?.payload
                 ?.let { raw -> runCatching { SeriesConflictCodec.decode(recordId, raw) }.getOrNull() }
                 ?: return@withTransaction ConflictOutcome.MISSING
-            val remote = inventory.values
-                .filter { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == recordId }
-                .maxWithOrNull(compareBy({ it.revision.counter }, { it.revision.deviceId }))
-                ?.change
-                ?: return@withTransaction ConflictOutcome.STALE
-            if (remote.revision != expectedRemote || remote.revision != stored.remoteRevision) {
-                return@withTransaction ConflictOutcome.STALE
-            }
+            if (stored != expected) return@withTransaction ConflictOutcome.STALE
             val current = dao.record(ReminderSyncCollections.REMINDERS, recordId)
             if (current?.counter != stored.localCounter || current?.deviceId != stored.localDevice) {
                 return@withTransaction ConflictOutcome.STALE
@@ -362,8 +359,14 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
             val currentChange = current?.let {
                 SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
             }
+            if (remoteChanges.isEmpty()) return@withTransaction ConflictOutcome.STALE
+            // Recreate exactly the selection shown by applyBatch. A deletion outranks
+            // later edits, and a pending local field can own the merged revision.
+            val remote = SeriesFieldMerge.winner(remoteChanges)
             val merged = SeriesFieldMerge.merge(remoteChanges + listOfNotNull(currentChange)).change
-            if (merged.payload != stored.remotePayload) return@withTransaction ConflictOutcome.STALE
+            if (remote.revision != stored.remoteRevision || merged.payload != stored.remotePayload) {
+                return@withTransaction ConflictOutcome.STALE
+            }
             val local = reminders.getById(recordId) ?: return@withTransaction ConflictOutcome.STALE
             if (stored.localPayload != ReminderSyncCodec.encode(local)) {
                 return@withTransaction ConflictOutcome.STALE

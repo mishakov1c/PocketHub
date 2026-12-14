@@ -1,6 +1,10 @@
 package dev.mishakov.pockethub.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,6 +45,7 @@ import dev.mishakov.pockethub.sync.BoundReminderSyncSession
 import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.ConflictOutcome
 import dev.mishakov.pockethub.sync.ReminderCloudSync
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncConflictView
 import dev.mishakov.pockethub.sync.SyncProvider
@@ -92,6 +97,7 @@ internal fun SyncPanel() {
     var detachSpace by remember { mutableStateOf<String?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
     var conflicts by remember { mutableStateOf<List<SyncConflictView>>(emptyList()) }
+    var showConflictList by remember { mutableStateOf(false) }
     var activeConflict by remember { mutableStateOf<SyncConflictView?>(null) }
 
     fun reloadConflicts() { scope.launch { conflicts = runCatching { loadSyncConflictViews(database) }.getOrDefault(emptyList()) } }
@@ -125,7 +131,7 @@ internal fun SyncPanel() {
             try {
                 val result = if (conflict.kind == ConflictKind.SERIES) {
                     cloud.resolveSeriesConflict(
-                        conflict.recordId, keepLocal, requireNotNull(conflict.series).remoteRevision
+                        conflict.recordId, keepLocal, requireNotNull(conflict.series)
                     )
                 } else {
                     cloud.resolveConflict(
@@ -137,15 +143,21 @@ internal fun SyncPanel() {
                 when (result.outcome) {
                     ConflictOutcome.RESOLVED -> {
                         success = result.pass?.conflicts == 0
-                        message = (if (keepLocal) "Ваш вариант сохранён и отправлен. "
-                            else "Принят облачный вариант. ") +
+                        message = when {
+                            keepLocal && conflict.series?.kind == SeriesConflictCodec.DELETE ->
+                                "Напоминание сохранено только на этом устройстве. "
+                            keepLocal -> "Ваш вариант сохранён. "
+                            else -> "Принят облачный вариант. "
+                        } +
                             "Получено: ${result.pass?.applied ?: 0}, отправлено: ${result.pass?.uploaded ?: 0}."
                         activeConflict = null
                     }
                     ConflictOutcome.STALE, ConflictOutcome.MISSING -> {
                         success = false
                         message = "Запись изменилась. Показан актуальный конфликт."
-                        activeConflict = refreshed.firstOrNull { it.recordId == conflict.recordId }
+                        activeConflict = refreshed.firstOrNull {
+                            it.kind == conflict.kind && it.recordId == conflict.recordId
+                        }
                     }
                     ConflictOutcome.UNSUPPORTED -> {
                         success = false
@@ -192,7 +204,11 @@ internal fun SyncPanel() {
                 )
                 TextButton(
                     modifier = Modifier.testTag("sync-conflict-open"),
-                    onClick = { activeConflict = conflicts.first() }
+                    enabled = !busy,
+                    onClick = {
+                        if (conflicts.size == 1) activeConflict = conflicts.single()
+                        else showConflictList = true
+                    }
                 ) { Text("Разрешить конфликты") }
             }
 
@@ -488,12 +504,40 @@ internal fun SyncPanel() {
             }
         )
     }
-    activeConflict?.let { conflict ->
+    if (showConflictList) {
         AlertDialog(
-            onDismissRequest = { activeConflict = null },
-            title = { Text("Конфликт действий") },
+            onDismissRequest = { showConflictList = false },
+            title = { Text("Выберите конфликт") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    items(conflicts, key = { "${it.kind}:${it.recordId}" }) { item ->
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                activeConflict = item
+                                showConflictList = false
+                            }
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall)
+                                Text(item.original, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showConflictList = false }) { Text("Закрыть") }
+            }
+        )
+    }
+    activeConflict?.let { conflict ->
+        val deletion = conflict.series?.kind == SeriesConflictCodec.DELETE
+        AlertDialog(
+            onDismissRequest = { if (!busy) activeConflict = null },
+            title = { Text(if (conflict.kind == ConflictKind.SERIES) "Конфликт напоминания" else "Конфликт действий") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(conflict.title, style = MaterialTheme.typography.titleSmall)
                     Text(conflict.original)
                     Text("На этом устройстве: ${conflict.local} · изменено ${conflict.localChanged}")
@@ -508,15 +552,15 @@ internal fun SyncPanel() {
                     enabled = !busy,
                     modifier = Modifier.testTag("sync-conflict-keep"),
                     onClick = { resolveConflict(keepLocal = true) }
-                ) { Text("Оставить мой вариант") }
+                ) { Text(if (deletion) "Оставить здесь" else "Оставить мой вариант") }
             },
             dismissButton = {
-                Row {
+                Column(horizontalAlignment = Alignment.End) {
                     TextButton(
                         enabled = !busy,
                         modifier = Modifier.testTag("sync-conflict-accept"),
                         onClick = { resolveConflict(keepLocal = false) }
-                    ) { Text("Принять облачный вариант") }
+                    ) { Text(if (deletion) "Принять удаление" else "Принять облачный вариант") }
                     TextButton(enabled = !busy, onClick = { activeConflict = null }) {
                         Text("Решить позже")
                     }

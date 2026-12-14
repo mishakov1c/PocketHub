@@ -81,7 +81,7 @@ internal class ReminderSyncEngine(
     suspend fun resolveSeriesConflict(
         recordId: String,
         keepLocal: Boolean,
-        expected: SyncRevision,
+        expected: SeriesConflictSnapshot,
         spaceId: String? = null
     ): ConflictResolutionResult = sessionLock.withLock {
         val inventory = readInventory()

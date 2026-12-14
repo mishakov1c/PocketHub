@@ -72,6 +72,11 @@ import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.ReminderSyncCodec
+import dev.mishakov.pockethub.sync.ReminderSyncCollections
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
+import dev.mishakov.pockethub.sync.SeriesConflictSnapshot
+import dev.mishakov.pockethub.sync.SyncRecordEntity
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.settings.SyncPanelTestHooks
@@ -1578,6 +1583,42 @@ class PocketHubUiTest {
         compose.onNodeWithText("Синхронизация напоминаний").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Проверить и показать объединение").assertExists()
         compose.onNodeWithText("Провайдер: WebDAV").assertExists()
+    }
+
+    @Test
+    fun syncPanelCanDeferOneConflictAndInspectAnotherWithoutChangingEither() {
+        resetSyncState()
+        try {
+            runBlocking {
+                listOf("Книга", "Прогулка").forEachIndexed { index, title ->
+                    val id = "series-$index"
+                    val item = ReminderEntity(id, title, "2026-12-13T08:00:00", "daily", true, null, null)
+                    val conflict = SeriesConflictSnapshot(
+                        id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null,
+                        10L, "pc", 5L, "phone", 1L
+                    )
+                    database.syncDao().saveRecord(SyncRecordEntity(
+                        ReminderSyncCollections.LOCAL_SERIES_CONFLICT, id, 10L, "pc",
+                        SeriesConflictCodec.encode(conflict), 1
+                    ))
+                }
+            }
+            openSyncPanel()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("sync-conflict-open")).fetchSemanticsNodes().isNotEmpty()
+            }
+            for (title in listOf("Книга", "Прогулка")) {
+                compose.onNodeWithTag("sync-conflict-open").performScrollTo().performClick()
+                compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+                compose.onNodeWithText(title).performClick()
+                compose.onNodeWithText(title).assertIsDisplayed()
+                compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Оставить здесь")
+                compose.onNodeWithText("Решить позже").performClick()
+            }
+            assertEquals(2, runBlocking { database.syncDao().seriesConflicts().size })
+        } finally {
+            resetSyncState()
+        }
     }
 
     @Test

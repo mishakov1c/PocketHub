@@ -201,7 +201,7 @@ class CausalSeriesConflictTest {
                 assertEquals("local occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
                 assertNotNull("series conflict view", view)
-                val kept = left.resolveSeriesConflict(book.id, true, view!!.series!!.remoteRevision)
+                val kept = left.resolveSeriesConflict(book.id, true, view!!.series!!)
                 assertEquals("keep outcome ${kept.outcome}", ConflictOutcome.RESOLVED, kept.outcome)
                 assertEquals("kept schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
                 assertEquals("kept occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
@@ -236,7 +236,7 @@ class CausalSeriesConflictTest {
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
                 assertNotNull("accept series view", view)
                 assertEquals(ConflictOutcome.RESOLVED,
-                    left.resolveSeriesConflict(book.id, false, view!!.series!!.remoteRevision).outcome)
+                    left.resolveSeriesConflict(book.id, false, view!!.series!!).outcome)
                 assertEquals("2026-12-14T09:00:00", a.reminderDao().getById(book.id)?.dueLocal)
                 assertNull(a.occurrenceDao().getById(id))
                 assertNotNull("closed history", a.occurrenceDao().getById(history.first))
@@ -263,7 +263,7 @@ class CausalSeriesConflictTest {
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
                 assertNotNull("deletion series view", view)
                 assertEquals(ConflictOutcome.RESOLVED,
-                    left.resolveSeriesConflict(book.id, true, view!!.series!!.remoteRevision).outcome)
+                    left.resolveSeriesConflict(book.id, true, view!!.series!!).outcome)
                 assertTrue(a.reminderDao().getById(book.id)!!.syncLocalOnly)
                 val quiet = left.synchronize()
                 assertEquals("quiet conflicts ${quiet.conflicts} ${a.conflictViews().map { it.kind }} " +
@@ -273,6 +273,72 @@ class CausalSeriesConflictTest {
                 assertEquals(0, quiet.uploaded)
                 assertEquals(book.id, a.reminderDao().getById(book.id)?.id)
             }
+        }
+    }
+
+    @Test fun deletionOutranksAHigherLiveRevisionForBothChoices() = runBlocking {
+        for (keep in listOf(true, false)) {
+            database().use { db ->
+                val cloud = Cloud()
+                val engine = ReminderSyncEngine(db, cloud)
+                val history = db.seriesWithHistory().first
+                engine.synchronize()
+                val collection = ReminderSyncCollections.REMINDERS
+                val deletion = SyncRevision(10L, "pc")
+                cloud.putImmutable(SyncEnvelope(collection, SyncChange(book.id, deletion, null)))
+                cloud.putImmutable(SyncEnvelope(collection, SyncChange(
+                    book.id, SyncRevision(15L, "tablet"), ReminderSyncCodec.encode(book.copy(title = "Правка"))
+                )))
+                engine.synchronize()
+                val snapshot = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+                assertEquals(deletion, snapshot.remoteRevision)
+                assertEquals(ConflictOutcome.RESOLVED,
+                    engine.resolveSeriesConflict(book.id, keep, snapshot).outcome)
+                assertEquals(0, engine.synchronize().conflicts)
+                if (keep) {
+                    assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+                    assertNotNull(db.occurrenceDao().getById(history))
+                } else {
+                    assertNull(db.reminderDao().getById(book.id))
+                    assertNull(db.occurrenceDao().getById(history))
+                }
+            }
+        }
+    }
+
+    @Test fun pendingRenamePreservesCloudScheduleIdentityAndRejectsAnOldDialog() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            db.reminderDao().save(book)
+            engine.synchronize()
+            val collection = ReminderSyncCollections.REMINDERS
+            val base = cloud.objects.values.single { it.collection == collection }.change
+            val schedule = book.copy(dueLocal = "2026-12-14T09:00:00", repeat = "weekly")
+            val revision = SyncRevision(base.revision.counter + 1, "pc")
+            cloud.putImmutable(SyncEnvelope(collection,
+                SeriesFieldMerge.stamp(SyncChange(book.id, revision, ReminderSyncCodec.encode(schedule)), base)))
+            db.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+            suspend fun rename(title: String) {
+                val renamed = book.copy(title = title)
+                val change = SyncJournal(db).recordLocal(collection, book.id, stampFields = true) {
+                    db.reminderDao().save(renamed)
+                    ReminderSyncCodec.encode(renamed)
+                }
+                assertTrue(change.revision > revision)
+                engine.synchronize()
+            }
+            rename("Первое название")
+            val old = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(revision, old.remoteRevision)
+            rename("Новое название")
+            assertEquals(ConflictOutcome.STALE, engine.resolveSeriesConflict(book.id, false, old).outcome)
+            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.dueLocal)
+            val fresh = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(revision, fresh.remoteRevision)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, false, fresh).outcome)
+            assertEquals(schedule.dueLocal, db.reminderDao().getById(book.id)?.dueLocal)
+            assertEquals("Новое название", db.reminderDao().getById(book.id)?.title)
         }
     }
 

@@ -54,8 +54,11 @@ internal object SeriesFieldMerge {
 
     data class Selection(val change: SyncChange, val derived: Boolean)
 
+    fun winner(changes: List<SyncChange>): SyncChange =
+        changes.maxWith(compareBy<SyncChange> { it.isDeletion }.thenBy { it.revision })
+
     fun merge(changes: List<SyncChange>): Selection {
-        val latest = changes.maxWith(compareBy<SyncChange> { it.isDeletion }.thenBy { it.revision })
+        val latest = winner(changes)
         if (latest.isDeletion) return Selection(latest, false)
         val items = changes.map { ReminderSyncCodec.decode(it.recordId, requireNotNull(it.payload)) }
         val stamps = changes.map(::revisions)

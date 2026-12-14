@@ -245,7 +245,7 @@ class ReminderSyncEngineTest {
                         assertTrue(conflict.conflicts >= 1)
                         val view = loadSyncConflictViews(b).first { it.kind == ConflictKind.SERIES }
                         assertEquals(ConflictOutcome.RESOLVED,
-                            right.resolveSeriesConflict(item.id, false, view.series!!.remoteRevision).outcome)
+                            right.resolveSeriesConflict(item.id, false, view.series!!).outcome)
                     } else {
                         right.synchronize(); left.synchronize()
                     }
