@@ -37,6 +37,7 @@ import dev.mishakov.pockethub.sync.transport.WorkoutDirectory
 import dev.mishakov.pockethub.workout.WorkoutStore
 import dev.mishakov.pockethub.workout.WorkoutBinding
 import dev.mishakov.pockethub.workout.WorkoutCloud
+import dev.mishakov.pockethub.workout.WorkoutConsent
 import dev.mishakov.pockethub.workout.WorkoutCloudTestHooks
 import dev.mishakov.pockethub.workout.WorkoutDraft
 import dev.mishakov.pockethub.workout.WorkoutEndpoint
@@ -170,6 +171,14 @@ class WorkoutJournalUiTest {
             PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, false)
             file.delete()
         }
+    }
+
+    @Test fun androidKeystoreConsentSurvivesReopeningButNotReplacingAnAccount() {
+        val original = WorkoutConsent.epoch("synthetic-device", "fixture-one")
+        assertEquals(64, original.length)
+        assertEquals(original, WorkoutConsent.epoch("synthetic-device", "fixture-one"))
+        assertFalse(original == WorkoutConsent.epoch("synthetic-device", "fixture-two"))
+        assertFalse(original == WorkoutConsent.epoch("synthetic-other", "fixture-one"))
     }
 
     @Test fun narrowHeadersKeepFullPaneNamesAndCloudControlsInRussianAndEnglish() {

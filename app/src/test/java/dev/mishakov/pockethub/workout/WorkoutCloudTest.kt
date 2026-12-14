@@ -7,6 +7,7 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.util.UUID
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -267,6 +268,42 @@ class WorkoutCloudTest {
             .getJSONObject(oldScope).getJSONArray("pending")
         assertEquals(1, previous.length())
         assertTrue(previous.getJSONObject(0).isNull("workout"))
+    }
+
+    @Test fun credentialRecoveryOrKeystoreLossCannotReplayConsentWithTheSameClockAndSpace() = runBlocking {
+        val firstKey = SecretKeySpec(ByteArray(32) { 1 }, "HmacSHA256")
+        val freshKey = SecretKeySpec(ByteArray(32) { 2 }, "HmacSHA256")
+        val device = "unchanged-test-device"
+        val first = localConsentTag(firstKey, device, "fictional-profile-A")
+        val changed = localConsentTag(firstKey, device, "fictional-profile-B")
+        val reset = localConsentTag(freshKey, device, "fictional-profile-A")
+        assertNotEquals(first, changed)
+        assertNotEquals(first, reset)
+        assertNotEquals(first, localConsentTag(firstKey, "another-device", "fictional-profile-A"))
+        binding = binding.copy(generation = first)
+        val mine = client()
+        dir.add(fixture.first())
+        mine.confirm(mine.preview())
+        store.delete(store.load().single())
+        assertEquals(1, mine.status().pending)
+        val oldScope = binding.scope
+        val before = store.snapshot()
+        assertFalse(before.contains("fictional-profile-A"))
+        val reads = dir.lists
+        for (replacement in listOf(reset, changed)) {
+            binding = binding.copy(generation = replacement)
+            assertFalse(mine.status().enabled)
+            assertTrue(runCatching { mine.synchronize() }.exceptionOrNull() is WorkoutDisconnected)
+            assertEquals(reads, dir.lists)
+            assertEquals(before, store.snapshot())
+        }
+        mine.confirm(mine.preview())
+        assertEquals(0, mine.status().pending)
+        assertEquals(0, dir.writes)
+        val oldPending = JSONObject(store.snapshot()).getJSONObject(SYNC_STATE).getJSONObject("spaces")
+            .getJSONObject(oldScope).getJSONArray("pending")
+        assertEquals(1, oldPending.length())
+        assertTrue(oldPending.getJSONObject(0).isNull("workout"))
     }
 
     @Test fun noLocalRecordDoesNotSelectAnArbitraryRemoteConflict() = runBlocking {

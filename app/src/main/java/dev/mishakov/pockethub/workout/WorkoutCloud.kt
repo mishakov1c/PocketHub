@@ -156,12 +156,15 @@ internal object WorkoutCloudTestHooks {
     @Volatile var factory: ((Context) -> WorkoutCloud)? = null
 }
 
-// Reminder disconnect forgets the local device UUID. Hash it for a private consent epoch,
-// never as a journal event ID. A normal reminder exchange only advances the counter.
-internal suspend fun workoutGeneration(context: Context): String? {
-    val dao = ReminderDatabase.getInstance(context.applicationContext).syncDao()
-    if (dao.connection() == null) return null
-    return dao.clock()?.deviceId?.let(::digest)
+// Do not queue a deletion for the old vault after a reconnect or a credential recovery.
+// A normal reminder exchange advances the counter and may re-encrypt the same credential.
+internal suspend fun workoutGeneration(context: Context): String? = withContext(Dispatchers.IO) {
+    val app = context.applicationContext
+    val dao = ReminderDatabase.getInstance(app).syncDao()
+    if (dao.connection() == null) return@withContext null
+    val device = dao.clock()?.deviceId ?: return@withContext null
+    val config = AndroidSyncConfigSource(app).load() ?: return@withContext null
+    WorkoutConsent.epoch(device, config.password)
 }
 
 private fun markerReader(config: SyncConfig): ImmutableObjectStore = when (config.provider) {
@@ -174,17 +177,20 @@ internal fun workoutCloud(context: Context): WorkoutCloud {
     WorkoutCloudTestHooks.factory?.let { return it(app) }
     val source = AndroidSyncConfigSource(app)
     return WorkoutCloud(WorkoutStore(app)) resolve@{
-        val generation = workoutGeneration(app) ?: return@resolve null
         val dao = ReminderDatabase.getInstance(app).syncDao()
         val space = dao.connection()?.spaceId ?: return@resolve null
+        val device = dao.clock()?.deviceId ?: return@resolve null
         val config = source.load() ?: return@resolve null
+        val generation = WorkoutConsent.epoch(device, config.password)
         val scope = digest(listOf(space, config.provider.id, config.folder, config.username)
             .joinToString("") { it.length.toString() + ":" + it })
         WorkoutEndpoint(WorkoutBinding(space, scope, generation), config.provider.title,
-            markerReader(config), workoutDirectory(config), sameAccount = { source.load() == config }) {
+            markerReader(config), workoutDirectory(config), sameAccount = {
+                source.load() == config && WorkoutConsent.epoch(device, config.password) == generation
+            }) {
             PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT) &&
                 source.savedProvider() == config.provider &&
-                dao.connection()?.spaceId == space && generation == dao.clock()?.deviceId?.let(::digest)
+                dao.connection()?.spaceId == space && device == dao.clock()?.deviceId
         }
     }
 }
