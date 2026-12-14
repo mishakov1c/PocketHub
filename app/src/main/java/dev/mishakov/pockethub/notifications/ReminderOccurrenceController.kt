@@ -5,9 +5,11 @@ import android.util.Log
 import dev.mishakov.pockethub.data.OccurrenceActionResult
 import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -62,8 +64,14 @@ class ReminderOccurrenceController(
     suspend fun restore(expected: ReminderOccurrenceEntity): OccurrenceActionResult =
         apply(expected.seriesId) { repository.restore(expected) }
 
-    suspend fun complete(seriesId: String, slots: List<String>, expected: String): OccurrenceActionResult =
-        apply(seriesId) { repository.complete(seriesId, slots, expected) }
+    suspend fun complete(
+        seriesId: String,
+        slots: List<String>,
+        expected: String,
+        acceptSnapshot: ((ReminderEntity, List<ReminderOccurrenceEntity>, ZonedDateTime) -> Boolean)? = null
+    ): OccurrenceActionResult = apply(seriesId, cancelOnStale = acceptSnapshot == null) {
+        repository.complete(seriesId, slots, expected, acceptSnapshot)
+    }
 
     suspend fun skip(
         seriesId: String,
@@ -83,6 +91,7 @@ class ReminderOccurrenceController(
 
     private suspend fun apply(
         seriesId: String,
+        cancelOnStale: Boolean = true,
         action: suspend () -> OccurrenceActionResult
     ): OccurrenceActionResult {
         if (seriesId.isBlank()) return OccurrenceActionResult.stale()
@@ -94,7 +103,7 @@ class ReminderOccurrenceController(
             Log.e("PocketHubReminder", "Unable to apply occurrence action", error)
             return OccurrenceActionResult.rejected("Не удалось сохранить изменение. Попробуйте ещё раз.")
         }
-        if (result.applied || result.stale) {
+        if (result.applied || (cancelOnStale && result.stale)) {
             ReminderNotifications.cancelSeries(appContext, seriesId)
         }
         if (result.applied) {

@@ -7,6 +7,7 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.ReminderSyncJob
+import dev.mishakov.pockethub.widget.ReminderWidgetRuntime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 
@@ -16,6 +17,7 @@ class HubApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ReminderWidgetRuntime.start(this)
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
         if (AndroidSyncConfigSource(this).load() != null) startSyncObserver()

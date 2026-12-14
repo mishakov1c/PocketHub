@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reminder_widget_title">Ближайшие напоминания</string>
+    <string name="reminder_widget_description">До трёх напоминаний с телефона. Отметьте выполненное за сегодня.</string>
+    <string name="reminder_widget_open">Напоминания  ›</string>
+    <string name="reminder_widget_empty">Пока нет напоминаний</string>
+    <string name="reminder_widget_show">Открыть: %1$s, %2$s</string>
+    <string name="reminder_widget_done">Выполнить: %1$s, %2$s</string>
+</resources>

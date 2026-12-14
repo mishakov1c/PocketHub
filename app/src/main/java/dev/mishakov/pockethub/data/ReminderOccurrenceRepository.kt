@@ -288,12 +288,19 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun complete(
         seriesId: String,
         slots: List<String>,
-        expectedEffective: String
+        expectedEffective: String,
+        acceptSnapshot: ((ReminderEntity, List<ReminderOccurrenceEntity>, ZonedDateTime) -> Boolean)? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        // A launcher can retain an immutable click long after the UI has changed.
+        // Validate its snapshot under the same lock as the normal slot checks and write.
+        val moment = now()
+        if (acceptSnapshot != null && !acceptSnapshot(series, occurrences.getForSeries(seriesId), moment)) {
+            return@withLock OccurrenceActionResult.stale()
+        }
         val targets = resolveTargets(series, slots, expectedEffective)
             ?: return@withLock OccurrenceActionResult.stale()
-        val today = now().toLocalDate()
+        val today = moment.toLocalDate()
         if (ReminderDates.parseStorage(expectedEffective)?.toLocalDate() != today) {
             return@withLock OccurrenceActionResult.stale()
         }

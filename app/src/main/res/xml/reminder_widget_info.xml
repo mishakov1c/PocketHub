@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp"
+    android:minHeight="188dp"
+    android:minResizeWidth="140dp"
+    android:minResizeHeight="92dp"
+    android:targetCellWidth="3"
+    android:targetCellHeight="3"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"
+    android:description="@string/reminder_widget_description"
+    android:initialLayout="@layout/reminder_widget"
+    android:previewLayout="@layout/reminder_widget"/>

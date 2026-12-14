@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reminder_widget_title">Upcoming reminders</string>
+    <string name="reminder_widget_description">Up to three reminders on this phone. Mark today’s reminders as done.</string>
+    <string name="reminder_widget_open">Reminders  ›</string>
+    <string name="reminder_widget_empty">No reminders yet</string>
+    <string name="reminder_widget_show">Open: %1$s, %2$s</string>
+    <string name="reminder_widget_done">Mark as done: %1$s, %2$s</string>
+</resources>
