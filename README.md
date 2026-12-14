@@ -12,6 +12,16 @@
 
 PocketHub помогает организовать повседневные дела, сосредоточиться на работе и проводить интервальные тренировки. Данные хранятся локально на устройстве.
 
+## Скриншоты
+
+Главный экран, Табата и дневник тренировок в [0.50.0-beta.11](https://github.com/mishakov1c/PocketHub/releases/tag/v0.50.0-beta.11). Снимки сделаны в эмуляторе Android на тестовых данных.
+
+<p align="center">
+  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="31%" alt="Главный экран с напоминаниями и двумя работающими таймерами"></a>
+  <a href="docs/screenshots/tabata.png"><img src="docs/screenshots/tabata.png" width="31%" alt="Табата: обратный отсчёт для приседаний с гантелями, следующее упражнение — планка"></a>
+  <a href="docs/screenshots/workout-entry.png"><img src="docs/screenshots/workout-entry.png" width="31%" alt="Новая запись в дневнике: отдельные поля для повторов в двух подходах и дополнительного веса"></a>
+</p>
+
 ## Возможности
 
 ### Напоминания
