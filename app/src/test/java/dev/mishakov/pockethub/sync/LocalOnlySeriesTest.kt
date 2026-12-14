@@ -90,6 +90,25 @@ class LocalOnlySeriesTest {
         }
     }
 
+    @Test fun editingALocalOnlySeriesKeepsTheFlagAndQueue() = runBlocking {
+        database().use { db ->
+            db.reminderDao().save(book)
+            val repository = ReminderRepository(db)
+            // The editor builds a fresh entity without the flag.
+            repository.save(book.copy(title = "Новое", syncLocalOnly = false))
+            assertTrue(
+                "Editing cleared the local-only flag",
+                db.reminderDao().getById(book.id)!!.syncLocalOnly
+            )
+            repository.save(book.copy(title = "Ещё", syncLocalOnly = false))
+            assertTrue(
+                "Editing a local-only series queued synchronization changes",
+                db.syncDao().pending(10).isEmpty()
+            )
+            assertEquals("Ещё", db.reminderDao().getById(book.id)?.title)
+        }
+    }
+
     @Test fun backupRestoreKeepsLocalOnlySeriesOffTheQueue() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val source = database()

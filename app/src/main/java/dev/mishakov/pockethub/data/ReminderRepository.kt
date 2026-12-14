@@ -79,6 +79,9 @@ class ReminderRepository private constructor(
             item.copy(
                 favorite = current.favorite,
                 explicitlyActive = explicitlyActive,
+                // A series kept only on this device must stay local-only after
+                // editing; the editor builds a fresh entity without the flag.
+                syncLocalOnly = current.syncLocalOnly,
                 active = if (sameSchedule && !activeChanged) current.active
                     else explicitlyActive &&
                         !(item.repeat == "once" && handled != null && !hasPendingOccurrence),
