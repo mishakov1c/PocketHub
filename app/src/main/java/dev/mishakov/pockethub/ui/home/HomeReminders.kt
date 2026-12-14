@@ -27,6 +27,9 @@ import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDialogs
 import dev.mishakov.pockethub.ui.ReminderSeriesActions
+import dev.mishakov.pockethub.ui.ReminderTimeLine
+import dev.mishakov.pockethub.ui.repeatLabel
+import dev.mishakov.pockethub.ui.scheduleSummary
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubIcon
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
@@ -180,7 +183,7 @@ internal fun HomeReminders(
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     HomeActionLabel(
-                        entry.item.title, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
+                        entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
                         enabled, highlighted = row != null
                     ) { open(entry) }
                     if (row != null && isToday) {
@@ -209,7 +212,7 @@ internal fun HomeReminders(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
                         HomeActionLabel(
-                            item.title, (action.effectiveLocal ?: action.originalSlot).substring(11, 16) + " · " + label,
+                            item, (action.effectiveLocal ?: action.originalSlot).substring(11, 16) + " · " + label,
                             "home-closed-actions-${action.id}", enabled, highlighted = false
                         ) { open(HomeEntry(item)) }
                         if (item.explicitlyActive) IconButton(enabled = enabled, onClick = { runAction {
@@ -227,7 +230,7 @@ internal fun HomeReminders(
 
 @Composable
 private fun RowScope.HomeActionLabel(
-    title: String, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, onClick: () -> Unit
+    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -237,9 +240,9 @@ private fun RowScope.HomeActionLabel(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, color = if (highlighted) colors.primary else colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall)
+            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            ReminderTimeLine(subtitle, item.repeatLabel(), if (highlighted) colors.primary else colors.onSurfaceVariant,
+                onHome = true)
         }
         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
     }
@@ -274,6 +277,7 @@ private fun HomeReminderMenu(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall)
+                    Text(item.scheduleSummary(), style = MaterialTheme.typography.bodyMedium)
                     seriesActions()
                 }
             },
@@ -287,6 +291,7 @@ private fun HomeReminderMenu(
     ReminderOccurrenceDialogs(
         controller = controller,
         listTarget = if (quickSnooze) null else OccurrenceTarget(item.id, row.slots, row.expected, item.title),
+        scheduleSummary = item.scheduleSummary(),
         notificationRequest = if (quickSnooze) ReminderActionRequest(
             ReminderActionRequest.Kind.SNOOZE, item.id, row.slots, row.expected
         ) else null,

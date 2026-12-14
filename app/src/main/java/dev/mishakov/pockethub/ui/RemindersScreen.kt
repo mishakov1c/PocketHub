@@ -300,6 +300,9 @@ fun RemindersScreen(
     ReminderOccurrenceDialogs(
         controller = occurrenceController,
         listTarget = actionTarget,
+        scheduleSummary = actionTarget?.let { target ->
+            reminders.firstOrNull { it.id == target.seriesId }?.scheduleSummary()
+        },
         notificationRequest = if (actionTarget == null) reminderAction else null,
         intervals = snoozeStore.intervals(),
         onFinished = {
@@ -388,18 +391,7 @@ private fun ReminderRow(
     }
     val overdue = item.active && shownTime != null && !shownTime.atZone(now.zone).isAfter(now)
     val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null
-    val repeatLabel = when (rule) {
-        RepeatRule.HOURLY -> buildString {
-            append(item.hourInterval?.let { "Каждые $it ч" } ?: rule.title)
-            if (item.quietStartHour != null && item.quietEndHour != null) {
-                append(" · Тихие часы ${quietHourLabel(item.quietStartHour)}–${quietHourLabel(item.quietEndHour)}")
-            }
-        }
-        RepeatRule.CUSTOM_WEEKDAYS -> weekdayLabels.filterIndexed { index, _ ->
-            ((item.repeatWeekdays ?: 0) and (1 shl index)) != 0
-        }.joinToString(", ").ifEmpty { rule.title }
-        else -> rule.title
-    }
+    val repeat = item.repeatLabel()
     val status = when {
         pendingException?.stateValue() == OccurrenceState.MOVED -> " · Перенесено"
         pendingException != null -> " · Отложено"
@@ -424,14 +416,14 @@ private fun ReminderRow(
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                shownTime?.let { shortWhen(it.atZone(now.zone).toLocalDateTime(), now.toLocalDate()) }
+            ReminderTimeLine(
+                time = shownTime?.let { shortWhen(it.atZone(now.zone).toLocalDateTime(), now.toLocalDate()) }
                     ?: "Нет ближайшего срабатывания",
-                style = MaterialTheme.typography.bodyMedium,
+                repeat = repeat,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                repeatLabel + status,
+                (repeat?.full ?: rule.title) + status,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
