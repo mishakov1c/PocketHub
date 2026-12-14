@@ -359,7 +359,7 @@ private fun WalletEditor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    problem = "Не удалось открыть значок. Выберите другое изображение до 8 МБ и 32 Мп."
+                    problem = "Не удалось открыть значок. Выберите изображение до 8 МБ, 32 Мп и 8192 пикселей по стороне."
                 } finally { reading = false }
             }
         }

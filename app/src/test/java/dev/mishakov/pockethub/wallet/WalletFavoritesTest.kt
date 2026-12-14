@@ -96,6 +96,7 @@ class WalletFavoritesTest {
             assertTrue(runCatching { readWalletIcon(resolver, Uri.parse(uri)) }.isFailure)
         }
         assertTrue(runCatching { WalletThumbnail.fromImage(byteArrayOf(1, 2, 3).inputStream()) }.isFailure)
+        assertTrue(runCatching { WalletThumbnail.fromImage(ByteArray(1024).inputStream()) }.isFailure)
         assertTrue(runCatching {
             WalletThumbnail.fromImage(ByteArray(WalletThumbnail.MAX_INPUT + 1).inputStream())
         }.isFailure)

@@ -66,6 +66,9 @@ internal class WalletThumbnail private constructor(private val png: ByteArray) {
         fun fromImage(input: InputStream): WalletThumbnail {
             val raw = input.limitedBytes(MAX_INPUT)
             val opts = bounds(raw)
+            // The picker filter is not validation. Some decoders can return nonzero
+            // placeholder dimensions even when they could not identify an image.
+            require(opts.outMimeType?.startsWith("image/") == true)
             require(opts.outWidth in 1..8192 && opts.outHeight in 1..8192 &&
                 opts.outWidth.toLong() * opts.outHeight <= 32_000_000)
             val largest = maxOf(opts.outWidth, opts.outHeight)
