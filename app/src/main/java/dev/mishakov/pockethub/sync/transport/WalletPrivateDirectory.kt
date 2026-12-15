@@ -2,7 +2,9 @@ package dev.mishakov.pockethub.sync.transport
 
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.wallet.WalletAccountChanged
 import dev.mishakov.pockethub.wallet.WalletArea
+import dev.mishakov.pockethub.wallet.WalletConditionalWriteUnverified
 import dev.mishakov.pockethub.wallet.WalletPin
 import dev.mishakov.pockethub.wallet.WalletPrivateSpace
 import java.util.UUID
@@ -22,9 +24,10 @@ internal interface WalletConditionalDirectory : WorkoutDirectory {
     suspend fun putNew(name: String, content: String): Boolean
     suspend fun verifyCreateOnly() {
         if (CONDITION_PROBE !in listNames()) putNew(CONDITION_PROBE, PROBE_CONTENT)
-        require(read(CONDITION_PROBE) == PROBE_CONTENT)
-        require(!putNew(CONDITION_PROBE, PROBE_CONTENT))
-        require(read(CONDITION_PROBE) == PROBE_CONTENT)
+        if (read(CONDITION_PROBE) != PROBE_CONTENT ||
+            putNew(CONDITION_PROBE, PROBE_CONTENT) ||
+            read(CONDITION_PROBE) != PROBE_CONTENT
+        ) throw WalletConditionalWriteUnverified()
     }
 }
 
@@ -54,7 +57,7 @@ internal class WalletPrivateDirectory(
 ) : WalletPrivateSpace {
     private suspend fun requireCurrent() {
         currentCoroutineContext().ensureActive()
-        require(selected() == pin)
+        if (selected() != pin) throw WalletAccountChanged()
     }
 
     // Check again between a Yandex API response and a signed upload, and on every page.
@@ -84,7 +87,7 @@ internal class WalletPrivateDirectory(
 
     override suspend fun checkIdentity() {
         val marker = SyncSpaceIdentity.decode(root.read(SyncSpaceIdentity.OBJECT_NAME))
-        require(marker.id == pin.space.toString())
+        if (marker.id != pin.space.toString()) throw WalletAccountChanged()
     }
     private val verified = mutableSetOf<WalletArea>()
     override suspend fun names(area: WalletArea): List<String>? {

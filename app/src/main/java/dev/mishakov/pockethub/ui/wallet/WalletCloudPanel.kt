@@ -27,6 +27,38 @@ import kotlinx.coroutines.launch
 
 private class WalletDecision(val card: UUID, val heads: List<WalletEvent>, val selected: WalletEvent)
 
+internal fun walletEnableProblemText(failure: WalletEnableFailed, ru: Boolean): String {
+    fun t(r: String, e: String) = if (ru) r else e
+    val stage = when (failure.step) {
+        WalletEnableStep.RECHECK -> t("повторная сверка", "rechecking the preview")
+        WalletEnableStep.FOLDERS -> t("подготовка папок", "preparing folders")
+        WalletEnableStep.CONDITIONAL_WRITE -> t("проверка записи без перезаписи", "checking that writes cannot replace files")
+        WalletEnableStep.KEYS -> t("проверка ключей", "checking cloud keys")
+        WalletEnableStep.CONSENT -> t("сохранение настроек обмена", "saving sync settings")
+        WalletEnableStep.FIRST_EXCHANGE -> t("первый обмен", "first sync")
+    }
+    val detail = when (failure.problem) {
+        WalletEnableProblem.CHANGED -> t("Данные изменились. Посмотрите новый предпросмотр.",
+            "The data changed. Check a new preview.")
+        WalletEnableProblem.CREATE_ONLY_UNVERIFIED -> t("Облако не подтвердило запрет перезаписи. Обмен не включён.",
+            "The cloud did not prove that existing files are protected from overwrites. Sync remains off.")
+        WalletEnableProblem.ACCESS -> t("Облако не дало доступ к чтению или записи.",
+            "The cloud denied read or write access.")
+        WalletEnableProblem.MISSING -> t("Облачная папка или служебный файл недоступны.",
+            "A cloud folder or service file is unavailable.")
+        WalletEnableProblem.LIMIT -> t("Облако отклонило запрос из-за лимита.",
+            "The cloud rejected this request because of a limit.")
+        WalletEnableProblem.NETWORK -> t("Не удалось получить ответ от облака. Можно повторить позже.",
+            "Could not get a cloud response. Try again later.")
+        WalletEnableProblem.UNVERIFIED -> if (failure.step == WalletEnableStep.FIRST_EXCHANGE)
+            t("Не удалось подтвердить отправку. Проверьте облако и очередь.",
+                "Could not confirm the upload. Check your cloud and the pending queue.")
+        else t("Не удалось подтвердить данные. Проверьте облако и повторите предпросмотр.",
+            "Could not verify the data. Check your cloud and try the preview again.")
+    }
+    return t("Обмен остановлен: $stage. $detail", "Sync stopped while $stage. $detail")
+}
+
 /** No card or authorization material enters saved state. The parent keeps FLAG_SECURE set. */
 @Composable
 internal fun WalletCloudPanel(
@@ -80,6 +112,7 @@ internal fun WalletCloudPanel(
                         "Connect a personal account in Settings → Sync first.")
                     is WalletAccountChanged -> t("Привязка изменилась. Вернитесь к прежнему подключению. Очередь не перенесена.",
                         "Account or credentials changed. Restore the previous connection. The queue has not moved.")
+                    is WalletEnableFailed -> walletEnableProblemText(e, ru)
                     is IOException -> t("Нет связи с облаком. Локальные изменения сохранены. Повторите позже.",
                         "Cloud unreachable. Local edits are safe. Try again later.")
                     else -> t("Обмен прерван. Проверьте подключение, обе папки и ключи. Если данные изменились, повторите проверку.",

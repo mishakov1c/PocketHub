@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync.transport
 
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.ui.wallet.walletEnableProblemText
 import dev.mishakov.pockethub.wallet.*
 import java.time.Instant
 import java.util.UUID
@@ -42,6 +43,7 @@ class WalletPrivateDirectoryTest {
         var unsafePage = false
         var overwrites = false
         var ignoresConditionInEvents = false
+        var probeHttpError: Int? = null
         var writes = 0
         private var signedPath = ""
         private val base = if (yandex) "disk:/private/" else "/private/"
@@ -122,6 +124,9 @@ class WalletPrivateDirectoryTest {
             if (method == "GET") return SyncHttpResponse(200, objects.getValue(path))
             assertEquals("PUT", method)
             if (!yandex) assertEquals("*", headers["If-None-Match"])
+            if (!yandex && path.endsWith("/$CONDITION_PROBE")) {
+                probeHttpError?.let { return SyncHttpResponse(it, "synthetic-private-response") }
+            }
             if (path in objects && !overwrites && !(ignoresConditionInEvents && area == WalletArea.EVENTS))
                 return SyncHttpResponse(if (yandex) 409 else 412, "")
             writes++
@@ -207,6 +212,75 @@ class WalletPrivateDirectoryTest {
             assertTrue(disk.state.keys.isEmpty())
             assertEquals(1, disk.state.pending)
         }
+    }
+
+    private fun sixLocalCards(): Local {
+        val local = Local()
+        for (index in 1..6) {
+            local.state = local.state.edit(UUID.randomUUID(), sample.copy(payload = "SYNTHETIC-$index"), emptyList())
+        }
+        return local
+    }
+
+    @Test fun mailPreviewOfSixCardsDoesNotEnableWhenConditionalOverwriteIsAccepted() = runBlocking<Unit> {
+        val cfg = profile(SyncProvider.MAIL)
+        val http = Provider(false)
+        val pin = walletPin(space, "synthetic", cfg, localKey)
+        val local = sixLocalCards()
+        val before = local.state
+        val client = WalletCloud(local, WalletPrivateDirectory(cfg, pin, http) { pin })
+        val preview = client.preview()
+        assertEquals(6, preview.outgoing)
+        assertEquals(0, http.writes)
+        http.overwrites = true
+        val error = runCatching { client.enable(preview) }.exceptionOrNull() as WalletEnableFailed
+        assertEquals(WalletEnableStep.CONDITIONAL_WRITE, error.step)
+        assertEquals(WalletEnableProblem.CREATE_ONLY_UNVERIFIED, error.problem)
+        assertTrue(walletEnableProblemText(error, true).contains("не подтвердило запрет перезаписи"))
+        assertNull(error.cause)
+        assertEquals(before, local.state)
+        assertFalse(local.state.active)
+        assertEquals(6, local.state.pending)
+        assertEquals(listOf(PROBE_CONTENT), http.objects.values.toList())
+    }
+
+    @Test fun mailWriteDenialAfterReadablePreviewHasNoProviderPayloadInDiagnostic() = runBlocking<Unit> {
+        val cfg = profile(SyncProvider.MAIL)
+        val http = Provider(false)
+        val pin = walletPin(space, "synthetic", cfg, localKey)
+        val local = sixLocalCards()
+        val client = WalletCloud(local, WalletPrivateDirectory(cfg, pin, http) { pin })
+        val preview = client.preview()
+        assertEquals(6, preview.outgoing)
+        http.probeHttpError = 403
+        val error = runCatching { client.enable(preview) }.exceptionOrNull() as WalletEnableFailed
+        assertEquals(WalletEnableStep.CONDITIONAL_WRITE, error.step)
+        assertEquals(WalletEnableProblem.ACCESS, error.problem)
+        val display = walletEnableProblemText(error, true) + walletEnableProblemText(error, false)
+        assertTrue(display.contains("не дало доступ"))
+        assertFalse(display.contains("synthetic-private-response"))
+        assertNull(error.cause)
+        assertFalse(local.state.active)
+        assertEquals(6, local.state.pending)
+        assertTrue(http.objects.isEmpty())
+    }
+
+    @Test fun mailUnverifiedListingAfterFolderCreationStopsBeforeKeysAndConsent() = runBlocking<Unit> {
+        val cfg = profile(SyncProvider.MAIL)
+        val http = Provider(false)
+        val pin = walletPin(space, "synthetic", cfg, localKey)
+        val local = sixLocalCards()
+        val client = WalletCloud(local, WalletPrivateDirectory(cfg, pin, http) { pin })
+        val preview = client.preview()
+        assertEquals(6, preview.outgoing)
+        http.unsafePage = true
+        val error = runCatching { client.enable(preview) }.exceptionOrNull() as WalletEnableFailed
+        assertEquals(WalletEnableStep.FOLDERS, error.step)
+        assertEquals(WalletEnableProblem.UNVERIFIED, error.problem)
+        assertTrue(http.folders.isNotEmpty())
+        assertTrue(http.objects.isEmpty())
+        assertFalse(local.state.active)
+        assertEquals(6, local.state.pending)
     }
 
     @Test fun credentialReplacementDuringSignedLinkAcquisitionStopsBeforeUpload() = runBlocking<Unit> {
