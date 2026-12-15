@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.13 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.14 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.13'
-  BETA_VERSION_CODE: '29'
-  PREVIOUS_VERSION: '0.50.0-beta.12'
-  PREVIOUS_VERSION_CODE: '28'
-  PREVIOUS_APK_SHA256: '33d8c0fce417b141cced966ddbd293056dd3b12c92af68909f8c3c57089137a6'
+  BETA_VERSION: '0.50.0-beta.14'
+  BETA_VERSION_CODE: '30'
+  PREVIOUS_VERSION: '0.50.0-beta.13'
+  PREVIOUS_VERSION_CODE: '29'
+  PREVIOUS_APK_SHA256: '41d0a89358a9843ffc014e68eadb3d6a23b3cdb5c327ba501b132914176cb693'
 
 jobs:
   debug-build:
@@ -309,7 +309,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.12 to signed 0.50.0-beta.13 on Android 35
+      - name: Upgrade published 0.50.0-beta.13 to signed 0.50.0-beta.14 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -409,3 +409,131 @@ jobs:
             -storepass:env KEYSTORE_PASSWORD -alias pockethub -file "$work/proof.csr"
           openssl req -in "$work/proof.csr" -noout -verify
 
+
+  # Isolated, one-off companion for PocketHub 0.50.0-beta.14. Neither phone job depends on Wear.
+  wear-beta-1-build:
+    if: github.event_name == 'push' && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-beta] ') && contains(github.event.head_commit.message, '0.50.0-beta.14')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mishakov1c/PocketHubWear
+          ref: dbbb0ee97182b921cd5c563513787da5b80f1653
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Reproduce the verified Wear CI 49459723936 APK without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BETA_VERSION" = 0.50.0-beta.14 && test "$BETA_VERSION_CODE" = 30 || exit 1
+          test "$(git rev-parse HEAD)" = dbbb0ee97182b921cd5c563513787da5b80f1653
+          test "$(git rev-parse 'HEAD^{tree}')" = 2c8be27fd12f3057c91667e24ac75221c49e56fe
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 -o "$RUNNER_TEMP/gradle.zip" \
+            https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          echo "9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" :wear:assembleRelease :wear:lintRelease \
+            -Pandroid.builder.sdkDownload=false -Pkotlin.compiler.execution.strategy=in-process \
+            --no-daemon --console=plain --max-workers=3
+          echo '0a146d4e6149a4a25086d868d9d6110bce12e652806a1fb9448a7955fdd21ca8  wear/build/outputs/apk/release/wear-release-unsigned.apk' | sha256sum --check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHubWear-beta-1-unsigned
+          path: wear/build/outputs/apk/release/wear-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  # No checkout, cache, Gradle, APK execution or repository scripts in this job.
+  wear-beta-1-sign:
+    if: success() && github.event_name == 'push' && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-beta] ') && contains(github.event.head_commit.message, '0.50.0-beta.14')
+    needs: [wear-beta-1-build, publish-beta]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pockethub-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: PocketHubWear-beta-1-unsigned
+          path: candidate
+      - name: Check the pinned watch payload and the published phone certificate
+        shell: bash
+        env:
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$BETA_VERSION" = 0.50.0-beta.14
+          test "$BETA_VERSION_CODE" = 30
+          [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          watch=candidate/wear-release-unsigned.apk
+          test -f "$watch" && test ! -L "$watch" || exit 1
+          test "$(find candidate -mindepth 1 | wc -l)" = 1
+          echo "0a146d4e6149a4a25086d868d9d6110bce12e652806a1fb9448a7955fdd21ca8  $watch" | sha256sum --check
+          "$tools/zipalign" -c -P 16 4 "$watch"
+          "$tools/aapt" dump badging "$watch" > "$RUNNER_TEMP/watch-info"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='1' versionName='0.1.0-beta.1'" "$RUNNER_TEMP/watch-info"
+          "$tools/aapt2" dump xmltree "$watch" --file AndroidManifest.xml > "$RUNNER_TEMP/watch-manifest"
+          grep -Fq 'android.hardware.type.watch' "$RUNNER_TEMP/watch-manifest"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/watch-info"; then exit 1; fi
+          phone="$RUNNER_TEMP/phone-beta-14.apk"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 --retry-all-errors \
+            -o "$phone" https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.14/PocketHub-0.50.0-beta.14.apk
+          "$tools/aapt" dump badging "$phone" > "$RUNNER_TEMP/phone-info"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='30' versionName='0.50.0-beta.14'" "$RUNNER_TEMP/phone-info"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/phone-info"; then exit 1; fi
+          phone_cert=$("$tools/apksigner" verify --print-certs "$phone" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          test "$phone_cert" = "$EXPECTED_CERT"
+          printf '%s\n' "$phone_cert" > "$RUNNER_TEMP/phone-cert"
+      - name: Sign only the allowlisted Wear APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          watch=candidate/wear-release-unsigned.apk
+          echo "0a146d4e6149a4a25086d868d9d6110bce12e652806a1fb9448a7955fdd21ca8  $watch" | sha256sum --check
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" || exit 1
+          keystore=$(mktemp "$RUNNER_TEMP/wear.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$keystore" \
+            --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out PocketHubWear-0.1.0-beta.1.apk "$watch"
+      - name: Verify watch identity and equality with the published phone signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=PocketHubWear-0.1.0-beta.1.apk
+          certificate=$("$tools/apksigner" verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          [[ "$certificate" =~ ^[a-f0-9]{64}$ ]]
+          test "$certificate" = "$(cat "$RUNNER_TEMP/phone-cert")"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/watch-signed-info"
+          cmp "$RUNNER_TEMP/watch-info" "$RUNNER_TEMP/watch-signed-info"
+          {
+            echo "Wear source: dbbb0ee97182b921cd5c563513787da5b80f1653"
+            echo "Same signer as PocketHub 0.50.0-beta.14: $certificate"
+            sha256sum "$apk"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHubWear-0.1.0-beta.1-signed
+          path: PocketHubWear-0.1.0-beta.1.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
