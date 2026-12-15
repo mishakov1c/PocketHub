@@ -64,8 +64,10 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%'")
     suspend fun conflictDeliveries(): List<SyncRecordEntity>
 
-    @Query("SELECT * FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%' AND recordId IN (:keys)")
-    fun observeConflictDelivery(keys: List<String>): kotlinx.coroutines.flow.Flow<List<SyncRecordEntity>>
+    // An accepted series deletion can retire many more than 999 occurrences.
+    // No bound parameter per retired row: older Android SQLite limits those.
+    @Query("SELECT * FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%'")
+    fun observeConflictDelivery(): kotlinx.coroutines.flow.Flow<List<SyncRecordEntity>>
 
     @Query("DELETE FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%' AND recordId IN " +
         "(SELECT recordId FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%' " +

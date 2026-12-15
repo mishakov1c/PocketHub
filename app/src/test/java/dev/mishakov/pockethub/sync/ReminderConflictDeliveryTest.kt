@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import android.app.job.JobScheduler
 import androidx.room.Room
+import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
@@ -14,6 +15,7 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -212,6 +214,31 @@ class ReminderConflictDeliveryTest {
             assertTrue(f.right.syncDao().conflictDeliveries().isEmpty())
             assertNotEquals(f.expected, loadSyncConflictViews(f.right).single().snapshot?.expectation)
             assertEquals(OccurrenceState.COMPLETED.key, f.right.occurrenceDao().getById(id)?.state)
+        }
+    }
+
+    @Test fun largeSeriesStatusReadsEveryReceiptWithoutExposingLocalMetadata() = runBlocking<Unit> {
+        val database = db()
+        try {
+            val dao = database.syncDao()
+            val scope = ConflictDeliveryScope(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+            database.withTransaction {
+                for (n in 1L..1_000L) {
+                    dao.saveRecord(SyncRecordEntity(
+                        ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, "resolution:fixture:$n", n, "fixture",
+                        scope.payload(ConflictDeliveryState.QUEUED), 1
+                    ))
+                }
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, "occ-fixture", 1L, "fixture", null, 1
+                ))
+            }
+            val receipts = dao.observeConflictDelivery().first()
+            assertEquals(1_000, receipts.size)
+            assertTrue(receipts.all { scope.matches(it) && it.deliveryState == ConflictDeliveryState.QUEUED })
+            assertTrue(dao.records().isEmpty())
+        } finally {
+            database.close()
         }
     }
 

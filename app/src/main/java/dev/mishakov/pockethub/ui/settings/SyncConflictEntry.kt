@@ -150,10 +150,11 @@ internal fun SyncConflictEntry(
     }
     saved?.let { (summary, result) ->
         val message = if (result.deliveries.isEmpty()) null else {
-            val watched by remember(database, result.deliveries) {
-                database.syncDao().observeConflictDelivery(result.deliveries)
+            val keys = remember(result.deliveries) { result.deliveries.toHashSet() }
+            val watched by remember(database) {
+                database.syncDao().observeConflictDelivery()
             }.collectAsStateWithLifecycle(initialValue = emptyList())
-            val states = watched.filter { it.recordId in result.deliveries }.map { it.deliveryState }
+            val states = watched.filter { it.recordId in keys }.map { it.deliveryState }
             when {
                 states.size == result.deliveries.size && states.all { it == ConflictDeliveryState.SENT } ->
                     "Решение отправлено в облако."
