@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1880,6 +1881,9 @@ class PocketHubUiTest {
                 else CompositionLocalProvider(
                     LocalContext provides configured,
                     LocalConfiguration provides configured.resources.configuration,
+                    // The language fixture supplies a configured Context rather than
+                    // the host Activity. Keep the real BackupPanel's launcher owner.
+                    LocalActivityResultRegistryOwner provides host,
                     content = settings
                 )
             }

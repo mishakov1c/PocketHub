@@ -79,6 +79,12 @@ class ReleaseNotesTest {
     }
 
     @Test
+    fun extremelyLongUnmarkedHeadingIsPreservedWithoutImplyingALanguage() {
+        val notes = "### " + " ".repeat(70_000) + "не язык"
+        assertEquals(notes, releaseNotesForLanguage(notes, "ru"))
+    }
+
+    @Test
     fun oversizedFeedBodyStaysIntactWithoutCreatingThousandsOfRows() {
         val source = "- Строка\n".repeat(1_000)
         assertEquals(source, releaseNoteLines(source).single().text.text)

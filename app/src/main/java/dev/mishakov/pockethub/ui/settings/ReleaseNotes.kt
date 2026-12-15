@@ -26,6 +26,7 @@ import java.util.Locale
 private val blockMarker = Regex("""^(#{1,6}|[-+*]|\d{1,9}[.)])\s+""")
 private val inlineMarker = Regex("""\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|(?<!\*)\*([^*]+)\*(?!\*)""")
 
+private const val MAX_LANGUAGE_MARKER_LENGTH = 96
 private val languageHeading = Regex("""^ {0,3}#{1,6}[ \t]+(.+)$""")
 private val closingHashes = Regex("""[ \t]+#+[ \t]*$""")
 private val codeFence = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
@@ -50,7 +51,10 @@ internal fun releaseNotesForLanguage(source: String, languageTag: String): Strin
             } else if (fenceMarker != null && (fenceMarker[0] != '`' || '`' !in fenceSuffix)) {
                 fence = fenceMarker
             } else {
-                val label = languageHeading.matchEntire(line.removePrefix("\uFEFF"))
+                // Language labels are short. Do not apply the heading regex
+                // to a remote body line that can otherwise be megabytes long.
+                val label = line.takeIf { it.length <= MAX_LANGUAGE_MARKER_LENGTH }
+                    ?.removePrefix("\uFEFF")?.let(languageHeading::matchEntire)
                     ?.groupValues?.get(1)?.replace(closingHashes, "")?.trim()
                     ?.removeSuffix(":")?.trim()?.removeSurrounding("**")?.lowercase(Locale.ROOT)
                 val language = when (label) {
