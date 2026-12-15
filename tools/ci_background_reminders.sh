@@ -56,6 +56,18 @@ wait_for_log() {
 }
 
 probe prepare
+# Instrumentation alone is not a user's initial launch. Establish the normal
+# precondition once, return Home, and let Android 15 persist the unstopped
+# package state (PackageManagerService batches restriction writes for 10 s).
+# No Activity is started after reboot; the idle probe checks the new log.
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+  -n "$pkg/dev.mishakov.pockethub.MainActivity"
+wait_for_log 'ACTIVITY_RESUME'
+adb shell input keyevent KEYCODE_HOME
+wait_for_log 'ACTIVITY_STOP'
+sleep 15
+adb shell dumpsys package "$pkg" | grep -E 'User 0: .*stopped=false notLaunched=false'
+adb shell cmd jobscheduler get-job-state "$pkg" 8410
 # Android 15 may also deliver BOOT_COMPLETED when the newly installed app
 # first leaves stopped state. Never count a pre-reboot line or alarm as proof.
 adb shell run-as "$pkg" mv files/reminder-diagnostics.log files/before-reboot.log
