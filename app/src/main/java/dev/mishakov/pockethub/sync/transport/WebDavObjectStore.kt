@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.sync.transport
 
+import dev.mishakov.pockethub.wallet.WalletArea
 import android.util.Xml
 import java.io.StringReader
 import okhttp3.Credentials
@@ -16,7 +17,8 @@ internal class WebDavObjectStore(
     username: String,
     password: String,
     private val http: SyncHttp = OkHttpSyncHttp(),
-    private val journal: Boolean = false
+    private val journal: Boolean = false,
+    private val wallet: WalletArea? = null
 ) : WorkoutDirectory {
     private val folder = folderUrl.toHttpUrl().let { url ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
@@ -26,18 +28,19 @@ internal class WebDavObjectStore(
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
 
     init {
+        require(wallet == null || !journal)
         require(username.isNotBlank() && !username.contains(':') && password.isNotBlank())
     }
 
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal)
+        require(journal || wallet != null)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal)
+        require(journal || wallet != null)
         http.request("MKCOL", folder, auth).expect(201, 405)
     }
 
@@ -62,7 +65,7 @@ internal class WebDavObjectStore(
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(acceptsCloudObject(name, journal))
+        require(wallet?.accepts(name) ?: acceptsCloudObject(name, journal))
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -121,7 +124,8 @@ internal class WebDavObjectStore(
                 } else {
                     require(path.size == basePath.size + 1 && path.dropLast(1) == basePath)
                     val name = path.last()
-                    if (inventoryObject(name, journal)) {
+                    if (wallet != null) require(wallet.accepts(name))
+                    if (wallet != null || inventoryObject(name, journal)) {
                         require(!collection)
                         names += name
                     }
@@ -131,6 +135,7 @@ internal class WebDavObjectStore(
             parser.next()
         }
         require(rootSeen && folderSeen && responseDepth == -1) { "Incomplete DAV inventory" }
+        if (wallet != null) require(names.size <= wallet.limit && names.toSet().size == names.size)
         return names
     }
 }

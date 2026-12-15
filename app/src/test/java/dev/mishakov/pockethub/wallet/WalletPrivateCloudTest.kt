@@ -1,6 +1,8 @@
 package dev.mishakov.pockethub.wallet
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.Instant
@@ -96,12 +98,19 @@ class WalletPrivateCloudTest {
         assertTrue(cloud.files.isEmpty())
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun cipherCoversNamesMetadataAndIconAndBindsObjectSpaceAndKey() = runBlocking<Unit> {
         val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
         val bytes = ByteArrayOutputStream()
         check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes))
         bitmap.recycle()
-        val icon = walletBase64(bytes.toByteArray())
+        val png = bytes.toByteArray()
+        val decoded = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(png, 0, png.size, decoded)
+        assertEquals("image/png", decoded.outMimeType)
+        assertEquals(128, decoded.outWidth)
+        assertEquals(128, decoded.outHeight)
+        val icon = walletBase64(png)
         val withIcon = value.copy(icon = icon)
         val item = WalletEvent(UUID.randomUUID(), card, emptyList(), withIcon)
         WalletKey.fresh(scope).use { key ->
@@ -277,8 +286,24 @@ class WalletPrivateCloudTest {
         rejected { WalletHistory(listOf(first, next.copy(parents = listOf(first.id, first.id)))) }
     }
 
+    @Test fun aRacingDirectoryCreationWithAStalePreviewMustStopBeforeTheFirstKey() = runBlocking<Unit> {
+        val remote = Memory()
+        val disk = Local()
+        val app = WalletCloud(disk, remote)
+        val preview = app.preview()
+        remote.createFolder(WalletArea.KEYS)
+        remote.createFolder(WalletArea.EVENTS)
+        rejected { app.enable(preview) }
+        assertEquals(2, remote.writes)
+        assertTrue(remote.keys.isEmpty() && remote.events.isEmpty())
+        assertFalse(disk.state.active)
+    }
+
     @Test fun twoSimultaneousFirstKeysNeverCompeteForAnOverwriteOrOrphanEvents() = runBlocking<Unit> {
         val remote = Memory()
+        // Both previews must reach the empty-key race, not the (earlier) stale-folder guard.
+        remote.createFolder(WalletArea.KEYS)
+        remote.createFolder(WalletArea.EVENTS)
         val left = Local()
         val right = Local()
         val second = UUID.randomUUID()
@@ -297,7 +322,9 @@ class WalletPrivateCloudTest {
         withTimeout(5_000) {
             val one = async { runCatching { a.enable(pa) } }
             val two = async { runCatching { b.enable(pb) } }
-            one.await(); two.await()
+            val results = listOf(one.await(), two.await())
+            assertTrue(results.any { it.isSuccess })
+            assertTrue(results.all { it.isSuccess || it.exceptionOrNull() is IllegalArgumentException })
         }
         assertEquals(2, remote.keys.size)
         remote.beforeKey = {}
