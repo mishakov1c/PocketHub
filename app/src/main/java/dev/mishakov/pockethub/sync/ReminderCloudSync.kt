@@ -6,6 +6,7 @@ import dev.mishakov.pockethub.data.ReminderRepository
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
@@ -27,6 +28,7 @@ internal class ReminderCloudSync(
     private val context: Context,
     private val database: ReminderDatabase,
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
+    private val scheduleDelivery: (Context) -> Boolean = ReminderSyncJob::scheduleConflictDelivery,
     private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
 ) {
     private val firstSyncLock = Mutex()
@@ -54,6 +56,7 @@ internal class ReminderCloudSync(
                 }
                 if (cleared) {
                     ReminderSyncJob.setEnabled(context, false)
+                    ReminderSyncJob.cancelConflictDelivery(context)
                     SyncHealth.prefs(context).edit().clear().apply()
                 }
                 cleared
@@ -88,8 +91,12 @@ internal class ReminderCloudSync(
         "Cloud synchronization is not configured"
     }
 
-    private fun session(config: SyncConfig, beforeInventory: () -> Unit = {}): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, ::afterRemoteCommit)
+    private fun session(
+        config: SyncConfig,
+        beforeInventory: () -> Unit = {},
+        validateCredentials: () -> Unit = {}
+    ): BoundReminderSyncSession =
+        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit)
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
@@ -102,7 +109,7 @@ internal class ReminderCloudSync(
         } else {
             for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
         }
-        dev.mishakov.pockethub.notifications.ReminderDiagnostics.record(context, "SYNC_COMMIT applied=${batch.count}")
+        ReminderDiagnostics.record(context, "SYNC_COMMIT applied=${batch.count}")
         ReminderScheduler(
             context, database.reminderDao(), database.occurrenceDao(), Clock.systemUTC()
         ).reconcile("cloud-sync")
@@ -134,38 +141,129 @@ internal class ReminderCloudSync(
 
     suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
 
-    suspend fun synchronize(config: SyncConfig, retries: Int = 3): SyncPassResult =
-        SyncHealth.exchange(context, "manual") { exchange(config, retries) }
+    suspend fun synchronize(config: SyncConfig, retries: Int = 3, rememberBinding: Boolean = false): SyncPassResult =
+        SyncHealth.exchange(context, "manual") {
+            val result = exchange(config, retries)
+            if (rememberBinding) configSource.save(config)
+            result
+        }
 
     suspend fun synchronizeAutomatically(jobId: Int? = null, opportunity: Boolean = false): SyncPassResult =
         SyncHealth.automatic(context, database, configSource, jobId, opportunity) { current, beforeInventory ->
             exchange(current, if (jobId == null) 3 else 1, beforeInventory)
         }
 
-    /**
-     * Resolves one occurrence conflict. Requires a reachable cloud: the cloud
-     * revision is verified immediately before the decision is committed.
-     */
+    /** Verify the cloud revision now; commit and reconcile locally before returning. */
     suspend fun resolveConflict(
         recordId: String,
         keepLocal: Boolean,
-        expected: SyncConflictExpectation
-    ): ConflictResolutionResult = SyncHealth.exclusive {
-        require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
-        val active = session(config())
-        protectActions()
-        active.resolveConflict(recordId, keepLocal, expected)
+        expected: SyncConflictExpectation,
+        phase: (ConflictProgress) -> Unit = {}
+    ): ConflictResolutionResult = resolve(phase) { active, delivery, progress, handoff ->
+        active.resolveConflict(recordId, keepLocal, expected, delivery, progress, handoff)
     }
 
     suspend fun resolveSeriesConflict(
         recordId: String,
         keepLocal: Boolean,
-        expected: SeriesConflictSnapshot
-    ): ConflictResolutionResult = SyncHealth.exclusive {
-        require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
-        val active = session(config())
-        protectActions()
-        active.resolveSeriesConflict(recordId, keepLocal, expected)
+        expected: SeriesConflictSnapshot,
+        phase: (ConflictProgress) -> Unit = {}
+    ): ConflictResolutionResult = resolve(phase) { active, delivery, progress, handoff ->
+        active.resolveSeriesConflict(recordId, keepLocal, expected, delivery, progress, handoff)
+    }
+
+    private suspend fun resolve(
+        phase: (ConflictProgress) -> Unit,
+        block: suspend (BoundReminderSyncSession, ConflictDeliveryScope, (ConflictProgress) -> Unit,
+            (List<String>) -> Boolean) -> ConflictResolutionResult
+    ): ConflictResolutionResult {
+        phase(ConflictProgress.WAITING)
+        ReminderDiagnostics.record(context, "CONFLICT_WAIT")
+        return SyncHealth.exclusive {
+            val id = requireNotNull(connectionId()) { "Confirm first sync before exchange" }
+            val revision = requireNotNull(configSource.credentialRevision(create = true)) { "Cloud binding unavailable" }
+            val delivery = ConflictDeliveryScope(id, revision)
+            val active = session(config(), validateCredentials = { verifyCredentials(delivery) })
+            phase(ConflictProgress.CHECKING)
+            protectActions()
+            block(active, delivery, { step ->
+                verifyCredentials(delivery)
+                phase(step)
+                ReminderDiagnostics.record(context, "CONFLICT_${step.name}")
+            }) {
+                ReminderDiagnostics.record(context, "CONFLICT_LOCAL_COMMITTED")
+                scheduleDelivery(context)
+            }
+        }
+    }
+
+    private fun verifyCredentials(delivery: ConflictDeliveryScope) {
+        require(configSource.credentialRevision() == delivery.credentialRevision) { "Cloud binding changed" }
+    }
+
+    private suspend fun currentDeliveryScope(): ConflictDeliveryScope? {
+        val id = connectionId() ?: return null
+        val revision = configSource.credentialRevision() ?: return null
+        return ConflictDeliveryScope(id, revision)
+    }
+
+    /** Called only on process/boot recovery, not as another recurring poll. */
+    suspend fun restoreConflictDelivery(): Unit = SyncHealth.exclusive {
+        val scope = currentDeliveryScope() ?: return@exclusive
+        val dao = database.syncDao()
+        val pending = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.deliveryKey() }
+        if (dao.conflictDeliveries().any {
+                scope.matches(it) && it.deliveryState in setOf(ConflictDeliveryState.QUEUED, ConflictDeliveryState.RETRY) &&
+                    it.recordId in pending
+            }) scheduleDelivery(context)
+        Unit
+    }
+
+    /**
+     * One explicit choice can authorize only its atomically recorded outbox
+     * revisions, even while periodic/automatic sync is paused. Re-read the
+     * current journal and apply its existing conflict guards before upload.
+     */
+    suspend fun deliverConflictChoices(): Boolean = SyncHealth.exclusive {
+        val scope = currentDeliveryScope() ?: return@exclusive false
+        val dao = database.syncDao()
+        suspend fun refreshRemaining(newState: ConflictDeliveryState?): List<SyncRecordEntity> = database.withTransaction {
+            val pending = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.deliveryKey() }
+            dao.conflictDeliveries().filter { row ->
+                val active = row.deliveryState in setOf(ConflictDeliveryState.QUEUED, ConflictDeliveryState.RETRY)
+                if (!active) return@filter false
+                if (!scope.matches(row) || row.recordId !in pending) {
+                    dao.setDeliveryState(row, if (row.recordId in pending) ConflictDeliveryState.MANUAL
+                        else ConflictDeliveryState.REPLACED)
+                    return@filter false
+                }
+                if (newState != null) dao.setDeliveryState(row, newState)
+                true
+            }
+        }
+        val accepted = refreshRemaining(null)
+        if (accepted.isEmpty()) return@exclusive false
+        try {
+            // Temporary Keystore errors leave the grant pending. No provider
+            // object store is built from stale captured credentials.
+            val config = configSource.load() ?: throw IOException("Cloud configuration unavailable")
+            verifyCredentials(scope)
+            val active = session(config, validateCredentials = { verifyCredentials(scope) })
+            val result = active.deliverConflictChoices(scope, accepted.mapTo(hashSetOf()) { it.deliveryRevision })
+            // A newly conflicting item is never retried in a loop; its chosen
+            // version remains local and the resolver is available again.
+            refreshRemaining(if (result.morePending) null else ConflictDeliveryState.MANUAL)
+            result.morePending
+        } catch (cancelled: CancellationException) {
+            throw cancelled // JobScheduler retries; the outbox was never acknowledged.
+        } catch (error: Exception) {
+            val retry = configSource.credentialRevision() == scope.credentialRevision && SyncHealth.retryable(error)
+            refreshRemaining(if (retry) ConflictDeliveryState.RETRY else ConflictDeliveryState.MANUAL)
+            ReminderDiagnostics.record(
+                context, if (retry) "CONFLICT_SEND_RETRY" else "CONFLICT_SEND_BLOCKED"
+            )
+            retry
+        }
     }
 
     private suspend fun exchange(config: SyncConfig, retries: Int, beforeInventory: () -> Unit = {}): SyncPassResult {

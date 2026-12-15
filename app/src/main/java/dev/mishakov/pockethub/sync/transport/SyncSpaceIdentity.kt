@@ -52,6 +52,16 @@ internal class SyncSpaceIdentityStore(private val store: ImmutableObjectStore) {
         return confirmed
     }
 
+    /** A new complete listing can serve both the bound marker check and the inventory. */
+    suspend fun listBound(expected: SyncSpaceIdentity): List<String> {
+        val names = store.listNames()
+        require(SyncSpaceIdentity.OBJECT_NAME in names &&
+            SyncSpaceIdentity.decode(store.read(SyncSpaceIdentity.OBJECT_NAME)) == expected) {
+            "Cloud space identity changed or is missing"
+        }
+        return names
+    }
+
     /** Must be called before any regular exchange with a saved connection. */
     suspend fun requireBound(expected: SyncSpaceIdentity) {
         require(inspect() == expected) { "Cloud space identity changed or is missing" }

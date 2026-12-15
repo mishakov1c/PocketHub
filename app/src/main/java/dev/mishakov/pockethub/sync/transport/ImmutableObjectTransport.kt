@@ -67,8 +67,11 @@ internal object SyncWire {
 
 /** A successful upload requires exact read-back, even after an existing-object response. */
 internal class ImmutableObjectTransport(private val store: ImmutableObjectStore) : SyncTransport {
-    override suspend fun readAll(): List<SyncEnvelope> = coroutineScope {
-        val names = store.listNames().distinct().filter { it.startsWith("ph1-") }
+    override suspend fun readAll(): List<SyncEnvelope> = readListed(store.listNames())
+
+    /** [listing] must be a freshly fetched, complete inventory from this store. */
+    suspend fun readListed(listing: List<String>): List<SyncEnvelope> = coroutineScope {
+        val names = listing.distinct().filter { it.startsWith("ph1-") }
         require(names.all(SyncWire::isChangeName)) { "Invalid sync object name" }
 
         // Bound active requests, not just the thread count. Overlap independent

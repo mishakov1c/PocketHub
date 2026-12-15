@@ -57,7 +57,9 @@ private const val DENIED = "Нет доступа к камере. Можно в
 internal fun WalletScreen(
     onBack: () -> Unit,
     readPhoto: (ContentResolver, Uri) -> WalletCode? = ::readWalletPhoto,
-    readIcon: (ContentResolver, Uri) -> WalletThumbnail = ::readWalletIcon
+    readIcon: (ContentResolver, Uri) -> WalletThumbnail = ::readWalletIcon,
+    local: WalletStore? = null,
+    transfer: WalletController? = null
 ) {
     val context = LocalContext.current
     val window = LocalActivity.current?.window
@@ -67,7 +69,16 @@ internal fun WalletScreen(
         if (added) window?.addFlags(flag)
         onDispose { if (added) window?.clearFlags(flag) }
     }
-    val store = remember(context) { WalletStore(context.applicationContext) }
+    val store = remember(context, local) { local ?: WalletStore(context.applicationContext) }
+    val controller = remember(store, transfer) { transfer ?: walletController(context, store) }
+    val revision by WalletStore.changes.collectAsState()
+    val ru = LocalConfiguration.current.locales[0].language == "ru"
+    var cloud by rememberSaveable { mutableStateOf(false) }
+    var syncState by remember { mutableStateOf<WalletStatus?>(null) }
+    var attention by remember { mutableStateOf(false) }
+    LaunchedEffect(controller) {
+        if (transfer == null) WalletTransferJob.restore(context.applicationContext)
+    }
     val scope = rememberCoroutineScope()
     var cards by remember { mutableStateOf<List<WalletCard>?>(null) }
     // Never put names, image URIs or payloads into saved instance state.
@@ -111,14 +122,25 @@ internal fun WalletScreen(
             }
         }
     }
-    LaunchedEffect(store) {
+    LaunchedEffect(controller, revision, cloud, editingId, adding, removing) {
         // A system picker result can arrive during Activity recreation. Never clear that draft.
+        // Sync must never silently replace an editor's expected revision.
+        if (cloud || (cards != null && (adding || editingId != null || removing != null))) return@LaunchedEffect
         try {
             cards = store.load()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             error = "Не удалось открыть кошелёк. Данные не перезаписаны."
+        }
+        try {
+            syncState = controller.status()
+            attention = transfer == null && WalletTransferJob.attention(context.applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            syncState = null
+            attention = true
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -158,6 +180,10 @@ internal fun WalletScreen(
             else -> onBack()
         }
     }
+    if (cloud) {
+        WalletCloudPanel(controller, ru, attention) { cloud = false }
+        return
+    }
     BackHandler { back() }
     if (shown != null) {
         WalletDisplay(shown, ::back)
@@ -178,6 +204,22 @@ internal fun WalletScreen(
                         modifier = Modifier.testTag("wallet-add")) {
                         OutlineIcon(HubIcon.ADD, "Добавить карту", MaterialTheme.colorScheme.primary)
                     }
+                }
+            }
+            if (!adding && editing == null && cards != null && !camera) {
+                TextButton(onClick = { cloud = true; error = null }, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("wallet-cloud")) {
+                    val label = if (ru) "Синхронизация" else "Cloud sync"
+                    val conflicts = syncState?.conflicts?.size ?: 0
+                    val pending = syncState?.pending ?: 0
+                    val hint = when {
+                        conflicts > 0 -> if (ru) "Конфликты: $conflicts" else "Conflicts: $conflicts"
+                        attention || syncState?.accountChanged == true -> if (ru) "Проверить" else "Check"
+                        syncState?.active == true && pending > 0 -> if (ru) "В очереди: $pending" else "Pending: $pending"
+                        syncState?.active == true -> if (ru) "Вкл." else "On"
+                        else -> ""
+                    }
+                    Text(if (hint.isEmpty()) label else "$label · $hint")
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -240,7 +282,9 @@ internal fun WalletScreen(
         AlertDialog(
             onDismissRequest = { if (!busy) removing = null },
             title = { Text("Удалить карту?") },
-            text = { Text("«" + card.name + "» будет удалена с телефона. Отменить это действие нельзя.") },
+            text = { Text("«" + card.name + "» будет удалена с телефона. " +
+                if (syncState?.linked == true || attention) "При следующем обмене удаление получат другие устройства."
+                else "Отменить это действие нельзя.") },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = { change { store.delete(card) } },
                     modifier = Modifier.testTag("wallet-confirm-delete")) {

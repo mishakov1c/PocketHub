@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.sync.transport
 
+import dev.mishakov.pockethub.wallet.WalletArea
 import android.util.Xml
 import java.io.StringReader
 import okhttp3.Credentials
@@ -16,8 +17,9 @@ internal class WebDavObjectStore(
     username: String,
     password: String,
     private val http: SyncHttp = OkHttpSyncHttp(),
-    private val journal: Boolean = false
-) : WorkoutDirectory {
+    private val journal: Boolean = false,
+    private val wallet: WalletArea? = null
+) : WalletConditionalDirectory {
     private val folder = folderUrl.toHttpUrl().let { url ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
             url.query == null && url.fragment == null)
@@ -26,18 +28,19 @@ internal class WebDavObjectStore(
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
 
     init {
+        require(wallet == null || !journal)
         require(username.isNotBlank() && !username.contains(':') && password.isNotBlank())
     }
 
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal)
+        require(journal || wallet != null)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal)
+        require(journal || wallet != null)
         http.request("MKCOL", folder, auth).expect(201, 405)
     }
 
@@ -55,14 +58,18 @@ internal class WebDavObjectStore(
         http.request("GET", objectUrl(name), auth).expect(200).body
 
     override suspend fun createIfAbsent(name: String, content: String) {
+        putNew(name, content)
+    }
+
+    override suspend fun putNew(name: String, content: String): Boolean {
         // A server that ignores this header is NOT compatible. A live
         // create-only conformance probe is required before enabling a provider.
-        http.request("PUT", objectUrl(name), auth, mapOf("If-None-Match" to "*"), content)
-            .expect(201, 412)
+        return http.request("PUT", objectUrl(name), auth, mapOf("If-None-Match" to "*"), content)
+            .expect(201, 412).status == 201
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(acceptsCloudObject(name, journal))
+        require(wallet?.allowsFile(name) ?: acceptsCloudObject(name, journal))
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -121,7 +128,8 @@ internal class WebDavObjectStore(
                 } else {
                     require(path.size == basePath.size + 1 && path.dropLast(1) == basePath)
                     val name = path.last()
-                    if (inventoryObject(name, journal)) {
+                    if (wallet != null) require(wallet.allowsFile(name))
+                    if (wallet != null || inventoryObject(name, journal)) {
                         require(!collection)
                         names += name
                     }
@@ -131,6 +139,7 @@ internal class WebDavObjectStore(
             parser.next()
         }
         require(rootSeen && folderSeen && responseDepth == -1) { "Incomplete DAV inventory" }
+        if (wallet != null) require(names.size <= wallet.limit + 1 && names.toSet().size == names.size)
         return names
     }
 }

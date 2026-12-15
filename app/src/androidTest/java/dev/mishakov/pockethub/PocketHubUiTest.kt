@@ -55,6 +55,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.Lifecycle
+import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
@@ -77,7 +78,14 @@ import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
+import dev.mishakov.pockethub.sync.BoundReminderSyncSession
+import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
+import dev.mishakov.pockethub.sync.SyncConfig
+import dev.mishakov.pockethub.sync.SyncHealth
+import dev.mishakov.pockethub.sync.SyncJournal
+import dev.mishakov.pockethub.sync.SyncProvider
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
 import dev.mishakov.pockethub.sync.SeriesConflictCodec
@@ -101,7 +109,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -2051,6 +2066,91 @@ class PocketHubUiTest {
         }
     }
 
+    @Test
+    fun homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff() {
+        resetSyncState()
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        val health = SyncHealth.prefs(context)
+        val auto = SyncHealth.enabled(context)
+        health.edit().putBoolean(SyncHealth.AUTO, false).commit()
+        val source = AndroidSyncConfigSource(context)
+        val peer = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
+        val owner = ReminderCloudSync(context, database, source, scheduleDelivery = { true }) { fake }
+        val remote = BoundReminderSyncSession(peer, fake)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val choice = ReminderEntity("ui-resolution", "Синтетический конфликт", "2099-12-13T08:00:00", "daily", true, null, null)
+        val actionId = ReminderOccurrenceIdentity.id(choice.id, requireNotNull(ReminderDates.parseStorage(choice.dueLocal)))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val checkStarted = CompletableDeferred<Unit>()
+        val allowCheck = CompletableDeferred<Unit>()
+        try {
+            runBlocking {
+                source.save(SyncConfig(SyncProvider.WEBDAV, "https://fixture.example.test/", "fixture", "fixture"))
+                remote.confirmFirstSync(remote.prepareFirstSync())
+                owner.confirmFirstSync(owner.prepareFirstSync())
+                SyncJournal(peer).recordLocal(ReminderSyncCollections.REMINDERS, choice.id) {
+                    peer.reminderDao().save(choice)
+                    ReminderSyncCodec.encode(choice)
+                }
+                remote.synchronize(); owner.synchronize()
+                suspend fun action(db: ReminderDatabase, state: String, effective: String) {
+                    val row = ReminderOccurrenceEntity(actionId, choice.id, choice.dueLocal, state, effective)
+                    SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES, actionId) {
+                        db.occurrenceDao().save(row)
+                        ReminderOccurrenceCodec.encode(row)
+                    }
+                }
+                action(peer, "snoozed", "2099-12-13T08:20:00")
+                action(database, "completed", "2099-12-13T08:05:00")
+                remote.synchronize()
+                assertEquals(1, owner.synchronize().conflicts)
+            }
+            fake.beforeList = { checkStarted.complete(Unit); allowCheck.await() }
+            fake.beforeWrite = { entered.complete(Unit); release.await() }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("home-sync-conflicts")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("home-sync-conflicts").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-conflict-keep").performScrollTo().assertIsDisplayed()
+                .performTouchInput { click() }
+            // v2 runs the composable action scope on the controlled scheduler.
+            // Pump it while observing the deliberately suspended fake request.
+            compose.waitUntil(10_000) { checkStarted.isCompleted }
+            compose.onNodeWithText("Проверяем изменения в облаке…").assertIsDisplayed()
+            allowCheck.complete(Unit)
+            fun awaitStatus(label: String) = compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(label, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            awaitStatus("Ожидает отправки в облако.")
+            compose.onNodeWithTag("sync-conflict-keep").assertDoesNotExist()
+            compose.onNodeWithTag("home-sync-conflicts").assertDoesNotExist()
+
+            val continued = scope.async { owner.deliverConflictChoices() }
+            compose.waitUntil(10_000) { entered.isCompleted }
+            compose.onNodeWithTag("sync-conflict-result").performScrollTo().assertIsDisplayed()
+            assertEquals("completed", runBlocking { database.occurrenceDao().getById(actionId)?.state })
+            release.complete(Unit)
+            awaitStatus("Решение отправлено в облако.")
+            assertEquals(false, runBlocking { withTimeout(10_000) { continued.await() } })
+        } finally {
+            allowCheck.complete(Unit)
+            release.complete(Unit)
+            scope.cancel()
+            if (::activity.isInitialized) activity.close()
+            SyncPanelTestHooks.storeFactory = null
+            runBlocking {
+                database.occurrenceDao().delete(actionId)
+                database.reminderDao().delete(choice.id)
+            }
+            health.edit().putBoolean(SyncHealth.AUTO, auto).commit()
+            peer.close()
+            resetSyncState()
+        }
+    }
+
     private fun openSyncPanel() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithContentDescription("Настройки").performClick()
@@ -2096,8 +2196,11 @@ class PocketHubUiTest {
         var failAfterMarker = false
         var markerCreated = false
         private var postMarkerLists = 0
+        var beforeList: suspend () -> Unit = {}
+        var beforeWrite: suspend () -> Unit = {}
 
         override suspend fun listNames(): List<String> {
+            beforeList()
             if (failNextList) {
                 failNextList = false
                 throw IOException("Unauthorized")
@@ -2113,6 +2216,7 @@ class PocketHubUiTest {
             files[name] ?: throw IOException("Missing object")
 
         override suspend fun createIfAbsent(name: String, content: String) {
+            beforeWrite()
             val previous = files[name]
             require(previous == null || previous == content)
             files[name] = content

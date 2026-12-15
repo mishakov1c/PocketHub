@@ -8,11 +8,13 @@ import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import dev.mishakov.pockethub.sync.SyncHealth
 import dev.mishakov.pockethub.sync.SyncWindow
 import dev.mishakov.pockethub.sync.ReminderSyncJob
+import dev.mishakov.pockethub.sync.ReminderCloudSync
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 
 class HubApplication : Application() {
     private var scope: CoroutineScope? = null
+    private val recovery = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var syncWindow: SyncWindow? = null
 
@@ -20,7 +22,18 @@ class HubApplication : Application() {
         super.onCreate()
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
-        if (AndroidSyncConfigSource(this).savedProvider() != null) startSyncObserver()
+        val config = AndroidSyncConfigSource(this)
+        if (config.savedProvider() != null) startSyncObserver()
+        if (config.credentialRevision() != null) recovery.launch {
+            val database = ReminderDatabase.getInstance(this@HubApplication)
+            try {
+                ReminderCloudSync(this@HubApplication, database, config).restoreConflictDelivery()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Existing outbox remains available for a manual exchange.
+            }
+        }
     }
 
     @Synchronized
@@ -74,6 +87,7 @@ class HubApplication : Application() {
     }
 
     override fun onTerminate() {
+        recovery.cancel()
         stopSyncObserver()
         super.onTerminate()
     }

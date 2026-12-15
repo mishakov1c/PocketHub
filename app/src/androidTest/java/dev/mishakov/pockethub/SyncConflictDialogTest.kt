@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.mishakov.pockethub.sync.ConflictProgress
 import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.SyncConflictView
 import dev.mishakov.pockethub.ui.settings.SyncConflictDialog
@@ -45,6 +46,7 @@ class SyncConflictDialogTest {
             consequence = "Выбранный вариант будет отправлен на другие устройства."
         )
         val busy = mutableStateOf(false)
+        val phase = mutableStateOf(ConflictProgress.WAITING)
         val feedback = mutableStateOf<String?>(null)
         val decisions = mutableListOf<Boolean>()
         var deferred = false
@@ -56,11 +58,13 @@ class SyncConflictDialogTest {
                             SyncConflictDialog(
                                 conflict = conflict,
                                 busy = busy.value,
+                                progress = phase.value,
                                 feedback = feedback.value,
                                 modifier = Modifier.sizeIn(maxWidth = 280.dp, maxHeight = 280.dp),
                                 onResolve = {
                                     decisions.add(it)
                                     feedback.value = null
+                                    phase.value = ConflictProgress.WAITING
                                     busy.value = true
                                 },
                                 onDismiss = { deferred = true }
@@ -75,15 +79,22 @@ class SyncConflictDialogTest {
             val later = compose.onNodeWithTag("sync-conflict-later")
             for ((button, error) in listOf(keep to "Запись изменилась.", accept to "Нет связи с облаком.")) {
                 button.performScrollTo().assertIsDisplayed().performTouchInput { click() }
-                val progress = compose.onNodeWithText("Применяем решение…").assertIsDisplayed()
-                assertEquals(LiveRegionMode.Polite, progress.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
-                listOf(keep, accept, later).forEach { it.assertIsNotEnabled() }
+                for ((step, label) in listOf(
+                    ConflictProgress.WAITING to "Ждём завершения другого обмена…",
+                    ConflictProgress.CHECKING to "Проверяем изменения в облаке…",
+                    ConflictProgress.APPLYING to "Сохраняем решение на телефоне…"
+                )) {
+                    compose.runOnIdle { phase.value = step }
+                    val progress = compose.onNodeWithText(label).assertIsDisplayed()
+                    assertEquals(LiveRegionMode.Polite, progress.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+                    listOf(keep, accept, later).forEach { it.assertIsNotEnabled() }
+                }
                 compose.runOnIdle {
                     feedback.value = error
                     busy.value = false
                 }
                 compose.onNodeWithText(error).assertIsDisplayed()
-                progress.assertDoesNotExist()
+                compose.onNodeWithText("Сохраняем решение на телефоне…").assertDoesNotExist()
             }
             later.performScrollTo().assertIsDisplayed().performTouchInput { click() }
             compose.runOnIdle {
