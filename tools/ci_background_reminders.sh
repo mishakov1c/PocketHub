@@ -23,10 +23,12 @@ restore() {
   if (( target )); then adb uninstall "$pkg"; fi
 }
 trap 'set +e; restore' EXIT
-adb install -t app/build/outputs/apk/debug/app-debug.apk
+# The two independent Gradle invocations can use different temporary debug
+# certificates. Reuse the legacy test's isolated signer and verify both APKs;
+# never change instrumentation security or use the release signing key.
 target=1
-adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 runner=1
+bash tools/ci_install_transfer_apks.sh
 
 probe() {
   echo "Background reminder stage: $1" | tee -a "$report"
