@@ -2110,9 +2110,15 @@ class PocketHubUiTest {
             fake.beforeList = { checkStarted.complete(Unit); allowCheck.await() }
             fake.beforeWrite = { entered.complete(Unit); release.await() }
             activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("home-sync-conflicts")).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithTag("home-sync-conflicts").performScrollTo().performClick()
-            compose.onNodeWithTag("sync-conflict-keep").performScrollTo().performClick()
-            runBlocking { withTimeout(10_000) { checkStarted.await() } }
+            compose.onNodeWithTag("sync-conflict-keep").performScrollTo().assertIsDisplayed()
+                .performTouchInput { click() }
+            // v2 runs the composable action scope on the controlled scheduler.
+            // Pump it while observing the deliberately suspended fake request.
+            compose.waitUntil(10_000) { checkStarted.isCompleted }
             compose.onNodeWithText("Проверяем изменения в облаке…").assertIsDisplayed()
             allowCheck.complete(Unit)
             fun awaitStatus(label: String) = compose.waitUntil(10_000) {
@@ -2123,12 +2129,12 @@ class PocketHubUiTest {
             compose.onNodeWithTag("home-sync-conflicts").assertDoesNotExist()
 
             val continued = scope.async { owner.deliverConflictChoices() }
-            runBlocking { withTimeout(10_000) { entered.await() } }
+            compose.waitUntil(10_000) { entered.isCompleted }
             compose.onNodeWithTag("sync-conflict-result").performScrollTo().assertIsDisplayed()
             assertEquals("completed", runBlocking { database.occurrenceDao().getById(actionId)?.state })
             release.complete(Unit)
-            runBlocking { withTimeout(10_000) { continued.await() } }
             awaitStatus("Решение отправлено в облако.")
+            assertEquals(false, runBlocking { withTimeout(10_000) { continued.await() } })
         } finally {
             allowCheck.complete(Unit)
             release.complete(Unit)
