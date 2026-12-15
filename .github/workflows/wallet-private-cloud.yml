@@ -93,15 +93,10 @@ jobs:
           target: google_apis
           script: |
             adb shell cmd uimode night yes
-            adb shell settings put secure show_ime_with_hard_keyboard 1
-            gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
-            adb shell wm size 720x1440
-            adb shell wm density 360
-            adb shell am instrument -w -e class 'dev.mishakov.pockethub.WalletUiTest,dev.mishakov.pockethub.WalletPrivateCloudUiTest' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-private.txt
-            cat build/compact-wallet-private.txt
-            grep -F 'OK (4 tests)' build/compact-wallet-private.txt
-            adb shell wm density reset
-            adb shell wm size reset
+            # Select an installed system keyboard; a setting alone does not select an IME.
+            bash -euo pipefail -c 'ime=""; for id in $(adb shell ime list -a -s | tr -d "\r"); do case "$id" in com.android.inputmethod.latin/*|com.google.android.inputmethod.latin/*) ime="$id"; break;; esac; done; test -n "$ime"; adb shell ime enable "$ime"; adb shell ime set "$ime"; adb shell settings put secure show_ime_with_hard_keyboard 1; test "$(adb shell settings get secure default_input_method | tr -d "\r")" = "$ime"; test "$(adb shell settings get secure show_ime_with_hard_keyboard | tr -d "\r")" = 1; printf "Synthetic Android IME: %s\n" "$ime"'
+            bash -c 'status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys input_method > build/wallet-test-ime.txt 2>&1 || true; fi; exit "$status"'
+            bash -euo pipefail -c 'trap "adb shell wm density reset; adb shell wm size reset" EXIT; adb shell wm size 720x1440; adb shell wm density 360; adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest,dev.mishakov.pockethub.WalletPrivateCloudUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-private.txt; cat build/compact-wallet-private.txt; grep -F "OK (4 tests)" build/compact-wallet-private.txt'
 
       - name: Verify both Wallet suites ran
         run: |
@@ -126,4 +121,5 @@ jobs:
           path: |
             app/build/outputs/androidTest-results/connected/**/*.xml
             build/compact-wallet-private.txt
+            build/wallet-test-ime.txt
           if-no-files-found: warn
