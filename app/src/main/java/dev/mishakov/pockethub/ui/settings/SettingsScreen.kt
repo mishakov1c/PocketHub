@@ -211,8 +211,8 @@ private fun WalletSettings() {
             }
             Text("При отключении кошелька карты сохранятся.", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Карты остаются на этом телефоне и не входят в резервную копию напоминаний. " +
-                    "После удаления приложения их нужно будет добавить заново.",
+                "По умолчанию карты остаются на телефоне. Обмен включается отдельно: «Кошелёк» → «Синхронизация». " +
+                    "В резервную копию напоминаний карты не входят.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

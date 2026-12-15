@@ -28,6 +28,7 @@ enum class PocketHubModule(val id: String, val title: String, val core: Boolean)
         fun setEnabled(context: Context, module: PocketHubModule, enabled: Boolean) {
             if (module.core) return
             preferences(context).edit().putBoolean(KEY_PREFIX + module.id, enabled).apply()
+            if (module == WALLET) dev.mishakov.pockethub.wallet.WalletTransferJob.restore(context.applicationContext)
         }
 
         private fun preferences(context: Context) =

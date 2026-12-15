@@ -27,6 +27,7 @@ import androidx.compose.ui.window.Dialog
 import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.SeriesConflictCodec
 import dev.mishakov.pockethub.sync.SyncConflictView
+import dev.mishakov.pockethub.sync.ConflictProgress
 
 @Composable
 internal fun SyncConflictDialog(
@@ -35,7 +36,8 @@ internal fun SyncConflictDialog(
     onResolve: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     feedback: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    progress: ConflictProgress = ConflictProgress.APPLYING
 ) {
     val deletion = conflict.series?.kind == SeriesConflictCodec.DELETE
     val scroll = rememberScrollState()
@@ -53,7 +55,11 @@ internal fun SyncConflictDialog(
                 if (busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(
-                        "Применяем решение…",
+                        when (progress) {
+                            ConflictProgress.WAITING -> "Ждём завершения другого обмена…"
+                            ConflictProgress.CHECKING -> "Проверяем изменения в облаке…"
+                            ConflictProgress.APPLYING -> "Сохраняем решение на телефоне…"
+                        },
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.titleSmall

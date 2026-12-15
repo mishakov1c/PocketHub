@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
+import androidx.room.withTransaction
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,7 +18,10 @@ internal data class SyncPassResult(
 
 internal data class ConflictResolutionResult(
     val outcome: ConflictOutcome,
-    val pass: SyncPassResult?
+    val pass: SyncPassResult? = null,
+    val deliveries: List<String> = emptyList(),
+    val alarmsReconciled: Boolean = true,
+    val jobQueued: Boolean = true
 )
 
 /**
@@ -68,34 +72,83 @@ internal class ReminderSyncEngine(
         recordId: String,
         keepLocal: Boolean,
         expected: SyncConflictExpectation,
-        spaceId: String? = null
-    ): ConflictResolutionResult = sessionLock.withLock {
-        val inventory = readInventory()
-        val outcome = store.resolveOccurrenceConflict(inventory, recordId, keepLocal, expected)
-        if (outcome == ConflictOutcome.RESOLVED) {
-            ConflictResolutionResult(outcome, exchange(inventory, spaceId = spaceId))
-        } else {
-            // Refresh the persisted conflict list and unrelated changes without
-            // applying the refused decision.
-            val refreshed = runCatching { exchange(inventory, spaceId = spaceId) }
-            ConflictResolutionResult(outcome, refreshed.getOrNull())
-        }
+        spaceId: String? = null,
+        delivery: ConflictDeliveryScope? = null,
+        phase: (ConflictProgress) -> Unit = {},
+        handoff: (List<String>) -> Boolean = { true }
+    ): ConflictResolutionResult = resolve(spaceId, delivery, phase, handoff) { inventory ->
+        store.resolveOccurrenceConflict(inventory, recordId, keepLocal, expected, delivery)
     }
 
     suspend fun resolveSeriesConflict(
         recordId: String,
         keepLocal: Boolean,
         expected: SeriesConflictSnapshot,
-        spaceId: String? = null
+        spaceId: String? = null,
+        delivery: ConflictDeliveryScope? = null,
+        phase: (ConflictProgress) -> Unit = {},
+        handoff: (List<String>) -> Boolean = { true }
+    ): ConflictResolutionResult = resolve(spaceId, delivery, phase, handoff) { inventory ->
+        store.resolveSeriesConflict(inventory, recordId, keepLocal, expected, delivery)
+    }
+
+    private suspend fun resolve(
+        spaceId: String?,
+        delivery: ConflictDeliveryScope?,
+        phase: (ConflictProgress) -> Unit,
+        handoff: (List<String>) -> Boolean,
+        decide: suspend (Map<SyncRevision, SyncEnvelope>) -> LocalConflictCommit
     ): ConflictResolutionResult = sessionLock.withLock {
         val inventory = readInventory()
-        val outcome = store.resolveSeriesConflict(inventory, recordId, keepLocal, expected)
-        if (outcome == ConflictOutcome.RESOLVED) {
-            ConflictResolutionResult(outcome, exchange(inventory, spaceId = spaceId))
-        } else {
-            val refreshed = runCatching { exchange(inventory, spaceId = spaceId) }
-            ConflictResolutionResult(outcome, refreshed.getOrNull())
+        currentCoroutineContext().ensureActive()
+        phase(ConflictProgress.APPLYING)
+        if (delivery == null) {
+            // Unbound engine fixtures retain the original explicit complete pass.
+            val outcome = decide(inventory).outcome
+            val pass = if (outcome == ConflictOutcome.RESOLVED) exchange(inventory, spaceId = spaceId)
+            else try {
+                exchange(inventory, spaceId = spaceId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            return@withLock ConflictResolutionResult(outcome, pass)
         }
+        require(spaceId == delivery.space)
+        // Do not let activity exit interrupt alarms or the scheduler handoff
+        // after the local decision committed. No network inside this boundary.
+        withContext(NonCancellable) {
+            val committed = decide(inventory)
+            if (committed.alarms == null) {
+                // A stale choice was not applied. Refresh the picker from the
+                // validated inventory without uploading unrelated work.
+                if (committed.outcome == ConflictOutcome.STALE) applyInventory(inventory, spaceId = spaceId)
+                ConflictResolutionResult(committed.outcome)
+            } else {
+                val alarms = try {
+                    onCommitted(committed.alarms)
+                    true
+                } catch (_: Exception) {
+                    // The existing alarm reconciler arms a retry before it can
+                    // fail. The already committed choice must not be called lost.
+                    false
+                }
+                val queued = if (committed.deliveries.isEmpty()) true else {
+                    try { handoff(committed.deliveries) } catch (_: Exception) { false }
+                }
+                ConflictResolutionResult(
+                    committed.outcome, deliveries = committed.deliveries,
+                    alarmsReconciled = alarms, jobQueued = queued
+                )
+            }
+        }
+    }
+
+    /** Finish only the immutable revisions authorized by explicit choices. */
+    suspend fun deliver(spaceId: String, revisions: Set<SyncRevision>): SyncPassResult = sessionLock.withLock {
+        require(revisions.isNotEmpty())
+        exchange(readInventory(), spaceId = spaceId, authorized = revisions)
     }
 
     private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {
@@ -121,11 +174,11 @@ internal class ReminderSyncEngine(
         return byRevision
     }
 
-    private suspend fun exchange(
+    private suspend fun applyInventory(
         inventory: Map<SyncRevision, SyncEnvelope>,
         expectedFirstSyncState: FirstSyncState? = null,
         spaceId: String? = null
-    ): SyncPassResult {
+    ): SyncAppliedBatch {
         val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
             .values.map { changes -> changes.winningEnvelope() }
@@ -141,26 +194,43 @@ internal class ReminderSyncEngine(
         // or a new reminder without an alarm. Only local work is shielded; all
         // network operations (including the outbox below) remain cancellable.
         currentCoroutineContext().ensureActive()
-        val applied = withContext(NonCancellable) {
+        return withContext(NonCancellable) {
             val batch = store.applyBatch(series, occurrences, expectedFirstSyncState, inventory, spaceId)
             onCommitted(batch) // also re-arms after an idempotent replay
             batch
         }
+    }
+
+    private suspend fun exchange(
+        inventory: Map<SyncRevision, SyncEnvelope>,
+        expectedFirstSyncState: FirstSyncState? = null,
+        spaceId: String? = null,
+        authorized: Set<SyncRevision>? = null
+    ): SyncPassResult {
+        val applied = applyInventory(inventory, expectedFirstSyncState, spaceId)
         currentCoroutineContext().ensureActive()
+        fun mayUpload(row: SyncOutboxEntity) =
+            authorized == null || SyncRevision(row.counter, row.deviceId) in authorized
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
         fun blocked(row: SyncOutboxEntity) = row.recordId in applied.conflicts &&
             (row.collection == ReminderSyncCollections.OCCURRENCES ||
                 row.collection == ReminderSyncCollections.REMINDERS)
-        val pending = if (applied.conflicts.isEmpty()) dao.pending(uploadLimit)
-            else dao.pending(Int.MAX_VALUE).filterNot(::blocked).take(uploadLimit)
+        val unfiltered = authorized == null && applied.conflicts.isEmpty()
+        val pending = if (unfiltered) dao.pending(uploadLimit)
+            else dao.pending(Int.MAX_VALUE).filter { mayUpload(it) && !blocked(it) }.take(uploadLimit)
         for (row in pending) {
             transport.putImmutable(row.toEnvelope())
-            dao.acknowledge(row.deviceId, row.counter)
+            database.withTransaction {
+                dao.acknowledge(row.deviceId, row.counter)
+                dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey())?.let {
+                    dao.setDeliveryState(it, ConflictDeliveryState.SENT)
+                }
+            }
         }
-        val more = if (applied.conflicts.isEmpty()) dao.pending(1).isNotEmpty()
-            else dao.pending(Int.MAX_VALUE).any { !blocked(it) }
+        val more = if (unfiltered) dao.pending(1).isNotEmpty()
+            else dao.pending(Int.MAX_VALUE).any { mayUpload(it) && !blocked(it) }
         return SyncPassResult(applied.count, pending.size, more, applied.conflicts.size)
     }
 

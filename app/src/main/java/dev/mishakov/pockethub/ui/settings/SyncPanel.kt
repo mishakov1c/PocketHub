@@ -154,8 +154,7 @@ internal fun SyncPanel() {
                         success = false; message = null
                         scope.launch {
                             try {
-                                val result = cloud.synchronize(config)
-                                source.save(config)
+                                val result = cloud.synchronize(config, rememberBinding = true)
                                 activateBoundSync()
                                 existing = config
                                 password = ""

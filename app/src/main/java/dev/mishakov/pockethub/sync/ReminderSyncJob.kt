@@ -19,7 +19,8 @@ class ReminderSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val context = applicationContext
         val id = params.jobId
-        if (!SyncHealth.enabled(context)) return false
+        if (!mayRun(context, id)) return false
+        val signal = conflictSignal()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var retry = false
             try {
@@ -31,7 +32,7 @@ class ReminderSyncJob : JobService() {
                 if (running[id] === coroutineContext[Job]) {
                     running.remove(id)
                     // onStopJob removes its own entry and returns the retry decision.
-                    jobFinished(params, SyncHealth.enabled(context))
+                    finishPass(context, id, signal, true) { jobFinished(params, it) }
                 }
                 throw cancelled
             } catch (error: Exception) {
@@ -39,7 +40,7 @@ class ReminderSyncJob : JobService() {
             }
             if (running[id] === coroutineContext[Job]) {
                 running.remove(id)
-                jobFinished(params, retry && SyncHealth.enabled(context))
+                finishPass(context, id, signal, retry) { jobFinished(params, it) }
             }
         }
         running.put(id, job)?.cancel()
@@ -50,7 +51,7 @@ class ReminderSyncJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         running.remove(params.jobId)?.cancel()
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
-        val retry = SyncHealth.enabled(applicationContext)
+        val retry = mayRun(applicationContext, params.jobId)
         ReminderDiagnostics.recordState(this, "SYNC_JOB_STOP id=${params.jobId} reason=$reason retry=$retry")
         return retry
     }
@@ -64,6 +65,31 @@ class ReminderSyncJob : JobService() {
         internal const val PERIODIC = 8410
         internal const val PENDING = 8411
         private const val FOLLOW_UP = 8412
+        internal const val CONFLICT_DELIVERY = 8413
+        private var conflictGeneration = 0L
+
+        private fun mayRun(context: Context, id: Int) =
+            id == CONFLICT_DELIVERY || SyncHealth.enabled(context)
+
+        @Synchronized private fun conflictSignal() = conflictGeneration
+
+        @Synchronized private fun finishPass(
+            context: Context, id: Int, signal: Long, retry: Boolean, finish: (Boolean) -> Unit
+        ) {
+            // A choice can commit after an already-running worker computed its
+            // last outbox count. Do not let that finish swallow the new wake.
+            finish(mayRun(context, id) && (retry ||
+                (id == CONFLICT_DELIVERY && signal != conflictGeneration)))
+        }
+
+        @Synchronized internal fun scheduleConflictDelivery(context: Context): Boolean {
+            conflictGeneration++
+            return enqueue(context, CONFLICT_DELIVERY)
+        }
+
+        @Synchronized internal fun cancelConflictDelivery(context: Context) {
+            scheduler(context).cancel(CONFLICT_DELIVERY)
+        }
         private const val PERIOD_MS = 15 * 60_000L
         private const val OPPORTUNITY = "window_requested_at"
 
@@ -71,6 +97,7 @@ class ReminderSyncJob : JobService() {
         internal suspend fun runPass(
             context: Context, id: Int, cloud: ReminderCloudSync, opportunity: Boolean = false
         ): Boolean {
+            if (id == CONFLICT_DELIVERY) return cloud.deliverConflictChoices()
             if (!SyncHealth.enabled(context)) return false
             SyncHealth.prefs(context).edit().putLong(SyncHealth.BACKGROUND, System.currentTimeMillis()).apply()
             ReminderDiagnostics.recordState(context, "SYNC_JOB_START id=$id window=$opportunity")
@@ -145,11 +172,11 @@ class ReminderSyncJob : JobService() {
         internal fun scheduleFollowUp(context: Context) { enqueue(context, FOLLOW_UP) }
 
         @Synchronized private fun enqueue(context: Context, id: Int, opportunity: Boolean = false): Boolean {
-            if (!SyncHealth.enabled(context)) return false
+            if (!mayRun(context, id)) return false
             return try {
                 val scheduler = scheduler(context)
                 val old = scheduler.getPendingJob(id)
-                if (old != null && old.isPersisted) return false
+                if (old != null && old.isPersisted) return id == CONFLICT_DELIVERY
                 val builder = JobInfo.Builder(id, ComponentName(context, ReminderSyncJob::class.java))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
@@ -157,6 +184,7 @@ class ReminderSyncJob : JobService() {
                 when (id) {
                     PERIODIC -> builder.setPeriodic(PERIOD_MS)
                     FOLLOW_UP -> builder.setMinimumLatency(5 * 60_000L)
+                    CONFLICT_DELIVERY -> builder.setMinimumLatency(0L)
                     else -> if (opportunity) {
                         builder.setExtras(android.os.PersistableBundle().apply { putBoolean(OPPORTUNITY, true) })
                     } else builder.setMinimumLatency(5_000L)

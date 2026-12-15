@@ -1,4 +1,4 @@
-"""Verify signed in-place upgrade, timer preference, local journal and wallet card on a disposable emulator."""
+"""Verify signed in-place upgrade, timer preference, local reminder, journal and wallet card on a disposable emulator."""
 import os
 import re
 import struct
@@ -258,6 +258,66 @@ def seed_wallet():
     verify_wallet()
 
 
+def open_reminder_list():
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/dev.mishakov.pockethub.MainActivity")
+    tap(wait_for_ui(lambda nodes: label(nodes, "Напоминания") if label(nodes, "PocketHub") is not None else None))
+    return wait_for_ui(lambda nodes: label(nodes, "Добавить напоминание"))
+
+
+def seed_existing_reminder():
+    if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
+        raise RuntimeError("The reminder fixture requires the CI emulator")
+    tap(open_reminder_list())
+    adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+    editor = wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                        and node.get("class") == "android.widget.EditText" and node.get("enabled") == "true"), None)
+                        if label(nodes, "Новое напоминание") is not None else None)
+    tap(editor)
+    adb("shell", "input", "text", "CIReminderBeforeUpdate")
+    size = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    if not size:
+        raise RuntimeError("Could not detect the disposable emulator viewport")
+    width, height = map(int, size[-1])
+
+    def save_after_scroll(nodes):
+        if label(nodes, "Новое напоминание") is None:
+            return None
+        save = label(nodes, "Сохранить")
+        if save is None:
+            adb("shell", "input", "swipe", str(width // 2), str(int(height * .78)),
+                str(width // 2), str(int(height * .32)), "280")
+        return save
+
+    tap(wait_for_ui(save_after_scroll))
+    wait_for_ui(lambda nodes: label(nodes, "CIReminderBeforeUpdate")
+                if label(nodes, "Добавить напоминание") is not None else None)
+    print("Existing local reminder created without cloud using the previous signed APK")
+
+
+def verify_existing_reminder():
+    open_reminder_list()
+    wait_for_ui(lambda nodes: label(nodes, "CIReminderBeforeUpdate")
+                if label(nodes, "Добавить напоминание") is not None else None)
+    print("Existing local reminder still visible after the signed update")
+
+
+def verify_wallet_cloud_starts_off():
+    def localized(nodes, *texts):
+        for text in texts:
+            match = label(nodes, text)
+            if match is not None:
+                return match
+        return None
+
+    back()
+    tap(wait_for_ui(lambda nodes: localized(nodes, "Синхронизация", "Cloud sync")
+                   if label(nodes, "Кошелёк") is not None and label(nodes, "CIWallet") is not None else None))
+    wait_for_ui(lambda nodes: localized(nodes, "Синхронизация выключена", "Sync is off")
+                if localized(nodes, "Облако карт", "Wallet sync") is not None else None)
+    print("Wallet cloud is off after in-place update; no provider selected or contacted")
+
+
 def check_version(name, code):
     package = adb("shell", "dumpsys", "package", PACKAGE)
     names = re.findall(r"(?m)^[ \t]*versionName=(\S+)[ \t]*$", package)
@@ -277,6 +337,8 @@ if __name__ == "__main__":
         seed_workout()
     if int(previous_code) >= 28:
         seed_wallet()
+    if int(previous_code) >= 31:
+        seed_existing_reminder()
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
     check_version(candidate_version, candidate_code)
@@ -297,4 +359,8 @@ if __name__ == "__main__":
         wait_for_ui(lambda nodes: label(nodes, "Добавить в избранное: CIWallet"))
         verify_wallet()
         print(f"Non-empty wallet retained through signed {previous_version} -> {candidate_version}")
+        if int(candidate_code) >= 32:
+            verify_wallet_cloud_starts_off()
+    if int(previous_code) >= 31:
+        verify_existing_reminder()
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

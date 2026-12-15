@@ -42,6 +42,10 @@ internal interface SyncConfigSource {
     fun load(): SyncConfig?
     fun save(config: SyncConfig)
     fun clear()
+
+    // Opaque local binding generation, not a hash or copy of credentials.
+    // Sources not used for durable delivery can omit this capability.
+    fun credentialRevision(create: Boolean = false): String? = null
 }
 
 internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
@@ -50,30 +54,46 @@ internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
     )
     private val secret = SyncSecretStore()
 
+    private companion object {
+        val lock = Any()
+        const val REVISION = "credential_revision"
+    }
+
+    override fun credentialRevision(create: Boolean): String? = synchronized(lock) {
+        if (savedProvider() == null) return@synchronized null
+        prefs.getString(REVISION, null) ?: if (!create) null else {
+            java.util.UUID.randomUUID().toString().also {
+                check(prefs.edit().putString(REVISION, it).commit()) { "Could not save sync binding" }
+            }
+        }
+    }
+
     /** Display-only lookup; the settings index must not load or decrypt credentials. */
     fun savedProvider(): SyncProvider? = SyncProvider.fromId(prefs.getString("provider", null))
 
-    override fun load(): SyncConfig? {
-        val provider = savedProvider() ?: return null
-        val folder = prefs.getString("folder", null)?.takeIf { it.isNotBlank() } ?: return null
+    override fun load(): SyncConfig? = synchronized(lock) {
+        val provider = savedProvider() ?: return@synchronized null
+        val folder = prefs.getString("folder", null)?.takeIf { it.isNotBlank() } ?: return@synchronized null
         val username = prefs.getString("username", null).orEmpty()
-        val sealed = prefs.getString("password", null)?.takeIf { it.isNotBlank() } ?: return null
-        return runCatching {
+        val sealed = prefs.getString("password", null)?.takeIf { it.isNotBlank() } ?: return@synchronized null
+        runCatching {
             SyncConfig(provider, folder, username, secret.open(sealed))
         }.getOrNull()
     }
 
-    override fun clear() {
+    override fun clear() = synchronized(lock) {
         check(prefs.edit().clear().commit()) { "Credential cleanup failed" }
     }
 
-    override fun save(config: SyncConfig) {
-        prefs.edit()
+    override fun save(config: SyncConfig) = synchronized(lock) {
+        if (load() == config) return@synchronized
+        check(prefs.edit()
             .putString("provider", config.provider.id)
             .putString("folder", config.folder)
             .putString("username", config.username)
             .putString("password", secret.seal(config.password))
-            .apply()
+            .putString(REVISION, java.util.UUID.randomUUID().toString())
+            .commit()) { "Could not save sync binding" }
     }
 }
 

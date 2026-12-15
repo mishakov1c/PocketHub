@@ -48,12 +48,20 @@ internal fun List<WalletCard>.walletOrder(locale: Locale): List<WalletCard> {
 internal class CardChanged : IllegalStateException()
 
 /** Private, versioned and atomic. Neither the reminder database nor its backup knows about this file. */
-internal class WalletStore(private val file: File) {
-    constructor(context: Context) : this(File(context.noBackupFilesDir, FILENAME))
+internal class WalletStore(
+    private val file: File,
+    private val journalFile: WalletLocalJournal = WalletLocalJournal(requireNotNull(file.parentFile)),
+    private val schedule: () -> Unit = {}
+) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, FILENAME),
+        schedule = { WalletTransferJob.changed(context.applicationContext) })
     companion object {
         const val FILENAME = "wallet-v1.json"
         private const val MAX_BYTES = 2L * 1024 * 1024
         private val lock = Any()
+        private var journalGeneration = 0L
+        private val generation = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val changes: kotlinx.coroutines.flow.StateFlow<Long> get() = generation
     }
 
     private val icons get() = File(requireNotNull(file.parentFile), "wallet-icons")
@@ -91,7 +99,11 @@ internal class WalletStore(private val file: File) {
         card: WalletCard, name: String, favorite: Boolean, icon: WalletIconChange = WalletIconChange.Keep
     ): List<WalletCard> = transaction(icon) { array, cards, iconId ->
         require(validCardName(name))
-        val index = cards.indexForEdit(card)
+        // Pre-cloud wallets may have gained an optional decoration since this
+        // metadata-only edit began. Keep it verbatim; never apply this exception
+        // to synchronized cards, replacement, removal or deletion.
+        val keepDecoration = icon == WalletIconChange.Keep && !journalFile.attached()
+        val index = cards.indexForEdit(card, keepDecoration)
         val stamp = maxOf(Instant.now(), card.updatedAt.plusMillis(1))
         array.getJSONObject(index).apply {
             if (name != card.name) put("name", name.trim())
@@ -105,13 +117,14 @@ internal class WalletStore(private val file: File) {
         }
     }
 
-    suspend fun delete(card: WalletCard): List<WalletCard> = transaction { array, cards, _ ->
+    suspend fun delete(card: WalletCard): List<WalletCard> = transaction(deleteId = card.id) { array, cards, _ ->
         array.remove(cards.indexForEdit(card))
     }
 
-    private fun List<WalletCard>.indexForEdit(card: WalletCard): Int {
+    private fun List<WalletCard>.indexForEdit(card: WalletCard, keepDecoration: Boolean = false): Int {
         val index = indexOfFirst { it.id == card.id }
-        if (getOrNull(index)?.updatedAt != card.updatedAt) throw CardChanged()
+        val current = getOrNull(index) ?: throw CardChanged()
+        if (!current.sameContent(card, keepDecoration)) throw CardChanged()
         return index
     }
 
@@ -145,6 +158,7 @@ internal class WalletStore(private val file: File) {
 
     private suspend fun transaction(
         icon: WalletIconChange = WalletIconChange.Keep,
+        deleteId: UUID? = null,
         change: ((JSONArray, List<WalletCard>, UUID?) -> Unit)? = null
     ): List<WalletCard> = withContext(Dispatchers.IO) {
         synchronized(lock) {
@@ -166,16 +180,173 @@ internal class WalletStore(private val file: File) {
                     check(!fresh.exists())
                     writeAtomically(fresh, requireNotNull(replacement).image.bytes())
                 }
+                journalGeneration++
+                val previous = if (journalFile.attached()) try {
+                    journalFile.current(documentDigest())
+                } catch (_: Exception) {
+                    // Never replace an unreadable queue or infer deletions on return.
+                    // Explicit local changes still work, but automatic transfer must stop.
+                    journalFile.pauseForLocalOnly()
+                    null
+                } else null
+                var published = false
                 try {
-                    writeAtomically(file, bytes)
+                    if (previous == null) {
+                        writeAtomically(file, bytes)
+                        published = true
+                    } else {
+                        val next = localChange(previous, current, result, deleteId)
+                        journalFile.persist(documentDigest(), walletDigest(bytes), previous, next) {
+                            writeAtomically(file, bytes)
+                            published = true
+                        }
+                        if (next.active) runCatching { schedule() }
+                    }
                 } catch (e: Exception) {
-                    fresh?.delete()
+                    if (!published) fresh?.delete()
                     throw e
                 }
+                generation.value++
                 val live = result.mapNotNullTo(hashSetOf()) { it.iconId }
                 current.mapNotNull { it.iconId }.filterNot { it in live }.forEach { iconFile(it).delete() }
                 result.asReversed()
             }
+        }
+    }
+
+    private fun WalletCard.sameContent(other: WalletCard, keepDecoration: Boolean = false) =
+        id == other.id && updatedAt == other.updatedAt && name == other.name &&
+            code.format == other.code.format && code.payload == other.code.payload &&
+            favorite == other.favorite && (keepDecoration || iconId == other.iconId)
+
+    private fun documentDigest(): String {
+        if (!file.exists()) return walletDigest(byteArrayOf())
+        require(Files.size(file.toPath()) in 1..MAX_BYTES)
+        return walletDigest(Files.readAllBytes(file.toPath()))
+    }
+
+    private fun WalletCard.replica(position: Long) = WalletReplica(
+        name, code.format, code.payload, favorite, position, updatedAt, iconId?.let { id ->
+            val image = iconFile(id)
+            require(Files.size(image.toPath()) in 1L..(80L * 1024))
+            walletBase64(image.readBytes())
+        }
+    )
+
+    private fun localChange(
+        before: WalletJournal, old: List<WalletCard>, updated: List<WalletCard>, deleteId: UUID?
+    ): WalletJournal {
+        require(old.map { it.id }.asReversed() == before.visible.keys.toList())
+        val byId = old.associateBy { it.id }
+        val removed = byId.keys - updated.map { it.id }.toSet()
+        val changed = updated.filter { row -> byId[row.id]?.sameContent(row) != true }
+        val target: UUID
+        val value: WalletReplica?
+        if (deleteId != null) {
+            require(removed == setOf(deleteId) && changed.isEmpty())
+            target = deleteId
+            value = null
+        } else {
+            require(removed.isEmpty())
+            val row = changed.single()
+            target = row.id
+            val position = before.visible[target]?.position ?:
+                ((before.visible.values.maxOfOrNull { it.position } ?: 0L) + 1L)
+            value = row.replica(position)
+        }
+        if (target in before.history.conflicts) throw CardChanged()
+        val expected = before.history.tips[target].orEmpty().map { it.id }
+        return before.edit(target, value, expected)
+    }
+
+    internal fun hasPrivateJournal() = synchronized(lock) { journalFile.attached() }
+
+    /** The initial local image lives in memory until explicit preview confirmation. */
+    internal val privateJournal: WalletJournalPort = object : WalletJournalPort {
+        private var seed: Pair<String, WalletJournal>? = null
+
+        private var observed: WalletJournal? = null
+        private var observedGeneration = -1L
+
+        override fun matches(expected: WalletJournal): Boolean = synchronized(lock) {
+            // No repeated key unwrap and PNG/QR decode per upload. Every mutation under
+            // the wallet lock invalidates this fast path; commits still re-read disk.
+            if (observedGeneration == journalGeneration && observed === expected) true
+            else snapshot() == expected
+        }
+
+        override fun snapshot(): WalletJournal = synchronized(lock) {
+            readSnapshot().also { observed = it; observedGeneration = journalGeneration }
+        }
+
+        private fun readSnapshot(): WalletJournal = synchronized(lock) {
+            val digest = documentDigest()
+            val stored = journalFile.current(digest)
+            if (stored != null) return@synchronized stored
+            seed?.takeIf { it.first == digest }?.let { return@synchronized it.second }
+            val events = read().getJSONArray("cards").cards().mapIndexed { index, card ->
+                WalletEvent(UUID.randomUUID(), card.id, emptyList(), card.replica(index + 1L))
+            }
+            WalletJournal(records = events).also { seed = digest to it }
+        }
+
+        override fun commit(expected: WalletJournal, next: WalletJournal): Boolean = synchronized(lock) {
+            if (snapshot() != expected) return@synchronized false
+            if (expected == next) return@synchronized true
+            journalGeneration++
+            val oldDigest = documentDigest()
+            if (expected.visible == next.visible && expected.visible.keys.toList() == next.visible.keys.toList()) {
+                journalFile.persist(oldDigest, oldDigest, expected, next) {}
+                generation.value++
+                return@synchronized true
+            }
+            val root = read()
+            val original = root.getJSONArray("cards")
+            val old = original.cards()
+            val byId = old.withIndex().associate { it.value.id to it.index }
+            val photos = mutableMapOf<UUID, ByteArray>()
+            val output = JSONArray()
+            for ((id, value) in next.visible.toList().asReversed()) {
+                val index = byId[id]
+                val item = if (index != null) original.getJSONObject(index) else JSONObject()
+                item.put("id", id.toString()).put("name", value.name)
+                    .put("format", value.format.name).put("payload", value.payload)
+                    .put("updatedAtUtc", value.updated.toString())
+                if (value.favorite) item.put("favorite", true) else item.remove("favorite")
+                val oldId = index?.let { old[it].iconId }
+                if (value.icon == null) item.remove("iconId")
+                else if (oldId == null || expected.visible[id]?.icon != value.icon || !iconFile(oldId).isFile) {
+                    val iconId = UUID.randomUUID()
+                    photos[iconId] = walletBytes(value.icon, 80 * 1024)
+                    item.put("iconId", iconId.toString())
+                }
+                output.put(item)
+            }
+            val ready = output.cards()
+            val bytes = root.put("cards", output).toString().encodeToByteArray(throwOnInvalidSequence = true)
+            require(bytes.size <= MAX_BYTES)
+            if (photos.isNotEmpty()) check(icons.isDirectory || icons.mkdirs())
+            val created = mutableListOf<File>()
+            var published = false
+            try {
+                for ((id, png) in photos) {
+                    val image = iconFile(id)
+                    check(!image.exists())
+                    writeAtomically(image, png)
+                    created.add(image)
+                }
+                journalFile.persist(oldDigest, walletDigest(bytes), expected, next) {
+                    writeAtomically(file, bytes)
+                    published = true
+                }
+            } catch (failure: Exception) {
+                if (!published) created.forEach { it.delete() }
+                throw failure
+            }
+            val live = ready.mapNotNullTo(hashSetOf()) { it.iconId }
+            old.mapNotNull { it.iconId }.filterNot { it in live }.forEach { iconFile(it).delete() }
+            generation.value++
+            true
         }
     }
 

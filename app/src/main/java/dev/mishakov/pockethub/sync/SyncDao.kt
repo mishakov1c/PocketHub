@@ -58,6 +58,22 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncOutboxEntity>
 
+    @Query("SELECT * FROM sync_outbox WHERE deviceId = :device AND counter > :after ORDER BY counter")
+    suspend fun pendingAfter(device: String, after: Long): List<SyncOutboxEntity>
+
+    @Query("SELECT * FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%'")
+    suspend fun conflictDeliveries(): List<SyncRecordEntity>
+
+    // An accepted series deletion can retire many more than 999 occurrences.
+    // No bound parameter per retired row: older Android SQLite limits those.
+    @Query("SELECT * FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%'")
+    fun observeConflictDelivery(): kotlinx.coroutines.flow.Flow<List<SyncRecordEntity>>
+
+    @Query("DELETE FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%' AND recordId IN " +
+        "(SELECT recordId FROM sync_records WHERE collection = 'local_occurrence_base' AND recordId LIKE 'resolution:%' " +
+        "AND payload NOT LIKE '%:QUEUED' AND payload NOT LIKE '%:RETRY' ORDER BY counter DESC LIMIT -1 OFFSET 64)")
+    suspend fun pruneConflictDeliveryReceipts()
+
     @Query("SELECT COALESCE(MAX(counter), 0) FROM sync_outbox")
     fun pendingCounter(): kotlinx.coroutines.flow.Flow<Long>
 
