@@ -4,8 +4,8 @@ set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$(adb get-serialno)" == emulator-* ]]
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 pkg=dev.mishakov.pockethub.release.dev
-report=build/background-reminders.txt
-mkdir -p build
+report=build/ui-diagnostics/background-reminders.txt
+mkdir -p build/ui-diagnostics
 test -z "$(adb shell pm list packages "$pkg")"
 target=0
 runner=0
@@ -41,7 +41,7 @@ probe() {
 wait_for_log() {
   local trace
   for _ in {1..60}; do
-    trace=$(timeout 5s adb shell run-as "$pkg" cat files/reminder-diagnostics.log || true)
+    trace=$(timeout 5s adb shell run-as "$pkg" cat files/reminder-diagnostics.log 2>/dev/null || true)
     if grep -Fq "$1" <<< "$trace"; then
       grep -F "$1" <<< "$trace" | tail -1 | tee -a "$report"
       return
@@ -49,11 +49,16 @@ wait_for_log() {
     sleep 1
   done
   echo "Missing synthetic diagnostic: $1" >&2
+  adb shell dumpsys package "$pkg" | grep -E 'stopped=|notLaunched=' >&2 || true
+  adb shell cmd jobscheduler get-job-state "$pkg" 8410 >&2 || true
   grep -E 'SYNC_JOB|RECEIVER|ALARM_SET' <<< "$trace" | tail -20 >&2
   return 1
 }
 
 probe prepare
+# Android 15 may also deliver BOOT_COMPLETED when the newly installed app
+# first leaves stopped state. Never count a pre-reboot line or alarm as proof.
+adb shell run-as "$pkg" mv files/reminder-diagnostics.log files/before-reboot.log
 before=$(adb shell settings get global boot_count | tr -d '\r')
 adb reboot
 timeout 180s adb wait-for-device
@@ -66,6 +71,7 @@ adb shell wm dismiss-keyguard
 wait_for_log 'RECEIVER_FINISHED action=android.intent.action.BOOT_COMPLETED'
 # Verify the real registered callback with a deliberately unavailable key.
 # Forcing execution is not evidence of autonomous network delivery.
+adb shell cmd jobscheduler get-job-state "$pkg" 8410
 adb shell cmd jobscheduler run -f "$pkg" 8410
 wait_for_log 'SYNC_JOB_CONFIG_UNAVAILABLE id=8410'
 power=1
