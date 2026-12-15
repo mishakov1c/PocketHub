@@ -56,6 +56,8 @@ internal fun WalletWearShare(store: WalletStore, enabled: Boolean) {
     var pending by remember { mutableStateOf(false) }
     var peer by remember { mutableStateOf<Node?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    // Keep the prior policy for the watch confirmation and result dialogs.
+    ProtectWalletWindow(peer != null || status != null)
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->

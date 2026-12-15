@@ -55,6 +55,21 @@ class WalletPrivateCloudUiTest {
     }
     private fun back() = compose.onNodeWithContentDescription("Назад").performClick()
 
+    private fun assertSystemCapture(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity {
+            assertEquals(0, it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        compose.waitUntil(8_000) {
+            walletSystemCaptureMatches { bitmap ->
+                // This fixture forces the light theme. Examine app content, not system bars.
+                val left = bitmap.width / 4
+                val row = IntArray(bitmap.width / 2)
+                bitmap.getPixels(row, 0, row.size, left, bitmap.height / 2, row.size, 1)
+                row.count { (it and 0x00ffffff) > 0x00cccccc } > row.size / 2
+            }
+        }
+    }
+
     private class Memory : WalletPrivateSpace {
         override val pin = WalletPin(UUID.randomUUID(), "a".repeat(64))
         @Volatile var online = true
@@ -130,15 +145,14 @@ class WalletPrivateCloudUiTest {
                 }
             }
             open()
-            scenario.onActivity {
-                assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
-            }
+            assertSystemCapture(scenario)
             scroll("preview")
             tag("preview").assertIsNotEnabled()
             assertEquals(0, memory.requests)
             tap("check")
             tap("preview")
             scroll("previewed")
+            assertSystemCapture(scenario)
             assertTrue(memory.requests > 0 && memory.areas.isEmpty() && !local.hasPrivateJournal())
             tap("enable")
             waitFor("wallet-cloud-status")
@@ -157,6 +171,7 @@ class WalletPrivateCloudUiTest {
             open()
             tap("sync")
             waitFor("wallet-cloud-error")
+            assertSystemCapture(scenario)
             assertEquals(1, runBlocking { controller.status().pending })
             assertEquals(1, memory.events.size)
             memory.online = true

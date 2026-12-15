@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 
 private class WalletDecision(val card: UUID, val heads: List<WalletEvent>, val selected: WalletEvent)
 
-/** No card or authorization material enters saved state. The parent keeps FLAG_SECURE set. */
+/** Status and preview can be captured: they show neither login credentials nor key material. */
 @Composable
 internal fun WalletCloudPanel(
     controller: WalletController, ru: Boolean, attention: Boolean, onBack: () -> Unit

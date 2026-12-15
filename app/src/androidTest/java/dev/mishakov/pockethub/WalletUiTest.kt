@@ -33,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import dev.mishakov.pockethub.ui.wallet.WalletScreen
+import dev.mishakov.pockethub.ui.wallet.WalletWindowProtection
 import dev.mishakov.pockethub.wallet.*
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -41,6 +42,15 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+internal fun walletSystemCaptureMatches(matches: (Bitmap) -> Boolean): Boolean {
+    val screenshot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return false
+    try {
+        val pixels = if (screenshot.config == Bitmap.Config.HARDWARE)
+            screenshot.copy(Bitmap.Config.ARGB_8888, false) ?: return false else screenshot
+        return try { matches(pixels) } finally { if (pixels !== screenshot) pixels.recycle() }
+    } finally { screenshot.recycle() }
+}
 
 @RunWith(AndroidJUnit4::class)
 class WalletUiTest {
@@ -88,7 +98,7 @@ class WalletUiTest {
         }
     }
 
-    @Test fun optInSecureReopenRenameDisableAndConfirmedDelete() = isolated {
+    @Test fun optInReopenRenameDisableAndConfirmedDelete() = isolated {
         val store = WalletStore(app)
         val card = runBlocking { store.add("Клуб", WalletCode(CardFormat.EAN8, "96385074")).single() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -101,11 +111,13 @@ class WalletUiTest {
             compose.onNodeWithContentDescription("Убрать из избранного: Клуб").assertIsOn()
             tag("open-0").performClick()
             tag("symbol").assertIsDisplayed()
-            scenario.onActivity { assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
+            assertSecure(scenario, false)
             scenario.recreate()
             waitFor("symbol")
+            assertSecure(scenario, false)
             back()
             tag("edit-0").performClick()
+            assertSecure(scenario, true)
             tag("name").performTextClearance()
             tag("name").performTextInput("Новый клуб")
             tag("save").performScrollTo().performClick()
@@ -116,7 +128,7 @@ class WalletUiTest {
             assertTrue(updated.favorite)
             back()
             compose.waitForIdle()
-            scenario.onActivity { assertEquals(0, it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) }
+            assertSecure(scenario, false)
             toggle(false)
             compose.onNodeWithText("Кошелёк").assertDoesNotExist()
             val extra = runBlocking { store.add("Аптека", WalletCode(CardFormat.UPCA, "036000291452")).first() }
@@ -138,6 +150,85 @@ class WalletUiTest {
             tag("confirm-delete").performClick()
             waitFor("empty")
             assertTrue(runBlocking { store.load().isEmpty() })
+        }
+    }
+
+    private fun assertSecure(scenario: ActivityScenario<MainActivity>, expected: Boolean) {
+        compose.waitForIdle()
+        scenario.onActivity {
+            assertEquals(expected, it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+    }
+
+    private fun awaitSystemCapture(matches: (Bitmap) -> Boolean) {
+        compose.waitUntil(8_000) { walletSystemCaptureMatches(matches) }
+    }
+
+    @Test fun systemScreenCaptureAndProtectedTransitions() = isolated {
+        val store = WalletStore(app)
+        val code = WalletCode(CardFormat.QR, "PocketHub CI synthetic loyalty QR")
+        val icon = WalletIconChange.Replace(WalletThumbnail.fromImage(iconPng().inputStream()))
+        val card = runBlocking { store.add("PocketHub CI card", code, icon = icon).single() }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                toggle(true)
+                compose.onNodeWithText("Кошелёк").performScrollTo().performClick()
+                waitForImage("avatar-0-image")
+                assertSecure(scenario, false)
+                awaitSystemCapture { bitmap ->
+                    // The synthetic card avatar contains a solid-red image not present elsewhere.
+                    val row = IntArray(bitmap.width)
+                    var red = 0
+                    for (y in 0 until bitmap.height step 3) {
+                        bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                        red += row.count { it == android.graphics.Color.RED }
+                        if (red >= 24) break
+                    }
+                    red >= 24
+                }
+                tag("open-0").performClick()
+                tag("symbol").assertIsDisplayed()
+                assertSecure(scenario, false)
+                awaitSystemCapture { bitmap ->
+                    val png = ByteArrayOutputStream()
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png))
+                    val captured = readWalletImage(png.toByteArray().inputStream())
+                    captured != null && captured.format == code.format && captured.payload == code.payload
+                }
+                back()
+
+                // Leaving the wallet editor must not release a second active owner.
+                tag("edit-0").performClick()
+                assertSecure(scenario, true)
+                lateinit var second: AutoCloseable
+                scenario.onActivity { second = WalletWindowProtection.acquire(it.window) }
+                try {
+                    back()
+                    assertSecure(scenario, true)
+                } finally {
+                    scenario.onActivity { second.close() }
+                }
+                assertSecure(scenario, false)
+
+                // An inherited flag (not set through our helper) must never be overridden.
+                scenario.onActivity { it.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+                try {
+                    tag("open-0").performClick()
+                    assertSecure(scenario, true)
+                    back()
+                    tag("add").performClick()
+                    assertSecure(scenario, true)
+                    back()
+                    assertSecure(scenario, true)
+                } finally {
+                    scenario.onActivity { it.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+                }
+                back()
+                assertSecure(scenario, false)
+            }
+        } finally {
+            // Remove just this synthetic fixture and its icon, not any other data.
+            runBlocking { store.delete(card) }
         }
     }
 

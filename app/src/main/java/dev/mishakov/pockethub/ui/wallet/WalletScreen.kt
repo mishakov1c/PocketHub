@@ -3,9 +3,7 @@ package dev.mishakov.pockethub.ui.wallet
 import android.Manifest
 import android.content.ContentResolver
 import android.net.Uri
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,13 +60,6 @@ internal fun WalletScreen(
     transfer: WalletController? = null
 ) {
     val context = LocalContext.current
-    val window = LocalActivity.current?.window
-    DisposableEffect(window) {
-        val flag = WindowManager.LayoutParams.FLAG_SECURE
-        val added = window != null && window.attributes.flags and flag == 0
-        if (added) window?.addFlags(flag)
-        onDispose { if (added) window?.clearFlags(flag) }
-    }
     val store = remember(context, local) { local ?: WalletStore(context.applicationContext) }
     val controller = remember(store, transfer) { transfer ?: walletController(context, store) }
     val revision by WalletStore.changes.collectAsState()
@@ -171,6 +162,9 @@ internal fun WalletScreen(
     }
 
     val shown = cards?.firstOrNull { it.id.toString() == selected }
+    // Screenshots are intentional for the list, displayed code and cloud status/preview.
+    // An editor, import/camera or destructive action still holds its own protection.
+    ProtectWalletWindow(!cloud && (adding || camera || editingId != null || removing != null))
     fun back() {
         when {
             busy -> Unit

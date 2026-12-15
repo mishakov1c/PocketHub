@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
+    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/wallet-screenshots']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -171,7 +171,7 @@ jobs:
             python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("repeat-home-320"); collect("repeat-list-320")'
             adb shell am instrument -w -e class dev.mishakov.pockethub.WalletUiTest,dev.mishakov.pockethub.WalletPrivateCloudUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-tests.txt
             cat build/compact-wallet-tests.txt
-            grep -F 'OK (4 tests)' build/compact-wallet-tests.txt
+            grep -F 'OK (5 tests)' build/compact-wallet-tests.txt
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class dev.mishakov.pockethub.WorkoutJournalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-workout-tests.txt
             cat build/compact-workout-tests.txt
             grep -F 'OK (6 tests)' build/compact-workout-tests.txt
@@ -189,6 +189,7 @@ jobs:
               ("SyncConflictDialogTest", "compactDialogScrollsToEveryActionAndShowsProgressAndFeedback"),
               ("WalletPrivateCloudUiTest", "previewFirstOfflineFavoriteCompetingEditAndExplicitChoice"),
               ("WalletPrivateCloudUiTest", "stalePreviewCannotEnableOrUploadToAnotherAccount"),
+              ("WalletUiTest", "systemScreenCaptureAndProtectedTransitions"),
           }
           passed = {(c.get("classname", "").rsplit(".", 1)[-1], c.get("name")) for c in cases
                     if not any(c.find(k) is not None for k in ("failure", "error", "skipped"))}
