@@ -303,11 +303,18 @@ def verify_existing_reminder():
 
 
 def verify_wallet_cloud_starts_off():
+    def localized(nodes, *texts):
+        for text in texts:
+            match = label(nodes, text)
+            if match is not None:
+                return match
+        return None
+
     back()
-    tap(wait_for_ui(lambda nodes: label(nodes, "Синхронизация")
+    tap(wait_for_ui(lambda nodes: localized(nodes, "Синхронизация", "Cloud sync")
                    if label(nodes, "Кошелёк") is not None and label(nodes, "CIWallet") is not None else None))
-    wait_for_ui(lambda nodes: label(nodes, "Синхронизация выключена")
-                if label(nodes, "Облако карт") is not None else None)
+    wait_for_ui(lambda nodes: localized(nodes, "Синхронизация выключена", "Sync is off")
+                if localized(nodes, "Облако карт", "Wallet sync") is not None else None)
     print("Wallet cloud is off after in-place update; no provider selected or contacted")
 
 
