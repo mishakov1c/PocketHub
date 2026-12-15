@@ -225,16 +225,60 @@ def open_wallet():
     tap(wait_for_ui(lambda nodes: label(nodes, "Кошелёк") if label(nodes, "PocketHub") is not None else None))
 
 
-def verify_wallet():
-    # FLAG_SECURE stays on. Check the named card, format and the successfully rendered barcode via semantics.
-    tap(wait_for_ui(lambda nodes: label(nodes, "CIWallet") if label(nodes, "EAN-8") is not None else None))
+def system_capture_has_app_content(frame):
+    # Android's raw screencap stream: width, height, format, and (newer SDKs)
+    # color space, followed by tightly packed rows. Never write the frame to disk.
+    if len(frame) < 12:
+        raise RuntimeError("Incomplete emulator screencap header")
+    width, height, pixel_format = struct.unpack_from("<III", frame)
+    channels = {1: 4, 2: 4, 3: 3, 5: 4}.get(pixel_format)
+    if not channels or not (24 <= width <= 4096 and 24 <= height <= 4096):
+        raise RuntimeError("Unexpected raw emulator screencap format or viewport")
+    start = len(frame) - width * height * channels
+    if start not in (12, 16):
+        raise RuntimeError("Incomplete raw emulator screencap rows")
+    # Exclude status/navigation bars. An ordinary light or dark app surface
+    # is not fully black; Android omits the protected surface in these fixtures.
+    hits = 0
+    for dy in range(3, 9):
+        for dx in range(2, 10):
+            at = start + ((height * dy // 12) * width + width * dx // 12) * channels
+            hits += max(frame[at:at + 3]) >= 16
+    return hits >= 8
+
+
+def verify_system_capture(screen, visible):
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not any(
+            adb("shell", "getprop", key).strip() == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu")):
+        raise RuntimeError("The screenshot probe requires a disposable CI emulator")
+    consecutive = 0
+    for _ in range(8):
+        frame = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=15)
+        if system_capture_has_app_content(frame) == visible:
+            consecutive += 1
+        else:
+            consecutive = 0
+        if consecutive >= 2:
+            print(f"Android system capture: {screen}: {'visible' if visible else 'protected'}")
+            return
+        time.sleep(0.3)
+    raise RuntimeError(f"Unexpected Android system capture policy for {screen}")
+
+
+def verify_wallet(capture=None):
+    card = wait_for_ui(lambda nodes: label(nodes, "CIWallet") if label(nodes, "EAN-8") is not None else None)
+    if capture is True:
+        verify_system_capture("Wallet list after update", True)
+    tap(card)
     wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
                 and node.get("content-desc") == "Код карты, EAN-8"), None)
                 if label(nodes, "CIWallet") is not None else None)
     print("Non-empty wallet verified via list and barcode viewer: CIWallet, EAN-8")
+    if capture is not None:
+        verify_system_capture("Wallet card after update" if capture else "Wallet card before update", capture)
 
 
-def seed_wallet():
+def seed_wallet(check_blocked_capture=False):
     install_only_test_image()
     adb("shell", "am", "force-stop", PACKAGE)
     open_settings()
@@ -255,7 +299,7 @@ def seed_wallet():
                      if label(nodes, "EAN-8") is not None else None))
     adb("shell", "input", "text", "CIWallet")
     tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить") if label(nodes, "CIWallet") is not None else None))
-    verify_wallet()
+    verify_wallet(capture=False if check_blocked_capture else None)
 
 
 def open_reminder_list():
@@ -302,7 +346,7 @@ def verify_existing_reminder():
     print("Existing local reminder still visible after the signed update")
 
 
-def verify_wallet_cloud_starts_off():
+def verify_wallet_cloud_starts_off(check_capture=False):
     def localized(nodes, *texts):
         for text in texts:
             match = label(nodes, text)
@@ -311,11 +355,18 @@ def verify_wallet_cloud_starts_off():
         return None
 
     back()
+    if check_capture:
+        tap(wait_for_ui(lambda nodes: label(nodes, "Добавить карту")))
+        wait_for_ui(lambda nodes: label(nodes, "Новая карта") if label(nodes, "Выбрать изображение") is not None else None)
+        verify_system_capture("Wallet import after update", False)
+        back()
     tap(wait_for_ui(lambda nodes: localized(nodes, "Синхронизация", "Cloud sync")
                    if label(nodes, "Кошелёк") is not None and label(nodes, "CIWallet") is not None else None))
     wait_for_ui(lambda nodes: localized(nodes, "Синхронизация выключена", "Sync is off")
                 if localized(nodes, "Облако карт", "Wallet sync") is not None else None)
     print("Wallet cloud is off after in-place update; no provider selected or contacted")
+    if check_capture:
+        verify_system_capture("Wallet cloud status after update", True)
 
 
 def check_version(name, code):
@@ -328,6 +379,7 @@ def check_version(name, code):
 
 if __name__ == "__main__":
     previous, candidate, previous_version, previous_code, candidate_version, candidate_code = sys.argv[1:]
+    check_wallet_capture = int(candidate_code) >= 33
     print(adb("install", previous).strip())
     check_version(previous_version, previous_code)
     previous_sections = open_timer_settings(previous_code)
@@ -336,7 +388,7 @@ if __name__ == "__main__":
     if int(previous_code) >= 27:
         seed_workout()
     if int(previous_code) >= 28:
-        seed_wallet()
+        seed_wallet(check_blocked_capture=check_wallet_capture)
     if int(previous_code) >= 31:
         seed_existing_reminder()
     adb("shell", "am", "force-stop", PACKAGE)
@@ -357,10 +409,10 @@ if __name__ == "__main__":
         adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/dev.mishakov.pockethub.MainActivity")
         open_wallet()
         wait_for_ui(lambda nodes: label(nodes, "Добавить в избранное: CIWallet"))
-        verify_wallet()
+        verify_wallet(capture=True if check_wallet_capture else None)
         print(f"Non-empty wallet retained through signed {previous_version} -> {candidate_version}")
         if int(candidate_code) >= 32:
-            verify_wallet_cloud_starts_off()
+            verify_wallet_cloud_starts_off(check_capture=check_wallet_capture)
     if int(previous_code) >= 31:
         verify_existing_reminder()
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

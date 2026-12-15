@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/wallet-screenshots']
+    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.16 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.17 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.16'
-  BETA_VERSION_CODE: '32'
-  PREVIOUS_VERSION: '0.50.0-beta.15'
-  PREVIOUS_VERSION_CODE: '31'
-  PREVIOUS_APK_SHA256: '7cbdccfde5d1a00e56e11bda06f36627d2ac75bb7644d62aa5a908651b32c8d4'
+  BETA_VERSION: '0.50.0-beta.17'
+  BETA_VERSION_CODE: '33'
+  PREVIOUS_VERSION: '0.50.0-beta.16'
+  PREVIOUS_VERSION_CODE: '32'
+  PREVIOUS_APK_SHA256: '3be1f6f520bdb3ed5a0d1d85465e332bedf220e13cbf2d1bf659040df98f1747'
 
 jobs:
   debug-build:
@@ -344,7 +344,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.15 to signed 0.50.0-beta.16 on Android 35
+      - name: Upgrade published 0.50.0-beta.16 to signed 0.50.0-beta.17 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
