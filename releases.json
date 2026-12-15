@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.17",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Кошельке» работают обычные скриншоты списка карт и полноэкранного QR-кода или штрихкода. Также можно снять статус, предварительный просмотр и сообщение об ошибке в «Кошелёк → Синхронизация».\n- Защита камеры, импорта и редактирования не снята. Подключение и обмен с облаком в этой версии не менялись.\n- Установите поверх beta.16, не удаляя приложение.\n\n## English\n\n- You can take normal Android screenshots of the Wallet list, a full-screen QR code or barcode, and Wallet cloud status, preview or error messages.\n- The camera, import and editing remain protected. Cloud setup and sync have not changed.\n- Install over beta.16 without uninstalling.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.17.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.17/PocketHub-0.50.0-beta.17.apk",
+          "size": 14849928,
+          "digest": "sha256:eec50b0d87185285fd4c9c55c943a695088569160c47de50d88559ce94795231"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.16",
       "draft": false,
       "prerelease": true,
