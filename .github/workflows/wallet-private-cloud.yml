@@ -1,0 +1,77 @@
+name: Wallet private cloud checks
+
+on:
+  push:
+    branches: ['feature/wallet-private-cloud']
+
+jobs:
+  debug-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+
+      - name: Test static release feed generator
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: Restore cached Robolectric instrumented SDKs
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Prepare Robolectric instrumented SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+
+      - name: Save verified Robolectric instrumented SDKs
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Run unit tests and build debug APK
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Audit resolved Gradle dependencies against OSV
+        run: |
+          mkdir -p build
+          gradle :app:dependencies --configuration releaseRuntimeClasspath --no-daemon > build/dependencies.txt
+          python3 tools/check_dependencies.py build/dependencies.txt
+
+      - name: Check wallet tests actually ran
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          results = Path("app/build/test-results/testDebugUnitTest")
+          all_cases = [test for path in results.glob("TEST-*.xml") for test in ET.parse(path).iter("testcase")]
+          cases = [case for case in all_cases if case.get("classname", "").endswith(".WalletPrivateCloudTest")]
+          assert len(cases) >= 11 and all(not list(c) for c in cases)
+          print("JUnit:", len(all_cases), "WalletPrivateCloudTest:", len(cases))
+          PYTEST
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-unit-tests
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: error
