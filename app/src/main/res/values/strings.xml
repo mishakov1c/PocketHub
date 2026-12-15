@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PocketHub</string>
+    <!-- The actual About UI language. Override alongside a translated About screen. -->
+    <string name="about_release_notes_language">ru</string>
+    <string name="about_release_notes_unavailable">Заметки на русском недоступны.</string>
 </resources>

@@ -13,7 +13,11 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -1755,6 +1759,7 @@ class PocketHubUiTest {
         val version = "0.50.0-beta.7"
         val target = "0.50.0-beta.8"
         val notes = buildString {
+            appendLine("### Русский")
             appendLine("# PocketHub $target")
             appendLine()
             appendLine("## Что изменилось")
@@ -1762,18 +1767,11 @@ class PocketHubUiTest {
             appendLine("* Таймеры и звук")
             appendLine("1. Установите обновление поверх прежней версии.")
             repeat(24) { appendLine("- Дополнительный пункт $it") }
+            appendLine()
+            appendLine("### English")
+            appendLine("- English-only release-note probe")
         }
-        val body = org.json.JSONObject.quote(notes)
-        val digest = "d".repeat(64)
-        val catalog = """
-            {"schema":1,"repository":"mishakov1c/PocketHub","releases":[{
-              "tag_name":"v$target","draft":false,"prerelease":true,"body":$body,"assets":[{
-                "name":"PocketHub-$target.apk",
-                "browser_download_url":"https://github.com/mishakov1c/PocketHub/releases/download/v$target/PocketHub-$target.apk",
-                "size":1000,"digest":"sha256:$digest"
-              }]
-            }]}
-        """.trimIndent()
+        val catalog = availableUpdateCatalog(target, notes)
         var checks = 0
         val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
             client = UpdateClient { if (++checks == 1) catalog else throw IOException("offline") },
@@ -1781,7 +1779,8 @@ class PocketHubUiTest {
         val beta = controller.preferences.includeBeta
         try {
             controller.preferences.includeBeta = true
-            openUpdateSettings(version, controller)
+            // The system is English, but the About screen itself is still Russian.
+            openUpdateSettings(version, controller, uiConfigurationLocale = Locale.US)
             compose.onNodeWithTag("update-check").performClick()
             val title = "PocketHub $target"
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
@@ -1796,6 +1795,9 @@ class PocketHubUiTest {
             })
             compose.onNodeWithText("• Таймеры и звук").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("1. Установите обновление поверх прежней версии.").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("English").assertDoesNotExist()
+            compose.onNodeWithText("• English-only release-note probe").assertDoesNotExist()
+            assertTrue(feed.getString("json", null).orEmpty().contains("English-only release-note probe"))
             capture("settings-update-notes")
             compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed()
 
@@ -1804,6 +1806,8 @@ class PocketHubUiTest {
             val offline = "Сохранённые данные. Актуальность не подтверждена."
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(offline)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(item).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("English").assertDoesNotExist()
+            compose.onNodeWithText("• English-only release-note probe").assertDoesNotExist()
             compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("Скачать заново")).fetchSemanticsNodes().isNotEmpty() }
         } finally {
@@ -1812,18 +1816,72 @@ class PocketHubUiTest {
         }
     }
 
-    private fun openUpdateSettings(version: String, controller: UpdateController) {
+    @Test
+    fun aboutExplainsMissingRussianNotesWithoutSubstitutingEnglish() {
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "0.50.0-beta.7"
+        val target = "0.50.0-beta.8"
+        val catalog = availableUpdateCatalog(target, "### English\n- Foreign notes")
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { catalog })
+        val beta = controller.preferences.includeBeta
+        try {
+            controller.preferences.includeBeta = true
+            openUpdateSettings(version, controller)
+            compose.onNodeWithTag("update-check").performClick()
+            val unavailable = "Заметки на русском недоступны."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(unavailable)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("• Foreign notes").assertDoesNotExist()
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed()
+        } finally {
+            controller.preferences.includeBeta = beta
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    private fun availableUpdateCatalog(target: String, notes: String): String {
+        val body = org.json.JSONObject.quote(notes)
+        val digest = "d".repeat(64)
+        return """
+            {"schema":1,"repository":"mishakov1c/PocketHub","releases":[{
+              "tag_name":"v$target","draft":false,"prerelease":true,"body":$body,"assets":[{
+                "name":"PocketHub-$target.apk",
+                "browser_download_url":"https://github.com/mishakov1c/PocketHub/releases/download/v$target/PocketHub-$target.apk",
+                "size":1000,"digest":"sha256:$digest"
+              }]
+            }]}
+        """.trimIndent()
+    }
+
+    private fun openUpdateSettings(
+        version: String,
+        controller: UpdateController,
+        uiConfigurationLocale: Locale? = null
+    ) {
         val scheduler = ReminderScheduler(context, database.reminderDao(), database.occurrenceDao())
         activity = ActivityScenario.launch(MainActivity::class.java)
         activity.onActivity { host ->
+            val configured = uiConfigurationLocale?.let {
+                host.createConfigurationContext(Configuration(host.resources.configuration).apply { setLocale(it) })
+            }
             host.setContent {
-                PocketHubTheme {
-                    SettingsScreen(
-                        onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
-                        permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
-                        onTimersEnabledChange = {}, onDataRestored = {}
-                    )
+                val settings: @Composable () -> Unit = {
+                    PocketHubTheme {
+                        SettingsScreen(
+                            onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
+                            permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
+                            onTimersEnabledChange = {}, onDataRestored = {}
+                        )
+                    }
                 }
+                if (configured == null) settings()
+                else CompositionLocalProvider(
+                    LocalContext provides configured,
+                    LocalConfiguration provides configured.resources.configuration,
+                    content = settings
+                )
             }
         }
         compose.onNodeWithTag("settings-about").performScrollTo().performClick()
