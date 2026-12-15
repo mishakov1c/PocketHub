@@ -1,6 +1,19 @@
 package dev.mishakov.pockethub.sync
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.job.JobScheduler
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
 import androidx.room.Room
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.notifications.ReminderDiagnostics
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowAlarmManager
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -56,6 +69,173 @@ class ReminderCloudSyncTest {
         override fun load(): SyncConfig? = value
         override fun save(config: SyncConfig) { value = config }
         override fun clear() { value = null }
+    }
+
+    @Test fun bootAndUpgradeNeedNoImmediateKeyAccessAndDoNotResetPendingRetries() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        val metadata = app.getSharedPreferences("reminder_sync", Context.MODE_PRIVATE)
+        val jobs = app.getSystemService(JobScheduler::class.java)
+        val prefs = SyncHealth.prefs(app)
+        val source = ConfigSource(config)
+        val db = database()
+        val store = Store()
+        val cloud = ReminderCloudSync(app, db, source) { store }
+        jobs.cancelAll()
+        try {
+            ReminderSyncJob.restoreIfConfigured(app)
+            assertTrue(jobs.allPendingJobs.isEmpty())
+            assertFalse(ReminderSyncJob.runPass(app, 8411, cloud)) // unconfirmed: no bootstrap
+            assertTrue(store.files.isEmpty())
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            source.value = null // Keystore temporarily unavailable
+            metadata.edit().putString("provider", config.provider.id).commit()
+            ReminderSyncJob.restoreIfConfigured(app)
+            ReminderSyncJob.restoreIfConfigured(app)
+            assertEquals(setOf(8410, 8411), jobs.allPendingJobs.map { it.id }.toSet())
+            assertTrue(jobs.allPendingJobs.all { it.isPersisted && it.requiredNetwork != null })
+            assertTrue(ReminderSyncJob.runPass(app, 8411, cloud))
+            val later = System.currentTimeMillis() + 3_600_000L
+            ReminderSyncJob.requestCatchUp(app, SyncWindow.Signal.IDLE_EXIT, later)
+            assertEquals(5_000L, jobs.getPendingJob(8411)!!.minLatencyMillis)
+            source.value = config
+            assertFalse(ReminderSyncJob.runPass(app, 8411, cloud))
+            assertTrue(prefs.contains(SyncHealth.BACKGROUND_OK))
+            ReminderSyncJob.setEnabled(app, false)
+            ReminderSyncJob.restoreIfConfigured(app)
+            ReminderSyncJob.requestCatchUp(app, SyncWindow.Signal.SCREEN_ON, later)
+            assertTrue(jobs.allPendingJobs.isEmpty())
+            assertFalse(ReminderSyncJob.runPass(app, 8411, cloud))
+        } finally {
+            metadata.edit().clear().commit()
+            prefs.edit().clear().commit()
+            jobs.cancelAll()
+            db.close()
+        }
+    }
+
+    @Test fun screenAndIdleWindowsRespectStalenessAndUseOneNetworkConstrainedJob() {
+        val app = RuntimeEnvironment.getApplication()
+        val metadata = app.getSharedPreferences("reminder_sync", Context.MODE_PRIVATE)
+        val jobs = app.getSystemService(JobScheduler::class.java)
+        val prefs = SyncHealth.prefs(app)
+        val window = SyncWindow()
+        val now = System.currentTimeMillis()
+        val interval = 15L * 60_000
+        jobs.cancelAll()
+        try {
+            assertNull(window.opportunity(Intent.ACTION_SCREEN_ON, false, false, false))
+            assertNull(window.opportunity(Intent.ACTION_SCREEN_OFF, false, false, false))
+            assertNull(window.opportunity(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED, false, true, false))
+            assertNull(window.opportunity(PowerManager.ACTION_DEVICE_LIGHT_IDLE_MODE_CHANGED, false, false, true))
+            assertNull(window.opportunity(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED, false, false, true))
+            val exit = requireNotNull(window.opportunity(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED, false, false, false))
+            val light = requireNotNull(window.opportunity(PowerManager.ACTION_DEVICE_LIGHT_IDLE_MODE_CHANGED, false, false, false))
+            val screen = requireNotNull(window.opportunity(Intent.ACTION_SCREEN_ON, true, false, false))
+            ReminderSyncJob.requestCatchUp(app, exit, now)
+            assertTrue(jobs.allPendingJobs.isEmpty())
+            metadata.edit().putString("provider", config.provider.id).commit()
+            prefs.edit().putLong(SyncHealth.LAST, now).commit()
+            ReminderSyncJob.requestCatchUp(app, screen, now + interval - 1)
+            assertTrue(jobs.allPendingJobs.isEmpty())
+            ReminderSyncJob.requestCatchUp(app, exit, now + interval)
+            val job = jobs.allPendingJobs.single()
+            assertEquals(ReminderSyncJob.PENDING, job.id)
+            assertEquals(0L, job.minLatencyMillis)
+            assertNotNull(job.requiredNetwork)
+            assertTrue(job.isPersisted)
+            jobs.cancel(job.id)
+            repeat(50) { ReminderSyncJob.requestCatchUp(app, light, now + interval + it) }
+            assertTrue(jobs.allPendingJobs.isEmpty())
+            ReminderSyncJob.requestCatchUp(app, screen, now + 5 * interval)
+            assertEquals(1, jobs.allPendingJobs.size)
+        } finally {
+            jobs.cancelAll()
+            metadata.edit().clear().commit()
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test fun freshWindowSkipsDuplicateTransferButCannotSwallowNewOutbox() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        val db = database()
+        val store = Store()
+        val cloud = ReminderCloudSync(app, db, ConfigSource(config)) { store }
+        try {
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            var lists = 0
+            store.beforeList = { lists++ }
+            assertFalse(ReminderSyncJob.runPass(app, 8411, cloud, opportunity = true))
+            assertEquals(0, lists)
+            assertFalse(SyncHealth.prefs(app).contains(SyncHealth.BACKGROUND_OK))
+            ReminderRepository(db).save(item.copy(dueLocal = "2039-03-01T17:00:00"))
+            assertFalse(ReminderSyncJob.runPass(app, 8411, cloud, opportunity = true))
+            assertTrue(lists > 0)
+            assertTrue(db.syncDao().pending(1).isEmpty())
+            assertEquals(1, store.files.keys.count { it.startsWith("ph1-") })
+            lists = 0
+            assertFalse(ReminderSyncJob.runPass(app, 8410, cloud))
+            assertTrue(lists > 0) // a normal trigger is not suppressed
+        } finally {
+            db.close()
+            SyncHealth.prefs(app).edit().clear().commit()
+        }
+    }
+
+    @Test fun backgroundPassAppliesCreateRescheduleDeleteAndOverdueExactlyOnceWithoutActivity() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        val phone = database()
+        val other = database()
+        val store = Store()
+        val cloud = ReminderCloudSync(app, phone, ConfigSource(config)) { store }
+        val sender = BoundReminderSyncSession(other, store)
+        val repo = ReminderRepository(other)
+        val due = LocalDateTime.now().plusDays(2).withSecond(0).withNano(0)
+        fun epoch(time: LocalDateTime) = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        suspend fun receive() {
+            sender.synchronize()
+            assertFalse(ReminderSyncJob.runPass(app, ReminderSyncJob.PERIODIC, cloud))
+        }
+        try {
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            sender.confirmFirstSync(sender.prepareFirstSync())
+            val first = item.copy(repeat = "once", dueLocal = ReminderDates.formatStorage(due))
+            repo.save(first)
+            receive()
+            assertEquals(first, phone.reminderDao().getById(first.id))
+            assertEquals(epoch(due), alarms.scheduledAlarms.single().triggerAtMs)
+            val moved = first.copy(title = "Changed", dueLocal = ReminderDates.formatStorage(due.plusHours(2)))
+            repo.save(moved)
+            receive()
+            assertEquals(moved, phone.reminderDao().getById(first.id))
+            assertEquals(epoch(due.plusHours(2)), alarms.scheduledAlarms.single().triggerAtMs)
+            repo.delete(first.id)
+            receive()
+            assertNull(phone.reminderDao().getById(first.id))
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+            val late = first.copy(id = "late", dueLocal = ReminderDates.formatStorage(due.minusDays(3)))
+            repo.save(late)
+            receive()
+            assertEquals(late.dueLocal, phone.reminderDao().getById(late.id)?.lastHandledLocal)
+            assertEquals(1, notifications.activeNotifications.size)
+            receive()
+            assertEquals(1, notifications.activeNotifications.size)
+            val log = ReminderDiagnostics.read(app)
+            assertEquals(1, log.lines().count { it.contains("DELIVERY_CALL id=late ") })
+            assertTrue(log.contains("SYNC_OK source=job-8410 applied=1"))
+            assertTrue(log.contains("RECONCILE_REQUEST source=cloud-sync"))
+            repo.delete(late.id)
+            receive()
+            assertTrue(notifications.activeNotifications.isEmpty())
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+        } finally {
+            phone.close()
+            other.close()
+            SyncHealth.prefs(app).edit().clear().commit()
+        }
     }
 
     @Test fun realForegroundAndJobShareOnePassWithoutReportingJobSuccess() = runBlocking<Unit> {

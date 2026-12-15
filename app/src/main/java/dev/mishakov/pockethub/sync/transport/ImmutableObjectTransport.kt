@@ -6,6 +6,9 @@ import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncTransport
 import dev.mishakov.pockethub.sync.validateWireFields
 import java.security.MessageDigest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 
 /**
@@ -64,12 +67,21 @@ internal object SyncWire {
 
 /** A successful upload requires exact read-back, even after an existing-object response. */
 internal class ImmutableObjectTransport(private val store: ImmutableObjectStore) : SyncTransport {
-    override suspend fun readAll(): List<SyncEnvelope> = store.listNames().distinct()
-        .filter { it.startsWith("ph1-") }
-        .map { name ->
-            require(SyncWire.isChangeName(name)) { "Invalid sync object name" }
-            SyncWire.decode(name, store.read(name))
+    override suspend fun readAll(): List<SyncEnvelope> = coroutineScope {
+        val names = store.listNames().distinct().filter { it.startsWith("ph1-") }
+        require(names.all(SyncWire::isChangeName)) { "Invalid sync object name" }
+
+        // Bound active requests, not just the thread count. Overlap independent
+        // reads in a short execution window without skipping history, trusting
+        // stale data or opening a coroutine per item in an unbounded inventory.
+        val result = ArrayList<SyncEnvelope>(names.size)
+        for (batch in names.chunked(3)) {
+            result += batch.map { name ->
+                async { SyncWire.decode(name, store.read(name)) }
+            }.awaitAll()
         }
+        result
+    }
 
     override suspend fun putImmutable(envelope: SyncEnvelope) {
         val name = SyncWire.name(envelope.revision)

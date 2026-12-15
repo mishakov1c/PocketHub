@@ -68,6 +68,13 @@ internal fun SyncPanel() {
     val cloud = rememberSyncCloud(database, source)
     val scope = rememberCoroutineScope()
 
+    // Also used when credentials are repaired or the first upload failed after binding.
+    fun activateBoundSync() {
+        if (SyncPanelTestHooks.storeFactory != null) return
+        (context.applicationContext as? dev.mishakov.pockethub.HubApplication)?.startSyncObserver()
+        ReminderSyncJob.schedulePeriodic(context)
+    }
+
     var connected by remember { mutableStateOf(false) }
     var connectionRead by remember { mutableStateOf(false) }
     val busyState = remember { mutableStateOf(false) }
@@ -149,6 +156,7 @@ internal fun SyncPanel() {
                             try {
                                 val result = cloud.synchronize(config)
                                 source.save(config)
+                                activateBoundSync()
                                 existing = config
                                 password = ""
                                 success = result.conflicts == 0
@@ -415,10 +423,7 @@ internal fun SyncPanel() {
                                 source.save(config)
                                 existing = config
                                 password = ""
-                                if (SyncPanelTestHooks.storeFactory == null) {
-                                    (context.applicationContext as? dev.mishakov.pockethub.HubApplication)?.startSyncObserver()
-                                    dev.mishakov.pockethub.sync.ReminderSyncJob.schedulePeriodic(context)
-                                }
+                                activateBoundSync()
                                 val followUp = cloud.synchronize(config)
                                 success = followUp.conflicts == 0
                                 message = if (!success) "Облако подключено. Конфликт действий: ${followUp.conflicts}. Местные изменения сохранены."
@@ -431,7 +436,13 @@ internal fun SyncPanel() {
                                 connected = binding != null
                                 if (binding != null && existing == null && prepared.confirmedSpaceId == binding.spaceId) {
                                     previewConfig?.let { config ->
-                                        runCatching { source.save(config) }.onSuccess { existing = config; password = "" }
+                                        runCatching { source.save(config) }.onSuccess {
+                                            existing = config
+                                            password = ""
+                                            activateBoundSync()
+                                            if (SyncPanelTestHooks.storeFactory == null)
+                                                ReminderSyncJob.schedulePending(context)
+                                        }
                                     }
                                 }
                                 val reason = dev.mishakov.pockethub.sync.syncErrorMessage(error)

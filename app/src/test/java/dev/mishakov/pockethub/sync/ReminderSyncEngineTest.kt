@@ -9,7 +9,10 @@ import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -509,6 +512,37 @@ class ReminderSyncEngineTest {
             cloud.objects[known.revision] = known
             assertEquals(1, engine.synchronize().uploaded)
             assertEquals(item, db.reminderDao().getById(item.id))
+        }
+    }
+
+    @Test fun stopAtCommitFinishesLocalAlarmWorkButDoesNotUpload() = runBlocking<Unit> {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val entered = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            val other = item.copy(id = "remote-stop")
+            val rev = SyncRevision(3, "remote")
+            cloud.objects[rev] = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(other.id, rev, ReminderSyncCodec.encode(other)))
+            ReminderRepository(db).save(item)
+            var armed = false
+            val engine = ReminderSyncEngine(db, cloud, onCommitted = {
+                entered.complete(Unit)
+                proceed.await()
+                armed = db.reminderDao().getById(other.id) == other
+            })
+            val exchange = launch { engine.synchronize() }
+            try {
+                withTimeout(15_000) { entered.await() }
+                exchange.cancel()
+            } finally { proceed.complete(Unit) }
+            exchange.join()
+            assertTrue(exchange.isCancelled)
+            assertTrue(armed)
+            assertEquals(setOf(rev), cloud.objects.keys)
+            assertEquals(1, db.syncDao().pending(10).size)
+            assertEquals(1, engine.synchronize().uploaded)
+            assertTrue(db.syncDao().pending(1).isEmpty())
         }
     }
 

@@ -5,7 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
-import dev.mishakov.pockethub.sync.ReminderCloudSync
+import dev.mishakov.pockethub.sync.SyncHealth
+import dev.mishakov.pockethub.sync.SyncWindow
 import dev.mishakov.pockethub.sync.ReminderSyncJob
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -13,50 +14,67 @@ import kotlinx.coroutines.flow.collect
 class HubApplication : Application() {
     private var scope: CoroutineScope? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var syncWindow: SyncWindow? = null
 
     override fun onCreate() {
         super.onCreate()
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
-        if (AndroidSyncConfigSource(this).load() != null) startSyncObserver()
+        if (AndroidSyncConfigSource(this).savedProvider() != null) startSyncObserver()
     }
 
     @Synchronized
     internal fun startSyncObserver() {
-        if (scope != null) return
+        if (scope != null || !SyncHealth.enabled(this)) return
         val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = worker
         worker.launch {
             val database = ReminderDatabase.getInstance(this@HubApplication)
-            val cloud = ReminderCloudSync(this@HubApplication, database)
             database.syncDao().pendingCounter().collect { counter ->
-                if (cloud.configured() && cloud.connected()) {
+                if (database.syncDao().connection() != null) {
                     ReminderSyncJob.schedulePeriodic(this@HubApplication)
                     if (counter > 0) ReminderSyncJob.schedulePending(this@HubApplication)
                 }
             }
         }
         val cm = getSystemService(ConnectivityManager::class.java)
+        val atRegistration = runCatching { cm.activeNetwork }.getOrNull()
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var first = true
             override fun onAvailable(network: Network) {
+                val initial = first && network == atRegistration
+                first = false
                 worker.launch {
-                    val cloud = ReminderCloudSync(this@HubApplication, ReminderDatabase.getInstance(this@HubApplication))
-                    if (cloud.configured() && cloud.connected())
-                        ReminderSyncJob.schedulePending(this@HubApplication)
+                    val dao = ReminderDatabase.getInstance(this@HubApplication).syncDao()
+                    if (dao.connection() == null) return@launch
+                    // Android also announces the current default network on registration.
+                    // Do not create another automatic pass on every cold job start.
+                    if (!initial || dao.pending(1).isNotEmpty()) ReminderSyncJob.schedulePending(this@HubApplication)
+                    else ReminderSyncJob.requestCatchUp(this@HubApplication, SyncWindow.Signal.NETWORK)
                 }
             }
         }
         try {
             cm.registerDefaultNetworkCallback(callback)
             networkCallback = callback
-        } catch (_: SecurityException) { /* periodic network-constrained job remains */ }
+        } catch (_: RuntimeException) { /* periodic network-constrained job remains */ }
+        syncWindow = runCatching { SyncWindow().also { it.register(this) } }.getOrNull()
     }
 
-    override fun onTerminate() {
+    @Synchronized
+    internal fun stopSyncObserver() {
+        scope?.cancel()
+        scope = null
+        syncWindow?.let { runCatching { unregisterReceiver(it) } }
+        syncWindow = null
         networkCallback?.let {
             runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         }
-        scope?.cancel()
+        networkCallback = null
+    }
+
+    override fun onTerminate() {
+        stopSyncObserver()
         super.onTerminate()
     }
 }

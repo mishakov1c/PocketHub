@@ -137,8 +137,8 @@ internal class ReminderCloudSync(
     suspend fun synchronize(config: SyncConfig, retries: Int = 3): SyncPassResult =
         SyncHealth.exchange(context, "manual") { exchange(config, retries) }
 
-    suspend fun synchronizeAutomatically(jobId: Int? = null): SyncPassResult =
-        SyncHealth.automatic(context, database, configSource, jobId) { current, beforeInventory ->
+    suspend fun synchronizeAutomatically(jobId: Int? = null, opportunity: Boolean = false): SyncPassResult =
+        SyncHealth.automatic(context, database, configSource, jobId, opportunity) { current, beforeInventory ->
             exchange(current, if (jobId == null) 3 else 1, beforeInventory)
         }
 

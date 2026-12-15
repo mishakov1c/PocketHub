@@ -62,6 +62,7 @@ internal object SyncHealth {
         database: ReminderDatabase,
         configSource: SyncConfigSource,
         jobId: Int?,
+        opportunity: Boolean = false,
         block: suspend (SyncConfig, () -> Unit) -> SyncPassResult
     ): SyncPassResult {
         fun phase(name: String) {
@@ -72,7 +73,12 @@ internal object SyncHealth {
         return gate.automatic(
             target = {
                 if (!enabled(context)) null
-                else dao.connection()?.let {
+                else if (opportunity && ReminderSyncJob.recentlySynced(context) && dao.pending(1).isEmpty()) {
+                    // A normal exchange won the race while this extra job was queued.
+                    // Never suppress a new outbox row, manual command or an ordinary retry.
+                    phase("WINDOW_FRESH")
+                    null
+                } else dao.connection()?.let {
                     val config = configSource.load() ?: throw IOException("Cloud configuration unavailable")
                     Target(database, it.spaceId, config)
                 }

@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         cloudPoll?.cancel()
         cloudPending?.cancel()
-        if (!isChangingConfigurations && cloudSync.configured())
+        if (!isChangingConfigurations && dev.mishakov.pockethub.sync.AndroidSyncConfigSource(this).savedProvider() != null)
             ReminderSyncJob.scheduleFollowUp(applicationContext)
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()

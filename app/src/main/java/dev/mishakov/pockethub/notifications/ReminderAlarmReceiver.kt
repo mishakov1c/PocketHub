@@ -35,8 +35,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 ReminderDiagnostics.record(appContext, "RECEIVER_IO_START action=${intent.action}")
                 if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
                     runCatching {
-                        if (dev.mishakov.pockethub.sync.AndroidSyncConfigSource(appContext).load() != null)
-                            dev.mishakov.pockethub.sync.ReminderSyncJob.restore(appContext)
+                        dev.mishakov.pockethub.sync.ReminderSyncJob.restoreIfConfigured(appContext)
                     }.onFailure { ReminderDiagnostics.record(appContext, "SYNC_RESTORE_FAILED") }
                 }
                 val database = ReminderDatabase.getInstance(appContext)

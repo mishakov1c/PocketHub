@@ -2,8 +2,12 @@ package dev.mishakov.pockethub.sync.transport
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,39 +33,53 @@ internal interface SyncHttp {
 }
 
 /** Never follow redirects or send authentication outside the explicit request URL. */
-internal class OkHttpSyncHttp(private val strictUtf8: Boolean = false) : SyncHttp {
-    private val client = OkHttpClient.Builder()
+internal class OkHttpSyncHttp(
+    private val strictUtf8: Boolean = false,
+    private val client: Call.Factory = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
-
+) : SyncHttp {
     override suspend fun request(
         method: String, url: HttpUrl, authorization: String?, headers: Map<String, String>,
         body: String?, contentType: String
-    ): SyncHttpResponse = withContext(Dispatchers.IO) {
+    ): SyncHttpResponse = suspendCancellableCoroutine { continuation ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty())
         val request = Request.Builder().url(url).apply {
             authorization?.let { header("Authorization", it) }
             for ((name, value) in headers) header(name, value)
         }.method(method, body?.toRequestBody(contentType.toMediaType())).build()
-        try {
-            client.newCall(request).execute().use { response ->
-                val responseBody = response.body
-                // Avoid unbounded allocations from unexpected HTML or data.
-                val source = responseBody.source()
-                val max = 8L * 1024 * 1024
-                if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
-                SyncHttpResponse(response.code, if (strictUtf8) {
-                    source.readByteArray().decodeToString(throwOnInvalidSequence = true)
-                } else source.readUtf8())
+        val call = client.newCall(request)
+        // A JobScheduler stop or failed sibling request must release its socket,
+        // rather than keeping the sync gate and radio occupied until timeout.
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                // Do not propagate request URLs (signed links) or payloads into logs.
+                continuation.resumeWithException(if (e is java.net.SocketTimeoutException)
+                    java.net.SocketTimeoutException("Cloud request timed out")
+                else IOException("Cloud request failed"))
             }
-        } catch (_: java.net.SocketTimeoutException) {
-            throw java.net.SocketTimeoutException("Cloud request timed out")
-        } catch (_: IOException) {
-            // Do not propagate request URLs (signed links) or payloads into logs.
-            throw IOException("Cloud request failed")
-        }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use {
+                        val source = it.body.source()
+                        val max = 8L * 1024 * 1024
+                        if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
+                        SyncHttpResponse(it.code, if (strictUtf8) {
+                            source.readByteArray().decodeToString(throwOnInvalidSequence = true)
+                        } else source.readUtf8())
+                    }
+                    continuation.resume(result)
+                } catch (e: IOException) {
+                    onFailure(call, e)
+                } catch (_: RuntimeException) {
+                    continuation.resumeWithException(IllegalArgumentException("Invalid cloud response"))
+                }
+            }
+        })
     }
 }

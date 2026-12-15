@@ -6,7 +6,16 @@ import dev.mishakov.pockethub.sync.SyncChange
 import dev.mishakov.pockethub.sync.SyncEnvelope
 import dev.mishakov.pockethub.sync.SyncRevision
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +45,60 @@ class CloudTransportTest {
             method: String, url: HttpUrl, authorization: String?,
             headers: Map<String, String>, body: String?, contentType: String
         ): SyncHttpResponse = respond(Request(method, url, authorization, headers, body))
+    }
+
+    @Test fun stoppedRequestCancelsTheUnderlyingHttpCallWithoutSendingTraffic() = runBlocking<Unit> {
+        val started = CompletableDeferred<okhttp3.Call>()
+        val release = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            started.complete(chain.call())
+            release.await(10, TimeUnit.SECONDS)
+            throw IOException("No network in this test")
+        }.build()
+        val job = launch {
+            OkHttpSyncHttp(client = client).request("GET", "https://cloud.example.test/".toHttpUrl())
+        }
+        try {
+            val call = withTimeout(10_000) { started.await() }
+            job.cancelAndJoin()
+            assertTrue(call.isCanceled())
+        } finally {
+            release.countDown()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test fun historyReadsAreBoundedCompleteAndFailClosedOnOneMissingObject() = runBlocking<Unit> {
+        val all = (1L..8L).map {
+            envelope.copy(change = envelope.change.copy(revision = SyncRevision(it, "sender")))
+        }
+        val inventory = all.associateBy { SyncWire.name(it.revision) }
+        var active = 0
+        var peak = 0
+        var bad: String? = null
+        val store = object : ImmutableObjectStore {
+            override suspend fun listNames() = inventory.keys.toList()
+            override suspend fun read(name: String): String {
+                peak = maxOf(peak, ++active)
+                try {
+                    yield()
+                    if (name == bad) throw IOException("Missing immutable object")
+                    return SyncWire.encode(inventory.getValue(name))
+                } finally { active-- }
+            }
+            override suspend fun createIfAbsent(name: String, content: String) = error("read only")
+        }
+        val transport = ImmutableObjectTransport(store)
+        assertEquals(all, transport.readAll())
+        assertEquals(3, peak)
+        bad = inventory.keys.elementAt(4)
+        try {
+            transport.readAll()
+            fail("Partial inventory returned")
+        } catch (_: IOException) {}
+        assertEquals(0, active)
+        bad = null
+        assertEquals(all, transport.readAll())
     }
 
     @Test fun wireRoundTripIncludesTombstonesAndChecksObjectIdentity() {

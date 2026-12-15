@@ -23,19 +23,9 @@ class ReminderSyncJob : JobService() {
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var retry = false
             try {
-                withContext(Dispatchers.IO) {
-                    SyncHealth.prefs(context).edit().putLong(SyncHealth.BACKGROUND, System.currentTimeMillis()).apply()
-                    ReminderDiagnostics.recordState(context, "SYNC_JOB_START id=$id")
-                    SyncJobDiagnostics.record(context, id)
-                    val cloud = ReminderCloudSync(context, ReminderDatabase.getInstance(context))
-                    if (!cloud.connected()) {
-                        ReminderDiagnostics.record(context, "SYNC_JOB_UNBOUND id=$id")
-                    } else if (!cloud.configured()) {
-                        ReminderDiagnostics.record(context, "SYNC_JOB_CONFIG_UNAVAILABLE id=$id")
-                        retry = true
-                    } else if (SyncHealth.enabled(context)) {
-                        retry = cloud.synchronizeAutomatically(id).morePending
-                    }
+                retry = withContext(Dispatchers.IO) {
+                    runPass(context, id, ReminderCloudSync(context, ReminderDatabase.getInstance(context)),
+                        params.extras.getBoolean(OPPORTUNITY))
                 }
             } catch (cancelled: CancellationException) {
                 if (running[id] === coroutineContext[Job]) {
@@ -74,6 +64,55 @@ class ReminderSyncJob : JobService() {
         internal const val PERIODIC = 8410
         internal const val PENDING = 8411
         private const val FOLLOW_UP = 8412
+        private const val PERIOD_MS = 15 * 60_000L
+        private const val OPPORTUNITY = "window_requested_at"
+
+        /** Return Android's retry decision. No activity, foreground poll or implicit first sync. */
+        internal suspend fun runPass(
+            context: Context, id: Int, cloud: ReminderCloudSync, opportunity: Boolean = false
+        ): Boolean {
+            if (!SyncHealth.enabled(context)) return false
+            SyncHealth.prefs(context).edit().putLong(SyncHealth.BACKGROUND, System.currentTimeMillis()).apply()
+            ReminderDiagnostics.recordState(context, "SYNC_JOB_START id=$id window=$opportunity")
+            SyncJobDiagnostics.record(context, id)
+            if (!cloud.connected()) {
+                ReminderDiagnostics.record(context, "SYNC_JOB_UNBOUND id=$id")
+                return false
+            }
+            if (!cloud.configured()) {
+                ReminderDiagnostics.record(context, "SYNC_JOB_CONFIG_UNAVAILABLE id=$id")
+                return SyncHealth.enabled(context)
+            }
+            return SyncHealth.enabled(context) &&
+                cloud.synchronizeAutomatically(id, opportunity).morePending
+        }
+
+        /** Do not depend on an immediate Keystore unlock during process startup or boot. */
+        internal fun restoreIfConfigured(context: Context) {
+            if (SyncHealth.enabled(context) && AndroidSyncConfigSource(context).savedProvider() != null)
+                restore(context)
+        }
+
+        internal fun recentlySynced(context: Context, now: Long = System.currentTimeMillis()): Boolean =
+            recent(now, SyncHealth.prefs(context).getLong(SyncHealth.LAST, 0L))
+
+        private fun recent(now: Long, last: Long) = last > 0 && now - last in 0 until PERIOD_MS
+
+        // Implicit system broadcasts are only an opportunity while the process exists.
+        // Never replace a scheduled/active upload or reset its backoff. The JobScheduler
+        // network constraint, OS quotas and the user's pause switch still govern the pass.
+        @Synchronized internal fun requestCatchUp(
+            context: Context, signal: SyncWindow.Signal, now: Long = System.currentTimeMillis()
+        ) {
+            if (!SyncHealth.enabled(context) || SyncHealth.running ||
+                AndroidSyncConfigSource(context).savedProvider() == null || recentlySynced(context, now)) return
+            val prefs = SyncHealth.prefs(context)
+            if (recent(now, prefs.getLong(OPPORTUNITY, 0L))) return
+            if (enqueue(context, PENDING, opportunity = true)) {
+                prefs.edit().putLong(OPPORTUNITY, now).apply()
+                ReminderDiagnostics.recordState(context, "SYNC_WINDOW_REQUEST signal=$signal id=$PENDING")
+            }
+        }
 
         private fun scheduler(context: Context) = context.getSystemService(JobScheduler::class.java)
 
@@ -85,8 +124,14 @@ class ReminderSyncJob : JobService() {
 
         @Synchronized internal fun setEnabled(context: Context, enabled: Boolean) {
             SyncHealth.prefs(context).edit().putBoolean(SyncHealth.AUTO, enabled).apply()
-            if (enabled) restore(context)
-            else for (id in listOf(PERIODIC, PENDING, FOLLOW_UP)) scheduler(context).cancel(id)
+            val app = context.applicationContext as? dev.mishakov.pockethub.HubApplication
+            if (enabled) {
+                restore(context)
+                if (AndroidSyncConfigSource(context).savedProvider() != null) app?.startSyncObserver()
+            } else {
+                app?.stopSyncObserver()
+                for (id in listOf(PERIODIC, PENDING, FOLLOW_UP)) scheduler(context).cancel(id)
+            }
         }
 
         internal fun restore(context: Context) {
@@ -94,31 +139,35 @@ class ReminderSyncJob : JobService() {
             schedulePending(context)
         }
 
-        internal fun schedulePeriodic(context: Context) = enqueue(context, PERIODIC)
-        internal fun schedulePending(context: Context) = enqueue(context, PENDING)
+        internal fun schedulePeriodic(context: Context) { enqueue(context, PERIODIC) }
+        internal fun schedulePending(context: Context) { enqueue(context, PENDING) }
         // One catch-up after the user leaves the app, not an endless polling loop.
-        internal fun scheduleFollowUp(context: Context) = enqueue(context, FOLLOW_UP)
+        internal fun scheduleFollowUp(context: Context) { enqueue(context, FOLLOW_UP) }
 
-        @Synchronized private fun enqueue(context: Context, id: Int) {
-            if (!SyncHealth.enabled(context)) return
-            try {
+        @Synchronized private fun enqueue(context: Context, id: Int, opportunity: Boolean = false): Boolean {
+            if (!SyncHealth.enabled(context)) return false
+            return try {
                 val scheduler = scheduler(context)
                 val old = scheduler.getPendingJob(id)
-                if (old != null && old.isPersisted) return
+                if (old != null && old.isPersisted) return false
                 val builder = JobInfo.Builder(id, ComponentName(context, ReminderSyncJob::class.java))
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
                     .setBackoffCriteria(60_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 when (id) {
-                    PERIODIC -> builder.setPeriodic(15 * 60_000L)
+                    PERIODIC -> builder.setPeriodic(PERIOD_MS)
                     FOLLOW_UP -> builder.setMinimumLatency(5 * 60_000L)
-                    else -> builder.setMinimumLatency(5_000L)
+                    else -> if (opportunity) {
+                        builder.setExtras(android.os.PersistableBundle().apply { putBoolean(OPPORTUNITY, true) })
+                    } else builder.setMinimumLatency(5_000L)
                 }
                 check(scheduler.schedule(builder.build()) == JobScheduler.RESULT_SUCCESS)
                 ReminderDiagnostics.record(context, "SYNC_JOB_SCHEDULED id=$id")
+                true
             } catch (error: Exception) {
                 ReminderDiagnostics.record(context, "SYNC_JOB_REJECTED id=$id type=${error.javaClass.simpleName}")
                 SyncHealth.failed(context, error)
+                false
             }
         }
     }

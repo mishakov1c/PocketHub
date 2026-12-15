@@ -1,7 +1,11 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 
 internal data class SyncPassResult(
@@ -128,18 +132,21 @@ internal class ReminderSyncEngine(
 
         // A malformed or inconsistent later change must not leave earlier
         // changes (including derived tombstones and bootstrap) committed.
-        val applied = store.applyBatch(
-            inventory.values.filter { it.collection == ReminderSyncCollections.REMINDERS }
-                .sortedBy { it.revision }.map { it.change },
-            latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
-                .sortedBy { it.revision }.map { it.change },
-            expectedFirstSyncState, inventory, spaceId
-        )
+        val series = inventory.values.filter { it.collection == ReminderSyncCollections.REMINDERS }
+            .sortedBy { it.revision }.map { it.change }
+        val occurrences = latest.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
+            .sortedBy { it.revision }.map { it.change }
 
-        // Reconcile local side effects after the atomic commit, before any
-        // network upload that could fail or block. Even an idempotent replay
-        // gets a chance to re-arm the current schedule.
-        onCommitted(applied)
+        // A stopped job must not leave a committed deletion with its old alarm,
+        // or a new reminder without an alarm. Only local work is shielded; all
+        // network operations (including the outbox below) remain cancellable.
+        currentCoroutineContext().ensureActive()
+        val applied = withContext(NonCancellable) {
+            val batch = store.applyBatch(series, occurrences, expectedFirstSyncState, inventory, spaceId)
+            onCommitted(batch) // also re-arms after an idempotent replay
+            batch
+        }
+        currentCoroutineContext().ensureActive()
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
