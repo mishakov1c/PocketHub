@@ -165,6 +165,17 @@ class WalletFavoritesTest {
         assertTrue(visible.isEmpty())
     }
 
+    @Test fun receiverRevisionNeverRewindsPhoneAndExhaustionDoesNotMutateCounter() = runBlocking {
+        val counter = File(folder.root, "wallet-watch-revision")
+        assertEquals(1L, store.favoriteSnapshot(ru).revision)
+        assertEquals(44L, store.favoriteSnapshot(ru, 43).revision)
+        assertEquals(45L, store.favoriteSnapshot(ru, 12).revision)
+        assertTrue(runCatching { store.favoriteSnapshot(ru, Long.MAX_VALUE) }.isFailure)
+        assertEquals("45", counter.readText())
+        assertTrue(runCatching { store.favoriteSnapshot(ru, -1) }.isFailure)
+        assertEquals("45", counter.readText())
+    }
+
     @Test fun snapshotRejectsOverflowWithoutTruncationOrRevisionReuse() = runBlocking {
         fun cards(count: Int, payload: String) = List(count) {
             WalletCard(UUID.randomUUID(), "Fixture", WalletCode(CardFormat.QR, payload), Instant.EPOCH, true)
