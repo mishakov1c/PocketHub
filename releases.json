@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.15",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- При включённой автосинхронизации PocketHub восстанавливает фоновые задания после перезагрузки или обновления, даже если ключ облака доступен не сразу.\n- Если напоминания давно не синхронизировались, приложение может запросить проверку при выходе телефона из простоя или включении экрана. Постоянной службы нет.\n- После получения новых, изменённых или удалённых напоминаний PocketHub пересчитывает ближайшее уведомление, даже если Android прервал обмен.\n- Это бета для проверки на телефоне. Android и прошивка могут отложить получение данных с ПК. Для важного напоминания заранее убедитесь, что оно появилось на телефоне.\n\n## English\n\n- With automatic sync enabled, PocketHub restores background jobs after reboot or an app update even if the cloud key is temporarily unavailable.\n- If reminders have not synced recently, the app may request a check when the phone leaves idle or the screen turns on. There is no continuous service.\n- PocketHub recalculates the next notification after applying new, edited or deleted reminders, even if Android interrupts the exchange.\n- This beta needs testing on a real phone. Android and device firmware can delay fetching changes from a PC. For important reminders, check that they have reached the phone in advance.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.15.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.15/PocketHub-0.50.0-beta.15.apk",
+          "size": 14751566,
+          "digest": "sha256:7cbdccfde5d1a00e56e11bda06f36627d2ac75bb7644d62aa5a908651b32c8d4"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.14",
       "draft": false,
       "prerelease": true,
