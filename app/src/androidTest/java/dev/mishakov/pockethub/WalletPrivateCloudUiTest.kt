@@ -61,11 +61,18 @@ class WalletPrivateCloudUiTest {
         }
         compose.waitUntil(8_000) {
             walletSystemCaptureMatches { bitmap ->
-                // This fixture forces the light theme. Examine app content, not system bars.
-                val left = bitmap.width / 4
-                val row = IntArray(bitmap.width / 2)
-                bitmap.getPixels(row, 0, row.size, left, bitmap.height / 2, row.size, 1)
-                row.count { (it and 0x00ffffff) > 0x00cccccc } > row.size / 2
+                // Sample the light application surface and its rendered content, not the
+                // system bars. A primary action can cover an entire single scanline.
+                val left = bitmap.width / 8
+                val row = IntArray(bitmap.width - left * 2)
+                var sampled = 0
+                var light = 0
+                for (y in bitmap.height / 8 until bitmap.height * 7 / 8 step 4) {
+                    bitmap.getPixels(row, 0, row.size, left, y, row.size, 1)
+                    sampled += row.size
+                    light += row.count { (it and 0x00ffffff) > 0x00cccccc }
+                }
+                light >= sampled / 5 && sampled - light >= sampled / 250
             }
         }
     }
@@ -171,6 +178,7 @@ class WalletPrivateCloudUiTest {
             open()
             tap("sync")
             waitFor("wallet-cloud-error")
+            scroll("error")
             assertSystemCapture(scenario)
             assertEquals(1, runBlocking { controller.status().pending })
             assertEquals(1, memory.events.size)
