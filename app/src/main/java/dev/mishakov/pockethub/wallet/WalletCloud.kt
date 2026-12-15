@@ -6,7 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** No production endpoint is attached in this experimental branch. */
+/** Only reachable through an explicitly confirmed, separately pinned profile. */
 internal interface WalletPrivateSpace {
     val pin: WalletPin
     /** Must fail closed if the local profile, credential epoch or parent space changed. */
@@ -21,7 +21,7 @@ internal class WalletPreview internal constructor(
     internal val owner: WalletCloud, internal val before: WalletJournal,
     internal val fingerprint: WalletInventory, val incoming: Int, val conflicts: Int
 ) {
-    val local get() = before.history.live.size
+    val local get() = before.visible.size
     val createsKey get() = fingerprint.keys.isNullOrEmpty()
 }
 
@@ -52,8 +52,13 @@ private class FullWalletView(
             require(records.isEmpty() && before.pin == null)
             return before
         }
-        return WalletJournal(pin, true, keys.keys.toSet(), before.records + incoming,
-            hashes, before.staged.filterKeys { it !in hashes })
+        val merged = before.records + incoming
+        val retained = WalletHistory(merged).conflicts.mapNotNull { (id, versions) ->
+            if (versions.any { it.value == null }) null else
+                versions.firstOrNull { it.value == before.visible[id] }?.let { id to it.id }
+        }.toMap()
+        return WalletJournal(pin, true, keys.keys.toSet(), merged,
+            hashes, before.staged.filterKeys { it !in hashes }, retained)
     }
 }
 
@@ -65,10 +70,10 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
     private suspend fun guard(expected: WalletJournal) {
         currentCoroutineContext().ensureActive()
         require(expected.pin == null || expected.pin == pin)
-        require(space.pin == pin && disk.snapshot() == expected)
+        require(space.pin == pin && disk.matches(expected))
         space.checkIdentity()
         currentCoroutineContext().ensureActive()
-        require(space.pin == pin && disk.snapshot() == expected)
+        require(space.pin == pin && disk.matches(expected))
     }
 
     private suspend fun list(area: WalletArea): Set<String>? {

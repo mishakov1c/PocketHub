@@ -100,6 +100,7 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
+        <service android:name=".wallet.WalletTransferJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".sync.ReminderSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
     </application>
 </manifest>

@@ -81,9 +81,18 @@ internal data class WalletJournal(
     val keys: Set<String> = emptySet(),
     val records: List<WalletEvent> = emptyList(),
     val known: Map<UUID, String> = emptyMap(),
-    val staged: Map<UUID, String> = emptyMap()
+    val staged: Map<UUID, String> = emptyMap(),
+    val retained: Map<UUID, UUID> = emptyMap()
 ) {
     val history = WalletHistory(records)
+    // A visible local variant remains readable in an edit/edit conflict. A new
+    // install never selects a random branch; any tombstone suppresses display.
+    val visible: Map<UUID, WalletReplica> = (history.live + retained.mapValues { (card, id) ->
+        val variants = history.conflicts.getValue(card)
+        require(variants.none { it.value == null })
+        requireNotNull(variants.single { it.id == id }.value)
+    }).toList().sortedWith(compareByDescending<Pair<UUID, WalletReplica>> { it.second.position }
+        .thenBy { it.first.toString() }).toMap()
     init {
         require(!active || pin != null)
         require((pin == null) == keys.isEmpty())
@@ -100,13 +109,14 @@ internal data class WalletJournal(
         copy(records = records + history.change(card, value, expected))
 
     fun resolve(card: UUID, expected: List<UUID>, selected: UUID): WalletJournal =
-        copy(records = records + history.resolve(card, expected, selected))
+        copy(records = records + history.resolve(card, expected, selected), retained = retained - card)
 
     override fun toString() = "WalletJournal([redacted])"
 }
 
 internal interface WalletJournalPort {
     fun snapshot(): WalletJournal
+    fun matches(expected: WalletJournal): Boolean = snapshot() == expected
     /** Atomic: false means a local save, disable or another operation already changed state. */
     fun commit(expected: WalletJournal, next: WalletJournal): Boolean
 }

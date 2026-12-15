@@ -65,7 +65,7 @@ jobs:
           all_cases = [test for path in results.glob("TEST-*.xml") for test in ET.parse(path).iter("testcase")]
           cases = [case for case in all_cases if case.get("classname", "").endswith(".WalletPrivateCloudTest")]
           peers = [case for case in all_cases if case.get("classname", "").endswith(".WalletPrivateDirectoryTest")]
-          assert len(cases) >= 12 and len(peers) >= 3 and all(not list(c) for c in cases + peers)
+          assert len(cases) >= 17 and len(peers) >= 4 and all(not list(c) for c in cases + peers)
           print("JUnit:", len(all_cases), "WalletPrivateCloudTest:", len(cases), "PrivateDirectory:", len(peers))
           PYTEST
 

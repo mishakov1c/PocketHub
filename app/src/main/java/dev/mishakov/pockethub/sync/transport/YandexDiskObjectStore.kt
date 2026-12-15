@@ -16,7 +16,7 @@ internal class YandexDiskObjectStore(
     private val http: SyncHttp = OkHttpSyncHttp(),
     private val journal: Boolean = false,
     private val wallet: WalletArea? = null
-) : WorkoutDirectory {
+) : WalletConditionalDirectory {
     private val auth = "OAuth $token"
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
@@ -59,7 +59,7 @@ internal class YandexDiskObjectStore(
             val total = embedded.getInt("total")
             require(total >= 0 && items.length() <= 100)
             if (journal || wallet != null) {
-                val limit = wallet?.limit ?: dev.mishakov.pockethub.workout.EVENT_LIMIT
+                val limit = wallet?.let { it.limit + 1 } ?: dev.mishakov.pockethub.workout.EVENT_LIMIT
                 require(total <= limit && offset + items.length() <= total)
                 require(firstTotal == null || firstTotal == total)
                 firstTotal = total
@@ -68,7 +68,7 @@ internal class YandexDiskObjectStore(
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
                 if (journal || wallet != null) require(seen.add(name))
-                if (wallet != null) require(wallet.accepts(name))
+                if (wallet != null) require(wallet.allowsFile(name))
                 if (wallet != null || inventoryObject(name, journal)) {
                     require(item.getString("type") == "file")
                     names.add(name)
@@ -89,21 +89,25 @@ internal class YandexDiskObjectStore(
     }
 
     override suspend fun createIfAbsent(name: String, content: String) {
+        putNew(name, content)
+    }
+
+    override suspend fun putNew(name: String, content: String): Boolean {
         val url = linkRequest("upload", name).newBuilder()
             .addQueryParameter("overwrite", "false").build()
         val response = http.request("GET", url, auth).expect(200, 409)
-        if (response.status == 409) return // Common transport verifies exact content.
+        if (response.status == 409) return false // Common transport verifies exact content.
         val upload = parseLink(response.body, "PUT")
         // 202 is not durable yet. Read-back in ImmutableObjectTransport must
         // confirm the file; if not visible yet, the outbox remains pending.
-        http.request("PUT", upload, body = content).expect(201, 202, 409)
+        return http.request("PUT", upload, body = content).expect(201, 202, 409).status != 409
     }
 
     private suspend fun link(operation: String, name: String, method: String): HttpUrl =
         parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(wallet?.accepts(name) ?: acceptsCloudObject(name, journal))
+        require(wallet?.allowsFile(name) ?: acceptsCloudObject(name, journal))
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }

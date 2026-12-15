@@ -40,6 +40,7 @@ class WalletPrivateDirectoryTest {
         var marker = SyncSpaceIdentity(space.toString()).encode()
         var beforeUpload: () -> Unit = {}
         var unsafePage = false
+        var overwrites = false
         var writes = 0
         private var signedPath = ""
         private val base = if (yandex) "disk:/private/" else "/private/"
@@ -109,7 +110,7 @@ class WalletPrivateDirectoryTest {
                 assertEquals("1", headers["Depth"])
                 return SyncHttpResponse(207, dav(path))
             }
-            require(area.accepts(path.substringAfterLast('/')))
+            require(area.allowsFile(path.substringAfterLast('/')))
             if (yandex && !signed) {
                 require(method == "GET" && url.encodedPath.endsWith("/upload"))
                 assertEquals("false", url.queryParameter("overwrite"))
@@ -120,8 +121,9 @@ class WalletPrivateDirectoryTest {
             if (method == "GET") return SyncHttpResponse(200, objects.getValue(path))
             assertEquals("PUT", method)
             if (!yandex) assertEquals("*", headers["If-None-Match"])
+            if (path in objects && !overwrites) return SyncHttpResponse(if (yandex) 409 else 412, "")
             writes++
-            check(objects.putIfAbsent(path, requireNotNull(body)) == null)
+            objects[path] = requireNotNull(body)
             return SyncHttpResponse(if (yandex) 202 else 201, "")
         }
         private fun link(method: String) = JSONObject().put("method", method).put("templated", false)
@@ -149,7 +151,7 @@ class WalletPrivateDirectoryTest {
                 first.state.history.tips.getValue(card).map { it.id })
             client.synchronize()
             assertEquals(2, http.folders.size)
-            assertEquals(3, http.objects.size)
+            assertEquals(5, http.objects.size)
             assertTrue(http.objects.none { (path, value) ->
                 path.contains(card.toString()) || value.contains(sample.payload) || value.contains(sample.name)
             })
@@ -170,6 +172,21 @@ class WalletPrivateDirectoryTest {
             assertTrue(runCatching { remote.read(WalletArea.EVENTS, SyncSpaceIdentity.OBJECT_NAME) }.isFailure)
             assertTrue(runCatching { remote.createOnly(WalletArea.KEYS, "../bad", "x") }.isFailure)
             assertEquals(count, http.writes)
+        }
+    }
+
+    @Test fun providerIgnoringCreateOnlyIsRejectedWithOnlyAnInertMarkerWritten() = runBlocking<Unit> {
+        for (provider in SyncProvider.entries) {
+            val cfg = profile(provider)
+            val http = Provider(provider == SyncProvider.YANDEX).apply { overwrites = true }
+            val pin = walletPin(space, "synthetic", cfg, localKey)
+            val disk = Local(WalletJournal().edit(card, sample, emptyList()))
+            val client = WalletCloud(disk, WalletPrivateDirectory(cfg, pin, http) { pin })
+            val preview = client.preview()
+            assertTrue(runCatching { client.enable(preview) }.isFailure)
+            assertEquals(listOf(PROBE_CONTENT), http.objects.values.toList())
+            assertFalse(disk.state.active)
+            assertEquals(1, disk.state.pending)
         }
     }
 

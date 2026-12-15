@@ -5,6 +5,14 @@ import android.graphics.BitmapFactory
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.File
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.robolectric.RuntimeEnvironment
+import dev.mishakov.pockethub.modules.PocketHubModule
+import android.app.job.JobScheduler
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +28,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class WalletPrivateCloudTest {
+    @get:Rule val work = TemporaryFolder()
     private val scope = UUID.randomUUID()
     private val card = UUID.randomUUID()
     private val value = WalletReplica("Synthetic A", CardFormat.QR, "SYNTHETIC-ALPHA",
@@ -79,6 +88,169 @@ class WalletPrivateCloudTest {
     private suspend fun rejected(action: suspend () -> Unit) {
         val stopped = try { action(); false } catch (_: Exception) { true }
         assertTrue("Invalid or incomplete state must stop", stopped)
+    }
+
+    private fun key() = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test fun walletDiskKeepsExistingFormatsIsAtomicAndReplaysAcrossProcessRestarts() = runBlocking<Unit> {
+        val folder = work.newFolder()
+        val secret = key()
+        var hints = 0
+        fun store() = WalletStore(File(folder, WalletStore.FILENAME), WalletLocalJournal(folder) { secret }) { hints++ }
+        val source = store()
+        val item = source.add(value.name, WalletCode(value.format, value.payload), favorite = true).single()
+        val watchCounter = File(folder, "wallet-watch-revision")
+        val bytes = File(folder, WalletStore.FILENAME).readBytes()
+        val remote = Memory()
+        fun app() = WalletController(store(), { WalletConnection("Synthetic", remote) })
+        val first = app()
+        rejected { first.preview(false) }
+        val plan = first.preview(true)
+        assertFalse(source.hasPrivateJournal())
+        assertEquals(0, remote.writes)
+        assertEquals(0, hints)
+        first.enable(plan)
+        assertArrayEquals(bytes, File(folder, WalletStore.FILENAME).readBytes())
+        assertFalse(watchCounter.exists())
+        remote.online = false
+        source.edit(item, "Changed", false)
+        source.add("Barcode", WalletCode(CardFormat.EAN8, "96385074"))
+        rejected { app().sync() }
+        assertEquals(2, app().status().pending)
+        assertEquals(2, hints)
+        remote.online = true
+        remote.failAfterEvent = true
+        rejected { app().sync() }
+        remote.failAfterEvent = false
+        val retry = app()
+        retry.sync()
+        assertEquals(3, remote.events.size)
+        assertEquals(0, retry.status().pending)
+        assertTrue(folder.listFiles()!!.filter { it.extension == "bin" }.all {
+            !it.readBytes().decodeToString().contains(value.payload)
+        })
+        val target = work.newFolder()
+        val otherKey = key()
+        val receiver = WalletStore(File(target, WalletStore.FILENAME), WalletLocalJournal(target) { otherKey })
+        val newDevice = WalletController(receiver, { WalletConnection("Synthetic", remote) })
+        newDevice.enable(newDevice.preview(true))
+        assertEquals(source.load().map { it.id }, receiver.load().map { it.id })
+        assertEquals("96385074", receiver.load().first().code.payload)
+        assertEquals("Changed", receiver.load().last().name)
+        assertFalse(receiver.load().last().favorite)
+        retry.disable()
+        source.delete(source.load().last())
+        val count = remote.writes
+        retry.sync()
+        assertEquals(count, remote.writes)
+        assertEquals(2, receiver.load().size)
+        retry.enable(retry.preview(true))
+        newDevice.sync()
+        assertEquals("Barcode", receiver.load().single().name)
+        assertFalse(watchCounter.exists())
+    }
+
+    @Test fun aCrashOnEitherSideOfTheDocumentSwapRecoversByDigestNotAbsence() = runBlocking<Unit> {
+        val root = work.newFolder()
+        val material = key()
+        val remote = Memory()
+        val local = Local()
+        local.change(card, value)
+        val original = local.state
+        attach(local, remote)
+        fun journal() = WalletLocalJournal(root) { material }
+        var digest = "before"
+        rejected { journal().persist(digest, "after", original, local.state) { throw IOException() } }
+        assertEquals(original, journal().current(digest))
+        rejected {
+            journal().persist(digest, "after", original, local.state) {
+                digest = "after"
+                throw IOException()
+            }
+        }
+        assertEquals(local.state, journal().current(digest))
+        rejected { journal().current("changed") }
+        val file = File(root, "wallet-private-journal-1.bin")
+        val data = file.readBytes()
+        data[data.lastIndex] = (data.last().toInt() xor 1).toByte()
+        file.writeBytes(data)
+        rejected { journal().current(digest) }
+        assertTrue(file.delete())
+        rejected { journal().current("before") }
+    }
+
+    @Test fun lostKeystoreCannotGenerateReplacementOrHideLocalCards() = runBlocking<Unit> {
+        val folder = work.newFolder()
+        var material: SecretKey? = key()
+        var createRequests = 0
+        val journal = WalletLocalJournal(folder) { if (it) createRequests++; material }
+        val store = WalletStore(File(folder, WalletStore.FILENAME), journal)
+        val remote = Memory()
+        store.add(value.name, WalletCode(value.format, value.payload))
+        val controller = WalletController(store, { WalletConnection("Synthetic", remote) })
+        controller.enable(controller.preview(true))
+        val before = remote.writes
+        material = null
+        rejected { controller.sync() }
+        assertEquals(value.payload, store.load().single().code.payload)
+        store.add("Local only", WalletCode(CardFormat.EAN8, "96385074"))
+        assertEquals(2, store.load().size)
+        rejected { controller.sync() }
+        assertEquals(before, remote.writes)
+        assertEquals(1, createRequests)
+    }
+
+    @Test fun twoEditsKeepEachVisibleLocalChoiceUntilExplicitResolution() = runBlocking<Unit> {
+        val remote = Memory()
+        val a = Local()
+        val b = Local()
+        a.change(card, value)
+        val first = attach(a, remote)
+        val second = attach(b, remote)
+        val fromA = value.copy(name = "Edited A")
+        val fromB = value.copy(name = "Edited B")
+        a.change(card, fromA)
+        b.change(card, fromB)
+        first.synchronize()
+        second.synchronize()
+        first.synchronize()
+        assertEquals(fromA, a.state.visible[card])
+        assertEquals(fromB, b.state.visible[card])
+        val fresh = Local()
+        attach(fresh, remote)
+        assertTrue(fresh.state.visible.isEmpty())
+        val clash = a.state.history.conflicts.getValue(card)
+        a.state = a.state.resolve(card, clash.map { it.id }, clash.single { it.value == fromB }.id)
+        first.synchronize()
+        second.synchronize()
+        assertEquals(fromB, a.state.visible[card])
+        assertEquals(fromB, b.state.visible[card])
+        assertTrue(b.state.history.conflicts.isEmpty())
+    }
+
+    @Test fun jobsRequireModuleAndSeparateConsentAndNeverCancelOtherModules() {
+        val app = RuntimeEnvironment.getApplication()
+        val scheduler = app.getSystemService(JobScheduler::class.java)
+        val original = PocketHubModule.isEnabled(app, PocketHubModule.WALLET)
+        try {
+            WalletTransferJob.consent(app, false)
+            PocketHubModule.setEnabled(app, PocketHubModule.WALLET, true)
+            WalletTransferJob.changed(app)
+            assertNull(scheduler.getPendingJob(WalletTransferJob.PENDING))
+            WalletTransferJob.consent(app, true)
+            WalletTransferJob.changed(app)
+            val job = requireNotNull(scheduler.getPendingJob(WalletTransferJob.PENDING))
+            assertNotNull(job.requiredNetwork)
+            assertTrue(job.isPersisted)
+            assertTrue(requireNotNull(scheduler.getPendingJob(WalletTransferJob.PERIODIC)).isPeriodic)
+            assertNull(scheduler.getPendingJob(8410))
+            PocketHubModule.setEnabled(app, PocketHubModule.WALLET, false)
+            assertNull(scheduler.getPendingJob(WalletTransferJob.PERIODIC))
+            assertNull(scheduler.getPendingJob(WalletTransferJob.PENDING))
+        } finally {
+            WalletTransferJob.consent(app, false)
+            PocketHubModule.setEnabled(app, PocketHubModule.WALLET, original)
+        }
     }
 
     @Test fun noConsentNoWriteAndStalePreviewCannotUpload() = runBlocking<Unit> {

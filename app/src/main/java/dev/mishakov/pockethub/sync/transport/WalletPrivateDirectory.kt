@@ -13,6 +13,21 @@ import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
+internal const val CONDITION_PROBE = "wallet-create-check-v1.dat"
+internal const val PROBE_CONTENT = "wallet-conditional-create-v1"
+internal fun WalletArea.allowsFile(name: String) = accepts(name) || name == CONDITION_PROBE
+
+/** A harmless fixed marker proves refusal to overwrite; never probe on a key or a real card. */
+internal interface WalletConditionalDirectory : WorkoutDirectory {
+    suspend fun putNew(name: String, content: String): Boolean
+    suspend fun verifyCreateOnly() {
+        if (CONDITION_PROBE !in listNames()) putNew(CONDITION_PROBE, PROBE_CONTENT)
+        require(read(CONDITION_PROBE) == PROBE_CONTENT)
+        require(!putNew(CONDITION_PROBE, PROBE_CONTENT))
+        require(read(CONDITION_PROBE) == PROBE_CONTENT)
+    }
+}
+
 /** Local Keystore HMAC, not a portable hash of a password. Never goes on the wire. */
 internal fun walletPin(space: UUID, device: String, config: SyncConfig, localKey: SecretKey): WalletPin {
     require(device.isNotBlank() && config.password.isNotEmpty())
@@ -30,7 +45,7 @@ internal fun walletPin(space: UUID, device: String, config: SyncConfig, localKey
 }
 
 /**
- * Experimental adapter. Transport is mandatory and injected by synthetic tests only.
+ * The caller supplies a guarded connection; synthetic tests substitute HTTP responses.
  * No implicit request, account login, parent creation, DELETE, rename or overwrite.
  */
 internal class WalletPrivateDirectory(
@@ -54,7 +69,7 @@ internal class WalletPrivateDirectory(
             return response
         }
     }
-    private fun directory(config: SyncConfig, area: WalletArea?): WorkoutDirectory {
+    private fun directory(config: SyncConfig, area: WalletArea?): WalletConditionalDirectory {
         if (config.provider == SyncProvider.YANDEX) {
             val folder = if (area == null) config.folder else config.folder + "/" + area.folder
             return YandexDiskObjectStore(folder, config.password, guarded, wallet = area)
@@ -71,8 +86,19 @@ internal class WalletPrivateDirectory(
         val marker = SyncSpaceIdentity.decode(root.read(SyncSpaceIdentity.OBJECT_NAME))
         require(marker.id == pin.space.toString())
     }
-    override suspend fun names(area: WalletArea) = children.getValue(area).listIfPresent()
-    override suspend fun read(area: WalletArea, name: String) = children.getValue(area).read(name)
+    private val verified = mutableSetOf<WalletArea>()
+    override suspend fun names(area: WalletArea): List<String>? {
+        val directory = children.getValue(area)
+        val names = directory.listIfPresent() ?: return null
+        val files = names.filterNot { it == CONDITION_PROBE }
+        if (files.isNotEmpty()) require(CONDITION_PROBE in names)
+        if (CONDITION_PROBE in names) require(directory.read(CONDITION_PROBE) == PROBE_CONTENT)
+        return files
+    }
+    override suspend fun read(area: WalletArea, name: String): String {
+        require(area.accepts(name))
+        return children.getValue(area).read(name)
+    }
     override suspend fun createFolder(area: WalletArea) {
         checkIdentity()
         children.getValue(area).createFolder()
@@ -80,6 +106,12 @@ internal class WalletPrivateDirectory(
     override suspend fun createOnly(area: WalletArea, name: String, body: String) {
         require(area.accepts(name))
         checkIdentity()
-        children.getValue(area).createIfAbsent(name, body)
+        val directory = children.getValue(area)
+        if (area !in verified) {
+            directory.verifyCreateOnly()
+            verified += area
+            checkIdentity()
+        }
+        directory.createIfAbsent(name, body)
     }
 }
