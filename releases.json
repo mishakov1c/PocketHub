@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.14",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Кошельке» появилась кнопка «На часы». Откройте приём на PocketHubWear 0.1.0-beta.1, выберите часы и подтвердите передачу.\n- Избранные карты заменяют список на часах. Без избранных карт список очистится. Фото и значки не передаются. Google Play services могут передавать данные через интернет.\n- Передача выполняется вручную, не в фоне. Для первой проверки используйте тестовую карту. Автоматические проверки не подтверждают передачу на физических часах.\n\n## English\n\n- Wallet can send favorite cards to PocketHubWear 0.1.0-beta.1. Enable reception on the watch, choose the watch and confirm.\n- Favorites replace the watch list. No favorites clears it. Photos and icons are not sent. Google Play services may route the transfer over the internet.\n- No background transfer. Use a synthetic card for the first check. Automated checks do not verify delivery on physical watches.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.14.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.14/PocketHub-0.50.0-beta.14.apk",
+          "size": 14735182,
+          "digest": "sha256:83acdc63b3c483590b29560b7b741442933e300b07ab41c6b8fba2fec2ad750f"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.9",
       "draft": false,
       "prerelease": true,
