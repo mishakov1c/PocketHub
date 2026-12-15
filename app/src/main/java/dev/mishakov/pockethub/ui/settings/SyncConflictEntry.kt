@@ -18,10 +18,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
+import dev.mishakov.pockethub.sync.ConflictDeliveryState
+import dev.mishakov.pockethub.sync.ConflictProgress
+import dev.mishakov.pockethub.sync.ConflictResolutionResult
 import dev.mishakov.pockethub.sync.ConflictKind
+import dev.mishakov.pockethub.sync.deliveryState
 import dev.mishakov.pockethub.sync.ConflictOutcome
 import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.sync.SeriesConflictCodec
@@ -41,8 +49,9 @@ internal fun rememberSyncCloud(
     val testFactory = SyncPanelTestHooks.storeFactory
     return remember(context, database, source, testFactory) {
         val config = source ?: AndroidSyncConfigSource(context)
-        if (testFactory != null) ReminderCloudSync(context, database, config, testFactory)
-        else ReminderCloudSync(context, database, config)
+        if (testFactory != null) ReminderCloudSync(
+            context, database, config, scheduleDelivery = { true }, storeFactory = testFactory
+        ) else ReminderCloudSync(context, database, config)
     }
 }
 
@@ -62,6 +71,8 @@ internal fun SyncConflictEntry(
     var showConflictList by remember { mutableStateOf(false) }
     var activeConflict by remember { mutableStateOf<SyncConflictView?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf(ConflictProgress.WAITING) }
+    var saved by remember { mutableStateOf<Pair<String, ConflictResolutionResult>?>(null) }
 
     // A background sync can remove a conflict while the picker is open. Never
     // replace a displayed decision silently or leave an empty picker on screen.
@@ -79,30 +90,32 @@ internal fun SyncConflictEntry(
     fun resolveConflict(conflict: SyncConflictView, keepLocal: Boolean) {
         if (busy || activeConflict != conflict) return
         busy = true
+        progress = ConflictProgress.WAITING
         feedback = null
+        saved = null
         onResult(false, null)
         scope.launch {
             try {
                 val result = if (conflict.kind == ConflictKind.SERIES) {
                     cloud.resolveSeriesConflict(
                         conflict.recordId, keepLocal, requireNotNull(conflict.series)
-                    )
+                    ) { progress = it }
                 } else {
                     cloud.resolveConflict(
                         conflict.recordId, keepLocal, requireNotNull(conflict.snapshot).expectation
-                    )
+                    ) { progress = it }
                 }
                 when (result.outcome) {
                     ConflictOutcome.RESOLVED -> {
                         activeConflict = null
-                        val message = when {
+                        val summary = when {
                             keepLocal && conflict.series?.kind == SeriesConflictCodec.DELETE ->
-                                "Напоминание сохранено только на этом устройстве. "
-                            keepLocal -> "Ваш вариант сохранён. "
-                            else -> "Принят облачный вариант. "
-                        } +
-                            "Получено: ${result.pass?.applied ?: 0}, отправлено: ${result.pass?.uploaded ?: 0}."
-                        onResult(result.pass?.conflicts == 0, message)
+                                "Напоминание сохранено только на этом устройстве."
+                            keepLocal -> "Ваш вариант сохранён на телефоне."
+                            else -> "Облачный вариант применён на телефоне."
+                        }
+                        saved = summary to result
+                        onResult(true, null)
                     }
                     ConflictOutcome.STALE, ConflictOutcome.MISSING -> {
                         activeConflict = loadSyncConflictViews(database).firstOrNull {
@@ -134,6 +147,31 @@ internal fun SyncConflictEntry(
                 showConflictList = conflicts.size > 1
             }
         }
+    }
+    saved?.let { (summary, result) ->
+        val message = if (result.deliveries.isEmpty()) null else {
+            val watched by remember(database, result.deliveries) {
+                database.syncDao().observeConflictDelivery(result.deliveries)
+            }.collectAsStateWithLifecycle(initialValue = emptyList())
+            val states = watched.filter { it.recordId in result.deliveries }.map { it.deliveryState }
+            when {
+                states.size == result.deliveries.size && states.all { it == ConflictDeliveryState.SENT } ->
+                    "Решение отправлено в облако."
+                ConflictDeliveryState.MANUAL in states || ConflictDeliveryState.REPLACED in states ->
+                    "Отправка не завершена. Проверьте синхронизацию."
+                ConflictDeliveryState.RETRY in states ->
+                    "Нет подтверждения отправки. PocketHub попробует ещё раз."
+                !result.jobQueued -> "Отправка не запущена. Можно синхронизировать вручную."
+                else -> "Ожидает отправки в облако."
+            }
+        }
+        Text(
+            listOfNotNull(summary, message,
+                if (!result.alarmsReconciled) "Не удалось сразу обновить будильники." else null).joinToString(" "),
+            modifier = Modifier.fillMaxWidth().testTag("sync-conflict-result")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall
+        )
     }
     if (showConflictList && conflicts.isNotEmpty()) {
         AlertDialog(
@@ -169,6 +207,7 @@ internal fun SyncConflictEntry(
             conflict = conflict,
             busy = busy,
             feedback = feedback,
+            progress = progress,
             onResolve = { keepLocal -> resolveConflict(conflict, keepLocal) },
             onDismiss = { if (!busy) activeConflict = null }
         )

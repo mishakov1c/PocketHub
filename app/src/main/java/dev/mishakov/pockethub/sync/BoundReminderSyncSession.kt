@@ -13,23 +13,34 @@ internal class BoundReminderSyncSession(
     private val database: ReminderDatabase,
     objects: ImmutableObjectStore,
     private val beforeInventory: () -> Unit = {},
+    private val validateCredentials: () -> Unit = {},
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
     private val identityStore = SyncSpaceIdentityStore(objects)
     private val transport = ImmutableObjectTransport(objects)
     private val lock = Mutex()
     private var active: SyncSpaceIdentity? = null
+    private var useVerifiedListing = false
 
     private val guardedTransport = object : SyncTransport {
         override suspend fun readAll(): List<SyncEnvelope> {
-            active?.let { identityStore.requireBound(it) }
+            validateCredentials()
+            val identity = active
+            if (useVerifiedListing) {
+                beforeInventory()
+                val listing = identityStore.listBound(requireNotNull(identity))
+                return transport.readListed(listing).also { validateCredentials() }
+            }
+            identity?.let { identityStore.requireBound(it) }
             beforeInventory()
-            return transport.readAll()
+            return transport.readAll().also { validateCredentials() }
         }
 
         override suspend fun putImmutable(envelope: SyncEnvelope) {
             val identity = requireNotNull(active) { "Cloud connection not confirmed" }
+            validateCredentials()
             identityStore.requireBound(identity)
+            validateCredentials()
             transport.putImmutable(envelope)
         }
     }
@@ -84,31 +95,44 @@ internal class BoundReminderSyncSession(
     suspend fun resolveConflict(
         recordId: String,
         keepLocal: Boolean,
-        expected: SyncConflictExpectation
-    ): ConflictResolutionResult = lock.withLock {
-        val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
-        val identity = SyncSpaceIdentity(connection.spaceId)
-        identityStore.requireBound(identity)
-        active = identity
-        try {
-            engine.resolveConflict(recordId, keepLocal, expected, identity.id)
-        } finally {
-            active = null
-        }
+        expected: SyncConflictExpectation,
+        delivery: ConflictDeliveryScope,
+        phase: (ConflictProgress) -> Unit,
+        handoff: (List<String>) -> Boolean
+    ): ConflictResolutionResult = withActive(delivery) {
+        engine.resolveConflict(recordId, keepLocal, expected, it.id, delivery, phase, handoff)
     }
 
     suspend fun resolveSeriesConflict(
         recordId: String,
         keepLocal: Boolean,
-        expected: SeriesConflictSnapshot
-    ): ConflictResolutionResult = lock.withLock {
+        expected: SeriesConflictSnapshot,
+        delivery: ConflictDeliveryScope,
+        phase: (ConflictProgress) -> Unit,
+        handoff: (List<String>) -> Boolean
+    ): ConflictResolutionResult = withActive(delivery) {
+        engine.resolveSeriesConflict(recordId, keepLocal, expected, it.id, delivery, phase, handoff)
+    }
+
+    suspend fun deliverConflictChoices(
+        delivery: ConflictDeliveryScope,
+        revisions: Set<SyncRevision>
+    ): SyncPassResult = withActive(delivery) { engine.deliver(it.id, revisions) }
+
+    private suspend fun <T> withActive(
+        delivery: ConflictDeliveryScope,
+        block: suspend (SyncSpaceIdentity) -> T
+    ): T = lock.withLock {
+        validateCredentials()
         val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
+        require(connection.spaceId == delivery.space) { "Cloud space identity changed" }
         val identity = SyncSpaceIdentity(connection.spaceId)
-        identityStore.requireBound(identity)
-        active = identity
+        active = identity // readAll and each put verify the bound cloud marker.
+        useVerifiedListing = true
         try {
-            engine.resolveSeriesConflict(recordId, keepLocal, expected, identity.id)
+            block(identity)
         } finally {
+            useVerifiedListing = false
             active = null
         }
     }
