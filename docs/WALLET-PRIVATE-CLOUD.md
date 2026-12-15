@@ -2,31 +2,42 @@
 
 ## Русский
 
-**Экспериментальная ветка, не релиз.** Автоматическая отправка и подключение реальных
-пользователей не включены. Транспорт проверяется на подставных ответах WebDAV, Nextcloud, Mail и Яндекса.
+**Экспериментальная ветка, не релиз.** По умолчанию обмен выключен. Проверка только на
+синтетических данных: встроенный тестовый транспорт, подставные ответы WebDAV, Nextcloud,
+Mail и Яндекса. На реальном аккаунте не проверено.
 Нет миграции локального кошелька, изменений резервной копии, напоминаний или ручной
 передачи избранных на часы.
 
-В «Кошельке» обмен будет отключён по умолчанию. Только после просмотра локального
-и облачного состава и явного подтверждения разрешается запись. На новом телефоне
+Путь: «Кошелёк» → «Синхронизация». Требуется уже подтверждённое личное облако
+из «Настройки» → «Синхронизация». Подтвердите, что обе папки закрыты, и посмотрите
+предварительный результат без записи. Только «Включить обмен» разрешает проверку
+безопасного создания файлов в обеих папках и синхронизацию. На новом телефоне
 нужен доступ к тому же личному облаку и той же папке. Не нужен отдельный код
 восстановления. **В облаке находятся и зашифрованные данные, и ключи. Провайдер
 или любой, кто имеет доступ к обеим папкам, может прочитать карты. Не используйте
 общую папку.** Время, размеры и число файлов видны облаку. Потерянный ключ не
 заменяется автоматически. Нет удалённого стирания. Отключение не удаляет записи
-ни с телефона, ни с облака. Для работы без сети остаётся локальный кошелёк.
+ни с телефона, ни с облака. Локальный кошелёк работает без сети. Отложенные
+изменения, включая удаления, уйдут после возобновления обмена. При конфликте
+выберите версию явно. Если карта одновременно удалена и исправлена, возврат создаёт
+новую карту, а не воскрешает удалённую. Смена привязки останавливает отправку.
+Проверка и ручное отключение доступны и при недоступном провайдере.
 
 ## English
 
-**Experimental branch, not a release.** No real account is attached, no automatic
-upload is enabled. Tests use an in-memory peer. No migration, reminder changes,
-backup changes or automatic watch transfer. Sync starts disabled. A read-only
-preview and explicit confirmation are required before any write. The same personal
+**Experimental branch, not a release.** No real account was used; tests use an
+in-memory peer and simulated provider responses. No migration, reminder changes,
+backup changes or automatic watch transfer. Wallet → Cloud sync starts disabled.
+Select a confirmed private account under Settings → Sync. Only after read-only
+preview and explicit confirmation may the client probe conditional creation in
+both directories and transfer any keys or encrypted cards. The same personal
 cloud and folder restore on another device, with no extra recovery code.
 **The account holds both the encrypted records and their keys. The provider or
 anyone with access to both folders can read the cards. Do not use a shared folder.**
 Counts, sizes and upload times are visible. A missing key stops sync. Disabling
-does not erase local or remote data. No remote wipe or guaranteed background SLA.
+does not erase local or remote data. Edits and explicit deletions queue while
+offline or disabled. The queue never follows an account switch. A fresh preview
+is required to resume. No remote wipe or guaranteed background SLA.
 
 ## Draft invariants, not a committed production format
 
@@ -53,6 +64,12 @@ does not erase local or remote data. No remote wipe or guaranteed background SLA
   silently revives the old ID. Concurrent edits are alternatives, never decided
   by timestamps. UI sorting still uses favorites then localized name, with a stable
   position and ID to break ties. No new manual reorder control.
-- Before any rollout: validate provider adapters, private atomic storage, power loss,
-  Keystore loss, offline outbox, preview, conflict choice, module/permission changes
-  and screen flow in CI. No real cloud tests without separate permission.
+- Separate Keystore-backed local journal and pre-merge copy; compare the document
+  digest after an interrupted swap. Never reset an unreadable queue. Jobs 8450
+  (six-hour best-effort catch-up) and 8451 (pending edits) require both module
+  and separate consent. User edits and manual sync do not require a second login.
+  No exact alarms, cloud keys in local settings, background watch transfer or
+  coupling to reminder objects.
+- A changed profile, local key loss, incomplete inventory or unsupported conditional
+  creation stops exchange; no automatic migration or destructive reset. No real
+  cloud tests or rollout without separate approval.

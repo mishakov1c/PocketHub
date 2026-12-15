@@ -13,13 +13,15 @@ internal interface WalletPrivateSpace {
     suspend fun checkIdentity()
     suspend fun names(area: WalletArea): List<String>?
     suspend fun createFolder(area: WalletArea)
+    suspend fun verifyCreateOnly(area: WalletArea)
     suspend fun read(area: WalletArea, name: String): String
     suspend fun createOnly(area: WalletArea, name: String, body: String)
 }
 
 internal class WalletPreview internal constructor(
     internal val owner: WalletCloud, internal val before: WalletJournal,
-    internal val fingerprint: WalletInventory, val incoming: Int, val conflicts: Int
+    internal val fingerprint: WalletInventory, val incoming: Int, val conflicts: Int,
+    val changed: Int, val hidden: Int, val outgoing: Int
 ) {
     val local get() = before.visible.size
     val createsKey get() = fingerprint.keys.isNullOrEmpty()
@@ -131,7 +133,9 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
         inspect(before, initial = true).use { view ->
             val combined = view.merge(before, pin)
             WalletPreview(this, before, view.fingerprint,
-                WalletHistory(view.records).live.size, combined.history.conflicts.size)
+                WalletHistory(view.records).live.size, combined.history.conflicts.size,
+                combined.visible.count { (id, card) -> before.visible[id] != card },
+                (before.visible.keys - combined.visible.keys).size, combined.pending)
         }
     }
 
@@ -161,6 +165,14 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
                     requireNotNull(list(area))
                 }
             }
+        }
+        // Before the first key or consent commit, exercise BOTH locations. A
+        // provider may implement conditional create differently between folders.
+        for (area in WalletArea.entries) {
+            guard(before)
+            space.verifyCreateOnly(area)
+        }
+        if (preview.createsKey) {
             // A concurrent first pairing may already have supplied a valid root.
             // A non-empty history, even on a brand-new phone, NEVER causes regeneration.
             inspect(before, initial = true).use { view ->

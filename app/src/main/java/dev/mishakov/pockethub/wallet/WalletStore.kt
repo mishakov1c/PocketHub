@@ -99,7 +99,11 @@ internal class WalletStore(
         card: WalletCard, name: String, favorite: Boolean, icon: WalletIconChange = WalletIconChange.Keep
     ): List<WalletCard> = transaction(icon) { array, cards, iconId ->
         require(validCardName(name))
-        val index = cards.indexForEdit(card)
+        // Pre-cloud wallets may have gained an optional decoration since this
+        // metadata-only edit began. Keep it verbatim; never apply this exception
+        // to synchronized cards, replacement, removal or deletion.
+        val keepDecoration = icon == WalletIconChange.Keep && !journalFile.attached()
+        val index = cards.indexForEdit(card, keepDecoration)
         val stamp = maxOf(Instant.now(), card.updatedAt.plusMillis(1))
         array.getJSONObject(index).apply {
             if (name != card.name) put("name", name.trim())
@@ -117,10 +121,10 @@ internal class WalletStore(
         array.remove(cards.indexForEdit(card))
     }
 
-    private fun List<WalletCard>.indexForEdit(card: WalletCard): Int {
+    private fun List<WalletCard>.indexForEdit(card: WalletCard, keepDecoration: Boolean = false): Int {
         val index = indexOfFirst { it.id == card.id }
         val current = getOrNull(index) ?: throw CardChanged()
-        if (!current.sameContent(card)) throw CardChanged()
+        if (!current.sameContent(card, keepDecoration)) throw CardChanged()
         return index
     }
 
@@ -210,10 +214,10 @@ internal class WalletStore(
         }
     }
 
-    private fun WalletCard.sameContent(other: WalletCard) =
+    private fun WalletCard.sameContent(other: WalletCard, keepDecoration: Boolean = false) =
         id == other.id && updatedAt == other.updatedAt && name == other.name &&
             code.format == other.code.format && code.payload == other.code.payload &&
-            favorite == other.favorite && iconId == other.iconId
+            favorite == other.favorite && (keepDecoration || iconId == other.iconId)
 
     private fun documentDigest(): String {
         if (!file.exists()) return walletDigest(byteArrayOf())
@@ -293,6 +297,7 @@ internal class WalletStore(
             val oldDigest = documentDigest()
             if (expected.visible == next.visible && expected.visible.keys.toList() == next.visible.keys.toList()) {
                 journalFile.persist(oldDigest, oldDigest, expected, next) {}
+                generation.value++
                 return@synchronized true
             }
             val root = read()

@@ -20,7 +20,7 @@ internal class WalletConnection(val title: String, val remote: WalletPrivateSpac
 internal class WalletEnrollment(internal val owner: WalletController, val title: String, val client: WalletCloud, val preview: WalletPreview)
 internal class WalletStatus(
     val active: Boolean, val pending: Int = 0, val conflicts: Map<UUID, List<WalletEvent>> = emptyMap(),
-    val accountChanged: Boolean = false
+    val accountChanged: Boolean = false, val linked: Boolean = false
 )
 
 /** All consent and cloud transitions use the same local compare-and-set journal as ordinary edits. */
@@ -47,8 +47,13 @@ internal class WalletController(
     suspend fun status(): WalletStatus = withContext(Dispatchers.IO) {
         if (!store.hasPrivateJournal()) return@withContext WalletStatus(false)
         val state = disk.snapshot()
-        val changed = state.active && endpoint(false)?.remote?.pin != state.pin
-        WalletStatus(state.active, state.pending, state.history.conflicts, changed)
+        // A broken/disconnected profile must not hide the local off switch.
+        val changed = state.active && try {
+            endpoint(false)?.remote?.pin != state.pin
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { true }
+        WalletStatus(state.active, state.pending, state.history.conflicts, changed, state.pin != null)
     }
 
     suspend fun preview(privateFolderConfirmed: Boolean): WalletEnrollment = serialized {

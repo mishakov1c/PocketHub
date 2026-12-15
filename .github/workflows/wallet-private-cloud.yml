@@ -65,7 +65,7 @@ jobs:
           all_cases = [test for path in results.glob("TEST-*.xml") for test in ET.parse(path).iter("testcase")]
           cases = [case for case in all_cases if case.get("classname", "").endswith(".WalletPrivateCloudTest")]
           peers = [case for case in all_cases if case.get("classname", "").endswith(".WalletPrivateDirectoryTest")]
-          assert len(cases) >= 17 and len(peers) >= 4 and all(not list(c) for c in cases + peers)
+          assert len(cases) >= 17 and len(peers) >= 5 and all(not list(c) for c in cases + peers)
           print("JUnit:", len(all_cases), "WalletPrivateCloudTest:", len(cases), "PrivateDirectory:", len(peers))
           PYTEST
 
@@ -76,3 +76,54 @@ jobs:
           name: PocketHub-unit-tests
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: error
+
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run synthetic Wallet and existing UI coverage on a disposable Android 35
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell cmd uimode night yes
+            adb shell settings put secure show_ime_with_hard_keyboard 1
+            gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+            adb shell wm size 720x1440
+            adb shell wm density 360
+            adb shell am instrument -w -e class 'dev.mishakov.pockethub.WalletUiTest,dev.mishakov.pockethub.WalletPrivateCloudUiTest' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-wallet-private.txt
+            cat build/compact-wallet-private.txt
+            grep -F 'OK (4 tests)' build/compact-wallet-private.txt
+            adb shell wm density reset
+            adb shell wm size reset
+
+      - name: Verify both Wallet suites ran
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases = [test for p in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml")
+                   for test in ET.parse(p).iter("testcase")]
+          assert len(cases) >= 56 and not any(c.find(k) is not None for c in cases for k in ("failure", "error", "skipped")), len(cases)
+          for suite in ("WalletUiTest", "WalletPrivateCloudUiTest"):
+              group = [test for test in cases if test.get("classname", "").endswith("." + suite)]
+              assert len(group) >= 2
+              print(suite + ":", len(group))
+          print("Android 35:", len(cases), "passed; compact 320 x 640 dp: 4 passed")
+          PYTEST
+
+      - name: Archive synthetic UI results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-wallet-ui-tests
+          path: |
+            app/build/outputs/androidTest-results/connected/**/*.xml
+            build/compact-wallet-private.txt
+          if-no-files-found: warn

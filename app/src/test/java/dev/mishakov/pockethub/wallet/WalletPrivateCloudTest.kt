@@ -64,6 +64,7 @@ class WalletPrivateCloudTest {
             if (!online) throw IOException()
         }
         override suspend fun names(area: WalletArea) = files[area]?.keys?.toList()?.let { listHook(area, it) }
+        override suspend fun verifyCreateOnly(area: WalletArea) = checkIdentity()
         override suspend fun createFolder(area: WalletArea) {
             writes++
             files.getOrPut(area) { linkedMapOf() }

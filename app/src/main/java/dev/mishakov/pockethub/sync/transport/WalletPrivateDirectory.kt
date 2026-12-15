@@ -103,15 +103,17 @@ internal class WalletPrivateDirectory(
         checkIdentity()
         children.getValue(area).createFolder()
     }
+    override suspend fun verifyCreateOnly(area: WalletArea) {
+        if (area in verified) return
+        checkIdentity()
+        children.getValue(area).verifyCreateOnly()
+        checkIdentity()
+        verified += area
+    }
     override suspend fun createOnly(area: WalletArea, name: String, body: String) {
         require(area.accepts(name))
+        verifyCreateOnly(area)
         checkIdentity()
-        val directory = children.getValue(area)
-        if (area !in verified) {
-            directory.verifyCreateOnly()
-            verified += area
-            checkIdentity()
-        }
-        directory.createIfAbsent(name, body)
+        children.getValue(area).createIfAbsent(name, body)
     }
 }

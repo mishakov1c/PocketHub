@@ -41,6 +41,7 @@ class WalletPrivateDirectoryTest {
         var beforeUpload: () -> Unit = {}
         var unsafePage = false
         var overwrites = false
+        var ignoresConditionInEvents = false
         var writes = 0
         private var signedPath = ""
         private val base = if (yandex) "disk:/private/" else "/private/"
@@ -121,7 +122,8 @@ class WalletPrivateDirectoryTest {
             if (method == "GET") return SyncHttpResponse(200, objects.getValue(path))
             assertEquals("PUT", method)
             if (!yandex) assertEquals("*", headers["If-None-Match"])
-            if (path in objects && !overwrites) return SyncHttpResponse(if (yandex) 409 else 412, "")
+            if (path in objects && !overwrites && !(ignoresConditionInEvents && area == WalletArea.EVENTS))
+                return SyncHttpResponse(if (yandex) 409 else 412, "")
             writes++
             objects[path] = requireNotNull(body)
             return SyncHttpResponse(if (yandex) 202 else 201, "")
@@ -186,6 +188,23 @@ class WalletPrivateDirectoryTest {
             assertTrue(runCatching { client.enable(preview) }.isFailure)
             assertEquals(listOf(PROBE_CONTENT), http.objects.values.toList())
             assertFalse(disk.state.active)
+            assertEquals(1, disk.state.pending)
+        }
+    }
+
+    @Test fun evenAnUnsafeEventsFolderStopsBeforeTheFirstKeyOrConsentCommit() = runBlocking<Unit> {
+        for (provider in SyncProvider.entries) {
+            val cfg = profile(provider)
+            val http = Provider(provider == SyncProvider.YANDEX).apply { ignoresConditionInEvents = true }
+            val pin = walletPin(space, "synthetic", cfg, localKey)
+            val disk = Local(WalletJournal().edit(card, sample, emptyList()))
+            val client = WalletCloud(disk, WalletPrivateDirectory(cfg, pin, http) { pin })
+            val preview = client.preview()
+            assertEquals(0, http.writes)
+            assertTrue(runCatching { client.enable(preview) }.isFailure)
+            assertEquals(listOf(PROBE_CONTENT, PROBE_CONTENT), http.objects.values.toList())
+            assertFalse(disk.state.active)
+            assertTrue(disk.state.keys.isEmpty())
             assertEquals(1, disk.state.pending)
         }
     }
