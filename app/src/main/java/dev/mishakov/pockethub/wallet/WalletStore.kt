@@ -115,9 +115,8 @@ internal class WalletStore(private val file: File) {
         return index
     }
 
-    // No transport or automatic export. A future paired sender must explicitly request a full
-    // snapshot after consent. Serialize snapshot + revision allocation against all wallet edits.
-    suspend fun favoriteSnapshot(locale: Locale): WalletFavoriteSnapshot = withContext(Dispatchers.IO) {
+    // Explicit sender only, after consent. Serialize snapshot and revision against wallet edits.
+    suspend fun favoriteSnapshot(locale: Locale, knownReceiverRevision: Long = 0): WalletFavoriteSnapshot = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val cards = read().getJSONArray("cards").cards().asReversed()
             val counter = File(requireNotNull(file.parentFile), "wallet-watch-revision")
@@ -125,8 +124,9 @@ internal class WalletStore(private val file: File) {
                 require(Files.size(counter.toPath()) in 1..19L)
                 counter.readText().toLongOrNull()?.takeIf { it > 0 } ?: throw IllegalStateException()
             } catch (_: NoSuchFileException) { 0L }
-            check(previous < Long.MAX_VALUE)
-            val snapshot = WalletFavoriteSnapshot.create(cards, locale, previous + 1)
+            val base = maxOf(previous, knownReceiverRevision)
+            check(knownReceiverRevision >= 0 && base < Long.MAX_VALUE)
+            val snapshot = WalletFavoriteSnapshot.create(cards, locale, base + 1)
             // Reserve before returning. A failed/oversized export never consumes a revision.
             writeAtomically(counter, snapshot.revision.toString().encodeToByteArray())
             snapshot

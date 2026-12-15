@@ -173,6 +173,7 @@ internal fun WalletScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             HubHeader(title, onBack = ::back) {
                 if (!adding && editing == null && cards != null && !camera) {
+                    WalletWearShare(store, enabled = !busy)
                     IconButton(onClick = { error = null; adding = true }, enabled = !busy,
                         modifier = Modifier.testTag("wallet-add")) {
                         OutlineIcon(HubIcon.ADD, "Добавить карту", MaterialTheme.colorScheme.primary)

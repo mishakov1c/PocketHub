@@ -47,6 +47,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     // CameraX's transitive Guava predates the fix; keep the normal OSV gate for all artifacts.
     constraints {
         implementation("com.google.guava:guava:33.8.0-android") {
