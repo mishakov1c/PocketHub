@@ -141,6 +141,75 @@ class WalletPrivateCloudUiTest {
         }
     }
 
+    @Test fun manualLeadingZeroCardsRestoreEncryptedAndWearHasNoPhoto() = isolated { local, peer ->
+        val memory = Memory()
+        val connection = WalletConnection("Synthetic", memory)
+        val controller = WalletController(local, { connection })
+        val other = WalletController(peer, { connection })
+        fun node(id: String) = compose.onNodeWithTag("wallet-$id")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { PocketHubTheme(false) { WalletScreen(onBack = {}, local = local, transfer = controller) } }
+            }
+            waitFor("wallet-add")
+            fun enter(name: String, format: CardFormat, value: String) {
+                node("add").performClick()
+                waitFor("wallet-manual")
+                node("manual").performScrollTo().performClick()
+                if (format != CardFormat.EAN13) {
+                    node("manual-format").performScrollTo().performClick()
+                    node("format-" + format.name).performClick()
+                }
+                node("manual-payload").performScrollTo().performTextInput(value)
+                node("name").performScrollTo().performTextInput(name)
+                node("editor-favorite").performScrollTo().performClick()
+                node("save").performScrollTo().assertIsEnabled().performClick()
+                compose.waitUntil(10_000) { runBlocking { local.load().any { it.name == name } } }
+                waitFor("wallet-open-0")
+            }
+            enter("Synthetic manual EAN", CardFormat.EAN13, "0036000291452")
+            enter("Synthetic manual QR", CardFormat.QR, "000123456789")
+            val original = runBlocking { local.load().associateBy { it.code.format } }
+            assertEquals("0036000291452", original.getValue(CardFormat.EAN13).code.payload)
+            assertEquals("000123456789", original.getValue(CardFormat.QR).code.payload)
+            val pixels = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+            val copy = try { WalletLocalPhoto.sanitized(pixels) } finally { pixels.recycle() }
+            val photo = runBlocking {
+                val qr = original.getValue(CardFormat.QR)
+                local.edit(qr, qr.name, qr.favorite, photo = WalletPhotoChange.Replace(copy))
+                    .single { it.id == qr.id }.localPhotoId
+            }
+            assertNotNull(photo)
+            open()
+            tap("check")
+            tap("preview")
+            assertTrue(memory.events.isEmpty())
+            tap("enable")
+            assertEquals(2, memory.events.size)
+            for (body in memory.events.values) {
+                assertFalse("0036000291452" in body || "000123456789" in body || photo.toString() in body)
+            }
+            runBlocking {
+                other.enable(other.preview(true))
+                val restored = peer.load()
+                assertEquals(original.values.map { it.id }.toSet(), restored.map { it.id }.toSet())
+                assertEquals(original.mapValues { it.value.code.payload },
+                    restored.associate { it.code.format to it.code.payload })
+                assertTrue(restored.all { it.favorite && it.localPhotoId == null })
+                assertEquals(photo, local.load().single { it.code.format == CardFormat.QR }.localPhotoId)
+                val wear = org.json.JSONObject(local.favoriteSnapshot(java.util.Locale.ROOT).bytes().decodeToString())
+                    .getJSONArray("cards")
+                assertEquals(2, wear.length())
+                for (i in 0 until wear.length()) {
+                    val item = wear.getJSONObject(i)
+                    assertEquals(setOf("id", "name", "format", "payload"), item.keys().asSequence().toSet())
+                    val format = CardFormat.valueOf(item.getString("format"))
+                    assertEquals(original.getValue(format).code.payload, item.getString("payload"))
+                }
+            }
+        }
+    }
+
     @Test fun previewFirstOfflineFavoriteCompetingEditAndExplicitChoice() = isolated { local, peer ->
         val memory = Memory()
         val connection = WalletConnection("Synthetic", memory)

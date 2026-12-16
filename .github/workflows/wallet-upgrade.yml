@@ -1,0 +1,61 @@
+name: Wallet debug upgrade
+
+on:
+  push:
+    branches: ['feature/wallet-manual-card']
+
+permissions:
+  contents: read
+
+jobs:
+  wallet-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: d20d007f3451c3f0eb2aca370c7823b3db68a00f
+          path: previous-beta18
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+      - name: Build both source versions with the same disposable debug signer
+        run: |
+          set -euo pipefail
+          git -C previous-beta18 rev-parse HEAD | grep -Fx d20d007f3451c3f0eb2aca370c7823b3db68a00f
+          gradle -p previous-beta18 :app:assembleDebug --no-daemon
+          gradle :app:assembleDebug --no-daemon
+          for app in previous-beta18/app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-debug.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$app" |
+              grep -F "package: name='dev.mishakov.pockethub.release.dev' versionCode='34' versionName='0.50.0-beta.18-dev'"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$app" |
+              grep 'Signer #1 certificate SHA-256 digest:' >> "$RUNNER_TEMP/wallet-debug-certs.txt"
+          done
+          test "$(sort -u "$RUNNER_TEMP/wallet-debug-certs.txt" | wc -l)" -eq 1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Preserve an existing Wallet card with the disposable debug signer
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: >-
+            python3 tools/ci_verify_manual_wallet_upgrade.py
+            previous-beta18/app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk
