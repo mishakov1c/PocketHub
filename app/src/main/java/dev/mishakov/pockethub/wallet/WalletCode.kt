@@ -178,3 +178,23 @@ internal fun forEachInk(
     }
     return true
 }
+
+/** Manual input is literal: no trim, digit substitution, padding or checksum repair. */
+internal fun manualWalletCode(format: CardFormat, literal: String): WalletCode? =
+    runCatching { WalletCode(format, literal).also { it.modules() } }.getOrNull()
+
+internal fun manualFormatHint(format: CardFormat, russian: Boolean): String {
+    val size = when (format) {
+        CardFormat.EAN8 -> 8
+        CardFormat.EAN13 -> 13
+        CardFormat.UPCA -> 12
+        else -> 0
+    }
+    return when {
+        size != 0 -> if (russian) "$size цифр, включая контрольную. Начальные нули сохраняются."
+            else "$size digits including the check digit. Leading zeros are preserved."
+        format == CardFormat.QR -> if (russian) "Постоянный текст до 2048 байт, не платёжный и не одноразовый."
+            else "Static text up to 2,048 bytes. No payment or one-time codes."
+        else -> if (russian) "От 1 до 48 печатных ASCII-символов." else "1–48 printable ASCII characters."
+    }
+}

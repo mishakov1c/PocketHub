@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -78,6 +80,15 @@ internal fun WalletScreen(
     val editing = cards?.firstOrNull { it.id.toString() == editingId }
     var removing by remember { mutableStateOf<WalletCard?>(null) }
     var imported by remember { mutableStateOf<WalletCode?>(null) }
+    var draftPhoto by remember { mutableStateOf<WalletLocalPhoto?>(null) }
+    var keepSource by remember { mutableStateOf(false) }
+    var showingPhoto by remember { mutableStateOf(false) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val walletUi = remember(context.applicationContext) {
+        context.applicationContext.getSharedPreferences("wallet-display-ui", 0)
+    }
+    var bright by remember(walletUi) { mutableStateOf(walletUi.getBoolean("fullscreen-bright", true)) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var camera by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -85,8 +96,11 @@ internal fun WalletScreen(
 
     fun closeEditor() {
         adding = false
+        manual = false
         editingId = null
         imported = null
+        draftPhoto = null
+        keepSource = false
         removing = null
         error = null
     }
@@ -146,8 +160,17 @@ internal fun WalletScreen(
             error = null
             scope.launch {
                 try {
-                    val code = withContext(Dispatchers.IO) { readPhoto(context.contentResolver, uri) }
-                    if (code == null) error = NO_CODE else imported = code
+                    if (keepSource) {
+                        val result = withContext(Dispatchers.IO) {
+                            readWalletPhotoWithCopy(context.contentResolver, uri, scan = true)
+                        }
+                        draftPhoto = result.image
+                        if (result.code != null) imported = result.code
+                        else error = if (result.unsupported) UNSUPPORTED_CODE else NO_CODE
+                    } else {
+                        val code = withContext(Dispatchers.IO) { readPhoto(context.contentResolver, uri) }
+                        if (code == null) error = NO_CODE else imported = code
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: UnsupportedCode) {
@@ -164,12 +187,14 @@ internal fun WalletScreen(
     val shown = cards?.firstOrNull { it.id.toString() == selected }
     // Screenshots are intentional for the list, displayed code and cloud status/preview.
     // An editor, import/camera or destructive action still holds its own protection.
-    ProtectWalletWindow(!cloud && (adding || camera || editingId != null || removing != null))
+    ProtectWalletWindow(!cloud && (adding || camera || editingId != null || removing != null || showingPhoto))
     fun back() {
         when {
             busy -> Unit
             camera -> camera = false
+            manual -> { manual = false; error = null }
             adding || editing != null -> closeEditor()
+            showingPhoto -> showingPhoto = false
             shown != null -> selected = null
             else -> onBack()
         }
@@ -180,9 +205,15 @@ internal fun WalletScreen(
     }
     BackHandler { back() }
     if (shown != null) {
-        WalletDisplay(shown, ::back)
+        val photo = shown.localPhotoId
+        if (showingPhoto && photo != null) WalletPhotoDisplay(store, photo, ru, ::back)
+        else WalletDisplay(shown, bright, {
+            bright = it
+            walletUi.edit().putBoolean("fullscreen-bright", it).apply()
+        }, if (photo != null) ({ showingPhoto = true }) else null, ::back)
         return
     }
+    LaunchedEffect(shown) { showingPhoto = false }
     val title = when {
         camera -> "Сканирование"
         editing != null -> "Изменить карту"
@@ -229,19 +260,30 @@ internal fun WalletScreen(
                 camera -> {
                     Text("Поместите в кадр один код целиком", Modifier.padding(HubSpacing.page))
                     WalletCamera(Modifier.fillMaxWidth().weight(1f).background(Color.Black),
-                        onCode = { camera = false; imported = it },
+                        retainFrame = keepSource, onCode = { code, photo ->
+                            camera = false
+                            imported = code
+                            draftPhoto = photo
+                            if (keepSource && photo == null)
+                                error = if (ru) "Код найден, но фото кадра недоступно. Его можно добавить отдельно." else
+                                    "The code was found, but the frame could not be saved. You can add a photo separately."
+                        },
                         onError = { camera = false; error = it })
-                    TextButton(onClick = { camera = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Другой способ")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        TextButton(onClick = { camera = false }) { Text("Другой способ") }
+                        TextButton(onClick = { camera = false; manual = true; error = null }) {
+                            Text(if (ru) "Ввести вручную" else "Enter manually")
+                        }
                     }
                 }
-                old != null || draft != null -> WalletEditor(old, draft, busy, store, readIcon) { name, code, favorite, icon ->
+                old != null || draft != null || manual -> WalletEditor(old, draft, draftPhoto, manual, ru, busy,
+                    store, readIcon) { name, code, favorite, icon, photo ->
                     change {
-                        if (old == null) store.add(name, code, favorite, icon)
-                        else store.edit(old, name, favorite, icon)
+                        if (old == null) store.add(name, code, favorite, icon, photo)
+                        else store.edit(old, name, favorite, icon, photo)
                     }
                 }
-                adding -> WalletImport(busy, onScan = {
+                adding -> WalletImport(busy, ru, keepSource, { keepSource = it; if (!it) draftPhoto = null }, onManual = { manual = true; error = null }, onScan = {
                     error = null
                     // AndroidX returns synchronously if permission was already granted.
                     permission.launch(Manifest.permission.CAMERA)
@@ -263,12 +305,26 @@ internal fun WalletScreen(
                 ) {
                     HubIconTile(HubIcon.WALLET)
                     Text("Первая карта", style = MaterialTheme.typography.titleLarge)
+                    Text(if (ru) "Всего карт: 0" else "Total cards: 0",
+                        modifier = Modifier.testTag("wallet-count"), style = MaterialTheme.typography.bodySmall)
                     Text("Добавьте постоянный штрихкод или QR-код, чтобы показывать его без интернета.")
                     Button(onClick = { adding = true }) { Text("Добавить карту") }
                 }
-                else -> WalletList(list, busy, store, onShow = { selected = it.id.toString() },
-                    onFavorite = { card, favorite -> change { store.edit(card, card.name, favorite) } },
-                    onEdit = { error = null; editingId = it.id.toString() }, onRemove = { removing = it })
+                else -> {
+                    val visible = remember(list, query, ru) { list.searchWallet(query, if (ru) java.util.Locale.forLanguageTag("ru") else java.util.Locale.ENGLISH) }
+                    OutlinedTextField(query, { if (it.length <= 60) query = it }, singleLine = true,
+                        label = { Text(if (ru) "Поиск по названию" else "Search by name") },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)
+                            .testTag("wallet-search"))
+                    Text(if (ru) "Всего карт: ${list.size}" else "Total cards: ${list.size}",
+                        modifier = Modifier.padding(horizontal = HubSpacing.page, vertical = 4.dp).testTag("wallet-count"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (visible.isEmpty()) Text(if (ru) "Карты не найдены" else "No matching cards",
+                        Modifier.padding(HubSpacing.page))
+                    else WalletList(visible, busy, store, onShow = { selected = it.id.toString() },
+                        onFavorite = { card, favorite -> change { store.edit(card, card.name, favorite) } },
+                        onEdit = { error = null; editingId = it.id.toString() }, onRemove = { removing = it })
+                }
             }
         }
     }
@@ -294,7 +350,8 @@ internal fun WalletScreen(
 }
 
 @Composable
-private fun WalletImport(busy: Boolean, onScan: () -> Unit, onPick: () -> Unit) {
+private fun WalletImport(busy: Boolean, ru: Boolean, keepSource: Boolean, onRetain: (Boolean) -> Unit,
+    onManual: () -> Unit, onScan: () -> Unit, onPick: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(HubSpacing.page),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Только постоянные карты", style = MaterialTheme.typography.titleMedium)
@@ -311,7 +368,16 @@ private fun WalletImport(busy: Boolean, onScan: () -> Unit, onPick: () -> Unit) 
             Spacer(Modifier.width(10.dp))
             Text("Выбрать изображение")
         }
-        Text("QR, EAN-13, EAN-8, UPC-A и Code 128. Распознавание на телефоне. Фото не сохраняется.",
+        OutlinedButton(onClick = onManual, enabled = !busy, modifier = Modifier.fillMaxWidth()
+            .heightIn(min = 48.dp).testTag("wallet-manual")) {
+            Text(if (ru) "Ввести вручную" else "Enter manually")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(keepSource, onRetain, enabled = !busy, modifier = Modifier.testTag("wallet-retain-photo"))
+            Text(if (ru) "Сохранить копию фото на телефоне" else "Keep a photo copy on this phone")
+        }
+        Text(if (ru) "QR, EAN-13, EAN-8, UPC-A и Code 128. Фото по умолчанию не сохраняется и никуда не отправляется."
+            else "QR, EAN-13, EAN-8, UPC-A and Code 128. Photos are off by default and never uploaded.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -374,16 +440,24 @@ private fun FavoriteStar(
 
 @Composable
 private fun WalletEditor(
-    old: WalletCard?, draft: WalletCode?, busy: Boolean, store: WalletStore,
+    old: WalletCard?, draft: WalletCode?, draftPhoto: WalletLocalPhoto?, manual: Boolean, ru: Boolean,
+    busy: Boolean, store: WalletStore,
     readIcon: (ContentResolver, Uri) -> WalletThumbnail,
-    onSave: (String, WalletCode, Boolean, WalletIconChange) -> Unit
+    onSave: (String, WalletCode, Boolean, WalletIconChange, WalletPhotoChange) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember(old, draft) { mutableStateOf(old?.name.orEmpty()) }
-    var code by remember(old, draft) { mutableStateOf(old?.code ?: requireNotNull(draft)) }
+    var scanned by remember(old, draft) { mutableStateOf(old?.code ?: draft) }
+    var format by remember { mutableStateOf(CardFormat.EAN13) }
+    var payload by remember { mutableStateOf("") }
+    var formats by remember { mutableStateOf(false) }
+    val code = if (manual) remember(format, payload) { manualWalletCode(format, payload) } else scanned
     var favorite by remember(old, draft) { mutableStateOf(old?.favorite == true) }
     var icon by remember(old, draft) { mutableStateOf<WalletIconChange>(WalletIconChange.Keep) }
+    var photo by remember(old, draftPhoto) {
+        mutableStateOf<WalletPhotoChange>(draftPhoto?.let { WalletPhotoChange.Replace(it) } ?: WalletPhotoChange.Keep)
+    }
     var reading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     // A separate picker, scoped to this editor. An icon is never scanned as a card code.
@@ -403,15 +477,54 @@ private fun WalletEditor(
             }
         }
     }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && !reading && !busy) {
+            reading = true
+            problem = null
+            scope.launch {
+                try {
+                    photo = WalletPhotoChange.Replace(withContext(Dispatchers.IO) {
+                        readWalletPhotoWithCopy(context.contentResolver, uri, scan = false).image
+                    })
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    problem = if (ru) "Фото не прочитано. Выберите другое изображение до 16 МБ."
+                        else "Could not read this photo. Choose another image under 16 MB."
+                } finally { reading = false }
+            }
+        }
+    }
     val enabled = !busy && !reading
+    val hasPhoto = photo is WalletPhotoChange.Replace || (photo == WalletPhotoChange.Keep && old?.localPhotoId != null)
     val hasIcon = icon is WalletIconChange.Replace || (icon == WalletIconChange.Keep && old?.iconId != null)
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(HubSpacing.page),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(code.format.title, style = MaterialTheme.typography.titleMedium)
-        if (old == null) code.alternate()?.let { alternate ->
+        if (manual) {
+            Box {
+                OutlinedButton(onClick = { formats = true }, enabled = enabled,
+                    modifier = Modifier.testTag("wallet-manual-format")) {
+                    Text((if (ru) "Формат: " else "Format: ") + format.title)
+                }
+                DropdownMenu(expanded = formats, onDismissRequest = { formats = false }) {
+                    CardFormat.entries.forEach { choice ->
+                        DropdownMenuItem(text = { Text(choice.title) }, onClick = { format = choice; formats = false },
+                            modifier = Modifier.testTag("wallet-format-" + choice.name))
+                    }
+                }
+            }
+            val numeric = format in setOf(CardFormat.EAN8, CardFormat.EAN13, CardFormat.UPCA)
+            OutlinedTextField(payload, { if (it.length <= 2048) payload = it }, enabled = enabled,
+                singleLine = format != CardFormat.QR, minLines = 1, maxLines = if (format == CardFormat.QR) 4 else 1,
+                label = { Text(if (ru) "Номер или данные кода" else "Number or code contents") },
+                isError = payload.isNotEmpty() && code == null,
+                supportingText = { Text(manualFormatHint(format, ru)) },
+                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
+                modifier = Modifier.fillMaxWidth().testTag("wallet-manual-payload"))
+        } else Text(code?.format?.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
+        if (!manual && old == null) code?.alternate()?.let { alternate ->
             Text("Одинаковые полосы читаются как UPC-A или EAN-13. Выберите формат по числу цифр на карте.",
                 style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { code = alternate }, enabled = enabled) {
+            OutlinedButton(onClick = { scanned = alternate }, enabled = enabled) {
                 Text("Использовать " + alternate.format.title + " (" + alternate.payload.length + " цифр)")
             }
         }
@@ -439,11 +552,26 @@ private fun WalletEditor(
                 }
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = {
+                problem = null
+                try { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                catch (_: Exception) { problem = if (ru) "Не удалось открыть выбор фото." else "Could not open photo picker." }
+            }, enabled = enabled, modifier = Modifier.testTag("wallet-local-photo-pick")) {
+                Text(if (ru) { if (hasPhoto) "Заменить фото" else "Добавить фото" }
+                    else if (hasPhoto) "Replace photo" else "Add photo")
+            }
+            if (hasPhoto) TextButton(onClick = { photo = WalletPhotoChange.Remove }, enabled = enabled,
+                modifier = Modifier.testTag("wallet-local-photo-remove")) { Text(if (ru) "Убрать фото" else "Remove photo") }
+        }
+        if (hasPhoto) Text(if (ru) "Копия фото хранится только на этом телефоне."
+            else "This photo copy stays on this phone.", style = MaterialTheme.typography.bodySmall)
         if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("wallet-icon-error")) }
         Text("Сохранится только миниатюра на этом телефоне. Без значка будет первая буква названия.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = { onSave(name, code, favorite, icon) }, enabled = enabled && validCardName(name),
+        Button(onClick = { code?.let { onSave(name, it, favorite, icon, photo) } },
+            enabled = enabled && code != null && validCardName(name),
             modifier = Modifier.fillMaxWidth().testTag("wallet-save")) {
             Text("Сохранить")
         }
@@ -497,11 +625,18 @@ private fun WalletList(
 }
 
 @Composable
-private fun WalletDisplay(card: WalletCard, onBack: () -> Unit) {
+private fun WalletDisplay(card: WalletCard, bright: Boolean, onBright: (Boolean) -> Unit,
+    onPhoto: (() -> Unit)?, onBack: () -> Unit) {
+    WalletFullscreenBrightness(bright)
+    val ru = LocalConfiguration.current.locales[0].language == "ru"
     val matrix = remember(card) { runCatching { card.code.modules() }.getOrNull() }
     Surface(Modifier.fillMaxSize().testTag("wallet-viewer"), color = Color.White, contentColor = Color.Black) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            HubHeader(card.name, onBack = onBack)
+            HubHeader(card.name, onBack = onBack) {
+                val brightness = if (ru) "Повышенная яркость" else "Boost brightness"
+                Switch(checked = bright, onCheckedChange = onBright,
+                    modifier = Modifier.testTag("wallet-brightness").semantics { contentDescription = brightness })
+            }
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 if (matrix != null) {
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -522,6 +657,24 @@ private fun WalletDisplay(card: WalletCard, onBack: () -> Unit) {
             }
             Text(card.code.format.title, modifier = Modifier.align(Alignment.CenterHorizontally).padding(14.dp),
                 style = MaterialTheme.typography.bodyMedium)
+            if (onPhoto != null) TextButton(onClick = onPhoto, modifier = Modifier.align(Alignment.CenterHorizontally)
+                .testTag("wallet-view-local-photo")) { Text(if (ru) "Фото карты" else "Card photo") }
+        }
+    }
+}
+
+@Composable
+private fun WalletPhotoDisplay(store: WalletStore, id: java.util.UUID, ru: Boolean, onBack: () -> Unit) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, store, id) { value = store.localPhoto(id) }
+    Surface(Modifier.fillMaxSize().testTag("wallet-local-photo")) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            HubHeader(if (ru) "Фото карты" else "Card photo", onBack = onBack)
+            Box(Modifier.fillMaxSize().padding(HubSpacing.page), contentAlignment = Alignment.Center) {
+                bitmap?.let {
+                    Image(it.asImageBitmap(), if (ru) "Фото карты" else "Card photo", Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+                } ?: Text(if (ru) "Фото отсутствует или не читается." else "Photo is missing or unreadable.")
+            }
         }
     }
 }

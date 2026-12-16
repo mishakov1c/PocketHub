@@ -71,6 +71,23 @@ class WalletCodeTest {
         assertNull(decodeCode(ByteArray(200 * 200), 200, 200))
     }
 
+    @Test fun manualEntryRejectsWrongLengthsAndChecksumsWithoutNormalizingInput() {
+        val good = mapOf(CardFormat.EAN13 to "0036000291452", CardFormat.EAN8 to "96385074",
+            CardFormat.UPCA to "036000291452", CardFormat.CODE128 to "  000AB-1 ",
+            CardFormat.QR to "  0001 Кириллица ")
+        good.forEach { (format, input) ->
+            val typed = requireNotNull(manualWalletCode(format, input))
+            assertEquals(input, typed.payload)
+            assertEquals(format, typed.format)
+            assertEquals(WalletCode(format, input).modules(), typed.modules())
+        }
+        for ((kind, malformed) in listOf(CardFormat.EAN8 to "96385075", CardFormat.EAN13 to "003600029145",
+            CardFormat.UPCA to " 036000291452", CardFormat.UPCA to "０36000291452",
+            CardFormat.CODE128 to "Я", CardFormat.QR to "otpauth://synthetic")) {
+            assertNull(manualWalletCode(kind, malformed))
+        }
+    }
+
     @Test fun code128DoesNotConfuseFunctionSymbolsWithDigitsOrChecksum() {
         assertTrue(plainCode128(byteArrayOf(105, 96, 97, 98, 99, 102, 106)))
         assertFalse(plainCode128(byteArrayOf(104, 96, 12, 72, 106)))

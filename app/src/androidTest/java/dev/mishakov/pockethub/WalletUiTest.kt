@@ -15,6 +15,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
@@ -96,6 +99,84 @@ class WalletUiTest {
             // This test never runs against an existing icon folder. Only synthetic thumbnails were added.
             File(app.noBackupFilesDir, "wallet-icons").delete()
         }
+    }
+
+    @Test fun manualCardValidatesAndBrightnessRestoresOnExitAndPause() = isolated {
+        val prefs = app.getSharedPreferences("wallet-display-ui", 0)
+        assertTrue(!prefs.contains("fullscreen-bright"))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { it.window.attributes = it.window.attributes.apply { screenBrightness = 0.37f } }
+                toggle(true)
+                compose.onNodeWithText("Кошелёк").performScrollTo().performClick()
+                waitFor("add")
+                tag("add").performClick()
+                tag("manual").performScrollTo().performClick()
+                tag("name").performScrollTo().performTextInput("Синтетическая карта")
+                tag("manual-payload").performTextInput("0036000291453")
+                tag("save").performScrollTo().assertIsNotEnabled()
+                tag("manual-payload").performScrollTo().performTextClearance()
+                tag("manual-payload").performTextInput("0036000291452")
+                tag("save").performScrollTo().assertIsEnabled().performClick()
+                waitFor("open-0")
+                assertEquals("0036000291452", runBlocking { WalletStore(app).load().single().code.payload })
+                tag("count").assertTextEquals("Всего карт: 1")
+                tag("search").performTextInput("несуществующее")
+                waitFor("search")
+                tag("open-0").assertDoesNotExist()
+                tag("search").performTextClearance()
+                waitFor("open-0")
+                tag("open-0").performClick()
+                waitFor("symbol")
+                compose.waitUntil(10_000) {
+                    var applied = false
+                    scenario.onActivity { applied = it.window.attributes.screenBrightness == 1f }
+                    applied
+                }
+                tag("brightness").performClick()
+                scenario.onActivity { assertEquals(0.37f, it.window.attributes.screenBrightness, 0.001f) }
+                tag("brightness").performClick()
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+                scenario.onActivity { assertEquals(0.37f, it.window.attributes.screenBrightness, 0.001f) }
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                back()
+                scenario.onActivity { assertEquals(0.37f, it.window.attributes.screenBrightness, 0.001f) }
+            }
+        } finally { check(prefs.edit().remove("fullscreen-bright").commit()) }
+    }
+
+    @Test fun localPhotoIsPrivateOptionalAndDoesNotLeaveWalletOrReachWear() {
+        val folder = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "wallet-local-photo-ci").toFile()
+        try {
+            val store = WalletStore(File(folder, WalletStore.FILENAME))
+            val source = Bitmap.createBitmap(48, 36, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+            val image = try { dev.mishakov.pockethub.wallet.WalletLocalPhoto.sanitized(source) } finally { source.recycle() }
+            runBlocking {
+                val first = store.add("Синтетическая", WalletCode(CardFormat.EAN8, "96385074"), true,
+                    photo = dev.mishakov.pockethub.wallet.WalletPhotoChange.Replace(image)).single()
+                val photoId = requireNotNull(first.localPhotoId)
+                val bitmap = requireNotNull(store.localPhoto(photoId))
+                assertEquals(48, bitmap.width)
+                assertEquals(36, bitmap.height)
+                bitmap.recycle()
+                val outbound = store.privateJournal.snapshot().records.single().value
+                assertNull(outbound!!.icon)
+                val wear = store.favoriteSnapshot(java.util.Locale.ROOT).bytes().decodeToString()
+                assertTrue("96385074" in wear)
+                assertFalse(photoId.toString() in wear || "photo" in wear.lowercase())
+                val replaced = store.edit(first, first.name, first.favorite,
+                    photo = dev.mishakov.pockethub.wallet.WalletPhotoChange.Replace(image)).single()
+                assertEquals(first.id, replaced.id)
+                assertEquals(first.updatedAt, replaced.updatedAt)
+                assertNotEquals(photoId, replaced.localPhotoId)
+                assertNull(store.localPhoto(photoId))
+                val removed = store.edit(replaced, replaced.name, replaced.favorite,
+                    photo = dev.mishakov.pockethub.wallet.WalletPhotoChange.Remove).single()
+                assertNull(removed.localPhotoId)
+                assertNull(store.localPhoto(requireNotNull(replaced.localPhotoId)))
+                assertEquals("96385074", store.load().single().code.payload)
+            }
+        } finally { folder.deleteRecursively() }
     }
 
     @Test fun optInReopenRenameDisableAndConfirmedDelete() = isolated {

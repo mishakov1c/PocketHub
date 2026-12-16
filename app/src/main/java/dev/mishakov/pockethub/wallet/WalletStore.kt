@@ -23,7 +23,8 @@ internal class WalletCard(
     val code: WalletCode,
     val updatedAt: Instant,
     val favorite: Boolean = false,
-    val iconId: UUID? = null
+    val iconId: UUID? = null,
+    val localPhotoId: UUID? = null
 ) {
     override fun toString() = "WalletCard([redacted])"
 }
@@ -66,6 +67,15 @@ internal class WalletStore(
 
     private val icons get() = File(requireNotNull(file.parentFile), "wallet-icons")
     private fun iconFile(id: UUID) = File(icons, "$id.png")
+    private val localPhotos get() = File(requireNotNull(file.parentFile), "wallet-local-photos")
+    private fun localPhotoFile(id: UUID) = File(localPhotos, "$id.jpg")
+
+    suspend fun localPhoto(id: UUID): Bitmap? = withContext(Dispatchers.IO) {
+        try { localPhotoFile(id).inputStream().use(::readStoredWalletPhoto) }
+        catch (_: java.io.IOException) { null }
+        catch (_: IllegalArgumentException) { null }
+        catch (_: SecurityException) { null }
+    }
 
     suspend fun load(): List<WalletCard> = transaction()
 
@@ -79,8 +89,9 @@ internal class WalletStore(
     }
 
     suspend fun add(
-        name: String, code: WalletCode, favorite: Boolean = false, icon: WalletIconChange = WalletIconChange.Keep
-    ): List<WalletCard> = transaction(icon) { array, _, iconId ->
+        name: String, code: WalletCode, favorite: Boolean = false, icon: WalletIconChange = WalletIconChange.Keep,
+        photo: WalletPhotoChange = WalletPhotoChange.Keep
+    ): List<WalletCard> = transaction(icon, photo) { array, _, iconId, localPhotoId ->
         require(validCardName(name))
         code.modules() // A card must be displayable before committing it.
         array.put(
@@ -89,6 +100,7 @@ internal class WalletStore(
                 .put("updatedAtUtc", Instant.now().toString()).apply {
                     if (favorite) put("favorite", true)
                     if (iconId != null) put("iconId", iconId.toString())
+                    if (localPhotoId != null) put("localPhotoId", localPhotoId.toString())
                 }
         )
     }
@@ -96,28 +108,36 @@ internal class WalletStore(
     suspend fun rename(card: WalletCard, name: String) = edit(card, name, card.favorite)
 
     suspend fun edit(
-        card: WalletCard, name: String, favorite: Boolean, icon: WalletIconChange = WalletIconChange.Keep
-    ): List<WalletCard> = transaction(icon) { array, cards, iconId ->
+        card: WalletCard, name: String, favorite: Boolean, icon: WalletIconChange = WalletIconChange.Keep,
+        photo: WalletPhotoChange = WalletPhotoChange.Keep
+    ): List<WalletCard> = transaction(icon, photo) { array, cards, iconId, localPhotoId ->
         require(validCardName(name))
         // Pre-cloud wallets may have gained an optional decoration since this
         // metadata-only edit began. Keep it verbatim; never apply this exception
         // to synchronized cards, replacement, removal or deletion.
         val keepDecoration = icon == WalletIconChange.Keep && !journalFile.attached()
         val index = cards.indexForEdit(card, keepDecoration)
+        if (photo != WalletPhotoChange.Keep && cards[index].localPhotoId != card.localPhotoId) throw CardChanged()
+        val sharedEdit = name.trim() != card.name || favorite != card.favorite || icon != WalletIconChange.Keep
         val stamp = maxOf(Instant.now(), card.updatedAt.plusMillis(1))
         array.getJSONObject(index).apply {
-            if (name != card.name) put("name", name.trim())
-            put("updatedAtUtc", stamp.toString())
+            if (name.trim() != card.name) put("name", name.trim())
+            if (sharedEdit) put("updatedAtUtc", stamp.toString())
             if (favorite) put("favorite", true) else remove("favorite")
             when (icon) {
                 WalletIconChange.Keep -> Unit
                 WalletIconChange.Remove -> remove("iconId")
                 is WalletIconChange.Replace -> put("iconId", requireNotNull(iconId).toString())
             }
+            when (photo) {
+                WalletPhotoChange.Keep -> Unit
+                WalletPhotoChange.Remove -> remove("localPhotoId")
+                is WalletPhotoChange.Replace -> put("localPhotoId", requireNotNull(localPhotoId).toString())
+            }
         }
     }
 
-    suspend fun delete(card: WalletCard): List<WalletCard> = transaction(deleteId = card.id) { array, cards, _ ->
+    suspend fun delete(card: WalletCard): List<WalletCard> = transaction(deleteId = card.id) { array, cards, _, _ ->
         array.remove(cards.indexForEdit(card))
     }
 
@@ -158,8 +178,9 @@ internal class WalletStore(
 
     private suspend fun transaction(
         icon: WalletIconChange = WalletIconChange.Keep,
+        photo: WalletPhotoChange = WalletPhotoChange.Keep,
         deleteId: UUID? = null,
-        change: ((JSONArray, List<WalletCard>, UUID?) -> Unit)? = null
+        change: ((JSONArray, List<WalletCard>, UUID?, UUID?) -> Unit)? = null
     ): List<WalletCard> = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val root = read()
@@ -168,18 +189,16 @@ internal class WalletStore(
             if (change == null) current.asReversed() else {
                 val replacement = icon as? WalletIconChange.Replace
                 val id = replacement?.let { UUID.randomUUID() }
-                change(array, current, id)
+                val image = photo as? WalletPhotoChange.Replace
+                val photoId = image?.let { UUID.randomUUID() }
+                change(array, current, id, photoId)
                 val result = array.cards()
                 val bytes = root.toString().encodeToByteArray(throwOnInvalidSequence = true)
                 require(bytes.size <= MAX_BYTES)
                 // Publish a fresh immutable thumbnail before its UUID. A failed wallet commit
                 // leaves the old reference and file intact. Never derive paths from a URI.
                 val fresh = id?.let { iconFile(it) }
-                if (fresh != null) {
-                    check(icons.isDirectory || icons.mkdirs())
-                    check(!fresh.exists())
-                    writeAtomically(fresh, requireNotNull(replacement).image.bytes())
-                }
+                val newPhoto = photoId?.let { localPhotoFile(it) }
                 journalGeneration++
                 val previous = if (journalFile.attached()) try {
                     journalFile.current(documentDigest())
@@ -191,6 +210,16 @@ internal class WalletStore(
                 } else null
                 var published = false
                 try {
+                    if (fresh != null) {
+                        check(icons.isDirectory || icons.mkdirs())
+                        check(!fresh.exists())
+                        writeAtomically(fresh, requireNotNull(replacement).image.bytes())
+                    }
+                    if (newPhoto != null) {
+                        check(localPhotos.isDirectory || localPhotos.mkdirs())
+                        check(!newPhoto.exists())
+                        writeAtomically(newPhoto, requireNotNull(image).photo.bytes())
+                    }
                     if (previous == null) {
                         writeAtomically(file, bytes)
                         published = true
@@ -200,20 +229,30 @@ internal class WalletStore(
                             writeAtomically(file, bytes)
                             published = true
                         }
-                        if (next.active) runCatching { schedule() }
+                        if (next != previous && next.active) runCatching { schedule() }
                     }
                 } catch (e: Exception) {
-                    if (!published) fresh?.delete()
+                    if (!published) {
+                        fresh?.delete()
+                        newPhoto?.delete()
+                    }
                     throw e
                 }
                 generation.value++
                 val live = result.mapNotNullTo(hashSetOf()) { it.iconId }
                 current.mapNotNull { it.iconId }.filterNot { it in live }.forEach { iconFile(it).delete() }
+                removeDetachedPhotos(current, result)
                 result.asReversed()
             }
         }
     }
 
+    private fun removeDetachedPhotos(old: List<WalletCard>, active: List<WalletCard>) {
+        val live = active.mapNotNullTo(hashSetOf()) { it.localPhotoId }
+        old.mapNotNull { it.localPhotoId }.filterNot { it in live }.forEach { localPhotoFile(it).delete() }
+    }
+
+    // Cloud equality deliberately excludes handset-only localPhotoId.
     private fun WalletCard.sameContent(other: WalletCard, keepDecoration: Boolean = false) =
         id == other.id && updatedAt == other.updatedAt && name == other.name &&
             code.format == other.code.format && code.payload == other.code.payload &&
@@ -248,6 +287,7 @@ internal class WalletStore(
             value = null
         } else {
             require(removed.isEmpty())
+            if (changed.isEmpty()) return before
             val row = changed.single()
             target = row.id
             val position = before.visible[target]?.position ?:
@@ -345,6 +385,7 @@ internal class WalletStore(
             }
             val live = ready.mapNotNullTo(hashSetOf()) { it.iconId }
             old.mapNotNull { it.iconId }.filterNot { it in live }.forEach { iconFile(it).delete() }
+            removeDetachedPhotos(old, ready)
             generation.value++
             true
         }
@@ -377,8 +418,16 @@ internal class WalletStore(
             val icon = (card.opt("iconId") as? String)?.takeIf { it.length == 36 }?.let { value ->
                 runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString() == value }
             }
+            val localPhoto = (card.opt("localPhotoId") as? String)?.takeIf { it.length == 36 }?.let { value ->
+                runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString() == value }
+            }
             WalletCard(id, name, WalletCode(format, card.get("payload") as String),
-                Instant.parse(card.get("updatedAtUtc") as String), favorite, icon)
+                Instant.parse(card.get("updatedAtUtc") as String), favorite, icon, localPhoto)
         }
     }
+}
+
+internal fun List<WalletCard>.searchWallet(query: String, locale: Locale): List<WalletCard> {
+    val needle = query.trim().lowercase(locale)
+    return if (needle.isEmpty()) this else filter { needle in it.name.lowercase(locale) }
 }
