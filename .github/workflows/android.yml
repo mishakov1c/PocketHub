@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
+    branches: ['feature/sync-integration', 'feature/workout-exercise-identity', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
   workflow_dispatch:
     inputs:
       publish_beta:
