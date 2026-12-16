@@ -55,6 +55,7 @@ internal class ReminderCloudSync(
                     true
                 }
                 if (cleared) {
+                    dev.mishakov.pockethub.sync.push.ReminderPushLink.revoke(context)
                     ReminderSyncJob.setEnabled(context, false)
                     ReminderSyncJob.cancelConflictDelivery(context)
                     SyncHealth.prefs(context).edit().clear().apply()
