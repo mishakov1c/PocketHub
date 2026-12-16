@@ -147,6 +147,40 @@ class WorkoutCloudTest {
         assertEquals(1, events().count { it.payload == null })
     }
 
+    @Test fun removingSetsOnEachReplicaNeverResurrectsTheirOldOrder() = runBlocking {
+        val otherStore = WorkoutStore(File(folder.root, "set-peer.json"))
+        val initial = store.save(WorkoutDraft(rows = listOf(
+            WorkoutRow("Fixture press", listOf("10", "11", "12", "13"), "4"),
+            WorkoutRow("Fixture squat", listOf("20"))
+        ))).single()
+        val mine = client()
+        mine.confirm(mine.preview())
+        val other = client(otherStore)
+        other.confirm(other.preview())
+        suspend fun remove(local: WorkoutStore, position: Int) {
+            val draft = local.load().single().edit()
+            local.save(draft.copy(rows = listOf(draft.rows[0].removeSet(position), draft.rows[1])))
+        }
+        remove(store, 1)
+        mine.synchronize()
+        other.synchronize()
+        assertEquals(listOf(10, 12, 13), otherStore.load().single().entries[0].sets.map(WorkoutSet::reps))
+        remove(otherStore, 0)
+        other.synchronize()
+        mine.synchronize()
+        repeat(2) {
+            assertEquals(0, mine.synchronize().sent)
+            assertEquals(0, other.synchronize().sent)
+        }
+        for (local in listOf(store, otherStore)) {
+            val after = local.load().single()
+            assertEquals(initial.id, after.id)
+            assertEquals(listOf(12, 13), after.entries[0].sets.map(WorkoutSet::reps))
+            assertEquals(initial.entries[1], after.entries[1])
+        }
+        assertEquals(3, events().size)
+    }
+
     @Test fun firstSameUuidDifferentContentsConflictAndExplicitResolutionJoinsBoth() = runBlocking {
         val a = fixture.first()
         dir.add(a)
