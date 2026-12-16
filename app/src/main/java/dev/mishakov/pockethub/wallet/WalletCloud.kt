@@ -72,10 +72,12 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
     private suspend fun guard(expected: WalletJournal) {
         currentCoroutineContext().ensureActive()
         require(expected.pin == null || expected.pin == pin)
-        require(space.pin == pin && disk.matches(expected))
+        require(space.pin == pin)
+        if (!disk.matches(expected)) throw WalletPreviewChanged()
         space.checkIdentity()
         currentCoroutineContext().ensureActive()
-        require(space.pin == pin && disk.matches(expected))
+        require(space.pin == pin)
+        if (!disk.matches(expected)) throw WalletPreviewChanged()
     }
 
     private suspend fun list(area: WalletArea): Set<String>? {
@@ -150,13 +152,15 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
 
     suspend fun enable(preview: WalletPreview): WalletJournal = serial.withLock {
         val before = preview.before
-        require(preview.owner === this && !before.active)
-        inspect(before, initial = true).use { current ->
-            require(current.fingerprint == preview.fingerprint)
-            current.merge(before, pin)
+        walletEnableStep(WalletEnableStep.RECHECK) {
+            require(preview.owner === this && !before.active)
+            inspect(before, initial = true).use { current ->
+                if (current.fingerprint != preview.fingerprint) throw WalletPreviewChanged()
+                current.merge(before, pin)
+            }
         }
         var newKey: String? = null
-        if (preview.createsKey) {
+        if (preview.createsKey) walletEnableStep(WalletEnableStep.FOLDERS) {
             require(before.pin == null)
             for (area in WalletArea.entries) {
                 guard(before)
@@ -166,32 +170,38 @@ internal class WalletCloud(private val disk: WalletJournalPort, private val spac
                 }
             }
         }
-        // Before the first key or consent commit, exercise BOTH locations. A
-        // provider may implement conditional create differently between folders.
-        for (area in WalletArea.entries) {
-            guard(before)
-            space.verifyCreateOnly(area)
-        }
-        if (preview.createsKey) {
-            // A concurrent first pairing may already have supplied a valid root.
-            // A non-empty history, even on a brand-new phone, NEVER causes regeneration.
-            inspect(before, initial = true).use { view ->
-                require(view.records.isEmpty())
-                if (view.keys.isEmpty()) WalletKey.fresh(pin.space).use { key ->
-                    newKey = key.name
-                    publish(before, WalletArea.KEYS, key.name, key.export())
-                }
+        // Prove that neither remote folder permits overwriting before any
+        // new cloud key is created or local consent committed.
+        walletEnableStep(WalletEnableStep.CONDITIONAL_WRITE) {
+            for (area in WalletArea.entries) {
+                guard(before)
+                space.verifyCreateOnly(area)
             }
         }
-        val enabled = inspect(before, initial = false).use { view ->
-            require(view.fingerprint.hashes == preview.fingerprint.hashes)
-            require(view.keys.keys.containsAll(preview.fingerprint.keys.orEmpty()))
-            newKey?.let { require(it in view.keys) }
-            view.merge(before, pin)
+        val enabled = walletEnableStep(WalletEnableStep.KEYS) {
+            if (preview.createsKey) {
+                // A concurrent first pairing may already have supplied a valid root.
+                // A non-empty history, even on a brand-new phone, NEVER causes regeneration.
+                inspect(before, initial = true).use { view ->
+                    require(view.records.isEmpty())
+                    if (view.keys.isEmpty()) WalletKey.fresh(pin.space).use { key ->
+                        newKey = key.name
+                        publish(before, WalletArea.KEYS, key.name, key.export())
+                    }
+                }
+            }
+            inspect(before, initial = false).use { view ->
+                require(view.fingerprint.hashes == preview.fingerprint.hashes)
+                require(view.keys.keys.containsAll(preview.fingerprint.keys.orEmpty()))
+                newKey?.let { require(it in view.keys) }
+                view.merge(before, pin)
+            }
         }
-        guard(before)
-        check(disk.commit(before, enabled))
-        exchange(enabled)
+        walletEnableStep(WalletEnableStep.CONSENT) {
+            guard(before)
+            check(disk.commit(before, enabled))
+        }
+        walletEnableStep(WalletEnableStep.FIRST_EXCHANGE) { exchange(enabled) }
     }
 
     // This is a local operation even if the network is missing or credentials have changed.

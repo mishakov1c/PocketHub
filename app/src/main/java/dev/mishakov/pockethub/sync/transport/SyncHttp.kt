@@ -14,9 +14,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+internal class SyncHttpStatusException(val status: Int) : IOException("Cloud request failed: HTTP $status")
+
 internal class SyncHttpResponse(val status: Int, val body: String) {
     fun expect(vararg accepted: Int): SyncHttpResponse {
-        if (status !in accepted) throw IOException("Cloud request failed: HTTP $status")
+        if (status !in accepted) throw SyncHttpStatusException(status)
         return this
     }
 }

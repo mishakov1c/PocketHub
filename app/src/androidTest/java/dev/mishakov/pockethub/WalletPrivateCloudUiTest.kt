@@ -91,7 +91,11 @@ class WalletPrivateCloudUiTest {
             checkIdentity()
             return areas[area]?.keys?.toList()
         }
-        override suspend fun verifyCreateOnly(area: WalletArea) = checkIdentity()
+        var rejectWrites = false
+        override suspend fun verifyCreateOnly(area: WalletArea) {
+            checkIdentity()
+            if (rejectWrites) throw WalletConditionalWriteUnverified()
+        }
         override suspend fun createFolder(area: WalletArea) {
             checkIdentity()
             areas.getOrPut(area) { linkedMapOf() }
@@ -218,6 +222,35 @@ class WalletPrivateCloudUiTest {
             }
             assertEquals(before, memory.requests)
             assertEquals(4, memory.events.size)
+        }
+    }
+
+    @Test fun sixLocalCardsRemainIntactWhenCloudCannotGuaranteeCreateOnly() = isolated { local, _ ->
+        val memory = Memory().apply { rejectWrites = true }
+        val connection = WalletConnection("Mail.ru fixture", memory)
+        val controller = WalletController(local, { connection })
+        runBlocking { repeat(6) { local.add("Synthetic " + it, WalletCode(CardFormat.EAN8, "96385074")) } }
+        val before = runBlocking { local.load().map { Triple(it.id, it.name, it.code.payload) } }
+        assertEquals(6, before.size)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent {
+                PocketHubTheme(false) { WalletScreen(onBack = {}, local = local, transfer = controller) }
+            } }
+            open()
+            tap("check")
+            tap("preview")
+            scroll("previewed")
+            tap("enable")
+            scroll("error")
+            compose.onNode(hasTestTag("wallet-cloud-error") and (hasText("Sync remains off", substring = true) or
+                hasText("Обмен не включён", substring = true))).assertIsDisplayed()
+            compose.onNode(hasTestTag("wallet-cloud-error") and (hasText("checking that writes cannot replace files", substring = true) or
+                hasText("проверка записи без перезаписи", substring = true))).assertIsDisplayed()
+            compose.onNode(hasTestTag("wallet-cloud-error") and hasText("96385074", substring = true)).assertDoesNotExist()
+            assertFalse(runBlocking { controller.status().active })
+            assertFalse(local.hasPrivateJournal())
+            assertTrue(memory.areas.values.all { it.isEmpty() })
+            assertEquals(before, runBlocking { local.load().map { Triple(it.id, it.name, it.code.payload) } })
         }
     }
 
