@@ -26,7 +26,7 @@ device.timer_switch("true", device.open_timer_settings(code))
 def voice_off(nodes):
     for node in nodes:
         if (node.get("package") == device.PACKAGE
-                and node.get("content-desc") == "Голос Табаты: Дмитрий"
+                and any(child.get("content-desc") == "Голос Табаты: Дмитрий" for child in node.iter("node"))
                 and node.get("checkable") == "true" and node.get("checked") == "false"):
             return node
     return None
