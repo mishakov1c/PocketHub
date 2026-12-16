@@ -165,8 +165,23 @@ def seed_workout():
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     for position, text in enumerate(("CITest", "7", "2")):
         tap(wait_for_ui(workout_fields)[position])
+
+        def focused_value(nodes, expected=None):
+            fields = workout_fields(nodes)
+            if fields is None:
+                return None
+            field = fields[position]
+            if field.get("focused") != "true" or (expected is not None and field.get("text") != expected):
+                return None
+            return field
+
+        # On older release builds a tap can return before Compose moves input
+        # focus. Verify both focus and persisted editor text before saving.
+        wait_for_ui(focused_value)
         adb("shell", "input", "text", text)
+        wait_for_ui(lambda nodes: focused_value(nodes, text))
     tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить")))
+    wait_for_ui(lambda nodes: label(nodes, "Записать тренировку"))
     verify_workout()
 
 
