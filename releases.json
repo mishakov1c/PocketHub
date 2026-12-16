@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.18",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- При ошибке включения облачного Кошелька видны этап и безопасная причина, без паролей, токенов, путей или данных карт.\n- Защита от перезаписи и шифрование не менялись. Эта бета помогает выяснить причину, а не исправляет сбой Mail.ru.\n\n## English\n\n- Wallet now identifies the stage and safe reason when cloud sync cannot be enabled. No credentials, paths or card details are shown.\n- Overwrite protection and encryption are unchanged. This is diagnostics, not a Mail.ru fix.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.18.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.18/PocketHub-0.50.0-beta.18.apk",
+          "size": 14849928,
+          "digest": "sha256:cbfedc8d87f52dde270d5f274c89c4979d6331729e6cdf58a3162dda9ca6a47c"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.17",
       "draft": false,
       "prerelease": true,
