@@ -96,6 +96,55 @@ class WorkoutStoreTest {
         assertEquals("s", retained.getJSONArray("sets").getJSONObject(0).getString("extraSet"))
     }
 
+    @Test fun arbitraryRemovalKeepsOriginalSetMetadataAndNeverReinsertsIt() = runBlocking {
+        for (removed in 0..2) {
+            file.delete()
+            store.save(draft().copy(rows = listOf(WorkoutRow("А", listOf("10", "11", "12"), "4"), WorkoutRow("Б", listOf("9")))))
+            val raw = JSONObject(file.readText())
+            val sets = raw.getJSONArray("workouts").getJSONObject(0).getJSONArray("entries").getJSONObject(0).getJSONArray("sets")
+            for (position in 0..2) sets.getJSONObject(position).put("originFixture", position)
+            file.writeText(raw.toString())
+            val original = store.load().single()
+            val edit = original.edit()
+            val changed = edit.rows.first().removeSet(removed).appendSet().let {
+                it.copy(repetitions = it.repetitions.dropLast(1) + "20")
+            }
+            assertEquals(listOf(original), store.load()) // Cancelling a draft leaves the wire image unchanged.
+            val saved = store.save(edit.copy(rows = listOf(changed, edit.rows.last()))).single()
+            assertEquals(original.id, saved.id)
+            assertEquals(original.entries.last(), saved.entries.last())
+            val indices = (0..2).filter { it != removed }
+            assertEquals(indices.map { 10 + it } + 20, saved.entries.first().sets.map(WorkoutSet::reps))
+            val encoded = JSONObject(store.snapshot()).getJSONArray("workouts").getJSONObject(0)
+                .getJSONArray("entries").getJSONObject(0).getJSONArray("sets")
+            assertEquals(indices, (0..1).map { encoded.getJSONObject(it).getInt("originFixture") })
+            assertFalse(encoded.getJSONObject(2).has("originFixture"))
+            assertEquals(listOf(saved), store.load())
+        }
+    }
+
+    @Test fun replacingOnlySetInMixedLoadRowDoesNotBorrowAdjacentMetadata() = runBlocking {
+        store.save(draft())
+        val raw = JSONObject(file.readText())
+        val sets = raw.getJSONArray("workouts").getJSONObject(0).getJSONArray("entries").getJSONObject(0)
+            .getJSONArray("sets")
+        sets.getJSONObject(0).put("originFixture", "left")
+        sets.getJSONObject(1).put("originFixture", "right").put("weightGrams", 750)
+        file.writeText(raw.toString())
+        val original = store.load().single()
+        val edit = original.edit()
+        val empty = edit.rows.first().removeSet(0)
+        assertFalse(empty.valid)
+        assertEquals(listOf(""), empty.repetitions)
+        val saved = store.save(edit.copy(rows = listOf(empty.copy(repetitions = listOf("14"))) + edit.rows.drop(1))).single()
+        assertEquals(original.id, saved.id)
+        assertEquals(WorkoutSet(14, 4250), saved.entries[0].sets.single())
+        assertEquals(WorkoutSet(6, 750), saved.entries[1].sets.single())
+        val rows = JSONObject(store.snapshot()).getJSONArray("workouts").getJSONObject(0).getJSONArray("entries")
+        assertFalse(rows.getJSONObject(0).getJSONArray("sets").getJSONObject(0).has("originFixture"))
+        assertEquals("right", rows.getJSONObject(1).getJSONArray("sets").getJSONObject(0).getString("originFixture"))
+    }
+
     @Test fun concurrentInstancesDoNotLoseAWorkout() = runBlocking {
         val a = draft()
         val b = draft()
