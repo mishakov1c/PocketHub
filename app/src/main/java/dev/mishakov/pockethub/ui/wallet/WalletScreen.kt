@@ -185,6 +185,7 @@ internal fun WalletScreen(
     }
 
     val shown = cards?.firstOrNull { it.id.toString() == selected }
+    val setWindowBrightness = WalletFullscreenBrightness(bright && shown != null && !showingPhoto)
     // Screenshots are intentional for the list, displayed code and cloud status/preview.
     // An editor, import/camera or destructive action still holds its own protection.
     ProtectWalletWindow(!cloud && (adding || camera || editingId != null || removing != null || showingPhoto))
@@ -195,7 +196,10 @@ internal fun WalletScreen(
             manual -> { manual = false; error = null }
             adding || editing != null -> closeEditor()
             showingPhoto -> showingPhoto = false
-            shown != null -> selected = null
+            shown != null -> {
+                setWindowBrightness(false)
+                selected = null
+            }
             else -> onBack()
         }
     }
@@ -208,9 +212,13 @@ internal fun WalletScreen(
         val photo = shown.localPhotoId
         if (showingPhoto && photo != null) WalletPhotoDisplay(store, photo, ru, ::back)
         else WalletDisplay(shown, bright, {
+            setWindowBrightness(it)
             bright = it
             walletUi.edit().putBoolean("fullscreen-bright", it).apply()
-        }, if (photo != null) ({ showingPhoto = true }) else null, ::back)
+        }, if (photo != null) ({
+            setWindowBrightness(false)
+            showingPhoto = true
+        }) else null, ::back)
         return
     }
     LaunchedEffect(shown) { showingPhoto = false }
@@ -628,7 +636,6 @@ private fun WalletList(
 @Composable
 private fun WalletDisplay(card: WalletCard, bright: Boolean, onBright: (Boolean) -> Unit,
     onPhoto: (() -> Unit)?, onBack: () -> Unit) {
-    val setWindowBrightness = WalletFullscreenBrightness(bright)
     val ru = LocalConfiguration.current.locales[0].language == "ru"
     val matrix = remember(card) { runCatching { card.code.modules() }.getOrNull() }
     Surface(Modifier.fillMaxSize().testTag("wallet-viewer"), color = Color.White, contentColor = Color.Black) {
@@ -636,10 +643,7 @@ private fun WalletDisplay(card: WalletCard, bright: Boolean, onBright: (Boolean)
             HubHeader(card.name, onBack = onBack) {
                 val brightness = if (ru) "Повышенная яркость" else "Boost brightness"
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Switch(checked = bright, onCheckedChange = {
-                        setWindowBrightness(it)
-                        onBright(it)
-                    },
+                    Switch(checked = bright, onCheckedChange = onBright,
                         modifier = Modifier.testTag("wallet-brightness").semantics { contentDescription = brightness })
                     Text(if (ru) "Яркость" else "Brightness", style = MaterialTheme.typography.labelSmall)
                 }
