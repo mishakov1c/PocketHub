@@ -50,6 +50,7 @@ import dev.mishakov.pockethub.workout.UnsupportedJournal
 import dev.mishakov.pockethub.workout.Workout
 import dev.mishakov.pockethub.workout.WorkoutChanged
 import dev.mishakov.pockethub.workout.WorkoutDraft
+import dev.mishakov.pockethub.workout.workoutCloud
 import dev.mishakov.pockethub.workout.WorkoutEntry
 import dev.mishakov.pockethub.workout.WorkoutStore
 import dev.mishakov.pockethub.workout.kgText
@@ -76,6 +77,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var workouts by remember { mutableStateOf<List<Workout>?>(null) }
     var cloudSettings by rememberSaveable { mutableStateOf(false) }
+    var exerciseIdentity by rememberSaveable { mutableStateOf(false) }
+    val aliasCloud = remember(context) { workoutCloud(context) }
     var cloudRefresh by remember { mutableStateOf(0) }
     var loadAttempt by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -135,6 +138,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     fun back() {
         if (saving) return
         when {
+            exerciseIdentity -> exerciseIdentity = false
             cloudSettings -> { cloudSettings = false; workouts = null; loadAttempt++ }
             draft == null -> onBack()
             dirty -> discard = true
@@ -145,7 +149,14 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
 
     val current = draft
     val records = workouts
-    if (cloudSettings) {
+    if (exerciseIdentity) {
+        Scaffold { insets ->
+            Column(Modifier.fillMaxSize().padding(insets)) {
+                HubHeader("Связи упражнений", onBack = ::back)
+                ExerciseIdentityPanel(aliasCloud)
+            }
+        }
+    } else if (cloudSettings) {
         Scaffold { insets ->
             Column(Modifier.fillMaxSize().padding(insets)) {
                 HubHeader("Облако дневника", onBack = ::back)
@@ -177,6 +188,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
                     WorkoutSyncPanel(moduleEnabled = true, refresh = cloudRefresh) {
                         if (!saving) workouts = store.load()
                     }
+                    TextButton(onClick = { exerciseIdentity = true }, enabled = !saving,
+                        modifier = Modifier.testTag("workout-exercise-identity")) { Text("Связи упражнений") }
                     WorkoutHistory(records, saving, onNew = { edit(WorkoutDraft()) },
                         onOpen = { edit(it.edit()) }, onDelete = { deleting = it })
                 }

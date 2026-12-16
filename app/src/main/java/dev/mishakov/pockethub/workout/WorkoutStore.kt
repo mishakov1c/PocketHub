@@ -52,7 +52,9 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
         for (row in draft.rows) {
             val name = row.name.trim()
             val source = row.originalIndex?.let { previous?.getJSONObject(it) }
-            val exerciseId = if (source != null && source.getString("nameAtTime").equals(name, true)) {
+            val exerciseId = if (source == null && row.standard != null) {
+                catalog.ensureStandard(row.standard, name)
+            } else if (source != null && source.getString("nameAtTime").equals(name, true)) {
                 source.getString("exerciseId")
             } else {
                 catalog.exerciseId(name)
@@ -60,15 +62,12 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
             // Preserve additive v1 fields on edited objects, including individual sets.
             val entry = if (source == null) JSONObject() else JSONObject(source.toString())
             val before = entry.optJSONArray("sets")
-            // A mixed-load entry is displayed as several individual rows. Extending one
-            // such row must not copy opaque metadata belonging to the next original set.
-            val original = row.originalIndex?.let { old?.entries?.get(it)?.sets }
-            val split = original != null && original.any { it.weightGrams != original.first().weightGrams }
             val sets = JSONArray()
             val grams = loadGrams(row.weight)
             row.repetitions.forEachIndexed { offset, input ->
-                val retained = if (split && offset > 0) null else before?.optJSONObject(row.firstSet + offset)
-                val set = retained ?: JSONObject()
+                // The source offset travels with the cell, even after it moves left.
+                val retained = row.setOrigins.getOrNull(offset)?.let { before?.getJSONObject(it) }
+                val set = retained?.let { JSONObject(it.toString()) } ?: JSONObject()
                 sets.put(set.put("reps", requireNotNull(repCount(input)))
                     .put("weightGrams", grams ?: JSONObject.NULL))
             }
@@ -112,6 +111,37 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
                 replace(next)
             }
         }
+
+    /** Protect the journal before the first effective identity change; don't rewrite any workout. */
+    internal suspend fun <T> withAliasFiles(
+        expectedJournal: String? = null,
+        action: (File, JSONObject, (File, ByteArray) -> Unit) -> T
+    ): T = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val current = read()
+            current.records()
+            if (expectedJournal != null && current.toString() != expectedJournal) throw WorkoutChanged()
+            action(requireNotNull(file.parentFile), current) { destination, bytes ->
+                if (current.getJSONArray("workouts").length() != 0) {
+                    val backup = File(requireNotNull(file.parentFile), file.name + ".before-aliases")
+                    if (!backup.exists()) {
+                        val originalBytes = Files.readAllBytes(file.toPath())
+                        require(originalBytes.isNotEmpty() && originalBytes.size <= MAX_FILE_BYTES)
+                        writeAtomic(backup, originalBytes)
+                        require(Files.readAllBytes(backup.toPath()).contentEquals(originalBytes))
+                    } else {
+                        require(backup.isFile && backup.length() in 1L..MAX_FILE_BYTES.toLong())
+                        val original = JSONTokener(Files.readAllBytes(backup.toPath())
+                            .decodeToString(throwOnInvalidSequence = true))
+                        val preserved = original.nextValue() as JSONObject
+                        require(preserved.get("schemaVersion") == 1 && preserved.records().isNotEmpty() &&
+                            original.nextClean() == '\u0000')
+                    }
+                }
+                writeAtomic(destination, bytes)
+            }
+        }
+    }
 
     private suspend fun transaction(
         change: ((JSONObject, List<Workout>) -> Unit)? = null
@@ -167,10 +197,21 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
     }
 }
 
+private fun JSONArray.ensureStandard(standard: StandardExercise, label: String): String {
+    repeat(length()) { index ->
+        val current = getJSONObject(index).getString("id")
+        if (current.equals(standard.id, ignoreCase = true)) return current
+    }
+    put(JSONObject().put("id", standard.id).put("name", label))
+    return standard.id
+}
+
 private fun JSONArray.exerciseId(name: String): String {
     repeat(length()) { i ->
         val exercise = getJSONObject(i)
-        if (exercise.getString("name").equals(name, ignoreCase = true)) return exercise.getString("id")
+        val id = exercise.getString("id")
+        if (id.lowercase(java.util.Locale.ROOT) !in StandardExercise.ids &&
+            exercise.getString("name").equals(name, ignoreCase = true)) return id
     }
     val id = UUID.randomUUID().toString()
     put(JSONObject().put("id", id).put("name", name))
