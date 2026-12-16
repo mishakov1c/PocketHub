@@ -53,6 +53,8 @@ internal object ReminderPushLink {
         changed()
     }
 
+    @Synchronized fun cancelRunning() { work?.cancel() }
+
     @Synchronized fun changed() { changes.value++ }
 
     fun receivedEndpoint(context: Context, instance: String, endpoint: PushEndpoint) {
