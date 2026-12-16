@@ -334,13 +334,14 @@ class WorkoutCloudTest {
         assertTrue(mine.confirm(mine.preview()).conflicts.isEmpty())
         val edit = store.load().single().edit()
         val row = edit.rows.first()
-        store.save(edit.copy(rows = listOf(row.copy(repetitions = row.repetitions + "2"), edit.rows.last())))
+        val appended = row.appendSet().let { it.copy(repetitions = it.repetitions.dropLast(1) + "2") }
+        store.save(edit.copy(rows = listOf(appended) + edit.rows.drop(1)))
         mine.synchronize()
         val event = events().last()
         assertEquals(listOf(first.id, second.id).sorted(), event.parents)
         val entries = JSONObject(requireNotNull(event.payload)).getJSONArray("entries")
-        assertFalse(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(1).has("secondOnly"))
-        assertTrue(entries.getJSONObject(1).getJSONArray("sets").getJSONObject(0).getBoolean("secondOnly"))
+        assertTrue(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(1).getBoolean("secondOnly"))
+        assertFalse(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(2).has("secondOnly"))
     }
 
     @Test fun accountChangedWhileReadingNeverCommitsOrWrites() = runBlocking {
