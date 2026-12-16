@@ -1,0 +1,16 @@
+Third-party components used by optional PocketHub UnifiedPush
+
+PocketHub remains GNU GPL version 3 only. The following dependencies are
+distributed under their own Apache License, Version 2.0.
+
+UnifiedPush Android connector 3.3.5 (org.unifiedpush.android:connector)
+Copyright 2021 Simon Gougeon, as stated in the upstream LICENSE.
+Canonical source:
+https://codeberg.org/UnifiedPush/android-connector/src/commit/04820c8cfe11fe283da50c1a990529fb167eac9d
+Unmodified upstream full license: APACHE-2.0.txt
+
+Tink Java 1.23.0 (com.google.crypto.tink:tink)
+The Tink Java project and respective upstream copyright holders.
+Canonical source and source-file copyright statements:
+https://github.com/tink-crypto/tink-java/tree/v1.23.0
+Unmodified upstream full license: TINK-APACHE-2.0.txt
