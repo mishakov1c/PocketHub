@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = e681c8bac2600343985e3426e22f41d56ee947aa
-          test "$(git rev-parse 'HEAD^{tree}')" = 8a39414bd8e8d511f7003ffb89f96930e17246d8
+          test "$(git rev-parse 'HEAD^{tree}')" = 6aecfd142cd1d3bcc9130ce7bc7734ab3cb97c68
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
