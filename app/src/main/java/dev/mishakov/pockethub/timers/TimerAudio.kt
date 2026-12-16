@@ -84,10 +84,10 @@ object TimerAudio {
         }
 
         fun play(cue: TimerCue, voice: Voice?) {
-            // Only play a ready voice sample at this exact boundary. Never enqueue speech.
+            // Only play a ready voice sample at this exact warning. Never enqueue speech.
             val speech = voice?.let { voices[it] }
             if (speech != null && speech in loaded && pool.play(speech, 1f, 1f, 1, 0, 1f) != 0) {
-                Log.i(TAG, "TABATA_VOICE cue=${cue.name} usage=$usage")
+                Log.i(TAG, "TABATA_VOICE cue=${cue.name} voice=$voice usage=$usage")
                 return
             }
             val sample = samples.getValue(cue)

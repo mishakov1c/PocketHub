@@ -86,7 +86,8 @@ class TimerService : Service() {
     private data class Feedback(
         val session: TimerSession,
         val cue: TimerCue,
-        val atElapsedMs: Long
+        val atElapsedMs: Long,
+        val intervalBoundary: Boolean = false
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -179,7 +180,7 @@ class TimerService : Service() {
                     save(next)
                 }
                 if (TimerSignals.isDue(boundary, now)) {
-                    TimerSignals.transitionCue(next.phase, complete)?.let { cues += Feedback(next, it, boundary) }
+                    TimerSignals.transitionCue(next.phase, complete)?.let { cues += Feedback(next, it, boundary, intervalBoundary = true) }
                 }
             }
 
@@ -273,8 +274,12 @@ class TimerService : Service() {
         if (!gate.claim(TimerSignalGate.key(event.session.id, event.atElapsedMs, slot)) || !stillCurrent()) return
         Log.i(TAG, "CUE kind=${kind.id} id=${event.session.id} cue=${event.cue} at=${event.atElapsedMs} now=${SystemClock.elapsedRealtime()}")
         val settings = signalStore.settingsFor(kind)
-        val voice = TimerSignals.tabataVoice(kind, event.cue, signalStore.tabataVoiceEnabled(), settings.soundEnabled)
-        TimerFeedback.play(this, event.cue, settings, voice)
+        val optedIn = signalStore.tabataVoiceEnabled()
+        val voice = if (event.cue == TimerCue.WARN) {
+            TimerSignals.tabataVoice(event.session, event.atElapsedMs, optedIn, settings.soundEnabled)
+        } else null
+        val suppress = event.intervalBoundary && TimerSignals.tabataBoundarySoundSuppressed(kind, event.cue, optedIn)
+        TimerFeedback.play(this, event.cue, settings.copy(soundEnabled = settings.soundEnabled && !suppress), voice)
     }
 
     private fun updateWakeLock(until: Long?) {

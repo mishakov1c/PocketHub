@@ -1336,19 +1336,21 @@ class PocketHubUiTest {
             signals.setSoundEnabled(TimerKind.TABATA, true)
             clearTimerLog()
             TimerService.start(context, TimerConfig.Tabata(TabataConfig(
-                prepareSeconds = 0, workSeconds = 9, restSeconds = 15, rounds = 2
+                prepareSeconds = 5, workSeconds = 4, restSeconds = 4, rounds = 8
             )))
-            compose.waitUntil(5_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=WORK_START") }
+            compose.waitUntil(8_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=WARN voice=WORK") }
             shell("input keyevent KEYCODE_SLEEP")
             compose.waitUntil(5_000) { !power.isInteractive }
-            compose.waitUntil(15_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=REST_START") }
+            compose.waitUntil(85_000) { shell("logcat -d -s PocketHubTimer:I").contains("AUDIO_PLAY cue=COMPLETE") }
             assertTrue(!power.isInteractive)
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
             compose.waitUntil(5_000) { power.isInteractive }
             val log = shell("logcat -d -s PocketHubTimer:I")
-            assertEquals(1, Regex("TABATA_VOICE cue=REST_START").findAll(log).count())
-            assertTrue(log.contains("AUDIO_PLAY cue=WARN"))
+            val voices = Regex("TABATA_VOICE cue=WARN voice=(WORK|REST)").findAll(log).map { it.groupValues[1] }.toList()
+            assertEquals(List(7) { listOf("WORK", "REST") }.flatten() + listOf("WORK"), voices)
+            assertEquals(33, Regex("AUDIO_PLAY cue=WARN").findAll(log).count())
+            assertEquals(0, Regex("AUDIO_PLAY cue=(WORK_START|REST_START|CYCLE_REST_START)").findAll(log).count())
         } finally {
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
