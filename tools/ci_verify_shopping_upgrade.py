@@ -41,7 +41,8 @@ def run(previous, current):
             verify()
         device.adb("shell", "am", "force-stop", device.PACKAGE)
         device.open_settings()
-        device.tap(device.wait_for_ui(lambda nodes: device.section(nodes, "Списки покупок")))
+        device.tap(device.wait_for_ui(lambda nodes: device.section(nodes, "Списки покупок")
+                                     or device.section(nodes, "Shopping lists")))
         device.wait_for_ui(lambda nodes: device.only_switch(nodes, "false"))
         print("Shopping is off after in-place debug replacement; timer, workout, wallet and reminder retained")
     finally:

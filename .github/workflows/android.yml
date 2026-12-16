@@ -189,6 +189,7 @@ jobs:
             cat build/compact-workout-tests.txt
             grep -F 'OK (6 tests)' build/compact-workout-tests.txt
             python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("workout-focus-wrapped"); collect("workout-cloud-preview"); collect("workout-cloud-conflict")'
+            if [ "$GITHUB_REF" = refs/heads/feature/shopping-android-local ]; then adb shell am instrument -w -e class dev.mishakov.pockethub.ShoppingLocalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-shopping-tests.txt && cat build/compact-shopping-tests.txt && grep -F 'OK (1 test)' build/compact-shopping-tests.txt; fi
 
       - name: Require the combined conflict and private Wallet device cases
         run: |
@@ -246,6 +247,7 @@ jobs:
             build/compact-ui-tests.txt
             build/compact-reminder-repeat.txt
             build/compact-wallet-tests.txt
+            build/compact-shopping-tests.txt
             build/compact-workout-tests.txt
             build/legacy-transfer-test.txt
             build/ui-diagnostics/

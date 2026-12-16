@@ -37,13 +37,14 @@ class ShoppingLocalUiTest {
         }
         try {
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
-                compose.onNodeWithText("Списки покупок").assertDoesNotExist()
+                val tile = hasText("Списки покупок") or hasText("Shopping lists")
+                compose.onNode(tile).assertDoesNotExist()
                 compose.onNodeWithContentDescription("Настройки").performClick()
                 compose.onNodeWithTag("settings-shopping").performScrollTo().performClick()
                 compose.onNodeWithTag("settings-shopping-enabled").performClick()
                 compose.onNodeWithContentDescription("Назад").performClick()
                 compose.onNodeWithContentDescription("Назад").performClick()
-                compose.onNodeWithText("Списки покупок").performScrollTo().performClick()
+                compose.onNode(tile).performScrollTo().performClick()
                 await("shopping-add")
                 compose.onNodeWithTag("shopping-add").performClick()
                 add("Тестовый список")
@@ -54,7 +55,7 @@ class ShoppingLocalUiTest {
                 await("shopping-purchased")
                 compose.onNodeWithTag("shopping-purchased").performClick()
                 compose.onNodeWithText("Чай").assertDoesNotExist()
-                compose.onNodeWithContentDescription("Новый список").performClick()
+                compose.onNode(hasContentDescription("Новый список") or hasContentDescription("New list")).performClick()
                 add("Второй список")
                 compose.onNodeWithTag("shopping-add").performClick()
                 add("Яблоки")

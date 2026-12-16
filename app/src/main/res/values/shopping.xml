@@ -30,7 +30,7 @@
     <string name="shopping_checked">Куплено</string>
     <string name="shopping_needed">Нужно купить</string>
     <string name="shopping_sync_on">Обмен включён. Список обновляется при открытии и после изменений. Отдельная папка shopping-v1 в вашем личном облаке.</string>
-    <string name="shopping_sync_prompt">Нужно уже подтверждённое облако из «Настройки → Синхронизация». Проверка ничего не запишет. После подтверждения покупки объединятся в отдельной папке shopping-v1 без предоставления доступа другим людям.</string>
+    <string name="shopping_sync_prompt">Нужно уже подтверждённое облако из «Настройки → Синхронизация». Проверка ничего не запишет в облако. После подтверждения списки объединятся в отдельной папке shopping-v1. PocketHub не добавляет шифрование файлов списка. Не используйте общую папку.</string>
     <string name="shopping_preview">%1$s\nНа телефоне: %2$d\nВ облаке: %3$d\nНужно выбрать версию: %4$d</string>
     <string name="shopping_report">Получено: %1$d · Отправлено: %2$d</string>
     <string name="shopping_pause">Выключить обмен</string>
