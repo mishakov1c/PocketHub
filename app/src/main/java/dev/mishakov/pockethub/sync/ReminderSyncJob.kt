@@ -19,7 +19,11 @@ class ReminderSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val context = applicationContext
         val id = params.jobId
-        if (!mayRun(context, id)) return false
+        if (!mayRun(context, id)) {
+            ReminderDiagnostics.recordState(context, "SYNC_JOB_CALLBACK id=$id accepted=false reason=auto-disabled")
+            return false
+        }
+        ReminderDiagnostics.recordState(context, "SYNC_JOB_CALLBACK id=$id accepted=true")
         val signal = conflictSignal()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var retry = false
@@ -32,15 +36,22 @@ class ReminderSyncJob : JobService() {
                 if (running[id] === coroutineContext[Job]) {
                     running.remove(id)
                     // onStopJob removes its own entry and returns the retry decision.
-                    finishPass(context, id, signal, true) { jobFinished(params, it) }
+                    finishPass(context, id, signal, true) {
+                        ReminderDiagnostics.recordState(context, "SYNC_JOB_FINISHED id=$id reason=cancelled retry=$it")
+                        jobFinished(params, it)
+                    }
                 }
                 throw cancelled
             } catch (error: Exception) {
                 retry = SyncHealth.retryable(error)
+                ReminderDiagnostics.recordState(context, "SYNC_JOB_ERROR id=$id retry=$retry")
             }
             if (running[id] === coroutineContext[Job]) {
                 running.remove(id)
-                finishPass(context, id, signal, retry) { jobFinished(params, it) }
+                finishPass(context, id, signal, retry) {
+                    ReminderDiagnostics.recordState(context, "SYNC_JOB_FINISHED id=$id retry=$it")
+                    jobFinished(params, it)
+                }
             }
         }
         running.put(id, job)?.cancel()
@@ -169,7 +180,19 @@ class ReminderSyncJob : JobService() {
         internal fun schedulePeriodic(context: Context) { enqueue(context, PERIODIC) }
         internal fun schedulePending(context: Context) { enqueue(context, PENDING) }
         // One catch-up after the user leaves the app, not an endless polling loop.
-        internal fun scheduleFollowUp(context: Context) { enqueue(context, FOLLOW_UP) }
+        internal fun scheduleFollowUp(context: Context) {
+            enqueue(context, FOLLOW_UP)
+            // One filtered snapshot on leaving the Activity: don't re-arm jobs
+            // or expose the provider, folder, account or reminder contents.
+            runCatching {
+                val scheduler = scheduler(context)
+                val periodic = scheduler.getPendingJob(PERIODIC) != null
+                val pending = scheduler.getPendingJob(PENDING) != null
+                val followUp = scheduler.getPendingJob(FOLLOW_UP) != null
+                ReminderDiagnostics.recordState(context,
+                    "SYNC_JOB_HOME auto=${SyncHealth.enabled(context)} periodic=$periodic pending=$pending followUp=$followUp")
+            }
+        }
 
         @Synchronized private fun enqueue(context: Context, id: Int, opportunity: Boolean = false): Boolean {
             if (!mayRun(context, id)) return false
