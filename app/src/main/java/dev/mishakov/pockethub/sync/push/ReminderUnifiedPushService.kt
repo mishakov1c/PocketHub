@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
-import org.unifiedpush.android.connector.data.FailedReason
+import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 
@@ -63,7 +63,7 @@ internal object ReminderPushLink {
             target.port !in listOf(-1, 443) || target.userInfo != null || target.fragment != null ||
             !ReminderPushState.url64(keys.pubKey, 65) || !ReminderPushState.url64(keys.auth, 16)) return
         if (ReminderPushState.update(context) { old ->
-            if (old?.optString("instance") != instance) null
+            if (old == null || old.optString("instance") != instance) null
             else old.put("endpoint", endpoint.url).put("p256dh", keys.pubKey).put("auth", keys.auth)
         }) changed()
     }
@@ -78,7 +78,7 @@ internal object ReminderPushLink {
 
     fun disconnected(context: Context, instance: String) {
         if (ReminderPushState.update(context) { old ->
-            if (old?.optString("instance") != instance) null
+            if (old == null || old.optString("instance") != instance) null
             else old.apply { remove("endpoint"); remove("p256dh"); remove("auth") }
         }) changed()
     }
@@ -94,7 +94,7 @@ internal object ReminderPushLink {
                     val space = db.syncDao().connection()?.spaceId ?: return@withTimeoutOrNull false
                     val now = System.currentTimeMillis() / 1000
                     accepted = ReminderPushState.update(context) { state ->
-                        if (state?.optString("space") != space || state.optString("instance") != instance ||
+                        if (state == null || state.optString("space") != space || state.optString("instance") != instance ||
                             state.optString("endpoint").isBlank() || !SyncHealth.enabled(context)) return@update null
                         val key = ReminderPushSignal.parsePairKey(state.optString("wakeKey")) ?: return@update null
                         val valid = try { ReminderPushSignal.verify(message.content, key, now) }
@@ -109,7 +109,7 @@ internal object ReminderPushLink {
                     ReminderDiagnostics.recordState(context, "SYNC_PUSH_ACCEPTED")
                     ReminderCloudSync(context, db).synchronizeFromPush { candidate ->
                         val current = ReminderPushState.read(context)
-                        candidate == space && current?.optString("instance") == instance &&
+                        candidate == space && current != null && current.optString("instance") == instance &&
                             current.optString("endpoint").isNotBlank()
                     }
                     true
