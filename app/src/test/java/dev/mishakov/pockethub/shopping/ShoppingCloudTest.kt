@@ -143,6 +143,52 @@ class ShoppingCloudTest {
         assertEquals(0, cloud.sync().history!!.pending)
     }
 
+    @Test fun actualWindowsOutboxImportsThenReturnsExplicitAndroidEditWithoutDuplication() = runBlocking<Unit> {
+        val windows = requireNotNull(javaClass.getResourceAsStream("/shopping-windows-outbox.jsonl"))
+            .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+        assertEquals(5, windows.size)
+        val server = Remote().apply { exists = true }
+        val scope = JSONObject(windows.first()).getString("spaceId")
+        windows.forEach { line ->
+            val event = JSONObject(line)
+            val file = "phs2-${event.getString("eventId")}.json"
+            assertNull(server.docs.put(file, line))
+        }
+        val seed = server.docs.toMap()
+        val disk = local()
+        disk.mutate { it.copy(lists = listOf(ShoppingLocalList(
+            title = "Synthetic Android copy", items = listOf(ShoppingLocalItem(title = "Android honey"))))) }
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(scope, "a".repeat(64), server) }
+        val enrolled = cloud.enable(cloud.preview())
+        assertEquals(2, enrolled.lists.size)
+        val target = enrolled.lists.single { it.title == "Синтетический список" }
+        assertEquals(listOf("Яблоки", "Овсянка"), target.items.map { it.title })
+        assertEquals("2,5 кг", target.items.first().quantity)
+        val apple = target.items.first().id
+        disk.mutate { current ->
+            current.copy(lists = current.lists.map { list ->
+                if (list.id != target.id) list else list.copy(items = list.items.map {
+                    if (it.id == apple) it.copy(quantity = "3 кг") else it
+                })
+            })
+        }
+        val sent = cloud.sync()
+        val uploads = server.uploads
+        assertEquals(8, server.docs.size)
+        assertEquals(3, uploads)
+        seed.forEach { (path, line) -> assertEquals(line, server.docs[path]) }
+        val reopened = ShoppingLocal(RuntimeEnvironment.getApplication()).read()
+        assertEquals(sent, reopened)
+        assertEquals(sent, cloud.sync())
+        assertEquals(uploads, server.uploads)
+        assertEquals("3 кг", sent.lists.single { it.id == target.id }.items.first().quantity)
+        System.getenv("GITHUB_WORKSPACE")?.let { root ->
+            val artifact = File(root, "build/shopping-interop/windows-roundtrip.jsonl")
+            artifact.parentFile.mkdirs()
+            artifact.writeText(server.docs.values.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+        }
+    }
+
     @Test fun exactWindowsFixtureConvergesWithReverseInventoryAndExplicitDeletion() {
         val text = javaClass.getResourceAsStream("/shopping-v2-golden.json")!!.bufferedReader().use { it.readText() }
         val fixture = JSONObject(text)

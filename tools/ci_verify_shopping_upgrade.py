@@ -6,6 +6,51 @@ from pathlib import Path
 import ci_verify_beta_upgrade as device
 
 
+def seed_workout_through_ui():
+    device.back()
+    device.tap(device.wait_for_ui(lambda nodes: device.section(nodes, "Дневник тренировок")))
+    device.wait_for_ui(lambda nodes: device.label(nodes, "Показывать на главной"))
+    device.tap(device.wait_for_ui(lambda nodes: device.only_switch(nodes, "false")))
+    device.wait_for_ui(lambda nodes: device.only_switch(nodes, "true"))
+    device.back()
+    device.wait_for_ui(lambda nodes: device.section(nodes, "Дневник тренировок"))
+    device.back()
+    device.tap(device.open_journal())
+    device.adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+    expected = ("CITest", "7", "2")
+
+    def field(nodes, index):
+        found = device.workout_fields(nodes)
+        return found[index] if found else None
+
+    for index, value in enumerate(expected):
+        node = device.wait_for_ui(lambda nodes: field(nodes, index))
+        if node.get("text") == value:
+            continue
+
+        def focused(nodes):
+            draft = field(nodes, index)
+            if draft is None:
+                return None
+            if draft.get("focused") == "true":
+                return draft
+            device.tap(draft)
+            return None
+
+        device.wait_for_ui(focused)
+        if index == 0:
+            device.adb("shell", "input", "text", value)
+        else:
+            device.adb("shell", "input", "keyevent", "KEYCODE_" + value)
+        device.wait_for_ui(lambda nodes: next((draft for draft in [field(nodes, index)]
+                                              if draft is not None and draft.get("text") == value), None))
+    device.wait_for_ui(lambda nodes: device.label(nodes, "Сохранить")
+                       if [x.get("text") for x in (device.workout_fields(nodes) or [])] == list(expected)
+                       else None)
+    device.tap(device.wait_for_ui(lambda nodes: device.label(nodes, "Сохранить")))
+    device.verify_workout()
+
+
 def run(previous, current):
     if os.environ.get("GITHUB_ACTIONS") != "true" or not any(
         device.adb("shell", "getprop", key).strip() == "1"
@@ -22,7 +67,7 @@ def run(previous, current):
         timer_preexisting = device.open_timer_settings(code)
         device.tap(device.timer_switch("false", timer_preexisting))
         device.timer_switch("true", timer_preexisting)
-        device.seed_workout()
+        seed_workout_through_ui()
         device.seed_wallet(previous_capture=True)
         device.seed_existing_reminder()
 

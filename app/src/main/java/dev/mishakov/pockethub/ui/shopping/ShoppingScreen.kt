@@ -49,10 +49,10 @@ private fun <T> List<T>.shift(index: Int, by: Int): List<T> {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ShoppingScreen(onBack: () -> Unit) {
+internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, transfer: ShoppingCloud? = null) {
     val context = LocalContext.current.applicationContext
-    val disk = remember(context) { ShoppingLocal(context) }
-    val cloud = remember(disk) { shoppingCloud(context, disk) }
+    val disk = remember(context, local) { local ?: ShoppingLocal(context) }
+    val cloud = remember(disk, transfer) { transfer ?: shoppingCloud(context, disk) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var state by remember { mutableStateOf<ShoppingLocalState?>(null) }
@@ -269,7 +269,8 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
                             Text(stringResource(R.string.shopping_preview,
                                 "shopping-v1", enrollment.before.lists.sumOf { it.items.size },
                                 enrollment.incoming.mapNotNull { it.entity.itemId }.distinct().size, count))
-                            TextButton(onClick = { cloudAction { preview = null; state = cloud.enable(enrollment) } }) {
+                            TextButton(onClick = { cloudAction { preview = null; state = cloud.enable(enrollment) } },
+                                modifier = Modifier.testTag("shopping-enable-cloud")) {
                                 Text(stringResource(R.string.shopping_confirm))
                             }
                         }
@@ -279,7 +280,8 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
                             TextButton(onClick = { cloudAction { state = cloud.sync() } }) {
                                 Text(stringResource(R.string.shopping_sync_now))
                             }
-                            TextButton(onClick = { cloudAction { state = cloud.disable() } }) {
+                            TextButton(onClick = { cloudAction { state = cloud.disable() } },
+                                modifier = Modifier.testTag("shopping-disable-cloud")) {
                                 Text(stringResource(R.string.shopping_pause))
                             }
                             if (conflicts.isNotEmpty()) Text(stringResource(R.string.shopping_conflicts, conflicts.size))
@@ -322,10 +324,13 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
                         else -> {
                             Text(stringResource(R.string.shopping_sync_prompt))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = privateConfirmed, onCheckedChange = { privateConfirmed = it })
-                                Text(stringResource(R.string.shopping_private_confirm))
+                                val label = stringResource(R.string.shopping_private_confirm)
+                                Checkbox(checked = privateConfirmed, onCheckedChange = { privateConfirmed = it },
+                                    modifier = Modifier.testTag("shopping-confirm-private").semantics { contentDescription = label })
+                                Text(label)
                             }
-                            TextButton(enabled = privateConfirmed, onClick = { cloudAction { preview = cloud.preview() } }) {
+                            TextButton(enabled = privateConfirmed, onClick = { cloudAction { preview = cloud.preview() } },
+                                modifier = Modifier.testTag("shopping-preview-cloud")) {
                                 Text(stringResource(R.string.shopping_inspect))
                             }
                         }

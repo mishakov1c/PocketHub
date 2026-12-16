@@ -68,6 +68,10 @@ jobs:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-instrumented-4.16.1-i7-v1
 
+      - name: Verify exact Windows shopping outbox fixture
+        if: github.ref == 'refs/heads/feature/shopping-android-local'
+        run: echo '20aa2c5e8200f5db98ec91ef6a4e3fd7aa7bf445688c7a78ebced9e86bab4411  app/src/test/resources/shopping-windows-outbox.jsonl' | sha256sum --check
+
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
@@ -100,13 +104,14 @@ jobs:
         if: github.ref == 'refs/heads/feature/shopping-android-local'
         run: |
           test "$(wc -l < build/shopping-interop/android.jsonl)" -eq 4
-          sha256sum build/shopping-interop/android.jsonl
+          test "$(wc -l < build/shopping-interop/windows-roundtrip.jsonl)" -eq 8
+          sha256sum build/shopping-interop/android.jsonl build/shopping-interop/windows-roundtrip.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref == 'refs/heads/feature/shopping-android-local'
         with:
           name: PocketHub-shopping-interop
-          path: build/shopping-interop/android.jsonl
+          path: build/shopping-interop/*.jsonl
           if-no-files-found: error
 
       - name: Audit resolved Gradle dependencies against OSV
@@ -189,7 +194,7 @@ jobs:
             cat build/compact-workout-tests.txt
             grep -F 'OK (6 tests)' build/compact-workout-tests.txt
             python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("workout-focus-wrapped"); collect("workout-cloud-preview"); collect("workout-cloud-conflict")'
-            if [ "$GITHUB_REF" = refs/heads/feature/shopping-android-local ]; then adb shell am instrument -w -e class dev.mishakov.pockethub.ShoppingLocalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-shopping-tests.txt && cat build/compact-shopping-tests.txt && grep -F 'OK (1 test)' build/compact-shopping-tests.txt; fi
+            if [ "$GITHUB_REF" = refs/heads/feature/shopping-android-local ]; then adb shell am instrument -w -e class dev.mishakov.pockethub.ShoppingLocalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-shopping-tests.txt && cat build/compact-shopping-tests.txt && grep -F 'OK (2 tests)' build/compact-shopping-tests.txt; fi
 
       - name: Require the combined conflict and private Wallet device cases
         run: |
@@ -205,6 +210,7 @@ jobs:
               ("WalletPrivateCloudUiTest", "stalePreviewCannotEnableOrUploadToAnotherAccount"),
               ("WalletUiTest", "systemScreenCaptureAndProtectedTransitions"),
               ("ShoppingLocalUiTest", "disabledByDefaultAndTwoListsSurviveRestart"),
+              ("ShoppingLocalUiTest", "cloudPreviewRequiresConsentAndDisableKeepsTheLocalList"),
               ("WalletPrivateCloudUiTest", "sixLocalCardsRemainIntactWhenCloudCannotGuaranteeCreateOnly"),
           }
           passed = {(c.get("classname", "").rsplit(".", 1)[-1], c.get("name")) for c in cases
