@@ -67,7 +67,10 @@ adb push "$work/ca.pem" "$target"
 adb shell chmod 644 "$target"
 adb shell restorecon "$target"
 adb shell stat "$target" >/dev/null
-python3 tools/ci_mock_reminder_webdav.py --cert "$work/peer.crt" --key "$work/peer.key" &
+export PHW_SYNTHETIC_DAV_RECEIPTS="$work/authenticated-receipts"
+touch "$PHW_SYNTHETIC_DAV_RECEIPTS"
+python3 tools/ci_mock_reminder_webdav.py --cert "$work/peer.crt" --key "$work/peer.key" \
+  --receipts "$PHW_SYNTHETIC_DAV_RECEIPTS" &
 server=$!
 for i in {1..40}; do
   if curl --silent --show-error --fail --max-time 1 --cacert "$work/ca.pem" \
