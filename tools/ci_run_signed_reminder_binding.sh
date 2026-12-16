@@ -41,7 +41,25 @@ adb wait-for-device
 test "$(adb shell id -u | tr -d '\r')" = 0
 # API 33 uses system cacerts, before the Android 14 Conscrypt APEX store.
 # Fail closed if this dedicated AVD cannot support a standard adb remount.
-adb remount
+remount=$(adb remount 2>&1)
+printf '%s\n' "$remount"
+if grep -Fq 'Now reboot your device for settings to take effect' <<<"$remount"; then
+  boot=$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
+  adb reboot
+  timeout 150 adb wait-for-device
+  complete=false
+  for i in {1..90}; do
+    next=$(adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r' || true)
+    status=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+    if [[ -n "$next" && "$next" != "$boot" && "$status" == 1 ]]; then complete=true; break; fi
+    sleep 1
+  done
+  [[ "$complete" == true ]]
+  adb root
+  timeout 45 adb wait-for-device
+  test "$(adb shell id -u | tr -d '\r')" = 0
+  adb remount
+fi
 target="/system/etc/security/cacerts/$hash.0"
 adb shell test ! -e "$target"
 installed="$target"
@@ -62,4 +80,6 @@ curl --silent --show-error --fail --max-time 4 --cacert "$work/ca.pem" \
   --connect-to 10.0.2.2:8843:127.0.0.1:8843 \
   --user ci-user:ci-disposable -X PROPFIND -H 'Depth: 1' \
   https://10.0.2.2:8843/fixture/ >/dev/null
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 python3 tools/ci_verify_signed_reminder_binding.py "$@"
