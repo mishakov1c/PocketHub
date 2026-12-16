@@ -15,13 +15,14 @@ internal class YandexDiskObjectStore(
     token: String,
     private val http: SyncHttp = OkHttpSyncHttp(),
     private val journal: Boolean = false,
-    private val wallet: WalletArea? = null
+    private val wallet: WalletArea? = null,
+    private val shopping: ShoppingObjectPolicy? = null
 ) : WalletConditionalDirectory {
     private val auth = "OAuth $token"
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
     init {
-        require(wallet == null || !journal)
+        require((wallet == null || !journal) && (shopping == null || (wallet == null && !journal)))
         require(folder.startsWith("disk:/") && !folder.endsWith("/") && folder.length > 6)
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
@@ -29,12 +30,12 @@ internal class YandexDiskObjectStore(
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal || wallet != null)
+        require(journal || wallet != null || shopping != null)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal || wallet != null)
+        require(journal || wallet != null || shopping != null)
         val url = base.newBuilder().addQueryParameter("path", folder).build()
         http.request("PUT", url, auth, body = "").expect(201, 409)
     }
@@ -58,8 +59,8 @@ internal class YandexDiskObjectStore(
             val items = embedded.getJSONArray("items")
             val total = embedded.getInt("total")
             require(total >= 0 && items.length() <= 100)
-            if (journal || wallet != null) {
-                val limit = wallet?.let { it.limit + 1 } ?: dev.mishakov.pockethub.workout.EVENT_LIMIT
+            if (journal || wallet != null || shopping != null) {
+                val limit = wallet?.let { it.limit + 1 } ?: shopping?.limit ?: dev.mishakov.pockethub.workout.EVENT_LIMIT
                 require(total <= limit && offset + items.length() <= total)
                 require(firstTotal == null || firstTotal == total)
                 firstTotal = total
@@ -67,9 +68,10 @@ internal class YandexDiskObjectStore(
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
-                if (journal || wallet != null) require(seen.add(name))
+                if (journal || wallet != null || shopping != null) require(seen.add(name))
                 if (wallet != null) require(wallet.allowsFile(name))
-                if (wallet != null || inventoryObject(name, journal)) {
+                if (shopping != null) require(shopping.accepts(name))
+                if (wallet != null || shopping != null || inventoryObject(name, journal)) {
                     require(item.getString("type") == "file")
                     names.add(name)
                 }
@@ -107,7 +109,7 @@ internal class YandexDiskObjectStore(
         parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(wallet?.allowsFile(name) ?: acceptsCloudObject(name, journal))
+        require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal))
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }

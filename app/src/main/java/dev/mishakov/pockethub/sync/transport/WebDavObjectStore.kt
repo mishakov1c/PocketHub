@@ -18,7 +18,8 @@ internal class WebDavObjectStore(
     password: String,
     private val http: SyncHttp = OkHttpSyncHttp(),
     private val journal: Boolean = false,
-    private val wallet: WalletArea? = null
+    private val wallet: WalletArea? = null,
+    private val shopping: ShoppingObjectPolicy? = null
 ) : WalletConditionalDirectory {
     private val folder = folderUrl.toHttpUrl().let { url ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
@@ -28,19 +29,19 @@ internal class WebDavObjectStore(
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
 
     init {
-        require(wallet == null || !journal)
+        require((wallet == null || !journal) && (shopping == null || (wallet == null && !journal)))
         require(username.isNotBlank() && !username.contains(':') && password.isNotBlank())
     }
 
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal || wallet != null)
+        require(journal || wallet != null || shopping != null)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal || wallet != null)
+        require(journal || wallet != null || shopping != null)
         http.request("MKCOL", folder, auth).expect(201, 405)
     }
 
@@ -69,7 +70,7 @@ internal class WebDavObjectStore(
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(wallet?.allowsFile(name) ?: acceptsCloudObject(name, journal))
+        require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal))
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -129,7 +130,8 @@ internal class WebDavObjectStore(
                     require(path.size == basePath.size + 1 && path.dropLast(1) == basePath)
                     val name = path.last()
                     if (wallet != null) require(wallet.allowsFile(name))
-                    if (wallet != null || inventoryObject(name, journal)) {
+                    if (shopping != null) require(shopping.accepts(name))
+                    if (wallet != null || shopping != null || inventoryObject(name, journal)) {
                         require(!collection)
                         names += name
                     }
@@ -140,6 +142,7 @@ internal class WebDavObjectStore(
         }
         require(rootSeen && folderSeen && responseDepth == -1) { "Incomplete DAV inventory" }
         if (wallet != null) require(names.size <= wallet.limit + 1 && names.toSet().size == names.size)
+        if (shopping != null) require(names.size <= shopping.limit && names.toSet().size == names.size)
         return names
     }
 }
