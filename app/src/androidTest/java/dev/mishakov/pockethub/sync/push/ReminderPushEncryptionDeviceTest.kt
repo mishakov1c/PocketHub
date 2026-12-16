@@ -1,6 +1,17 @@
 package dev.mishakov.pockethub.sync.push
 
 import android.util.Base64
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.*
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
+import dev.mishakov.pockethub.sync.transport.SyncWire
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.unifiedpush.android.connector.data.PushMessage
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
@@ -43,6 +54,70 @@ class ReminderPushEncryptionDeviceTest {
             assertNull(runCatching { manager.decrypt(id, sealed) }.getOrNull())
         } finally {
             manager.delete(id)
+        }
+    }
+
+    @Test fun decryptedWakeCommitsSyntheticReminderThroughExistingExchange() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName == "dev.mishakov.pockethub.release.dev")
+        check(android.os.Build.HARDWARE in listOf("ranchu", "goldfish"))
+        check(ReminderPushState.read(context) == null)
+        val id = "test-flow-" + java.util.UUID.randomUUID()
+        val manager = DefaultKeyManager(context)
+        val db = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
+        val health = SyncHealth.prefs(context)
+        val originalAuto = health.all[SyncHealth.AUTO] as? Boolean
+        val space = SyncSpaceIdentity("00000000-0000-4000-8000-000000000028")
+        val row = ReminderEntity("synthetic-push", "CI push witness", "2099-03-02T10:00:00", "once", true, null, null)
+        var requestedFallback = false
+        try {
+            check(health.edit().putBoolean(SyncHealth.AUTO, true).commit())
+            db.syncDao().bindConnection(SyncConnectionEntity(spaceId = space.id))
+            val secret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+            check(ReminderPushState.update(context) {
+                JSONObject().put("instance", id).put("space", space.id)
+                    .put("wakeKey", secret).put("endpoint", "https://ntfy.sh/synthetic-unreachable")
+            })
+            val revision = SyncRevision(101, "test-peer")
+            val change = SyncChange(row.id, revision, ReminderSyncCodec.encode(row))
+            val files = linkedMapOf(SyncSpaceIdentity.OBJECT_NAME to space.encode(),
+                SyncWire.name(revision) to SyncWire.encode(SyncEnvelope(ReminderSyncCollections.REMINDERS, change)))
+            val peer = object : ImmutableObjectStore {
+                override suspend fun listNames() = files.keys.toList()
+                override suspend fun read(name: String) = files.getValue(name)
+                override suspend fun createIfAbsent(name: String, content: String) {
+                    check(files.getOrPut(name) { content } == content)
+                }
+            }
+            val config = object : SyncConfigSource {
+                override fun load() = SyncConfig(SyncProvider.WEBDAV, "", "", "")
+                override fun save(config: SyncConfig) = error("No persistence")
+                override fun clear() = error("No persistence")
+            }
+            manager.generate(id)
+            val sub = requireNotNull(manager.getPublicKeySet(id))
+            val nonce = "00112233445566778899aabbccddeeff"
+            val wire = "ph-sync-v1\n1800000000\n$nonce\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb".toByteArray()
+            val sealed = seal(wire, decode(sub.pubKey), decode(sub.auth))
+            val opened = requireNotNull(manager.decrypt(id, sealed))
+            val job = requireNotNull(ReminderPushLink.receive(context, id, PushMessage(opened, true),
+                database = { db }, cloud = { ReminderCloudSync(context, it, config) { peer } },
+                nowSeconds = { 1800000000L }, onTimeout = { requestedFallback = true }))
+            job.join()
+            assertFalse(requestedFallback)
+            assertEquals(row, db.reminderDao().getById(row.id))
+            assertTrue(ReminderPushState.read(context)?.optJSONObject("used")?.has(nonce) == true)
+        } finally {
+            ReminderPushLink.revoke(context)
+            manager.delete(id)
+            db.close()
+            health.edit().apply {
+                if (originalAuto == null) remove(SyncHealth.AUTO)
+                else putBoolean(SyncHealth.AUTO, originalAuto)
+            }.commit()
+            val regularDb = ReminderDatabase.getInstance(context)
+            ReminderScheduler(context, regularDb.reminderDao(), regularDb.occurrenceDao())
+                .reconcile("push-ci-restore")
         }
     }
 
