@@ -75,6 +75,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
     val store = remember(context) { WorkoutStore(context) }
     val scope = rememberCoroutineScope()
     var workouts by remember { mutableStateOf<List<Workout>?>(null) }
+    var statistics by rememberSaveable { mutableStateOf(false) }
     var cloudSettings by rememberSaveable { mutableStateOf(false) }
     var cloudRefresh by remember { mutableStateOf(0) }
     var loadAttempt by remember { mutableStateOf(0) }
@@ -136,6 +137,7 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
         if (saving) return
         when {
             cloudSettings -> { cloudSettings = false; workouts = null; loadAttempt++ }
+            statistics -> statistics = false
             draft == null -> onBack()
             dirty -> discard = true
             else -> edit(null)
@@ -177,7 +179,14 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
                     WorkoutSyncPanel(moduleEnabled = true, refresh = cloudRefresh) {
                         if (!saving) workouts = store.load()
                     }
-                    WorkoutHistory(records, saving, onNew = { edit(WorkoutDraft()) },
+                    Row(Modifier.padding(horizontal = HubSpacing.page)) {
+                        TextButton(onClick = { statistics = false }) { Text("Дневник") }
+                        TextButton(onClick = { statistics = true }, modifier = Modifier.testTag("workout-statistics")) {
+                            Text("Статистика")
+                        }
+                    }
+                    if (statistics) WorkoutStatisticsScreen(records)
+                    else WorkoutHistory(records, saving, onNew = { edit(WorkoutDraft()) },
                         onOpen = { edit(it.edit()) }, onDelete = { deleting = it })
                 }
             }

@@ -143,6 +143,18 @@ class WorkoutJournalUiTest {
                 assertEquals(2, original.entries.size)
                 assertEquals(listOf(9, 6), original.entries[0].sets.map { it.reps })
                 assertTrue(original.entries[0].sets.all { it.weightGrams == 4250 })
+                tag("workout-statistics").performClick()
+                compose.onNodeWithText("Тренировок за период: 1").assertIsDisplayed()
+                capture("workout-statistics-history")
+                compose.onNodeWithText("Упражнения").performClick()
+                compose.onNodeWithText("За период: 2 подх. · 15 повт.").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Вес").performScrollTo().performClick()
+                compose.onNodeWithText("Максимальный вес: 4,25 кг", substring = true)
+                    .performScrollTo().assertIsDisplayed()
+                capture("workout-statistics-exercises")
+                back()
+                waitFor("workout-new")
+
 
                 tag("workout-new").performClick()
                 assertEquals("", field("workout-name-0"))
