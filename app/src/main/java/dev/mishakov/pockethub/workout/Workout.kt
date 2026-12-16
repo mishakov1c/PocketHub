@@ -38,17 +38,15 @@ internal data class Workout(
     /** Explicit copy only: never carry across the date, workout ID, repetitions or load. */
     fun emptyRows() = entries.map { WorkoutRow(name = it.nameAtTime) }
 
+    fun repeatRows() = entries.map { entry ->
+        WorkoutRow(name = entry.nameAtTime, repetitions = entry.sets.map { it.reps.toString() },
+            weightsBySet = entry.sets.map { kgText(it.weightGrams) })
+    }
+
     fun edit(): WorkoutDraft {
-        val rows = entries.flatMapIndexed { index, entry ->
-            val weight = entry.sets.first().weightGrams
-            if (entry.sets.all { it.weightGrams == weight }) {
-                listOf(WorkoutRow(entry.nameAtTime, entry.sets.map { it.reps.toString() }, kgText(weight), index))
-            } else {
-                // Older clients must not flatten per-set loads into a single weight.
-                entry.sets.mapIndexed { offset, set ->
-                    WorkoutRow(entry.nameAtTime, listOf(set.reps.toString()), kgText(set.weightGrams), index, offset)
-                }
-            }
+        val rows = entries.mapIndexed { index, entry ->
+            WorkoutRow(name = entry.nameAtTime, repetitions = entry.sets.map { it.reps.toString() },
+                weightsBySet = entry.sets.map { kgText(it.weightGrams) }, originalIndex = index)
         }
         return WorkoutDraft(id, localDate, updatedAtUtc, rows, sourceHash)
     }
@@ -74,11 +72,26 @@ internal data class WorkoutRow(
     val repetitions: List<String> = listOf(""),
     val weight: String = "",
     val originalIndex: Int? = null,
-    val firstSet: Int = 0
+    val weightsBySet: List<String> = List(repetitions.size) { weight },
+    val setOrigins: List<Int?> = repetitions.indices.map { if (originalIndex == null) null else it }
 ) : Serializable {
+    fun weightAt(index: Int) = weightsBySet.getOrNull(index) ?: weight
+
+    fun appendSet() = copy(
+        repetitions = repetitions + "",
+        weightsBySet = repetitions.indices.map(::weightAt) + weightAt(repetitions.lastIndex),
+        setOrigins = repetitions.indices.map { setOrigins.getOrNull(it) } + listOf(null)
+    )
+
+    fun dropFinalSet() = copy(
+        repetitions = repetitions.dropLast(1),
+        weightsBySet = repetitions.indices.toList().dropLast(1).map(::weightAt),
+        setOrigins = repetitions.indices.toList().dropLast(1).map { setOrigins.getOrNull(it) }
+    )
+
     val valid: Boolean get() = validExerciseName(name) &&
         repetitions.size in 1..MAX_WORKOUT_SETS && repetitions.all { repCount(it) != null } &&
-        (weight.isBlank() || loadGrams(weight) != null)
+        repetitions.indices.all { weightAt(it).let { raw -> raw.isBlank() || loadGrams(raw) != null } }
 }
 
 internal data class WorkoutDraft(

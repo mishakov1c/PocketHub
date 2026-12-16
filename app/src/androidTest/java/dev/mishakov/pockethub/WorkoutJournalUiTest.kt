@@ -125,13 +125,13 @@ class WorkoutJournalUiTest {
 
                 input("workout-name-0", "Движение А")
                 input("workout-reps-0-0", "9")
+                input("workout-weight-0-0", "4,25")
                 tag("workout-add-set-0").performScrollTo().performClick()
                 tag("workout-reps-0-1").assertIsFocused()
                 input("workout-reps-0-1", "6")
-                input("workout-weight-0", "4,25")
                 scenario.recreate()
-                waitFor("workout-weight-0")
-                assertEquals("4,25", field("workout-weight-0"))
+                waitFor("workout-weight-0-0")
+                assertEquals("4,25", field("workout-weight-0-0"))
                 assertEquals("6", field("workout-reps-0-1"))
                 capture("workout-entry")
                 tag("workout-add-row").performScrollTo().performClick()
@@ -152,7 +152,7 @@ class WorkoutJournalUiTest {
                 assertEquals("", field("workout-reps-0-0"))
                 tag("workout-reps-0-0").assertIsNotFocused()
                 tag("workout-reps-0-1").assertDoesNotExist()
-                assertEquals("", field("workout-weight-0"))
+                assertEquals("", field("workout-weight-0-0"))
                 tag("workout-remove-row-1").performScrollTo().performClick()
                 input("workout-reps-0-0", "14")
                 tag("workout-save").performClick()
@@ -186,7 +186,7 @@ class WorkoutJournalUiTest {
                 openJournal()
                 tag("workout-open-0").performClick()
                 assertEquals("Движение Б", field("workout-name-1"))
-                assertEquals("4,25", field("workout-weight-0"))
+                assertEquals("4,25", field("workout-weight-0-0"))
                 assertEquals(timers, PocketHubModule.isEnabled(app, PocketHubModule.TIMERS))
             }
         } finally {
@@ -243,7 +243,7 @@ class WorkoutJournalUiTest {
                 tag("workout-new").performClick()
                 tag("workout-reps-0-0").assertIsNotFocused()
                 input("workout-name-0", "Пример")
-                input("workout-weight-0", "2,5")
+                input("workout-weight-0-0", "2,5")
                 tap("workout-reps-0-0").performTextInput("8")
                 compose.waitUntil(15_000) { keyboardTop(scenario) > 0 }
                 addAndType(scenario, 0, 1, 7)
@@ -251,7 +251,7 @@ class WorkoutJournalUiTest {
                 addAndType(scenario, 0, 3, 5)
                 addAndType(scenario, 0, 4, 4)
                 assertEquals(listOf("8", "7", "6", "5", "4"), (0..4).map { field("workout-reps-0-$it") })
-                assertEquals("2,5", field("workout-weight-0"))
+                assertEquals("2,5", field("workout-weight-0-0"))
                 capture("workout-focus-wrapped")
 
                 tap("workout-add-row")
@@ -314,6 +314,35 @@ class WorkoutJournalUiTest {
         } finally {
             finishSyntheticRun()
             file.delete()
+        }
+    }
+
+    @Test fun individualSetWeightsStayIndependentAndRepeatCopiesMixedLoads() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        assertFalse(file.exists())
+        try {
+            val row = WorkoutRow("Приседания", listOf("12", "10", "8"), weightsBySet = listOf("8", "12", "16"))
+            val original = runBlocking { WorkoutStore(app).save(WorkoutDraft(rows = listOf(row))) }.single()
+            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, true)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                openJournal()
+                tag("workout-new").performClick()
+                tap("workout-repeat")
+                assertEquals("8", field("workout-weight-0-0"))
+                assertEquals("12", field("workout-weight-0-1"))
+                assertEquals("16", field("workout-weight-0-2"))
+                tap("workout-add-set-0")
+                assertEquals("16", field("workout-weight-0-3"))
+                input("workout-weight-0-1", "12,125")
+                assertEquals("16", field("workout-weight-0-2"))
+                tag("workout-weight-0-3").performScrollTo().performTextClearance()
+                tap("workout-add-set-0")
+                assertEquals("", field("workout-weight-0-4"))
+                assertEquals(original, runBlocking { WorkoutStore(app).load() }.single())
+            }
+        } finally {
+            finishSyntheticRun()
+            if (file.exists()) assertTrue(file.delete())
         }
     }
 

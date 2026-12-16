@@ -334,13 +334,14 @@ class WorkoutCloudTest {
         assertTrue(mine.confirm(mine.preview()).conflicts.isEmpty())
         val edit = store.load().single().edit()
         val row = edit.rows.first()
-        store.save(edit.copy(rows = listOf(row.copy(repetitions = row.repetitions + "2"), edit.rows.last())))
+        val appended = row.appendSet().let { it.copy(repetitions = it.repetitions.dropLast(1) + "2") }
+        store.save(edit.copy(rows = listOf(appended) + edit.rows.drop(1)))
         mine.synchronize()
         val event = events().last()
         assertEquals(listOf(first.id, second.id).sorted(), event.parents)
         val entries = JSONObject(requireNotNull(event.payload)).getJSONArray("entries")
-        assertFalse(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(1).has("secondOnly"))
-        assertTrue(entries.getJSONObject(1).getJSONArray("sets").getJSONObject(0).getBoolean("secondOnly"))
+        assertTrue(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(1).getBoolean("secondOnly"))
+        assertFalse(entries.getJSONObject(0).getJSONArray("sets").getJSONObject(2).has("secondOnly"))
     }
 
     @Test fun accountChangedWhileReadingNeverCommitsOrWrites() = runBlocking {
@@ -499,4 +500,94 @@ class WorkoutCloudTest {
         rejected { WorkoutEvent.decode(UUID.randomUUID().toString(), a.name, body) }
         assertFalse(isWorkoutFile("phw1-../outside.json"))
     }
+
+    @Test fun pairedPerSetWindowsOutboxMergesIndependentWeightsAndKeepsSameIdConflict() = runBlocking {
+        val a = "22bbbf66-27a4-47cc-9c42-5d90182c1c41"
+        val b = "22bbbf66-27a4-47cc-9c42-5d90182c1c42"
+        val c = "22bbbf66-27a4-47cc-9c42-5d90182c1c43"
+        val exercise = "641aa356-c2d2-48c8-9e03-a726d9240881"
+        fun read(name: String, hash: String): List<String> {
+            val raw = requireNotNull(javaClass.getResourceAsStream("/tests/fixtures/$name"))
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            assertEquals(hash, digest(raw))
+            return raw.trimEnd().lines()
+        }
+        fun admit(body: String): WorkoutEvent {
+            val name = workoutFileName(JSONObject(body).getString("eventId"))
+            val event = WorkoutEvent.decode(space, name, body)
+            dir.exists = true
+            assertTrue(dir.files.putIfAbsent(name, body).let { it == null || it == body })
+            return event
+        }
+        fun checkOpaque(body: String) {
+            val workout = JSONObject(body).getJSONObject("workout")
+            val entry = workout.getJSONArray("entries").getJSONObject(0)
+            val set = entry.getJSONArray("sets").getJSONObject(0)
+            listOf(workout to "workout", entry to "entry", set to "set").forEach { (value, mark) ->
+                assertEquals(mark, value.getJSONObject("fixtureExtra").getString("mark"))
+            }
+        }
+        suspend fun weights(id: String, g1: Int, g2: Int, g3: Int) {
+            val item = store.load().single { it.id.toString() == id }
+            assertEquals(LocalDate.of(2026, 2, 1), item.localDate)
+            assertEquals(75, item.restSeconds)
+            val row = item.entries.single()
+            assertEquals(exercise, row.exerciseId.toString())
+            assertEquals("Synthetic Squat", row.nameAtTime)
+            assertEquals(listOf(WorkoutSet(12, g1), WorkoutSet(10, g2), WorkoutSet(8, g3), WorkoutSet(5, null)), row.sets)
+        }
+        suspend fun edit(id: String, slot: Int, kg: String) {
+            val original = store.load().single { it.id.toString() == id }
+            val draft = original.edit()
+            val row = draft.rows.single()
+            val loads = row.weightsBySet.toMutableList().apply { set(slot, kg) }
+            store.save(draft.copy(rows = listOf(row.copy(weightsBySet = loads))))
+        }
+
+        val seed = read("paired-weight-windows-seed.jsonl", "dfdb5293d27879b924ed584aabed098cb93167e8e19425207fa472799a6da07d")
+        val windows = read("paired-weight-windows-edits.jsonl", "796e920bb8236f01857f02c7153e88aea8822013a8a919f71ecbb8ca20bd6b1a")
+        assertEquals(3, seed.size)
+        assertEquals(5, windows.size)
+        val roots = seed.map(::admit).associateBy { it.key }
+        assertEquals(setOf(a, b, c), roots.keys)
+        val phone = client()
+        val initial = phone.confirm(phone.preview())
+        assertEquals(3, initial.received)
+        assertEquals(0, initial.sent)
+        edit(b, 0, "8,125")
+        edit(c, 2, "17")
+        assertEquals(3, dir.files.size)
+        assertEquals(0, dir.writes)
+        val fromWindows = windows.map(::admit)
+        val windowsC = fromWindows.single { it.key == c && it.parents.isNotEmpty() }
+        val joined = client().synchronize()
+        val conflict = joined.conflicts.single()
+        assertEquals(2, conflict.variants.size)
+        val phoneC = conflict.variants.single { it.id != windowsC.id }
+        assertEquals(listOf(roots.getValue(c).id), windowsC.parents)
+        assertEquals(windowsC.parents, phoneC.parents)
+        assertEquals(listOf(phoneC.id), conflict.local)
+        assertEquals(2, dir.writes)
+        assertEquals(7, dir.files.size)
+        assertTrue(windows.all { it in dir.files.values })
+        assertEquals(listOf(roots.getValue(b).id), events().single { it.key == b && it.parents.isNotEmpty() }.parents)
+        dir.files.values.forEach(::checkOpaque)
+        weights(a, 8000, 12125, 16000)
+        weights(b, 8125, 12000, 16000)
+        weights(c, 8000, 12000, 17000)
+        assertEquals(setOf(a, b, c), store.load().map { it.id.toString() }.toSet())
+        assertEquals(3, store.load().size)
+        val stable = dir.files.toMap()
+        val repeat = client().synchronize()
+        assertEquals(0, repeat.sent)
+        assertEquals(conflict.variants.map { it.id }, repeat.conflicts.single().variants.map { it.id })
+        assertEquals(stable, dir.files)
+        val output = File(System.getenv("GITHUB_WORKSPACE") ?: ".", "build/workout-weights-interop/android-return.jsonl")
+        requireNotNull(output.parentFile).mkdirs()
+        val body = dir.files.values.joinToString("\n", postfix = "\n")
+        output.writeText(body, Charsets.UTF_8)
+        assertEquals(digest(body), digest(output.readText(Charsets.UTF_8)))
+        println("PAIRED-PER-SET-WEIGHT-return-sha256 " + digest(body))
+    }
+
 }

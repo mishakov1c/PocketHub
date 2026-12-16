@@ -91,9 +91,33 @@ class WorkoutStoreTest {
         assertEquals("r", saved.getString("extraRoot"))
         val edited = saved.getJSONArray("workouts").getJSONObject(0)
         assertEquals("w", edited.getString("extraWorkout"))
-        val retained = edited.getJSONArray("entries").getJSONObject(1)
+        val retained = edited.getJSONArray("entries").getJSONObject(0)
         assertEquals("e", retained.getString("extraEntry"))
-        assertEquals("s", retained.getJSONArray("sets").getJSONObject(0).getString("extraSet"))
+        assertEquals("s", retained.getJSONArray("sets").getJSONObject(1).getString("extraSet"))
+    }
+
+    @Test fun perSetWeightsKeepHistoryAndRepeatCopiesOnlyValues() = runBlocking {
+        val original = store.save(WorkoutDraft(rows = listOf(
+            WorkoutRow("Fixture squat", listOf("12", "10", "8", "5"), weightsBySet = listOf("8", "12", "16", ""))
+        ))).single()
+        val draft = original.edit()
+        assertEquals(1, draft.rows.size)
+        assertEquals(listOf(8000, 12000, 16000, null), original.entries.single().sets.map(WorkoutSet::weightGrams))
+        assertEquals(344_000L, original.entries.single().sets.sumOf { (it.weightGrams ?: 0).toLong() * it.reps })
+        assertEquals("", draft.rows.single().appendSet().weightAt(4))
+        val lastLoaded = WorkoutRow("Test", listOf("6"), weightsBySet = listOf("12,125")).appendSet()
+        assertEquals("12,125", lastLoaded.weightAt(1))
+        val edited = store.save(draft.copy(rows = listOf(draft.rows.single().copy(
+            weightsBySet = listOf("8", "12,125", "16", "")
+        )))).single()
+        assertEquals(original.id, edited.id)
+        assertEquals(original.entries.single().exerciseId, edited.entries.single().exerciseId)
+        assertEquals(listOf(8000, 12125, 16000, null), edited.entries.single().sets.map(WorkoutSet::weightGrams))
+        val repeated = store.save(WorkoutDraft(localDate = edited.localDate.plusDays(1), rows = edited.repeatRows())).first()
+        assertTrue(repeated.id != edited.id)
+        assertTrue(repeated.localDate > edited.localDate)
+        assertEquals(edited.entries.single().sets, repeated.entries.single().sets)
+        assertEquals(edited, store.load().last())
     }
 
     @Test fun concurrentInstancesDoNotLoseAWorkout() = runBlocking {

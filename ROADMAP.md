@@ -365,3 +365,7 @@ PLAN по фоновой работе таймеров — ниже, реали�
 ### Обмен действиями с AppShelf — ручная приёмка beta.5
 
 - Проверить на устройстве одну задачу с несколькими переносами, выполнение и восстановление с ПК, несогласованные изменения без сети и повторный обмен после перезапуска. Проверить отмену старых уведомлений.
+
+### Workout set weights (isolated beta candidate)
+
+- Existing v1 weights are already stored as integer grams per set. Keep format unchanged, and manually verify edits, repeats and cross-device exchange with mixed loads before a stable release.

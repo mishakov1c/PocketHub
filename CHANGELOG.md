@@ -1,3 +1,7 @@
+## Unreleased — workout editor
+
+- Add independently editable, optional weight per set; append copies prior weight, and explicit repeat keeps earlier per-set weights without editing the original.
+
 # Изменения PocketHub
 
 ## 0.50.0-beta.20 — Android — versionCode 36
