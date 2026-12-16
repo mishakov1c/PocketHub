@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.data
 
+import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.model.ReminderRecurrence
