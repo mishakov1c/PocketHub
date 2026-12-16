@@ -2,7 +2,7 @@ name: Tabata voice debug upgrade
 
 on:
   push:
-    branches: ['feature/feature/tabata-voice-dmitri']
+    branches: ['feature/tabata-voice-dmitri']
 
 permissions:
   contents: read
