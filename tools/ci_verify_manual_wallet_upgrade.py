@@ -1,5 +1,6 @@
 """Install the exact .18 source build, seed a card using its UI, and replace in place."""
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -21,7 +22,23 @@ def run(previous, candidate):
         open_sections = device.open_timer_settings(code)
         device.tap(device.timer_switch("false", open_sections))
         device.timer_switch("true", open_sections)
-        device.seed_wallet(previous_capture=True)
+        original_wait = device.wait_for_ui
+        width, height = map(int, re.findall(r"(\d+)x(\d+)", device.adb("shell", "wm", "size"))[-1])
+
+        def wait_with_legacy_editor_scroll(find):
+            def evaluate(nodes):
+                found = find(nodes)
+                if found is None and device.label(nodes, "Новая карта") is not None and device.label(nodes, "CIWallet") is not None and device.label(nodes, "Сохранить") is None:
+                    device.adb("shell", "input", "swipe", str(width // 2), str(int(height * .68)),
+                               str(width // 2), str(int(height * .36)), "260")
+                return found
+            return original_wait(evaluate)
+
+        device.wait_for_ui = wait_with_legacy_editor_scroll
+        try:
+            device.seed_wallet(previous_capture=True)
+        finally:
+            device.wait_for_ui = original_wait
 
         device.adb("shell", "am", "force-stop", device.PACKAGE)
         print(device.adb("install", "-r", candidate).strip())
