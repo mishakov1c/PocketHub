@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.sync.push
 import android.util.Base64
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import org.unifiedpush.android.connector.UnifiedPush
 import androidx.room.Room
@@ -14,8 +15,11 @@ import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.SyncWire
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import org.unifiedpush.android.connector.data.PushMessage
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
@@ -80,7 +84,7 @@ class ReminderPushEncryptionDeviceTest {
             val secret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
             check(ReminderPushState.update(context) {
                 JSONObject().put("instance", id).put("space", space.id)
-                    .put("wakeKey", secret).put("endpoint", "https://ntfy.sh/synthetic-unreachable")
+                    .put("wakeKey", secret)
             })
             val revision = SyncRevision(101, "test-peer")
             val change = SyncChange(row.id, revision, ReminderSyncCodec.encode(row))
@@ -103,15 +107,27 @@ class ReminderPushEncryptionDeviceTest {
             val nonce = "00112233445566778899aabbccddeeff"
             val wire = "ph-sync-v1\n1800000000\n$nonce\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb".toByteArray()
             val sealed = seal(wire, decode(sub.pubKey), decode(sub.auth))
-            val opened = requireNotNull(manager.decrypt(id, sealed))
-            val job = requireNotNull(ReminderPushLink.receive(context, id, PushMessage(opened, true),
-                database = { db }, cloud = { ReminderCloudSync(context, it, config) { peer } },
-                nowSeconds = { 1800000000L }, onTimeout = { requestedFallback = true }))
+            val completion = CompletableDeferred<Job?>()
+            PushDeviceTestHook.callback = { callbackContext, callbackId, message ->
+                if (callbackId == id) completion.complete(ReminderPushLink.receive(callbackContext, callbackId, message,
+                    database = { db }, cloud = { ReminderCloudSync(callbackContext, it, config) { peer } },
+                    nowSeconds = { 1800000000L }, onTimeout = { requestedFallback = true }))
+            }
+            withTimeout(5000) {
+                while (ReminderPushLink.exportPair(context) == null ||
+                    SyntheticPushDistributor.latestToken == null) delay(50)
+            }
+            context.sendBroadcast(Intent("org.unifiedpush.android.connector.MESSAGE")
+                .setPackage(context.packageName)
+                .putExtra("token", requireNotNull(SyntheticPushDistributor.latestToken))
+                .putExtra("bytesMessage", sealed))
+            val job = requireNotNull(withTimeout(5000) { completion.await() })
             job.join()
             assertFalse(requestedFallback)
             assertEquals(row, db.reminderDao().getById(row.id))
             assertTrue(ReminderPushState.read(context)?.optJSONObject("used")?.has(nonce) == true)
         } finally {
+            PushDeviceTestHook.callback = null
             ReminderPushLink.revoke(context)
             unregisterSyntheticDistributor(context, id)
             db.close()
@@ -131,6 +147,7 @@ class ReminderPushEncryptionDeviceTest {
         context.packageManager.setComponentEnabledSetting(
             ComponentName(context.packageName, "dev.mishakov.pockethub.sync.push.SyntheticPushDistributor"),
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        SyntheticPushDistributor.latestToken = null
         UnifiedPush.saveDistributor(context, context.packageName)
         UnifiedPush.register(context, instance = instance, messageForDistributor = "Synthetic CI")
     }
