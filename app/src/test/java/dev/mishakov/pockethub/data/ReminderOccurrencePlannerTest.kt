@@ -75,6 +75,31 @@ class ReminderOccurrencePlannerTest {
         assertTrue(next.all { it.shownTime == slot.plusDays(1) && it.exception == null })
     }
 
+    @Test fun attentionOrderDoesNotChangeTargetsOrResurrectSkippedSlots() {
+        val once = series(id = "once", repeat = "once", lastHandled = "2026-12-10T09:00:00")
+            .copy(active = false, explicitlyActive = true, favorite = true)
+        val snooze = series(id = "snooze", due = "2026-12-11T06:00:00")
+        val moved = series(id = "moved", due = "2026-12-11T06:00:00")
+        val upA = series(id = "a", due = "2026-12-11T10:00:00")
+        val upB = upA.copy(id = "b", favorite = true)
+        val done = once.copy(id = "done", favorite = false)
+        val slot = LocalDateTime.parse(snooze.dueLocal)
+        val deferred = occurrence(snooze, slot, OccurrenceState.SNOOZED, slot.plusHours(1), slot.plusHours(1))
+        val future = occurrence(moved, slot, OccurrenceState.MOVED, slot.plusHours(5))
+        val completed = occurrence(done, LocalDateTime.parse(done.dueLocal), OccurrenceState.COMPLETED)
+        val actions = mapOf(snooze.id to listOf(deferred), moved.id to listOf(future), done.id to listOf(completed))
+        val rows = listOf(done, upB, moved, snooze, once, upA)
+        val ordered = reminderListEntries(rows, actions, now)
+        assertEquals(listOf("once", "snooze", "a", "b", "moved", "done"), ordered.map { it.item.id })
+        assertEquals(slot.plusDays(1), ordered[1].shownTime)
+        assertNull(ordered[1].exception)
+        val skip = occurrence(snooze, slot, OccurrenceState.SKIPPED)
+        assertEquals(listOf("once", "a", "b", "moved", "snooze", "done"),
+            reminderListEntries(rows.reversed(), actions + (snooze.id to listOf(skip)), now).map { it.item.id })
+        assertEquals(slot.plusDays(1),
+            reminderListEntries(rows, actions, now.plusDays(1)).first { it.item.id == "snooze" }.attentionTime)
+    }
+
     @Test fun onlyTheMostRecentMissedOccurrenceIsDelivered() {
         val item = series()
         assertEquals(LocalDateTime.parse("2026-12-10T09:00:00"), item.latestUnseenScheduled(now, emptyList()))
