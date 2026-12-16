@@ -96,6 +96,18 @@ jobs:
           path: build/workout-interop/roundtrip.jsonl
           if-no-files-found: error
 
+      - name: Verify observed Android set removal return fixture
+        if: github.ref_name == 'feature/workout-set-removal'
+        run: |
+          test "$(wc -l < build/workout-interop/set-removal-roundtrip.jsonl)" -eq 6
+          sha256sum build/workout-interop/set-removal-roundtrip.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref_name == 'feature/workout-set-removal'
+        with:
+          name: PocketHub-workout-set-removal-interop
+          path: build/workout-interop/set-removal-roundtrip.jsonl
+          if-no-files-found: error
+
       - name: Audit resolved Gradle dependencies against OSV
         run: |
           mkdir -p build
