@@ -3,7 +3,7 @@
     <string name="shopping_title">Списки покупок</string>
     <string name="shopping_subtitle">Покупки и количество</string>
     <string name="shopping_enable">Показывать на главной</string>
-    <string name="shopping_private">При отключении списки сохраняются на телефоне. Сейчас этот модуль работает без облака.</string>
+    <string name="shopping_private">При отключении списки сохраняются. Обмен включается отдельно в «Списки покупок → Облако».</string>
     <string name="shopping_back">Назад</string>
     <string name="shopping_cloud">Облако списка</string>
     <string name="shopping_load_failed">Не удалось открыть список. Файл не перезаписан.</string>
@@ -31,7 +31,7 @@
     <string name="shopping_needed">Нужно купить</string>
     <string name="shopping_sync_on">Обмен включён. Список обновляется при открытии и после изменений. Отдельная папка shopping-v1 в вашем личном облаке.</string>
     <string name="shopping_sync_prompt">Нужно уже подтверждённое облако из «Настройки → Синхронизация». Проверка ничего не запишет. После подтверждения покупки объединятся в отдельной папке shopping-v1 без предоставления доступа другим людям.</string>
-    <string name="shopping_preview">%1$s · shopping-v1\nНа телефоне: %2$d\nВ облаке: %3$d\nНужно выбрать версию: %4$d</string>
+    <string name="shopping_preview">%1$s\nНа телефоне: %2$d\nВ облаке: %3$d\nНужно выбрать версию: %4$d</string>
     <string name="shopping_report">Получено: %1$d · Отправлено: %2$d</string>
     <string name="shopping_pause">Выключить обмен</string>
     <string name="shopping_sync_now">Синхронизировать</string>
@@ -57,4 +57,12 @@
     <string name="shopping_delete_list">Удалить список?</string>
     <string name="shopping_list_name">Название списка</string>
     <string name="shopping_clear_confirm">Убрать купленные позиции?</string>
+    <string name="shopping_unsafe_provider">Облако не подтвердило защиту от перезаписи. Покупки не отправлены.</string>
+    <string name="shopping_sync_running">Обмен…</string>
+    <string name="shopping_keep">Сохранить и оставить в списке</string>
+    <string name="shopping_position_after">После «%1$s»</string>
+    <string name="shopping_position_before">Перед «%1$s»</string>
+    <string name="shopping_position_end">В конец</string>
+    <string name="shopping_no_quantity">Без количества</string>
+    <string name="shopping_private_confirm">Это моё личное облако</string>
 </resources>

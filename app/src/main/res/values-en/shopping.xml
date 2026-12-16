@@ -3,7 +3,7 @@
     <string name="shopping_title">Grocery list</string>
     <string name="shopping_subtitle">Items and quantities</string>
     <string name="shopping_enable">Show on home screen</string>
-    <string name="shopping_private">Disabling the module keeps the lists on this phone. This module currently works offline.</string>
+    <string name="shopping_private">Turning the module off keeps your lists. Enable sync separately in Shopping lists → Cloud.</string>
     <string name="shopping_back">Back</string>
     <string name="shopping_cloud">Grocery list sync</string>
     <string name="shopping_load_failed">Could not open the list. The file was not overwritten.</string>
@@ -31,7 +31,7 @@
     <string name="shopping_needed">To buy</string>
     <string name="shopping_sync_on">Sync is on. The list updates when opened and after edits, using the separate shopping-v1 folder in your personal cloud.</string>
     <string name="shopping_sync_prompt">Use the personal cloud confirmed in Settings → Sync. The preview is read-only. Once confirmed, items merge in a separate shopping-v1 folder without granting anyone else access.</string>
-    <string name="shopping_preview">%1$s · shopping-v1\nOn this phone: %2$d\nIn the cloud: %3$d\nNeeds a decision: %4$d</string>
+    <string name="shopping_preview">%1$s\nOn this phone: %2$d\nIn the cloud: %3$d\nNeeds a decision: %4$d</string>
     <string name="shopping_report">Received: %1$d · Sent: %2$d</string>
     <string name="shopping_pause">Turn off sync</string>
     <string name="shopping_sync_now">Sync now</string>
@@ -57,4 +57,12 @@
     <string name="shopping_delete_list">Delete list?</string>
     <string name="shopping_list_name">List name</string>
     <string name="shopping_clear_confirm">Remove purchased items?</string>
+    <string name="shopping_unsafe_provider">The cloud did not prove that it prevents overwrites. No shopping data was sent.</string>
+    <string name="shopping_sync_running">Syncing…</string>
+    <string name="shopping_keep">Keep in the list</string>
+    <string name="shopping_position_after">After “%1$s”</string>
+    <string name="shopping_position_before">Before “%1$s”</string>
+    <string name="shopping_position_end">At the end</string>
+    <string name="shopping_no_quantity">No quantity</string>
+    <string name="shopping_private_confirm">This is my private cloud</string>
 </resources>

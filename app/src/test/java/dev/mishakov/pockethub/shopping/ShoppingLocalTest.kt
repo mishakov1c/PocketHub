@@ -6,8 +6,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ShoppingLocalTest {
     @Test fun roundTripPreservesOrderSelectionCollapseAndExactQuantity() {
         val a = ShoppingLocalItem(title = "Молоко", quantity = " ½ л / две пачки ")
@@ -35,7 +37,7 @@ class ShoppingLocalTest {
 
     @Test fun invalidVersionAndDuplicateIdsFailClosed() {
         assertThrows(IllegalArgumentException::class.java) {
-            ShoppingLocalCodec.decode("""{"version":2,"lists":[],"selected":null}""")
+            ShoppingLocalCodec.decode("""{"version":3,"lists":[],"selected":null}""")
         }
         val row = ShoppingLocalItem(title = "Рис")
         assertThrows(IllegalArgumentException::class.java) {

@@ -146,7 +146,7 @@ internal enum class ShoppingField { TITLE, QUANTITY, PURCHASED, DELETED, PLACE }
 internal data class ShoppingFieldChoice(val eventId: String, val value: Any)
 internal data class ShoppingProjection(
     val entity: ShoppingEntity, val title: String, val quantity: String?, val purchased: Boolean,
-    val hidden: Boolean, val heads: List<String>,
+    val hidden: Boolean, val heads: List<String>, val placementHeads: List<String>,
     val conflicts: Map<ShoppingField, List<ShoppingFieldChoice>>,
     val deleteVsEdit: List<String>
 )
@@ -160,7 +160,7 @@ internal class ShoppingReplica(space: String, input: List<ShoppingOperation>) {
     val itemOrder: Map<String, List<String>>
 
     init {
-        require(input.size <= SHOPPING_V2_LIMIT)
+        require(input.size <= 2 * SHOPPING_V2_LIMIT)
         val byId = mutableMapOf<String, ShoppingOperation>()
         var bytes = 0L
         input.forEach {
@@ -168,7 +168,7 @@ internal class ShoppingReplica(space: String, input: List<ShoppingOperation>) {
             val old = byId.putIfAbsent(it.id, it)
             if (old == null) bytes += utf8Size(it.json())
             else require(old == it)
-            require(bytes <= 32L * 1024 * 1024)
+            require(bytes <= 32L * 1024 * 1024 && byId.size <= SHOPPING_V2_LIMIT)
         }
         events = byId
         val groups = byId.values.groupBy { it.entity }
@@ -273,7 +273,7 @@ internal class ShoppingReplica(space: String, input: List<ShoppingOperation>) {
             fun single(field: ShoppingField) = choices.getValue(field).map { it.value }.distinct().singleOrNull()
             ShoppingProjection(entity, (single(ShoppingField.TITLE) ?: choices.getValue(ShoppingField.TITLE).first().value) as String,
                 (single(ShoppingField.QUANTITY) as? String)?.ifBlank { null },
-                single(ShoppingField.PURCHASED) == true, deletes.isNotEmpty(), heads,
+                single(ShoppingField.PURCHASED) == true, deletes.isNotEmpty(), heads, choices.getValue(ShoppingField.PLACE).map { it.eventId },
                 choices.filterValues { it.map { c -> c.value }.distinct().size > 1 }, incompatible.toList())
         }
         val lists = mutableListOf<String>()

@@ -2,6 +2,8 @@ package dev.mishakov.pockethub.ui.shopping
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.shopping.*
+import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
 import dev.mishakov.pockethub.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +50,7 @@ private fun <T> List<T>.shift(index: Int, by: Int): List<T> {
 internal fun ShoppingScreen(onBack: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val disk = remember(context) { ShoppingLocal(context) }
+    val cloud = remember(disk) { shoppingCloud(context, disk) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var state by remember { mutableStateOf<ShoppingLocalState?>(null) }
@@ -56,20 +60,54 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
     var confirmation by remember { mutableStateOf<ShoppingConfirm?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<ShoppingPreview?>(null) }
+    var privateConfirmed by remember { mutableStateOf(false) }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var cloudMessage by remember { mutableIntStateOf(0) }
+    var exchangeRequest by remember { mutableIntStateOf(0) }
+    fun cloudError(e: Exception): Int = when (e) {
+        is ShoppingNotConnected, is ShoppingAccountChanged -> R.string.shopping_unavailable
+        is ShoppingIncompleteV2 -> R.string.shopping_incomplete
+        is ShoppingCreateOnlyUnverified -> R.string.shopping_unsafe_provider
+        else -> R.string.shopping_sync_failed
+    }
+    fun cloudAction(action: suspend () -> Unit) {
+        if (cloudBusy) return
+        cloudBusy = true
+        cloudMessage = 0
+        scope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                cloudMessage = cloudError(e)
+                try { state = withContext(Dispatchers.IO) { disk.read() } }
+                catch (readError: CancellationException) { throw readError }
+                catch (_: Exception) { failed = true }
+            } finally { cloudBusy = false }
+        }
+    }
     var retry by remember { mutableIntStateOf(0) }
     LaunchedEffect(disk, retry) {
         try {
             state = withContext(Dispatchers.IO) { disk.read() }
             failed = false
+            if (state?.history?.active == true) exchangeRequest++
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    fun change(after: (suspend (ShoppingLocalState) -> Unit)? = null, f: (ShoppingLocalState) -> ShoppingLocalState) {
+    LaunchedEffect(exchangeRequest, cloudBusy, editor, confirmation) {
+        if (exchangeRequest > 0 && !cloudBusy && editor == null && confirmation == null &&
+            state?.history?.active == true) {
+            exchangeRequest = 0
+            cloudAction { state = cloud.sync() }
+        }
+    }
+    fun change(moved: ShoppingEntity? = null, after: (suspend (ShoppingLocalState) -> Unit)? = null, f: (ShoppingLocalState) -> ShoppingLocalState) {
         if (busy || state == null) return
         busy = true
         scope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { disk.mutate(f) }
+                withContext(Dispatchers.IO) { disk.mutate(moved, f) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 scope.launch { snackbar.showSnackbar(context.getString(R.string.shopping_save_failed)) }
@@ -77,18 +115,19 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
             } finally { busy = false }
             if (result != null) {
                 state = result
+                if (result.history?.active == true && result.history.pending > 0) exchangeRequest++
                 after?.invoke(result)
             }
         }
     }
     val snapshot = state
     val list = snapshot?.lists?.firstOrNull { it.id == snapshot?.selectedListId } ?: snapshot?.lists?.firstOrNull()
-    fun moveList(id: String, step: Int) = change { s ->
+    fun moveList(id: String, step: Int) = change(moved = ShoppingEntity(id, null)) { s ->
         s.copy(lists = s.lists.shift(s.lists.indexOfFirst { it.id == id }, step))
     }
     fun moveItem(id: String, step: Int) {
         val target = list ?: return
-        change { s -> s.copy(lists = s.lists.map { l ->
+        change(moved = ShoppingEntity(target.id, id)) { s -> s.copy(lists = s.lists.map { l ->
             if (l.id != target.id) l else {
                 val item = l.items.firstOrNull { it.id == id } ?: return@map l
                 val peers = l.items.filter { it.purchased == item.purchased }
@@ -129,7 +168,12 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(insets).testTag("shopping-list")) {
             HubHeader(stringResource(R.string.shopping_title), onBack = onBack) {
                 IconButton(onClick = { details = true }, modifier = Modifier.testTag("shopping-cloud")) {
-                    OutlineIcon(HubIcon.REPEAT, stringResource(R.string.shopping_cloud))
+                    val color = when {
+                        cloudMessage != 0 -> MaterialTheme.colorScheme.error
+                        snapshot?.history?.active == true -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    OutlineIcon(HubIcon.REPEAT, stringResource(R.string.shopping_cloud), color = color)
                 }
             }
             if (snapshot == null) {
@@ -204,10 +248,93 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
         }
     }
 
-    if (details) AlertDialog(onDismissRequest = { details = false },
-        title = { Text(stringResource(R.string.shopping_cloud)) },
-        text = { Text(stringResource(R.string.shopping_local_status)) },
-        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.shopping_close)) } })
+    if (details) {
+        val history = snapshot?.history
+        val conflicts = remember(history) { history?.replica()?.projection?.values.orEmpty()
+            .filter { it.conflicts.isNotEmpty() || it.deleteVsEdit.isNotEmpty() } }
+        AlertDialog(onDismissRequest = { if (!cloudBusy) { details = false; preview = null } },
+            title = { Text(stringResource(R.string.shopping_cloud)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val enrollment = preview
+                    when {
+                        cloudBusy -> Text(stringResource(R.string.shopping_sync_running))
+                        enrollment != null -> {
+                            val staged = enrollment.staged.history
+                            val count = staged?.replica()?.projection?.values.orEmpty()
+                                .count { it.conflicts.isNotEmpty() || it.deleteVsEdit.isNotEmpty() }
+                            Text(stringResource(R.string.shopping_preview,
+                                "shopping-v1", enrollment.before.lists.sumOf { it.items.size },
+                                enrollment.incoming.mapNotNull { it.entity.itemId }.distinct().size, count))
+                            TextButton(onClick = { cloudAction { preview = null; state = cloud.enable(enrollment) } }) {
+                                Text(stringResource(R.string.shopping_confirm))
+                            }
+                        }
+                        history?.active == true -> {
+                            Text(stringResource(R.string.shopping_sync_on))
+                            Text(stringResource(R.string.shopping_pending, history.pending))
+                            TextButton(onClick = { cloudAction { state = cloud.sync() } }) {
+                                Text(stringResource(R.string.shopping_sync_now))
+                            }
+                            TextButton(onClick = { cloudAction { state = cloud.disable() } }) {
+                                Text(stringResource(R.string.shopping_pause))
+                            }
+                            if (conflicts.isNotEmpty()) Text(stringResource(R.string.shopping_conflicts, conflicts.size))
+                            conflicts.forEach { entry ->
+                                Text(entry.title, style = MaterialTheme.typography.titleSmall)
+                                if (entry.deleteVsEdit.isNotEmpty() || ShoppingField.DELETED in entry.conflicts) {
+                                    TextButton(onClick = { cloudAction {
+                                        state = cloud.choose(entry.entity, entry.heads, ShoppingField.DELETED, null, false)
+                                    } }) { Text(stringResource(R.string.shopping_keep)) }
+                                    TextButton(onClick = { cloudAction {
+                                        state = cloud.choose(entry.entity, entry.heads, ShoppingField.DELETED, null, true)
+                                    } }) { Text(stringResource(R.string.shopping_removed)) }
+                                }
+                                entry.conflicts.filterKeys { it != ShoppingField.DELETED }.forEach { (field, choices) ->
+                                    choices.distinctBy { it.value }.forEach { candidate ->
+                                        val label = when (val value = candidate.value) {
+                                            is Boolean -> stringResource(if (value) R.string.shopping_checked else R.string.shopping_needed)
+                                            is ShoppingPlace -> {
+                                                val graph = history.replica().projection
+                                                fun title(id: String?): String = id?.let { graph[ShoppingEntity(
+                                                    if (entry.entity.itemId == null) it else entry.entity.listId,
+                                                    if (entry.entity.itemId == null) null else it)]?.title }.orEmpty()
+                                                val left = title(value.left)
+                                                val right = title(value.right)
+                                                when {
+                                                    left.isNotBlank() -> stringResource(R.string.shopping_position_after, left)
+                                                    right.isNotBlank() -> stringResource(R.string.shopping_position_before, right)
+                                                    else -> stringResource(R.string.shopping_position_end)
+                                                }
+                                            }
+                                            else -> value.toString().ifBlank { stringResource(R.string.shopping_no_quantity) }
+                                        }
+                                        TextButton(onClick = { cloudAction {
+                                            state = cloud.choose(entry.entity, entry.heads, field, candidate.eventId)
+                                        } }) { Text(label) }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(stringResource(R.string.shopping_sync_prompt))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = privateConfirmed, onCheckedChange = { privateConfirmed = it })
+                                Text(stringResource(R.string.shopping_private_confirm))
+                            }
+                            TextButton(enabled = privateConfirmed, onClick = { cloudAction { preview = cloud.preview() } }) {
+                                Text(stringResource(R.string.shopping_inspect))
+                            }
+                        }
+                    }
+                    if (cloudMessage != 0)
+                        Text(stringResource(cloudMessage), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(enabled = !cloudBusy, onClick = { details = false; preview = null }) {
+                Text(stringResource(R.string.shopping_close))
+            } })
+    }
     menu?.let { id ->
         AlertDialog(onDismissRequest = { menu = null }, title = { Text(stringResource(R.string.shopping_manage_list)) },
             text = {
@@ -270,8 +397,10 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
     confirmation?.let { action ->
         val title = if (action.clear) R.string.shopping_clear_confirm else if (action.itemId == null)
             R.string.shopping_delete_list else R.string.shopping_confirm_delete
-        val observed = snapshot?.lists?.firstOrNull { it.id == action.listId }?.items
-            ?.filter { it.purchased }.orEmpty().associate { it.id to it.revision }
+        val observed = remember(action) {
+            snapshot?.lists?.firstOrNull { it.id == action.listId }?.items
+                ?.filter { it.purchased || it.id == action.itemId }.orEmpty().associate { it.id to it.revision }
+        }
         AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(stringResource(title)) },
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 change(after = { confirmation = null }) { s ->
@@ -281,7 +410,7 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
                             selectedListId = s.selectedListId.takeIf { it != action.listId } ?: remaining.firstOrNull()?.id)
                     } else s.copy(lists = s.lists.map { l ->
                         if (l.id != action.listId) l else l.copy(items = l.items.filterNot {
-                            it.id == action.itemId || (action.clear && it.purchased && observed[it.id] == it.revision)
+                            observed[it.id] == it.revision && (it.id == action.itemId || (action.clear && it.purchased))
                         })
                     })
                 }

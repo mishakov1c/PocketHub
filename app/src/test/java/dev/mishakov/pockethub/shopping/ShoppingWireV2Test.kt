@@ -4,8 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class ShoppingWireV2Test {
     private fun id(n: Int) = "10000000-0000-4000-8000-" + n.toString().padStart(12, '0')
     private val space = id(1)

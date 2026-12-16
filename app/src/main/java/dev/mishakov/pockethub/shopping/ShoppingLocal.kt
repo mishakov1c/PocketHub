@@ -22,9 +22,10 @@ data class ShoppingLocalList(
     val purchasedCollapsed: Boolean = false,
 )
 
-data class ShoppingLocalState(
+internal data class ShoppingLocalState(
     val lists: List<ShoppingLocalList> = emptyList(),
     val selectedListId: String? = null,
+    internal val history: ShoppingHistory? = null,
 ) {
     // A stale undo cannot undo a newer edit, even if the values match again.
     fun undoItem(listId: String, expectedRevision: String, before: ShoppingLocalItem): ShoppingLocalState =
@@ -36,12 +37,12 @@ data class ShoppingLocalState(
         })
 }
 
-class ShoppingLocal private constructor(private val file: AtomicFile) {
+internal class ShoppingLocal private constructor(private val file: AtomicFile) {
     constructor(context: Context) : this(AtomicFile(File(context.noBackupFilesDir, "shopping-local-v1.json")))
 
     fun read(): ShoppingLocalState = synchronized(lock) { readLocked() }
 
-    fun mutate(transform: (ShoppingLocalState) -> ShoppingLocalState): ShoppingLocalState =
+    fun mutate(moved: ShoppingEntity? = null, transform: (ShoppingLocalState) -> ShoppingLocalState): ShoppingLocalState =
         synchronized(lock) {
             val current = readLocked()
             val draft = transform(current)
@@ -60,21 +61,30 @@ class ShoppingLocal private constructor(private val file: AtomicFile) {
                     }
                 }) },
             )
-            if (next != current) {
-                val bytes = ShoppingLocalCodec.encode(next).toByteArray(Charsets.UTF_8)
-                require(bytes.size <= maxBytes)
-                val output = file.startWrite()
-                try {
-                    output.write(bytes)
-                    output.fd.sync()
-                    file.finishWrite(output)
-                } catch (failure: Exception) {
-                    file.failWrite(output)
-                    throw failure
-                }
-            }
-            next
+            val saved = current.history?.let { projectShopping(next, buildShoppingHistory(current, next, it, moved)) } ?: next
+            if (saved != current) writeLocked(saved)
+            saved
         }
+
+    fun compareAndSet(expected: ShoppingLocalState, updated: ShoppingLocalState): ShoppingLocalState = synchronized(lock) {
+        check(readLocked() == expected) { "Shopping changed; retry" }
+        if (updated != expected) writeLocked(updated)
+        updated
+    }
+
+    private fun writeLocked(next: ShoppingLocalState) {
+        val bytes = ShoppingLocalCodec.encode(next).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= maxBytes)
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            output.fd.sync()
+            file.finishWrite(output)
+        } catch (failure: Exception) {
+            file.failWrite(output)
+            throw failure
+        }
+    }
 
     private fun readLocked(): ShoppingLocalState {
         val stream = try {
@@ -99,7 +109,7 @@ class ShoppingLocal private constructor(private val file: AtomicFile) {
 
     companion object {
         private val lock = Any()
-        private const val maxBytes = 4 * 1024 * 1024
+        private const val maxBytes = 40 * 1024 * 1024
     }
 }
 
@@ -124,7 +134,12 @@ internal object ShoppingLocalCodec {
     }
 
     fun encode(state: ShoppingLocalState): String = JSONObject()
-        .put("version", 1)
+        .put("version", if (state.history == null) 1 else 2)
+        .also { json -> state.history?.let { history ->
+            json.put("cloud", JSONObject().put("space", history.spaceId).put("account", history.account)
+                .put("active", history.active).put("confirmed", JSONArray(history.confirmed.sorted()))
+                .put("records", JSONArray(history.records.map { it.json() })))
+        } }
         .put("selected", state.selectedListId ?: JSONObject.NULL)
         .put("lists", JSONArray(validate(state).lists.map { l ->
             JSONObject().put("id", l.id).put("title", l.title).put("collapsed", l.purchasedCollapsed)
@@ -137,7 +152,21 @@ internal object ShoppingLocalCodec {
 
     fun decode(raw: String): ShoppingLocalState {
         val document = JSONObject(raw)
-        require(document.get("version") == 1)
+        val version = document.get("version")
+        require(version == 1 || version == 2)
+        val history = if (version == 2) document.getJSONObject("cloud").let { cloud ->
+            val space = cloud.string("space")
+            val records = cloud.getJSONArray("records")
+            val ids = cloud.getJSONArray("confirmed")
+            require(records.length() <= SHOPPING_V2_LIMIT && ids.length() <= records.length())
+            ShoppingHistory(space, cloud.string("account"), cloud.get("active") as Boolean,
+                List(records.length()) { n ->
+                    val rawRecord = records.get(n) as String
+                    val id = JSONObject(rawRecord).get("eventId") as String
+                    readShoppingOperation("phs2-$id.json", rawRecord, space)
+                }, List(ids.length()) { ids.get(it) as String }.toSet().also { require(it.size == ids.length()) })
+                .also { it.replica() }
+        } else null
         val lists = document.getJSONArray("lists")
         require(lists.length() <= 128)
         return validate(ShoppingLocalState(
@@ -152,6 +181,7 @@ internal object ShoppingLocalCodec {
                 }, l.get("collapsed") as Boolean)
             },
             selectedListId = document.nullableString("selected"),
+            history = history,
         ))
     }
 

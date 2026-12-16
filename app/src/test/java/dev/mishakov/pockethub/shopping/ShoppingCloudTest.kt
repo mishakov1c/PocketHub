@@ -1,0 +1,126 @@
+package dev.mishakov.pockethub.shopping
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ShoppingCloudTest {
+    private val space = "00000000-0000-4000-8000-000000000064"
+    private class Remote : ShoppingRemote {
+        val docs = linkedMapOf<String, String>()
+        var exists = false
+        var unsafe = false
+        var failAfterUpload = false
+        var uploads = 0
+        override suspend fun list() = if (exists) docs.keys.toList() else null
+        override suspend fun read(name: String) = docs.getValue(name)
+        override suspend fun prove(create: Boolean) {
+            if (unsafe) throw ShoppingCreateOnlyUnverified()
+            if (!exists && !create) error("Missing folder")
+            exists = true
+        }
+        override suspend fun upload(name: String, body: String) {
+            uploads++
+            check(docs.putIfAbsent(name, body) in listOf(null, body))
+            if (failAfterUpload) error("Interrupted after PUT")
+        }
+    }
+    private fun local(): ShoppingLocal {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        File(context.noBackupFilesDir, "shopping-local-v1.json").delete()
+        return ShoppingLocal(context)
+    }
+
+    @Test fun enrollmentNeverWritesBeforeConsentOrWithUnsafeProvider() = runBlocking {
+        val disk = local()
+        val list = ShoppingLocalList(title = "Test list", items = listOf(ShoppingLocalItem(title = "Water", quantity = "2 l")))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        val preview = cloud.preview()
+        assertEquals(0, remote.uploads)
+        assertNull(disk.read().history)
+        remote.unsafe = true
+        assertTrue(runCatching { cloud.enable(preview) }.exceptionOrNull() is ShoppingCreateOnlyUnverified)
+        assertEquals(0, remote.uploads)
+        assertEquals(list, disk.read().lists.single())
+    }
+
+    @Test fun lostAckRetriesWithoutDuplicatesAndNeverSendsOldQueueToChangedAccount() = runBlocking {
+        val disk = local()
+        val item = ShoppingLocalItem(title = "Water", quantity = "2 l")
+        val list = ShoppingLocalList(title = "Test list", items = listOf(item))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        var account = "a".repeat(64)
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, account, remote) }
+        val preview = cloud.preview()
+        remote.failAfterUpload = true
+        assertTrue(runCatching { cloud.enable(preview) }.isFailure)
+        assertEquals(1, remote.docs.size)
+        assertTrue(disk.read().history!!.active)
+        assertEquals(2, disk.read().history!!.pending)
+        account = "b".repeat(64)
+        assertTrue(runCatching { cloud.sync() }.exceptionOrNull() is ShoppingAccountChanged)
+        assertEquals(1, remote.uploads)
+        account = "a".repeat(64)
+        remote.failAfterUpload = false
+        cloud.sync()
+        val synced = cloud.sync()
+        assertEquals(0, synced.history!!.pending)
+        assertEquals(2, remote.docs.size)
+        assertEquals(2, remote.uploads)
+        assertEquals("2 l", synced.lists.single().items.single().quantity)
+        val missing = remote.docs.keys.first()
+        remote.docs.remove(missing)
+        assertTrue(runCatching { cloud.sync() }.isFailure)
+        assertEquals(synced, disk.read())
+    }
+
+    @Test fun exactWindowsFixtureConvergesWithReverseInventoryAndExplicitDeletion() {
+        val text = javaClass.getResourceAsStream("/shopping-v2-golden.json")!!.bufferedReader().use { it.readText() }
+        val fixture = JSONObject(text)
+        val events = fixture.getJSONArray("events").let { arr ->
+            (0 until arr.length()).associate { i ->
+                val json = arr.getJSONObject(i)
+                val id = json.getString("eventId")
+                id to readShoppingOperation("phs2-$id.json", json.toString(), space)
+            }
+        }
+        val cases = fixture.getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val selected = case.getJSONArray("events").let { arr -> (0 until arr.length()).map { events.getValue(arr.getString(it)) } }
+            val graph = ShoppingReplica(space, selected.reversed())
+            assertEquals(ShoppingReplica(space, selected).ordered, graph.ordered)
+            val lists = case.getJSONArray("lists")
+            assertEquals((0 until lists.length()).map { lists.getString(it) }, graph.listOrder)
+            val items = case.getJSONObject("items")
+            graph.listOrder.forEach { list ->
+                val expected = items.getJSONArray(list)
+                assertEquals((0 until expected.length()).map { expected.getString(it) }, graph.itemOrder[list].orEmpty())
+            }
+            val expected = case.getJSONArray("conflicts").let { arr -> (0 until arr.length()).map { k ->
+                val c = arr.getJSONObject(k)
+                Triple(c.getString("listId"), if (c.isNull("itemId")) null else c.getString("itemId"), c.getString("field"))
+            }.toSet() }
+            val actual = graph.projection.values.flatMap { projection ->
+                val fields = projection.conflicts.keys.map { it.name.lowercase(Locale.ROOT) } +
+                    if (projection.deleteVsEdit.isNotEmpty()) listOf("delete/edit") else emptyList()
+                fields.map { Triple(projection.entity.listId, projection.entity.itemId, it) }
+            }.toSet()
+            assertEquals(case.getString("name"), expected, actual)
+        }
+    }
+}
