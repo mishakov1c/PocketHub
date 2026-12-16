@@ -1,12 +1,12 @@
 name: Verify workout combined diary upgrade
 on:
   push:
-    branches: [feature/workout-identity-set-removal-beta21]
+    branches: [feature/workout-identity-removal-beta22-candidate]
 permissions:
   contents: read
 jobs:
   workout-identity-removal-upgrade:
-    if: github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/workout-identity-set-removal-beta21'
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/workout-identity-removal-beta22-candidate'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -53,4 +53,4 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: python3 tools/ci_verify_workout_identity_removal_upgrade.py "$RUNNER_TEMP/workout-identity-removal-fixture/previous.apk" "$RUNNER_TEMP/workout-identity-removal-fixture/candidate.apk"
+          script: python3 tools/ci_verify_workout_identity_removal_upgrade.py "$RUNNER_TEMP/workout-identity-removal-fixture/previous.apk" "$RUNNER_TEMP/workout-identity-removal-fixture/candidate.apk" "0.50.0-beta.22" "38"

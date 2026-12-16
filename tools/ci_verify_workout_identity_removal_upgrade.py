@@ -62,17 +62,17 @@ def profile():
     return next(line.strip() for line in pkg.splitlines() if "firstInstallTime=" in line)
 
 
-def install_retaining(path, identity):
+def install_retaining(path, identity, version, code):
     adb("shell", "am", "force-stop", PACKAGE)
     assert "Success" in adb("install", "-r", path)
     assert profile() == identity, "Was an existing diary profile replaced?"
-    check_version("0.50.0-beta.21", "37")
-    open_timer_settings("37")
+    check_version(version, code)
+    open_timer_settings(code)
     tabata_voice_switch("true")
     launch_journal()
 
 
-def main(previous, candidate):
+def main(previous, candidate, candidate_version="0.50.0-beta.21", candidate_code="37"):
     if not any(adb("shell", "getprop", key).strip() == "1" for key in ("ro.boot.qemu", "ro.kernel.qemu")):
         raise RuntimeError("Only disposable emulators are supported")
     assert "Success" in adb("install", previous)
@@ -86,7 +86,7 @@ def main(previous, candidate):
     append_prior_set("11", {"CITest", "7", "9", "2"})
     tap(find_visible("Сохранить"))
     history("CITest: 7 / 9 / 11 · 2 кг")
-    install_retaining(candidate, identity)
+    install_retaining(candidate, identity, candidate_version, candidate_code)
     tap(history("CITest: 7 / 9 / 11 · 2 кг"))
     tap(find_visible("Убрать"))
     tap(find_visible("Убрать подход № 2", partial=True))
@@ -98,15 +98,17 @@ def main(previous, candidate):
     tap(find_visible("Подтвердить"))
     find_visible("Связь сохранена.")
 
-    # Compatibility rehearsal: old actual source binary reads the surviving approaches
-    # without loading or wiping the separate alias file, then the candidate reads both.
-    install_retaining(previous, identity)
-    history("CITest: 7 / 11 · 2 кг")
-    install_retaining(candidate, identity)
+    if candidate_code == "37":
+        # Compatibility rehearsal only with equal version codes. Never downgrade a newer Android build.
+        install_retaining(previous, identity, "0.50.0-beta.21", "37")
+        history("CITest: 7 / 11 · 2 кг")
+        install_retaining(candidate, identity, candidate_version, candidate_code)
+    else:
+        launch_journal()
     history("CITest: 7 / 11 · 2 кг")
     tap(find_visible("Связи упражнений"))
     find_visible("→ Отжимания", partial=True)
-    print("PASS: public beta.21 → diary aggregate → beta.21 → aggregate retained profile and all surviving sets/weights; the exact confirmed identity survived the old-reader round trip.")
+    print(f"PASS: actual signed public beta.21 → {candidate_version} retained profile and voice setting; set removal and exact alias persisted after a cold restart.")
 
 
 if __name__ == "__main__":
