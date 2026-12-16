@@ -1,0 +1,354 @@
+package dev.mishakov.pockethub.ui.shopping
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.R
+import dev.mishakov.pockethub.shopping.*
+import dev.mishakov.pockethub.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class ShoppingEditor(val listId: String?, val itemId: String? = null, val lists: Boolean = false)
+private data class ShoppingConfirm(val listId: String, val itemId: String? = null, val clear: Boolean = false)
+
+private fun <T> List<T>.shift(index: Int, by: Int): List<T> {
+    if (index !in indices) return this
+    val destination = (index + by).coerceIn(indices)
+    if (destination == index) return this
+    return toMutableList().apply { add(destination, removeAt(index)) }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ShoppingScreen(onBack: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val disk = remember(context) { ShoppingLocal(context) }
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var state by remember { mutableStateOf<ShoppingLocalState?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var editor by remember { mutableStateOf<ShoppingEditor?>(null) }
+    var confirmation by remember { mutableStateOf<ShoppingConfirm?>(null) }
+    var menu by remember { mutableStateOf<String?>(null) }
+    var details by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(disk, retry) {
+        try {
+            state = withContext(Dispatchers.IO) { disk.read() }
+            failed = false
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    fun change(after: (suspend (ShoppingLocalState) -> Unit)? = null, f: (ShoppingLocalState) -> ShoppingLocalState) {
+        if (busy || state == null) return
+        busy = true
+        scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { disk.mutate(f) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                scope.launch { snackbar.showSnackbar(context.getString(R.string.shopping_save_failed)) }
+                null
+            } finally { busy = false }
+            if (result != null) {
+                state = result
+                after?.invoke(result)
+            }
+        }
+    }
+    val snapshot = state
+    val list = snapshot?.lists?.firstOrNull { it.id == snapshot?.selectedListId } ?: snapshot?.lists?.firstOrNull()
+    fun moveList(id: String, step: Int) = change { s ->
+        s.copy(lists = s.lists.shift(s.lists.indexOfFirst { it.id == id }, step))
+    }
+    fun moveItem(id: String, step: Int) {
+        val target = list ?: return
+        change { s -> s.copy(lists = s.lists.map { l ->
+            if (l.id != target.id) l else {
+                val item = l.items.firstOrNull { it.id == id } ?: return@map l
+                val peers = l.items.filter { it.purchased == item.purchased }
+                val moved = peers.shift(peers.indexOfFirst { it.id == id }, step).iterator()
+                l.copy(items = l.items.map { if (it.purchased == item.purchased) moved.next() else it })
+            }
+        }) }
+    }
+    fun mark(item: ShoppingLocalItem, checked: Boolean) {
+        val id = list?.id ?: return
+        change(after = { next ->
+            val changed = next.lists.firstOrNull { it.id == id }?.items?.firstOrNull { it.id == item.id }
+            if (changed != null && changed.revision != item.revision && changed.purchased == checked) {
+                if (snackbar.showSnackbar(context.getString(if (checked) R.string.shopping_checked else R.string.shopping_needed),
+                    context.getString(R.string.shopping_undo)) == SnackbarResult.ActionPerformed) {
+                    change { it.undoItem(id, changed.revision, item) }
+                }
+            }
+        }) { s -> s.copy(lists = s.lists.map { l ->
+            if (l.id != id) l else l.copy(items = l.items.map { current ->
+                if (current.id == item.id && current.revision == item.revision)
+                    current.copy(purchased = checked) else current
+            })
+        }) }
+    }
+
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+        if (snapshot != null) Surface(shadowElevation = 2.dp) {
+            Button(onClick = { editor = ShoppingEditor(list?.id, lists = list == null) },
+                enabled = !busy, modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp).testTag("shopping-add")) {
+                OutlineIcon(HubIcon.ADD)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(if (list == null) R.string.shopping_new_list else R.string.shopping_add))
+            }
+        }
+    }) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).testTag("shopping-list")) {
+            HubHeader(stringResource(R.string.shopping_title), onBack = onBack) {
+                IconButton(onClick = { details = true }, modifier = Modifier.testTag("shopping-cloud")) {
+                    OutlineIcon(HubIcon.REPEAT, stringResource(R.string.shopping_cloud))
+                }
+            }
+            if (snapshot == null) {
+                if (failed) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.shopping_load_failed)) }
+                else CircularProgressIndicator(Modifier.padding(16.dp))
+                return@Column
+            }
+            val editLabel = stringResource(R.string.shopping_manage_list)
+            val earlier = stringResource(R.string.shopping_earlier)
+            val later = stringResource(R.string.shopping_later)
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().testTag("shopping-tabs")) {
+                items(snapshot.lists, key = { it.id }) { tab ->
+                    val select = { change { it.copy(selectedListId = tab.id) } }
+                    FilterChip(selected = list?.id == tab.id, onClick = select,
+                        label = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.widthIn(max = 170.dp)
+                            .reorderGesture(tab.id, horizontal = true, onMove = { moveList(tab.id, it) })
+                            .semantics {
+                                customActions = listOf(
+                                    CustomAccessibilityAction(editLabel) { menu = tab.id; true },
+                                    CustomAccessibilityAction(earlier) { moveList(tab.id, -1); true },
+                                    CustomAccessibilityAction(later) { moveList(tab.id, 1); true })
+                            }.testTag("shopping-tab"))
+                }
+                item {
+                    IconButton(onClick = { editor = ShoppingEditor(null, lists = true) }, enabled = !busy) {
+                        OutlineIcon(HubIcon.ADD, stringResource(R.string.shopping_new_list))
+                    }
+                }
+                if (list != null) item {
+                    TextButton(onClick = { menu = list.id }) { Text(stringResource(R.string.shopping_list_actions)) }
+                }
+            }
+            if (list == null) return@Column
+            val purchased = list.items.filter { it.purchased }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("shopping-rows")) {
+                if (list.items.isEmpty()) item {
+                    Text(stringResource(R.string.shopping_empty), Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(list.items.filterNot { it.purchased }, key = { it.id }) { item ->
+                    ShoppingProductRow(item, !busy, { mark(item, it) },
+                        { editor = ShoppingEditor(list.id, item.id) },
+                        { confirmation = ShoppingConfirm(list.id, item.id) }, { moveItem(item.id, it) })
+                }
+                if (purchased.isNotEmpty()) {
+                    stickyHeader(key = "purchased") {
+                        Surface {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { change { s -> s.copy(lists = s.lists.map {
+                                    if (it.id == list.id) it.copy(purchasedCollapsed = !it.purchasedCollapsed) else it
+                                }) } }, modifier = Modifier.weight(1f).testTag("shopping-purchased")) {
+                                    Text(stringResource(R.string.shopping_purchased_count, purchased.size))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (list.purchasedCollapsed) "▸" else "▾")
+                                }
+                                TextButton(onClick = { confirmation = ShoppingConfirm(list.id, clear = true) }) {
+                                    Text(stringResource(R.string.shopping_clear))
+                                }
+                            }
+                        }
+                    }
+                    if (!list.purchasedCollapsed) items(purchased, key = { it.id }) { item ->
+                        ShoppingProductRow(item, !busy, { mark(item, it) },
+                            { editor = ShoppingEditor(list.id, item.id) },
+                            { confirmation = ShoppingConfirm(list.id, item.id) }, { moveItem(item.id, it) })
+                    }
+                }
+            }
+        }
+    }
+
+    if (details) AlertDialog(onDismissRequest = { details = false },
+        title = { Text(stringResource(R.string.shopping_cloud)) },
+        text = { Text(stringResource(R.string.shopping_local_status)) },
+        confirmButton = { TextButton(onClick = { details = false }) { Text(stringResource(R.string.shopping_close)) } })
+    menu?.let { id ->
+        AlertDialog(onDismissRequest = { menu = null }, title = { Text(stringResource(R.string.shopping_manage_list)) },
+            text = {
+                Column {
+                    TextButton(onClick = { menu = null; editor = ShoppingEditor(id, lists = true) }) { Text(stringResource(R.string.shopping_rename_list)) }
+                    TextButton(onClick = { moveList(id, -1); menu = null }) { Text(stringResource(R.string.shopping_earlier)) }
+                    TextButton(onClick = { moveList(id, 1); menu = null }) { Text(stringResource(R.string.shopping_later)) }
+                    TextButton(onClick = { menu = null; confirmation = ShoppingConfirm(id) }) { Text(stringResource(R.string.shopping_delete_list)) }
+                }
+            }, confirmButton = { TextButton(onClick = { menu = null }) { Text(stringResource(R.string.shopping_close)) } })
+    }
+    editor?.let { target -> key(target) {
+        val editingList = snapshot?.lists?.firstOrNull { it.id == target.listId }
+        val item = editingList?.items?.firstOrNull { it.id == target.itemId }
+        var name by remember { mutableStateOf(if (target.lists) editingList?.title.orEmpty() else item?.title.orEmpty()) }
+        var quantity by remember { mutableStateOf(item?.quantity.orEmpty()) }
+        val valid = name.isNotBlank() && name.trim().length <= 120 && quantity.length <= 80
+        val focus = androidx.compose.ui.focus.FocusRequester()
+        val nameFocus = remember { focus }
+        LaunchedEffect(Unit) { nameFocus.requestFocus() }
+        fun save() {
+            if (!valid || busy) return
+            val id = java.util.UUID.randomUUID().toString()
+            val text = name.trim()
+            val amount = quantity.trim().ifBlank { null }
+            change(after = { editor = null }) { s ->
+                if (target.lists && target.listId == null) s.copy(
+                    lists = s.lists + ShoppingLocalList(id, text, emptyList(), false), selectedListId = id)
+                else s.copy(lists = s.lists.map { current ->
+                    if (current.id != target.listId) current
+                    else if (target.lists) current.copy(title = text)
+                    else if (target.itemId == null) current.copy(items = current.items +
+                        ShoppingLocalItem(id, text, amount, false, java.util.UUID.randomUUID().toString()))
+                    else current.copy(items = current.items.map { row ->
+                        if (row.id == target.itemId && row.revision == item?.revision)
+                            row.copy(title = text, quantity = amount, revision = java.util.UUID.randomUUID().toString()) else row
+                    })
+                })
+            }
+        }
+        AlertDialog(onDismissRequest = { if (!busy) editor = null },
+            title = { Text(stringResource(if (target.lists) R.string.shopping_list_name else R.string.shopping_name)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, singleLine = true, label = {
+                        Text(stringResource(if (target.lists) R.string.shopping_list_name else R.string.shopping_name))
+                    }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { save() }), modifier = Modifier.focusRequester(nameFocus).testTag("shopping-name"))
+                    if (target.itemId != null && target.listId != null) TextButton(onClick = {
+                        editor = null
+                        confirmation = ShoppingConfirm(target.listId, target.itemId)
+                    }) { Text(stringResource(R.string.shopping_delete)) }
+                    if (!target.lists) OutlinedTextField(quantity, { quantity = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.shopping_quantity)) }, modifier = Modifier.testTag("shopping-quantity"))
+                }
+            }, confirmButton = { TextButton(onClick = ::save, enabled = valid && !busy, modifier = Modifier.testTag("shopping-save")) {
+                Text(stringResource(R.string.shopping_save))
+            } }, dismissButton = { TextButton(onClick = { editor = null }, enabled = !busy) { Text(stringResource(R.string.shopping_cancel)) } })
+    } }
+    confirmation?.let { action ->
+        val title = if (action.clear) R.string.shopping_clear_confirm else if (action.itemId == null)
+            R.string.shopping_delete_list else R.string.shopping_confirm_delete
+        val observed = snapshot?.lists?.firstOrNull { it.id == action.listId }?.items
+            ?.filter { it.purchased }.orEmpty().associate { it.id to it.revision }
+        AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(stringResource(title)) },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                change(after = { confirmation = null }) { s ->
+                    if (action.itemId == null && !action.clear) {
+                        val remaining = s.lists.filterNot { it.id == action.listId }
+                        s.copy(lists = remaining,
+                            selectedListId = s.selectedListId.takeIf { it != action.listId } ?: remaining.firstOrNull()?.id)
+                    } else s.copy(lists = s.lists.map { l ->
+                        if (l.id != action.listId) l else l.copy(items = l.items.filterNot {
+                            it.id == action.itemId || (action.clear && it.purchased && observed[it.id] == it.revision)
+                        })
+                    })
+                }
+            }, modifier = Modifier.testTag("shopping-confirm-delete")) { Text(stringResource(R.string.shopping_delete)) } },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.shopping_cancel)) } })
+    }
+}
+
+@Composable
+private fun Modifier.reorderGesture(key: String, horizontal: Boolean, onMove: (Int) -> Unit): Modifier {
+    val move by rememberUpdatedState(onMove)
+    return pointerInput(key, horizontal) {
+        var sum = 0f
+        detectDragGesturesAfterLongPress(onDragStart = { sum = 0f }, onDragEnd = {
+            val threshold = if (horizontal) 80.dp.toPx() else 50.dp.toPx()
+            if (kotlin.math.abs(sum) >= threshold * .55f) {
+                val steps = kotlin.math.round(sum / threshold).toInt()
+                if (steps != 0) move(steps)
+            }
+        }) { change, drag ->
+            change.consume()
+            sum += if (horizontal) drag.x else drag.y
+        }
+    }
+}
+
+@Composable
+private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check: (Boolean) -> Unit,
+    edit: () -> Unit, remove: () -> Unit, move: (Int) -> Unit) {
+    var revealed by remember(item.id) { mutableStateOf(false) }
+    val editLabel = stringResource(R.string.shopping_edit)
+    val removeLabel = stringResource(R.string.shopping_delete)
+    val earlier = stringResource(R.string.shopping_earlier)
+    val later = stringResource(R.string.shopping_later)
+    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp)
+        .reorderGesture(item.id, false, move)
+        .pointerInput(item.id, enabled) {
+            if (!enabled) return@pointerInput
+            var sum = 0f
+            detectHorizontalDragGestures(onDragStart = { sum = 0f }, onDragEnd = {
+                if (sum < -32.dp.toPx()) revealed = true
+                if (sum > 32.dp.toPx()) revealed = false
+            }) { change, drag -> change.consume(); sum += drag }
+        }.testTag("shopping-row"), verticalAlignment = Alignment.CenterVertically) {
+        val label = stringResource(R.string.shopping_check_label, item.title)
+        Checkbox(checked = item.purchased, onCheckedChange = check, enabled = enabled,
+            modifier = Modifier.size(48.dp).testTag("shopping-check").semantics { contentDescription = label })
+        Row(Modifier.weight(1f).heightIn(min = 48.dp)
+            .clickable(enabled = enabled, onClick = edit)
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(editLabel) { edit(); true },
+                    CustomAccessibilityAction(removeLabel) { remove(); true },
+                    CustomAccessibilityAction(earlier) { move(-1); true },
+                    CustomAccessibilityAction(later) { move(1); true })
+            }.padding(end = 12.dp).testTag("shopping-edit"), verticalAlignment = Alignment.CenterVertically) {
+            Text(item.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None)
+            item.quantity?.takeIf(String::isNotBlank)?.let {
+                Text(it, Modifier.padding(start = 8.dp).widthIn(max = 88.dp), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (revealed) {
+            IconButton(onClick = edit) { OutlineIcon(HubIcon.EDIT, editLabel) }
+            TextButton(onClick = remove) { Text(removeLabel) }
+        }
+    }
+    HorizontalDivider()
+}

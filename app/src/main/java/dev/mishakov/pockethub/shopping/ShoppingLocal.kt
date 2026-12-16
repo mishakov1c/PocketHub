@@ -1,0 +1,162 @@
+package dev.mishakov.pockethub.shopping
+
+import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+data class ShoppingLocalItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val quantity: String? = null,
+    val purchased: Boolean = false,
+    val revision: String = UUID.randomUUID().toString(),
+)
+
+data class ShoppingLocalList(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val items: List<ShoppingLocalItem> = emptyList(),
+    val purchasedCollapsed: Boolean = false,
+)
+
+data class ShoppingLocalState(
+    val lists: List<ShoppingLocalList> = emptyList(),
+    val selectedListId: String? = null,
+) {
+    // A stale undo cannot undo a newer edit, even if the values match again.
+    fun undoItem(listId: String, expectedRevision: String, before: ShoppingLocalItem): ShoppingLocalState =
+        copy(lists = lists.map { list ->
+            if (list.id != listId) list else list.copy(items = list.items.map {
+                if (it.id != before.id || it.revision != expectedRevision) it
+                else before.copy(revision = UUID.randomUUID().toString())
+            })
+        })
+}
+
+class ShoppingLocal private constructor(private val file: AtomicFile) {
+    constructor(context: Context) : this(AtomicFile(File(context.noBackupFilesDir, "shopping-local-v1.json")))
+
+    fun read(): ShoppingLocalState = synchronized(lock) { readLocked() }
+
+    fun mutate(transform: (ShoppingLocalState) -> ShoppingLocalState): ShoppingLocalState =
+        synchronized(lock) {
+            val current = readLocked()
+            val draft = transform(current)
+            val previous = current.lists.flatMap { list -> list.items.map { it.id to (list.id to it) } }.toMap()
+            val next = draft.copy(
+                selectedListId = draft.selectedListId?.takeIf { id -> draft.lists.any { it.id == id } },
+                lists = draft.lists.map { l -> l.copy(items = l.items.map { item ->
+                    val prior = previous[item.id]
+                    val old = prior?.second
+                    when {
+                        old == null -> item.copy()
+                        old.copy(revision = item.revision) != item ||
+                            prior?.first != l.id ->
+                            item.copy(revision = UUID.randomUUID().toString())
+                        else -> item.copy(revision = old.revision)
+                    }
+                }) },
+            )
+            if (next != current) {
+                val bytes = ShoppingLocalCodec.encode(next).toByteArray(Charsets.UTF_8)
+                require(bytes.size <= maxBytes)
+                val output = file.startWrite()
+                try {
+                    output.write(bytes)
+                    output.fd.sync()
+                    file.finishWrite(output)
+                } catch (failure: Exception) {
+                    file.failWrite(output)
+                    throw failure
+                }
+            }
+            next
+        }
+
+    private fun readLocked(): ShoppingLocalState {
+        val stream = try {
+            file.openRead()
+        } catch (missing: java.io.FileNotFoundException) {
+            if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) throw missing
+            return ShoppingLocalState()
+        }
+        return stream.use {
+            val buffer = ByteArray(8192)
+            val sink = java.io.ByteArrayOutputStream()
+            while (true) {
+                val count = it.read(buffer)
+                if (count < 0) break
+                require(sink.size() + count <= maxBytes)
+                sink.write(buffer, 0, count)
+            }
+            val bytes = sink.toByteArray()
+            ShoppingLocalCodec.decode(bytes.decodeToString(throwOnInvalidSequence = true))
+        }
+    }
+
+    companion object {
+        private val lock = Any()
+        private const val maxBytes = 4 * 1024 * 1024
+    }
+}
+
+internal object ShoppingLocalCodec {
+    private fun canonical(id: String) = UUID.fromString(id).toString() == id
+
+    private fun validate(state: ShoppingLocalState): ShoppingLocalState {
+        val ids = hashSetOf<String>()
+        require(state.lists.size <= 128)
+        require(state.selectedListId == null || state.lists.any { it.id == state.selectedListId })
+        for (list in state.lists) {
+            require(ids.add(list.id) && canonical(list.id))
+            require(list.title.isNotBlank() && list.title.length <= 120)
+            require(list.items.size <= 2048)
+            for (item in list.items) {
+                require(ids.add(item.id) && canonical(item.id) && canonical(item.revision))
+                require(item.title.isNotBlank() && item.title.length <= 200)
+                require(item.quantity == null || item.quantity.length <= 120)
+            }
+        }
+        return state
+    }
+
+    fun encode(state: ShoppingLocalState): String = JSONObject()
+        .put("version", 1)
+        .put("selected", state.selectedListId ?: JSONObject.NULL)
+        .put("lists", JSONArray(validate(state).lists.map { l ->
+            JSONObject().put("id", l.id).put("title", l.title).put("collapsed", l.purchasedCollapsed)
+                .put("items", JSONArray(l.items.map { i ->
+                    JSONObject().put("id", i.id).put("title", i.title)
+                        .put("quantity", i.quantity ?: JSONObject.NULL)
+                        .put("purchased", i.purchased).put("revision", i.revision)
+                }))
+        })).toString()
+
+    fun decode(raw: String): ShoppingLocalState {
+        val document = JSONObject(raw)
+        require(document.get("version") == 1)
+        val lists = document.getJSONArray("lists")
+        require(lists.length() <= 128)
+        return validate(ShoppingLocalState(
+            lists = List(lists.length()) { index ->
+                val l = lists.getJSONObject(index)
+                val items = l.getJSONArray("items")
+                require(items.length() <= 2048)
+                ShoppingLocalList(l.string("id"), l.string("title"), List(items.length()) { item ->
+                    val i = items.getJSONObject(item)
+                    ShoppingLocalItem(i.string("id"), i.string("title"), i.nullableString("quantity"),
+                        i.get("purchased") as Boolean, i.string("revision"))
+                }, l.get("collapsed") as Boolean)
+            },
+            selectedListId = document.nullableString("selected"),
+        ))
+    }
+
+    private fun JSONObject.string(key: String): String = get(key) as String
+    private fun JSONObject.nullableString(key: String): String? = get(key).let {
+        if (it === JSONObject.NULL) null else it as String
+    }
+}

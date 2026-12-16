@@ -10,6 +10,7 @@ sealed interface PocketHubDestination {
     data class Timers(val tab: TimerKind = TimerKind.POMODORO) : PocketHubDestination
     data object Workout : PocketHubDestination
     data object Wallet : PocketHubDestination
+    data object Shopping : PocketHubDestination
     data object Settings : PocketHubDestination
 }
 
@@ -26,6 +27,7 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
                     key == "reminders" -> PocketHubDestination.Reminders
                     key == "workout" -> PocketHubDestination.Workout
                     key == "wallet" -> PocketHubDestination.Wallet
+                    key == "shopping" -> PocketHubDestination.Shopping
                     key == "settings" -> PocketHubDestination.Settings
                     key.startsWith("timers/") -> TimerKind.entries.firstOrNull { it.id == key.substringAfter("/") }
                         ?.let { PocketHubDestination.Timers(it) }
@@ -52,6 +54,7 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
             PocketHubDestination.Reminders -> "reminders"
             PocketHubDestination.Workout -> "workout"
             PocketHubDestination.Wallet -> "wallet"
+            PocketHubDestination.Shopping -> "shopping"
             PocketHubDestination.Settings -> "settings"
             is PocketHubDestination.Timers -> "timers/${destination.tab.id}"
         }
