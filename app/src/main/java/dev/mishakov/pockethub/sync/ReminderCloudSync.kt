@@ -153,6 +153,12 @@ internal class ReminderCloudSync(
             exchange(current, if (jobId == null) 3 else 1, beforeInventory)
         }
 
+    internal suspend fun synchronizeFromPush(guard: suspend (String) -> Boolean): SyncPassResult =
+        SyncHealth.automatic(context, database, configSource, null,
+            pushGuard = guard, fromPush = true) { current, beforeInventory ->
+            exchange(current, 1, beforeInventory)
+        }
+
     /** Verify the cloud revision now; commit and reconcile locally before returning. */
     suspend fun resolveConflict(
         recordId: String,
