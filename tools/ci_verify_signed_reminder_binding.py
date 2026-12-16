@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree
 
-from ci_verify_beta_upgrade import PACKAGE, adb, check_version, label, open_settings, tap
+from ci_verify_beta_upgrade import PACKAGE, adb, check_version, label, only_switch, open_settings, tap
 
 
 def ui_nodes():
@@ -26,10 +26,9 @@ def find_text(text, expected_checked=None, scroll=False):
         if expected_checked is None:
             node = label(nodes, text)
         else:
-            node = next((n for n in nodes if n.get("package") == PACKAGE
-                         and n.get("checked") == expected_checked
-                         and text in n.get("content-desc", "")
-                         and n.get("checkable") == "true"), None)
+            # The linked reminder screen has one enabled Switch; Compose may
+            # expose the separate autosync label on a sibling instead of the node.
+            node = only_switch(nodes, expected_checked)
         if node is not None:
             return node
         if scroll:
@@ -75,13 +74,13 @@ def main():
     tap(find_text("Проверить и показать объединение", scroll=True))
     tap(find_text("Подключить и объединить"))
     find_text("Синхронизировать сейчас")
-    tap(find_text("Автосинхронизация", expected_checked="true"))
-    find_text("Автосинхронизация", expected_checked="false")
+    tap(find_text("Автосинхронизация", expected_checked="true", scroll=True))
+    find_text("Автосинхронизация", expected_checked="false", scroll=True)
     # Android accepts install -r only if the package signing lineage matches.
     print(adb("install", "-r", args.candidate).strip())
     check_version(args.candidate_version, str(args.candidate_code))
     launch_sync()
-    find_text("Автосинхронизация", expected_checked="false")
+    find_text("Автосинхронизация", expected_checked="false", scroll=True)
     find_text("Подключить ntfy", scroll=True)
     launch_sync()
     receipts = Path(os.environ["PHW_SYNTHETIC_DAV_RECEIPTS"])
