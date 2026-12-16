@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The resource is present only in debuggable builds. -->
-    <application android:networkSecurityConfig="@xml/network_security_config" />
-    <application>
+    <application android:networkSecurityConfig="@xml/network_security_config">
         <!-- Local synthetic registration only, disabled unless instrumented CI enables it. -->
         <receiver android:name=".sync.push.SyntheticPushDistributor" android:enabled="false" android:exported="true">
             <intent-filter>
