@@ -547,10 +547,19 @@ class WorkoutJournalUiTest {
                 compose.waitUntil(10_000) { aliases.isFile }
                 assertTrue(before.readBytes().contentEquals(original))
                 assertTrue(file.readBytes().contentEquals(original))
+                val linked = hasTestTag(source) and hasText("→ Отжимания", substring = true)
+                fun awaitVisibleLink() {
+                    compose.waitUntil(timeoutMillis = 10_000) {
+                        compose.onAllNodes(linked).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    tag("workout-exercise-identity-panel").performScrollToNode(linked)
+                    compose.onNode(linked).assertIsDisplayed()
+                }
+                // Durable file creation can precede the UI returning from its target picker.
+                awaitVisibleLink()
                 scenario.recreate()
                 waitFor("workout-exercise-identity-panel")
-                tag("workout-exercise-identity-panel").performScrollToNode(hasTestTag(source))
-                compose.onNode(hasTestTag(source) and hasText("→ Отжимания", substring = true)).assertIsDisplayed()
+                awaitVisibleLink()
             }
         } finally {
             finishSyntheticRun()
