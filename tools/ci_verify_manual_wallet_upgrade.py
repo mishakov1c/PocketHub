@@ -17,6 +17,8 @@ def run(previous, candidate):
     version, code = "0.50.0-beta.18-dev", "34"
     old_ime = device.adb("shell", "settings", "get", "secure", "show_ime_with_hard_keyboard").strip()
     try:
+        device.adb("shell", "wm", "size", "1080x2280")
+        device.adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
         print(device.adb("install", previous).strip())
         device.check_version(version, code)
         open_sections = device.open_timer_settings(code)
@@ -51,6 +53,7 @@ def run(previous, candidate):
         device.verify_wallet_cloud_starts_off(check_capture=True)
         print("Existing EAN-8 card and timer preference survived in-place .18 debug update; Wallet sync remains off")
     finally:
+        device.adb("shell", "wm", "size", "reset")
         if old_ime == "null":
             device.adb("shell", "settings", "delete", "secure", "show_ime_with_hard_keyboard")
         else:
