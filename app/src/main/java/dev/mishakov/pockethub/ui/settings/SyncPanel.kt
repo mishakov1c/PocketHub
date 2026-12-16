@@ -304,7 +304,6 @@ internal fun SyncPanel() {
     }
 
     if (connected) {
-        dev.mishakov.pockethub.sync.push.ReminderPushSettings(database)
         val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
         SyncDetailsCard(
             title = "Диагностика",

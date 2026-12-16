@@ -24,6 +24,12 @@ class TimerSignalStore internal constructor(context: Context) {
     fun settingsFor(kind: TimerKind): TimerSignalSettings =
         state.value[kind] ?: TimerSignalSettings()
 
+    fun tabataVoiceEnabled(): Boolean = preferences.getBoolean("tabata-voice-ru", false)
+
+    fun setTabataVoiceEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("tabata-voice-ru", enabled).apply()
+    }
+
     fun all(): Map<TimerKind, TimerSignalSettings> = state.value
 
     internal fun reload() { state.value = readAll() }

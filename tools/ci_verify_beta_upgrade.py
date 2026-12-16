@@ -73,7 +73,9 @@ def find_timer_switch(nodes, checked, sections):
     if sections:
         if label(nodes, "Таймеры") is None or label(nodes, "Включить таймеры") is None:
             return None
-        return only_switch(nodes, checked)
+        return next((n for n in nodes if n.get("package") == PACKAGE and
+                     any(child.get("content-desc") == "Включить таймеры" for child in n.iter("node")) and n.get("checkable") == "true"
+                     and n.get("clickable") == "true" and n.get("checked") == checked), None) or only_switch(nodes, checked)
 
     # Before versionCode 24 the switch lived directly in the Modules card.
     for card in nodes:
@@ -163,8 +165,23 @@ def seed_workout():
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     for position, text in enumerate(("CITest", "7", "2")):
         tap(wait_for_ui(workout_fields)[position])
+
+        def focused_value(nodes, expected=None):
+            fields = workout_fields(nodes)
+            if fields is None:
+                return None
+            field = fields[position]
+            if field.get("focused") != "true" or (expected is not None and field.get("text") != expected):
+                return None
+            return field
+
+        # On older release builds a tap can return before Compose moves input
+        # focus. Verify both focus and persisted editor text before saving.
+        wait_for_ui(focused_value)
         adb("shell", "input", "text", text)
+        wait_for_ui(lambda nodes: focused_value(nodes, text))
     tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить")))
+    wait_for_ui(lambda nodes: label(nodes, "Записать тренировку"))
     verify_workout()
 
 
@@ -396,6 +413,11 @@ if __name__ == "__main__":
     check_version(candidate_version, candidate_code)
     candidate_sections = open_timer_settings(candidate_code)
     timer_switch("true", candidate_sections)
+    if int(candidate_code) == 36:
+        wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                    and any(child.get("content-desc") == "Голос Табаты: Дмитрий" for child in node.iter("node"))
+                    and node.get("checkable") == "true" and node.get("checked") == "false"), None))
+        print("Russian Tabata voice remains off after in-place upgrade")
     if candidate_sections:
         verify_update_entry(candidate_version)
     if int(previous_code) >= 27:
