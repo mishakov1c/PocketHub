@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -52,6 +53,7 @@ import dev.mishakov.pockethub.workout.WorkoutConsent
 import dev.mishakov.pockethub.workout.WorkoutDraft
 import dev.mishakov.pockethub.workout.WorkoutEndpoint
 import dev.mishakov.pockethub.workout.WorkoutRow
+import dev.mishakov.pockethub.workout.StandardExercise
 import dev.mishakov.pockethub.workout.WorkoutStore
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -459,4 +461,62 @@ class WorkoutJournalUiTest {
             image.recycle()
         }
     }
+    @Test fun explicitStandardAndReviewedAliasSurviveWithoutRewritingWorkouts() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        val before = File(app.noBackupFilesDir, "workouts-v1.json.before-aliases")
+        val aliases = File(app.noBackupFilesDir, "exercise-aliases-v1-local.json")
+        assertFalse(file.exists() || before.exists() || aliases.exists())
+        val canonical = StandardExercise.PUSH_UP.id
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                toggleModule(true)
+                openJournal()
+                tag("workout-new").performClick()
+                input("workout-name-0", "Отжимания")
+                input("workout-reps-0-0", "7")
+                tag("workout-save").performClick()
+                waitFor("workout-open-0")
+                val legacy = runBlocking { WorkoutStore(app).load() }.single().entries.single().exerciseId.toString()
+                assertFalse(legacy == canonical)
+                tag("workout-new").performClick()
+                tag("workout-standard-0").performScrollTo().performClick()
+                tag("workout-standard-push-up").performClick()
+                input("workout-reps-0-0", "10")
+                tag("workout-save").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("workout-open-1")).fetchSemanticsNodes().isNotEmpty() }
+                val original = file.readBytes()
+                val records = runBlocking { WorkoutStore(app).load() }
+                assertEquals(setOf(legacy, canonical), records.map { it.entries.single().exerciseId.toString() }.toSet())
+
+                tag("workout-exercise-identity").performClick()
+                waitFor("workout-exercise-identity-panel")
+                val list = tag("workout-exercise-identity-panel")
+                val source = "workout-exercise-identity-" + legacy
+                val target = "workout-exercise-identity-" + canonical
+                list.performScrollToNode(hasTestTag(source))
+                tag(source).performClick()
+                list.performScrollToNode(hasTestTag(target))
+                tag(target).performClick()
+                tag("workout-exercise-identity-confirm").assertIsDisplayed()
+                assertFalse(aliases.exists() || before.exists())
+                compose.onNodeWithText("Отмена").performClick()
+                assertFalse(aliases.exists() || before.exists())
+                tag(target).performClick()
+                tag("workout-exercise-identity-confirm").performClick()
+                compose.waitUntil(10_000) { aliases.isFile }
+                assertTrue(before.readBytes().contentEquals(original))
+                assertTrue(file.readBytes().contentEquals(original))
+                scenario.recreate()
+                waitFor("workout-exercise-identity-panel")
+                tag("workout-exercise-identity-panel").performScrollToNode(hasTestTag(source))
+                compose.onNode(hasTestTag(source) and hasText("→ Отжимания", substring = true)).assertIsDisplayed()
+            }
+        } finally {
+            finishSyntheticRun()
+            aliases.delete()
+            before.delete()
+            file.delete()
+        }
+    }
+
 }

@@ -107,4 +107,50 @@ class ExerciseAliasTransferTest {
             raw.single { it.id == sameName.id }.entries.single().exerciseId)
         assertEquals(StandardExercise.PUSH_UP, raw.single { it.id == standard.id }.emptyRows().single().standard)
     }
+    @Test fun confirmedAndroidChoiceAppendsToExactWindowsAliasInventoryWithoutRewritingAnything() = runBlocking {
+        val originalEvents = checkNotNull(javaClass.getResourceAsStream("/tests/fixtures/workout-exercise-alias-v1.jsonl"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertEquals("edfb0bc325ad41bf4f8f73987c6082d2218f786879115b8558ab594e1c25f86f", digest(originalEvents))
+        val syntheticSource = "71000000-0000-4000-8000-000000000103"
+        val squat = StandardExercise.SQUAT.id
+        val file = File(temporary.newFolder(), "workouts-v1.json")
+        val workoutId = "71000000-0000-4000-8000-000000000012"
+        val journalBody = """{"schemaVersion":1,"exercises":[{"id":"$syntheticSource","name":"Synthetic Squat"}],"workouts":[{"id":"$workoutId","localDate":"2026-02-01","updatedAtUtc":"2026-02-01T12:00:00Z","entries":[{"exerciseId":"$syntheticSource","nameAtTime":"Synthetic Squat","sets":[{"reps":11,"weightGrams":12000,"probe":"preserved"}]}]}]}"""
+        file.writeText(journalBody)
+        val dir = Directory().apply {
+            exists = true
+            originalEvents.trimEnd().lines().forEach { body ->
+                files[exerciseAliasName(org.json.JSONObject(body).getString("eventId"))] = body
+            }
+        }
+        val store = ExerciseAliasStore(WorkoutStore(file), AliasScope(space, key))
+        val exchange = ExerciseAliasTransfer(space, dir) {}
+        val seed = store.snapshot()
+        store.applyRemote(seed, exchange.exchange(seed.entries))
+        val beforeChoice = store.snapshot()
+        assertEquals(9, beforeChoice.entries.size)
+        assertEquals(syntheticSource, store.graphOf(beforeChoice).resolve(syntheticSource, setOf(syntheticSource)).id)
+        assertTrue(store.recordUserChoice(syntheticSource, squat, emptyList()))
+        val queued = store.snapshot()
+        store.applyRemote(queued, exchange.exchange(queued.entries))
+        val final = store.snapshot()
+        assertEquals(10, final.entries.size)
+        val own = final.entries.single { ExerciseAliasEvent.decode(space, it.name, it.body).source == syntheticSource }
+        val ownEvent = ExerciseAliasEvent.decode(space, own.name, own.body)
+        assertEquals(squat, ownEvent.target)
+        assertEquals(emptyList<String>(), ownEvent.parents)
+        assertEquals(listOf(own.name), dir.writes)
+        assertEquals(journalBody, file.readText())
+        assertEquals(journalBody, File(file.parentFile, file.name + ".before-aliases").readText())
+        assertEquals(squat, store.graphOf(final).resolve(syntheticSource, setOf(syntheticSource)).id)
+        assertEquals(final.entries, exchange.exchange(final.entries))
+        assertEquals(1, dir.writes.size)
+        val emitted = dir.files.values.joinToString("\n", postfix = "\n")
+        assertEquals(originalEvents + own.body + "\n", emitted)
+        val path = File(System.getenv("GITHUB_WORKSPACE") ?: ".", "build/workout-alias-interop/android-return.jsonl")
+        checkNotNull(path.parentFile).mkdirs()
+        path.writeText(emitted, Charsets.UTF_8)
+        println("PAIRED-ALIAS-return-sha256 " + digest(path.readText(Charsets.UTF_8)))
+    }
+
 }

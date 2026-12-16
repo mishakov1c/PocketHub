@@ -129,7 +129,7 @@ internal fun ExerciseIdentityPanel(cloud: WorkoutCloud) {
             onDismissRequest = { choice = null; unlink = false },
             title = { Text(if (unlink) "Оставить упражнение отдельным?" else "Связать упражнения?") },
             text = {
-                Text((if (picked == null) selectedItem.label else selectedItem.label + " → " + picked.label) + "\n" +
+                Text((if (picked == null) selectedItem.label + " · " + selectedItem.id else selectedItem.label + " · " + selectedItem.id + "\n→ " + picked.label + " · " + picked.id) + "\n" +
                     if (review.provider == null) "Только на этом устройстве." else
                         "Связь передастся при синхронизации дневника. Исходные тренировки не изменятся.")
             },

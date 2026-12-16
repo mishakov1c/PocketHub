@@ -96,6 +96,19 @@ jobs:
           path: build/workout-interop/roundtrip.jsonl
           if-no-files-found: error
 
+      - name: Verify the synthetic AppShelf alias return fixture
+        if: github.ref == 'refs/heads/feature/workout-exercise-identity'
+        run: |
+          test "$(wc -l < build/workout-alias-interop/android-return.jsonl)" -eq 10
+          sha256sum build/workout-alias-interop/android-return.jsonl
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/feature/workout-exercise-identity'
+        with:
+          name: PocketHub-workout-alias-interop
+          path: build/workout-alias-interop/android-return.jsonl
+          if-no-files-found: error
+
       - name: Audit resolved Gradle dependencies against OSV
         run: |
           mkdir -p build
@@ -177,7 +190,7 @@ jobs:
             grep -F 'OK (6 tests)' build/compact-wallet-tests.txt
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class dev.mishakov.pockethub.WorkoutJournalUiTest dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-workout-tests.txt
             cat build/compact-workout-tests.txt
-            grep -F 'OK (6 tests)' build/compact-workout-tests.txt
+            grep -F 'OK (7 tests)' build/compact-workout-tests.txt
             python3 -c 'from tools.ci_collect_compact_screenshots import collect; collect("workout-focus-wrapped"); collect("workout-cloud-preview"); collect("workout-cloud-conflict")'
 
       - name: Require the combined conflict and private Wallet device cases
