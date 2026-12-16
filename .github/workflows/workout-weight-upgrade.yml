@@ -30,7 +30,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/workout-weight-fixture"
           cd "$RUNNER_TEMP/workout-weight-fixture"
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 -o published.apk https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.19/PocketHub-0.50.0-beta.19.apk
-          echo 'cbfedc8d87f52dde270d5f274c89c4979d6331729e6cdf58a3162dda9ca6a47c  published.apk' | sha256sum --check
+          echo '90016512dad0826915ff14f4a69335e115bcea535069acbacd08b3da1178ba17  published.apk' | sha256sum --check
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify published.apk
           keytool -genkeypair -noprompt -keystore disposable.p12 -storepass disposable -keypass disposable -alias fixture -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Disposable Workout Fixture'
