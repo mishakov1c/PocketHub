@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.mishakov.pockethub.notifications.ReminderDeliveryMechanism
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
+import dev.mishakov.pockethub.notifications.SafeCloudTrace
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -47,6 +48,7 @@ fun ReminderDiagnosticsDialog(scheduler: ReminderScheduler, onDismiss: () -> Uni
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf<ReminderDiagnostics.Snapshot?>(null) }
+    var collectingSafeTrace by remember { mutableStateOf(SafeCloudTrace.enabled(context)) }
     var busy by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
     var mechanism by remember { mutableStateOf(ReminderDeliveryMechanism.current(context)) }
@@ -141,6 +143,39 @@ fun ReminderDiagnosticsDialog(scheduler: ReminderScheduler, onDismiss: () -> Uni
                 }
                 TextButton(enabled = snapshot != null && !busy, onClick = { confirmingClear = true }) {
                     Text("Очистить журнал")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                val collect = !collectingSafeTrace
+                                collectingSafeTrace = withContext(Dispatchers.IO) {
+                                    SafeCloudTrace.setEnabled(context, collect)
+                                    SafeCloudTrace.enabled(context)
+                                }
+                            } finally { busy = false }
+                        }
+                    }) { Text(if (collectingSafeTrace) "Стоп безопасного журнала" else "Начать безопасный журнал") }
+                    OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val uri = withContext(Dispatchers.IO) { SafeCloudTrace.export(context) }
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    clipData = ClipData.newUri(context.contentResolver, "PocketHub safe trace", uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Отправить безопасный журнал"))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Не удалось отправить безопасный журнал", Toast.LENGTH_SHORT).show()
+                            } finally { busy = false }
+                        }
+                    }) { Text("Безопасный файл") }
                 }
                 val lines = remember(snapshot) { (snapshot?.recentText ?: "Загрузка…").lines() }
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {

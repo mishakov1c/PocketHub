@@ -96,7 +96,9 @@ internal class ReminderCloudSync(
         beforeInventory: () -> Unit = {},
         validateCredentials: () -> Unit = {}
     ): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit)
+        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit).also {
+            it.onFetch = { count -> ReminderDiagnostics.record(context, if (count == null) "FETCH_START" else "FETCH_COUNT count=$count") }
+        }
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
