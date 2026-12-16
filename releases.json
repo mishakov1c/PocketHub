@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.21",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Напоминаниях» незакрытые срабатывания идут от самых старых, будущие — по времени, выполненные одноразовые — внизу. Расписание, действия и облачный обмен не менялись.\n\n## English\n\n- Reminders needing attention are listed oldest first, upcoming reminders by time, and completed one-time reminders last. Scheduling, actions, and cloud sync are unchanged.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.21.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.21/PocketHub-0.50.0-beta.21.apk",
+          "size": 14956699,
+          "digest": "sha256:8c5fec02d31308dc7cbe3781bd917ce27da61ec0fd05389302220a37836742b2"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.20",
       "draft": false,
       "prerelease": true,
