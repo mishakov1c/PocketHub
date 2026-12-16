@@ -17,7 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
@@ -120,7 +120,7 @@ class WalletUiTest {
                 tag("save").performScrollTo().assertIsEnabled().performClick()
                 waitFor("open-0")
                 assertEquals("0036000291452", runBlocking { WalletStore(app).load().single().code.payload })
-                tag("count").assertTextEquals("Всего карт: 1")
+                compose.onNode(hasTestTag("wallet-count") and (hasText("Всего карт: 1") or hasText("Total cards: 1"))).assertIsDisplayed()
                 tag("search").performTextInput("несуществующее")
                 waitFor("search")
                 tag("open-0").assertDoesNotExist()

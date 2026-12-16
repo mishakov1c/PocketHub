@@ -568,7 +568,8 @@ private fun WalletEditor(
             else "This photo copy stays on this phone.", style = MaterialTheme.typography.bodySmall)
         if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("wallet-icon-error")) }
-        Text("Сохранится только миниатюра на этом телефоне. Без значка будет первая буква названия.",
+        Text(if (ru) "Для значка сохраняется миниатюра, которая может входить в обмен Кошелька. Без значка будет первая буква."
+            else "The icon is saved as a thumbnail and may be synced with the Wallet. Cards without an icon show the first letter.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = { code?.let { onSave(name, it, favorite, icon, photo) } },
             enabled = enabled && code != null && validCardName(name),
@@ -634,8 +635,11 @@ private fun WalletDisplay(card: WalletCard, bright: Boolean, onBright: (Boolean)
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             HubHeader(card.name, onBack = onBack) {
                 val brightness = if (ru) "Повышенная яркость" else "Boost brightness"
-                Switch(checked = bright, onCheckedChange = onBright,
-                    modifier = Modifier.testTag("wallet-brightness").semantics { contentDescription = brightness })
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Switch(checked = bright, onCheckedChange = onBright,
+                        modifier = Modifier.testTag("wallet-brightness").semantics { contentDescription = brightness })
+                    Text(if (ru) "Яркость" else "Brightness", style = MaterialTheme.typography.labelSmall)
+                }
             }
             Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 if (matrix != null) {
@@ -665,12 +669,15 @@ private fun WalletDisplay(card: WalletCard, bright: Boolean, onBright: (Boolean)
 
 @Composable
 private fun WalletPhotoDisplay(store: WalletStore, id: java.util.UUID, ru: Boolean, onBack: () -> Unit) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, store, id) { value = store.localPhoto(id) }
+    val loaded by produceState<Pair<Boolean, android.graphics.Bitmap?>>(false to null, store, id) {
+        value = true to store.localPhoto(id)
+    }
     Surface(Modifier.fillMaxSize().testTag("wallet-local-photo")) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             HubHeader(if (ru) "Фото карты" else "Card photo", onBack = onBack)
             Box(Modifier.fillMaxSize().padding(HubSpacing.page), contentAlignment = Alignment.Center) {
-                bitmap?.let {
+                if (!loaded.first) CircularProgressIndicator()
+                else loaded.second?.let {
                     Image(it.asImageBitmap(), if (ru) "Фото карты" else "Card photo", Modifier.fillMaxSize(),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit)
                 } ?: Text(if (ru) "Фото отсутствует или не читается." else "Photo is missing or unreadable.")
