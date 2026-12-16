@@ -61,7 +61,9 @@ def main():
     if PACKAGE in adb("shell", "pm", "list", "packages", PACKAGE):
         raise RuntimeError("A clean disposable emulator is required")
     print(adb("install", args.previous).strip())
-    check_version("0.50.0-beta.18", "34")
+    previous_version = os.environ.get("PREVIOUS_VERSION", "0.50.0-beta.18")
+    previous_code = os.environ.get("PREVIOUS_VERSION_CODE", "34")
+    check_version(previous_version, previous_code)
     launch_sync()
     for control, value in (
         ("HTTPS-папка WebDAV", "https://10.0.2.2:8843/fixture/"),
@@ -81,7 +83,9 @@ def main():
     check_version(args.candidate_version, str(args.candidate_code))
     launch_sync()
     find_text("Автосинхронизация", expected_checked="false", scroll=True)
-    find_text("Подключить ntfy", scroll=True)
+    if any("ntfy" in node.get("text", "").casefold() for node in ui_nodes()
+           if node.get("package") == PACKAGE):
+        raise RuntimeError("Retired ntfy control remains visible")
     launch_sync()
     receipts = Path(os.environ["PHW_SYNTHETIC_DAV_RECEIPTS"])
     before = len(receipts.read_text(encoding="ascii").splitlines())
@@ -93,7 +97,7 @@ def main():
     else:
         raise RuntimeError("After update, no fresh authenticated request reached the disposable HTTPS fixture")
     find_text("Успешно")
-    print("PASS: signed in-place .18 upgrade retained linked WebDAV, manual credentials and Auto=off; new ntfy opt-in remains off.")
+    print("PASS: signed in-place predecessor upgrade retained linked WebDAV, manual credentials and Auto=off; retired ntfy enrollment is absent.")
 
 
 if __name__ == "__main__":

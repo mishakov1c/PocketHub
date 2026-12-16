@@ -20,6 +20,7 @@ class HubApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        recovery.launch { dev.mishakov.pockethub.sync.RetiredReminderWake.remove(this@HubApplication) }
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
         val config = AndroidSyncConfigSource(this)

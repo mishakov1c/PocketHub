@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mishakov.pockethub.release"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.50.0-beta.19"
+        versionCode = 36
+        versionName = "0.50.0-beta.20"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -42,7 +42,6 @@ android {
 }
 
 dependencies {
-    implementation("org.unifiedpush.android:connector:3.3.5")
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.13.0")
