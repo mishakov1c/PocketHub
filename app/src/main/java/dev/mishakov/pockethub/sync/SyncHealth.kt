@@ -63,10 +63,16 @@ internal object SyncHealth {
         configSource: SyncConfigSource,
         jobId: Int?,
         opportunity: Boolean = false,
+        pushGuard: suspend (String) -> Boolean = { true },
+        fromPush: Boolean = false,
         block: suspend (SyncConfig, () -> Unit) -> SyncPassResult
     ): SyncPassResult {
         fun phase(name: String) {
-            val event = if (jobId == null) "SYNC_FOREGROUND_$name" else "SYNC_JOB_$name id=$jobId"
+            val event = when {
+                fromPush -> "SYNC_PUSH_$name"
+                jobId == null -> "SYNC_FOREGROUND_$name"
+                else -> "SYNC_JOB_$name id=$jobId"
+            }
             ReminderDiagnostics.record(context, event)
         }
         val dao = database.syncDao()
@@ -79,6 +85,7 @@ internal object SyncHealth {
                     phase("WINDOW_FRESH")
                     null
                 } else dao.connection()?.let {
+                    if (!pushGuard(it.spaceId)) return@let null
                     val config = configSource.load() ?: throw IOException("Cloud configuration unavailable")
                     Target(database, it.spaceId, config)
                 }
@@ -88,7 +95,7 @@ internal object SyncHealth {
             onJoined = { phase("JOINED") }
         ) { target, beforeInventory ->
             phase("REAL")
-            track(context, jobId?.let { "job-$it" } ?: "foreground") {
+            track(context, if (fromPush) "push" else jobId?.let { "job-$it" } ?: "foreground") {
                 block(target.config, beforeInventory)
             }
         }
