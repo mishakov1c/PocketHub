@@ -21,6 +21,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 internal object ReminderPushLink {
     private const val NTFY = "io.heckel.ntfy"
     private const val WORK_MS = 3500L
+    private val approvedPath = Regex("/up[A-Za-z0-9]{12}")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var work: Job? = null
     val changes = MutableStateFlow(0L)
@@ -63,6 +64,7 @@ internal object ReminderPushLink {
         val keys = endpoint.pubKeySet ?: return
         if (!target.scheme.equals("https", true) || !target.host.equals("ntfy.sh", true) ||
             target.port !in listOf(-1, 443) || target.userInfo != null || target.fragment != null ||
+            target.rawQuery != "up=1" || !approvedPath.matches(target.rawPath.orEmpty()) ||
             !ReminderPushState.url64(keys.pubKey, 65) || !ReminderPushState.url64(keys.auth, 16)) return
         if (ReminderPushState.update(context) { old ->
             if (old == null || old.optString("instance") != instance) null
