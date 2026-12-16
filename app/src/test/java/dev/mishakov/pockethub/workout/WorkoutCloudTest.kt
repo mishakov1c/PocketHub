@@ -527,7 +527,7 @@ class WorkoutCloudTest {
                 assertEquals(mark, value.getJSONObject("fixtureExtra").getString("mark"))
             }
         }
-        fun weights(id: String, g1: Int, g2: Int, g3: Int) {
+        suspend fun weights(id: String, g1: Int, g2: Int, g3: Int) {
             val item = store.load().single { it.id.toString() == id }
             assertEquals(LocalDate.of(2026, 2, 1), item.localDate)
             assertEquals(75, item.restSeconds)
@@ -536,7 +536,7 @@ class WorkoutCloudTest {
             assertEquals("Synthetic Squat", row.nameAtTime)
             assertEquals(listOf(WorkoutSet(12, g1), WorkoutSet(10, g2), WorkoutSet(8, g3), WorkoutSet(5, null)), row.sets)
         }
-        fun edit(id: String, slot: Int, kg: String) {
+        suspend fun edit(id: String, slot: Int, kg: String) {
             val original = store.load().single { it.id.toString() == id }
             val draft = original.edit()
             val row = draft.rows.single()
