@@ -15,6 +15,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -200,6 +203,8 @@ private fun WorkoutRowEditor(
     onChange: (WorkoutRow) -> Unit,
     onRemove: () -> Unit
 ) {
+    var removeMenu by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     HubCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,8 +248,7 @@ private fun WorkoutRowEditor(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 row.repetitions.forEachIndexed { position, value ->
-                    // Sets only append/drop at the end, so the position is stable within its keyed row.
-                    key(position) {
+                    key(position, row.setOrigins.getOrNull(position)) {
                         val target = focus?.takeIf { it.position == position }
                         val focusModifier = if (target == null) Modifier else Modifier
                             .focusRequester(target.requester)
@@ -269,7 +273,7 @@ private fun WorkoutRowEditor(
                     onClick = {
                         if (!busy && row.repetitions.size < MAX_WORKOUT_SETS) {
                             onAddSet()
-                            onChange(row.copy(repetitions = row.repetitions + ""))
+                            onChange(row.appendSet())
                         }
                     },
                     enabled = !busy && row.repetitions.size < MAX_WORKOUT_SETS,
@@ -278,10 +282,30 @@ private fun WorkoutRowEditor(
                     OutlineIcon(HubIcon.ADD)
                     Text("Подход")
                 }
-                if (row.repetitions.size > 1) IconButton(
-                    onClick = { onChange(row.copy(repetitions = row.repetitions.dropLast(1))) },
-                    enabled = !busy, modifier = Modifier.testTag("workout-remove-set-$index")
-                ) { OutlineIcon(HubIcon.MINUS, "Убрать последний подход") }
+                if (row.repetitions.size > 1 || row.repetitions.any(String::isNotBlank)) {
+                    androidx.compose.foundation.layout.Box {
+                        TextButton(onClick = { removeMenu = true }, enabled = !busy,
+                            modifier = Modifier.testTag("workout-remove-set-$index")) {
+                            OutlineIcon(HubIcon.MINUS, "Убрать подход")
+                            Text("Убрать")
+                        }
+                        DropdownMenu(expanded = removeMenu && !busy, onDismissRequest = { removeMenu = false }) {
+                            row.repetitions.forEachIndexed { position, value ->
+                                val count = value.takeIf(String::isNotBlank)?.let { " · $it повт." }.orEmpty()
+                                DropdownMenuItem(
+                                    text = { Text("Убрать подход № ${position + 1}$count") },
+                                    onClick = {
+                                        removeMenu = false
+                                        focusManager.clearFocus()
+                                        if (row.repetitions.size == 1 && removable) onRemove()
+                                        else onChange(row.removeSet(position))
+                                    },
+                                    modifier = Modifier.testTag("workout-remove-set-$index-$position")
+                                )
+                            }
+                        }
+                    }
+                }
             }
             val badLoad = row.weight.isNotBlank() && loadGrams(row.weight) == null
             OutlinedTextField(

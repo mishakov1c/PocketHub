@@ -147,6 +147,93 @@ class WorkoutCloudTest {
         assertEquals(1, events().count { it.payload == null })
     }
 
+    @Test fun removingSetsOnEachReplicaNeverResurrectsTheirOldOrder() = runBlocking {
+        val otherStore = WorkoutStore(File(folder.root, "set-peer.json"))
+        val initial = store.save(WorkoutDraft(rows = listOf(
+            WorkoutRow("Fixture press", listOf("10", "11", "12", "13"), "4"),
+            WorkoutRow("Fixture squat", listOf("20"))
+        ))).single()
+        val mine = client()
+        mine.confirm(mine.preview())
+        val other = client(otherStore)
+        other.confirm(other.preview())
+        suspend fun remove(local: WorkoutStore, position: Int) {
+            val draft = local.load().single().edit()
+            local.save(draft.copy(rows = listOf(draft.rows[0].removeSet(position), draft.rows[1])))
+        }
+        remove(store, 1)
+        mine.synchronize()
+        other.synchronize()
+        assertEquals(listOf(10, 12, 13), otherStore.load().single().entries[0].sets.map(WorkoutSet::reps))
+        remove(otherStore, 0)
+        other.synchronize()
+        mine.synchronize()
+        repeat(2) {
+            assertEquals(0, mine.synchronize().sent)
+            assertEquals(0, other.synchronize().sent)
+        }
+        for (local in listOf(store, otherStore)) {
+            val after = local.load().single()
+            assertEquals(initial.id, after.id)
+            assertEquals(listOf(12, 13), after.entries[0].sets.map(WorkoutSet::reps))
+            assertEquals(initial.entries[1], after.entries[1])
+        }
+        assertEquals(3, events().size)
+    }
+
+    @Test fun windowsSetRemovalReplayAndAndroidReturnRetainOnlyChosenSets() = runBlocking {
+        val raw = requireNotNull(javaClass.getResourceAsStream("/tests/fixtures/set-removal-appshelf-v1.jsonl"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertEquals("1100e1ced2fd4da25076cc6c4e8c2f1f826401d3739a7d94266228604abdeaf2", digest(raw))
+        val lines = raw.trimEnd().lines()
+        assertEquals(5, lines.size)
+        fun add(body: String): WorkoutEvent {
+            val name = workoutFileName(JSONObject(body).getString("eventId"))
+            val event = WorkoutEvent.decode(space, name, body)
+            dir.exists = true
+            dir.files[name] = body
+            return event
+        }
+        val initial = add(lines[0])
+        val cloud = client()
+        assertEquals(1, cloud.confirm(cloud.preview()).received)
+        assertEquals(listOf(WorkoutSet(5, null), WorkoutSet(7, 1000), WorkoutSet(9, 2500)),
+            store.load().single().entries.first().sets)
+        val left = add(lines[1])
+        val right = add(lines[2])
+        assertEquals(setOf(left.id, right.id), cloud.synchronize().conflicts.single().variants.map { it.id }.toSet())
+        val resolved = add(lines[3])
+        assertEquals(setOf(left.id, right.id), resolved.parents.toSet())
+        val final = add(lines[4])
+        assertTrue(cloud.synchronize().conflicts.isEmpty())
+        val saved = store.load().single()
+        assertEquals(initial.key, saved.id.toString())
+        assertEquals(90, saved.restSeconds)
+        assertEquals(listOf(WorkoutSet(9, 2500)), saved.entries.first().sets)
+        assertEquals(listOf(WorkoutSet(31, null)), saved.entries.last().sets)
+        val edit = saved.edit()
+        assertEquals(2, edit.rows.size)
+        // The remaining row contains one set; selecting it for removal removes its draft exercise.
+        store.save(edit.copy(rows = edit.rows.dropLast(1)))
+        cloud.synchronize()
+        val returned = events().last()
+        assertEquals(listOf(final.id), returned.parents)
+        val payload = JSONObject(requireNotNull(returned.payload))
+        assertEquals(90, payload.getInt("restSeconds"))
+        val entries = payload.getJSONArray("entries")
+        assertEquals(1, entries.length())
+        val kept = entries.getJSONObject(0).getJSONArray("sets").getJSONObject(0)
+        assertEquals(9, kept.getInt("reps"))
+        assertEquals(2500, kept.getInt("weightGrams"))
+        assertEquals("preserved-last", kept.getString("syntheticMarker"))
+        assertFalse(payload.toString().contains("removed-middle"))
+        repeat(2) { assertEquals(WorkoutReport(0, 0, emptyList()), cloud.synchronize()) }
+        assertEquals(1, dir.writes)
+        val output = File(System.getenv("GITHUB_WORKSPACE") ?: ".", "build/workout-interop/set-removal-roundtrip.jsonl")
+        requireNotNull(output.parentFile).mkdirs()
+        output.writeText(dir.files.values.joinToString("\n", postfix = "\n"))
+    }
+
     @Test fun firstSameUuidDifferentContentsConflictAndExplicitResolutionJoinsBoth() = runBlocking {
         val a = fixture.first()
         dir.add(a)

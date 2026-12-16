@@ -307,6 +307,7 @@ class WorkoutJournalUiTest {
                 tag("workout-reps-0-$last").assertIsNotFocused()
                 assertEquals("12", field("workout-reps-0-$last"))
                 tap("workout-remove-set-0")
+                tag("workout-remove-set-0-0").performClick()
                 tag("workout-reps-0-$last").assertDoesNotExist()
                 addAndType(scenario, 0, last, 8)
                 tag("workout-add-set-0").assertIsNotEnabled()
@@ -316,6 +317,46 @@ class WorkoutJournalUiTest {
         } finally {
             finishSyntheticRun()
             file.delete()
+        }
+    }
+
+    @Test fun removesMiddleSetCompactsAndCancelsWithoutSaving() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        assertFalse(file.exists())
+        try {
+            val first = WorkoutRow("Пример", listOf("8", "14", "22"))
+            val neighbor = WorkoutRow("Другое", listOf("31"))
+            val original = runBlocking { WorkoutStore(app).save(WorkoutDraft(rows = listOf(first, neighbor))) }
+            PocketHubModule.setEnabled(app, PocketHubModule.WORKOUT, true)
+            ActivityScenario.launch(MainActivity::class.java).use {
+                openJournal()
+                tag("workout-open-0").performClick()
+                tap("workout-remove-set-0")
+                tag("workout-remove-set-0-1").performClick()
+                assertEquals("8", field("workout-reps-0-0"))
+                assertEquals("22", field("workout-reps-0-1"))
+                tag("workout-reps-0-2").assertDoesNotExist()
+                assertEquals("31", field("workout-reps-1-0"))
+                back()
+                compose.onNodeWithText("Выйти", useUnmergedTree = false).performClick()
+                waitFor("workout-open-0")
+                assertEquals(original, runBlocking { WorkoutStore(app).load() })
+
+                tag("workout-open-0").performClick()
+                tap("workout-remove-set-0")
+                tag("workout-remove-set-0-1").performClick()
+                tag("workout-save").performClick()
+                waitFor("workout-open-0")
+                val saved = runBlocking { WorkoutStore(app).load() }.single()
+                assertEquals(original.single().id, saved.id)
+                assertEquals(listOf(8, 22), saved.entries[0].sets.map { set -> set.reps })
+                assertEquals(original.single().entries[1], saved.entries[1])
+            }
+        } finally {
+            finishSyntheticRun()
+            // This test saves an edited synthetic record; clean it only after assertions.
+            if (file.exists()) assertTrue(file.delete())
+            assertFalse(file.exists())
         }
     }
 

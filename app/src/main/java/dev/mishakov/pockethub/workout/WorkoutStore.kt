@@ -62,15 +62,12 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
             // Preserve additive v1 fields on edited objects, including individual sets.
             val entry = if (source == null) JSONObject() else JSONObject(source.toString())
             val before = entry.optJSONArray("sets")
-            // A mixed-load entry is displayed as several individual rows. Extending one
-            // such row must not copy opaque metadata belonging to the next original set.
-            val original = row.originalIndex?.let { old?.entries?.get(it)?.sets }
-            val split = original != null && original.any { it.weightGrams != original.first().weightGrams }
             val sets = JSONArray()
             val grams = loadGrams(row.weight)
             row.repetitions.forEachIndexed { offset, input ->
-                val retained = if (split && offset > 0) null else before?.optJSONObject(row.firstSet + offset)
-                val set = retained ?: JSONObject()
+                // The source offset travels with the cell, even after it moves left.
+                val retained = row.setOrigins.getOrNull(offset)?.let { before?.getJSONObject(it) }
+                val set = retained?.let { JSONObject(it.toString()) } ?: JSONObject()
                 sets.put(set.put("reps", requireNotNull(repCount(input)))
                     .put("weightGrams", grams ?: JSONObject.NULL))
             }
