@@ -1,0 +1,256 @@
+{
+  "anchor": "2026-12-15",
+  "journal": {
+    "schemaVersion": 1,
+    "exercises": [
+      {
+        "id": "80000000-0000-4000-8000-000000000101",
+        "name": "Движение A"
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000102",
+        "name": "Движение B"
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000103",
+        "name": "движение  a"
+      }
+    ],
+    "workouts": [
+      {
+        "id": "80000000-0000-4000-8000-000000000001",
+        "localDate": "2026-12-04",
+        "updatedAtUtc": "2026-12-04T07:01:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 5,
+                "weightGrams": null
+              },
+              {
+                "reps": 6,
+                "weightGrams": 2000
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000002",
+        "localDate": "2026-12-07",
+        "updatedAtUtc": "2026-12-07T07:02:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 8,
+                "weightGrams": null
+              },
+              {
+                "reps": 5,
+                "weightGrams": 3750
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000003",
+        "localDate": "2026-12-08",
+        "updatedAtUtc": "2026-12-08T07:03:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000102",
+            "nameAtTime": "Движение B",
+            "sets": [
+              {
+                "reps": 2,
+                "weightGrams": 2500
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000004",
+        "localDate": "2026-12-09",
+        "updatedAtUtc": "2026-12-09T07:04:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 8,
+                "weightGrams": 3000
+              },
+              {
+                "reps": 5,
+                "weightGrams": 2000
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000005",
+        "localDate": "2026-12-14",
+        "updatedAtUtc": "2026-12-14T07:05:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 2,
+                "weightGrams": 3500
+              },
+              {
+                "reps": 1,
+                "weightGrams": 3750
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000006",
+        "localDate": "2026-12-15",
+        "updatedAtUtc": "2026-12-15T07:06:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 3,
+                "weightGrams": 1250
+              },
+              {
+                "reps": 2,
+                "weightGrams": null
+              }
+            ]
+          },
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000102",
+            "nameAtTime": "Движение B",
+            "sets": [
+              {
+                "reps": 9,
+                "weightGrams": 5500
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "80000000-0000-4000-8000-000000000007",
+        "localDate": "2026-12-15",
+        "updatedAtUtc": "2026-12-15T07:07:00Z",
+        "entries": [
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000101",
+            "nameAtTime": "Движение A",
+            "sets": [
+              {
+                "reps": 1,
+                "weightGrams": null
+              }
+            ]
+          },
+          {
+            "exerciseId": "80000000-0000-4000-8000-000000000103",
+            "nameAtTime": "движение  a",
+            "sets": [
+              {
+                "reps": 2,
+                "weightGrams": 3750
+              },
+              {
+                "reps": 1,
+                "weightGrams": 1000
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "week": 3,
+    "month": 7,
+    "year": 7,
+    "all": 7,
+    "trainingDays": 6,
+    "currentStreak": 2,
+    "longestStreak": 3,
+    "streakTomorrow": 2,
+    "streakDayAfter": 0,
+    "exercise": "Движение A",
+    "periodWeek": {
+      "sessions": 3,
+      "sets": 7,
+      "reps": 12
+    },
+    "periodAll": {
+      "sessions": 6,
+      "sets": 13,
+      "reps": 49
+    },
+    "weekPoints": [
+      [
+        5,
+        3,
+        2,
+        3750
+      ],
+      [
+        6,
+        5,
+        3,
+        1250
+      ],
+      [
+        7,
+        4,
+        2,
+        3750
+      ]
+    ],
+    "records": {
+      "set": {
+        "value": 8,
+        "dates": [
+          "2026-12-07",
+          "2026-12-09"
+        ]
+      },
+      "session": {
+        "value": 13,
+        "dates": [
+          "2026-12-07",
+          "2026-12-09"
+        ]
+      },
+      "weight": {
+        "value": 3750,
+        "dates": [
+          "2026-12-07",
+          "2026-12-14",
+          "2026-12-15"
+        ]
+      }
+    },
+    "multiExercisePoint": "80000000-0000-4000-8000-000000000006",
+    "sameDaySessions": [
+      "80000000-0000-4000-8000-000000000006",
+      "80000000-0000-4000-8000-000000000007"
+    ]
+  }
+}

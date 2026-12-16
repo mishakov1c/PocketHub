@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.workout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -35,5 +36,35 @@ class WorkoutStatisticsTest {
         assertEquals(8000, exerciseStatRecord(points, WorkoutStatMetric.WEIGHT)?.value)
         assertEquals(6000, exerciseStatRecord(exerciseStatPoints(listOf(b, c), key), WorkoutStatMetric.WEIGHT)?.value)
         assertNull(exerciseStatRecord(exerciseStatPoints(listOf(b), key), WorkoutStatMetric.WEIGHT))
+    }
+
+    @Test fun sharedWindowsAndAndroidFixtureMatches() {
+        val body = checkNotNull(javaClass.getResourceAsStream("/workout-statistics-v1.json"))
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val fixture = JSONObject(body)
+        val anchor = LocalDate.parse(fixture.getString("anchor"))
+        val journal = fixture.getJSONObject("journal").getJSONArray("workouts")
+        val all = List(journal.length()) { journal.getJSONObject(it).workoutRecord() }
+        val expected = fixture.getJSONObject("expected")
+        val records = expected.getJSONObject("records")
+        val key = "движение a"
+        val week = exerciseStatPoints(WorkoutStatPeriod.WEEK.filter(all, anchor), key)
+        val reference = expected.getJSONArray("weekPoints")
+        assertEquals(reference.length(), week.size)
+        week.forEachIndexed { index, point ->
+            val row = reference.getJSONArray(index)
+            assertEquals(row.getInt(0), point.sessionId.toString().takeLast(3).toInt())
+            assertEquals(row.getInt(1), point.reps)
+            assertEquals(row.getInt(2), point.maxSet)
+            assertEquals(if (row.isNull(3)) null else row.getInt(3), point.maxWeight)
+        }
+        val points = exerciseStatPoints(all, key)
+        mapOf("session" to WorkoutStatMetric.SESSION, "set" to WorkoutStatMetric.SET,
+            "weight" to WorkoutStatMetric.WEIGHT).forEach { (name, metric) ->
+            val record = records.getJSONObject(name)
+            val dates = record.getJSONArray("dates")
+            assertEquals(ExerciseRecord(record.getInt("value"),
+                List(dates.length()) { LocalDate.parse(dates.getString(it)) }), exerciseStatRecord(points, metric))
+        }
     }
 }

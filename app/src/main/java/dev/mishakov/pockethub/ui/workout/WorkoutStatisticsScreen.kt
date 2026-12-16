@@ -181,9 +181,11 @@ private fun ExerciseStatistics(all: List<Workout>, visible: List<Workout>, desir
                 { Text("${p.date.format(pointDate)} · ${if (metric == WorkoutStatMetric.WEIGHT) kgText(v) + " кг" else v}") }) }
         }
         Text("${point.date.format(statDate)} · ${point.sets.size} подх. · ${point.reps} повт.")
-        Text(point.sets.joinToString("  ·  ") { set ->
-            "${set.reps}" + (set.weightGrams?.let { " × ${kgText(it)} кг" } ?: "")
-        })
+        visible.firstOrNull { it.id == point.sessionId }?.entries?.forEach { entry ->
+            Text(entry.nameAtTime + ": " + entry.sets.joinToString("  ·  ") { set ->
+                "${set.reps}" + (set.weightGrams?.let { " × ${kgText(it)} кг" } ?: "")
+            })
+        }
     }
     Text("Рекорды за всё время", style = MaterialTheme.typography.titleMedium)
     metrics.zip(listOf("За подход", "За тренировку", "Максимальный вес"))
