@@ -231,7 +231,7 @@ class WorkoutCloudTest {
         assertEquals(1, dir.writes)
         val output = File(System.getenv("GITHUB_WORKSPACE") ?: ".", "build/workout-interop/set-removal-roundtrip.jsonl")
         requireNotNull(output.parentFile).mkdirs()
-        output.writeText(dir.files.values.joinToString("\\n", postfix = "\\n"))
+        output.writeText(dir.files.values.joinToString("\n", postfix = "\n"))
     }
 
     @Test fun firstSameUuidDifferentContentsConflictAndExplicitResolutionJoinsBoth() = runBlocking {
