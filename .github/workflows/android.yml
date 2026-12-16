@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
+    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/wallet-enable-diagnostic-beta18']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -246,11 +246,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Verify the unpublished release candidate
-        if: inputs.release_candidate && !inputs.publish_beta
+        if: inputs.release_candidate && !inputs.publish_beta || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -262,7 +262,7 @@ jobs:
           sha256sum "$APK" | tee app/build/outputs/apk/release/app-release-unsigned.apk.sha256
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
         with:
           name: PocketHub-beta-unsigned
           path: |
