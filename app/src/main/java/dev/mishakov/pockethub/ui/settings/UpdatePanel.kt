@@ -23,7 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
+import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.update.ApkInstaller
@@ -92,7 +94,19 @@ private fun UpdateControls(controller: UpdateController, permissionRevision: Int
     if (cached) Text("Сохранённые данные. Актуальность не подтверждена.")
     if (release != null) {
         Text("Доступная версия: ${release.tag.removePrefix("v")}", style = MaterialTheme.typography.titleSmall)
-        if (release.notes.isNotBlank()) ReleaseNotes(release.notes)
+        if (release.notes.isNotBlank()) {
+            // About is Russian even when Android is not. A translated About can
+            // override this resource alongside its labels; Android resolves it
+            // using the app locale first, then the system locale and default.
+            val language = stringResource(R.string.about_release_notes_language)
+            val notes = remember(release.notes, language) { releaseNotesForLanguage(release.notes, language) }
+            if (notes != null) ReleaseNotes(notes)
+            else Text(
+                stringResource(R.string.about_release_notes_unavailable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
     when (current) {
         UpdateState.Idle -> Unit

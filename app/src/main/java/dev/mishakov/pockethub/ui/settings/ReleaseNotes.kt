@@ -21,9 +21,59 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import java.util.Locale
 
 private val blockMarker = Regex("""^(#{1,6}|[-+*]|\d{1,9}[.)])\s+""")
 private val inlineMarker = Regex("""\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|(?<!\*)\*([^*]+)\*(?!\*)""")
+
+private const val MAX_LANGUAGE_MARKER_LENGTH = 96
+private val languageHeading = Regex("""^ {0,3}#{1,6}[ \t]+(.+)$""")
+private val closingHashes = Regex("""[ \t]+#+[ \t]*$""")
+private val codeFence = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
+
+// Explicit language headings delimit translations, not other Markdown headings.
+// The catalog/cache may retain every translation; only this display projection is filtered.
+// Without a language marker, keep older notes byte-for-byte as received.
+internal fun releaseNotesForLanguage(source: String, languageTag: String): String? {
+    val wanted = languageTag.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
+    var explicitSections = false
+    var selected = false
+    var fence: String? = null
+    val translation = buildString {
+        source.lineSequence().forEach { line ->
+            val code = codeFence.matchEntire(line)
+            val fenceMarker = code?.groupValues?.get(1)
+            val fenceSuffix = code?.groupValues?.get(2).orEmpty()
+            val openFence = fence
+            if (openFence != null) {
+                if (fenceMarker != null && fenceMarker[0] == openFence[0] &&
+                    fenceMarker.length >= openFence.length && fenceSuffix.isBlank()) fence = null
+            } else if (fenceMarker != null && (fenceMarker[0] != '`' || '`' !in fenceSuffix)) {
+                fence = fenceMarker
+            } else {
+                // Language labels are short. Do not apply the heading regex
+                // to a remote body line that can otherwise be megabytes long.
+                val label = line.takeIf { it.length <= MAX_LANGUAGE_MARKER_LENGTH }
+                    ?.removePrefix("\uFEFF")?.let(languageHeading::matchEntire)
+                    ?.groupValues?.get(1)?.replace(closingHashes, "")?.trim()
+                    ?.removeSuffix(":")?.trim()?.removeSurrounding("**")?.lowercase(Locale.ROOT)
+                val language = when (label) {
+                    "русский", "russian", "ru" -> "ru"
+                    "english", "английский", "en" -> "en"
+                    else -> null
+                }
+                if (language != null) {
+                    explicitSections = true
+                    selected = language == wanted
+                    if (selected && isNotEmpty()) appendLine()
+                    return@forEach
+                }
+            }
+            if (selected) appendLine(line)
+        }
+    }
+    return if (!explicitSections) source else translation.trim('\n').takeIf { it.isNotBlank() }
+}
 
 internal data class NoteLine(val text: AnnotatedString, val level: Int = 0, val listItem: Boolean = false)
 
