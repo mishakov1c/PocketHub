@@ -73,7 +73,9 @@ def find_timer_switch(nodes, checked, sections):
     if sections:
         if label(nodes, "Таймеры") is None or label(nodes, "Включить таймеры") is None:
             return None
-        return only_switch(nodes, checked)
+        return next((n for n in nodes if n.get("package") == PACKAGE and
+                     n.get("content-desc") == "Включить таймеры" and n.get("checkable") == "true"
+                     and n.get("clickable") == "true" and n.get("checked") == checked), None) or only_switch(nodes, checked)
 
     # Before versionCode 24 the switch lived directly in the Modules card.
     for card in nodes:

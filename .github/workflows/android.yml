@@ -68,6 +68,12 @@ jobs:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented
           key: robolectric-instrumented-4.16.1-i7-v1
 
+      - name: Verify exact bundled Russian Tabata clips
+        if: github.ref == 'refs/heads/feature/tabata-voice-dmitri'
+        run: |
+          echo 'c41f7839610c641df4f0d11638fb827bcbfe06f6739a48c8d6fab5ed9f6e6a6f  app/src/main/res/raw/tabata_dmitri_work.wav' | sha256sum -c
+          echo '6b4c63da3bfb0037ecc273fc966de3bdf82227c60ee6a0f0aaa1e8e34cba300e  app/src/main/res/raw/tabata_dmitri_rest.wav' | sha256sum -c
+
       - name: Run unit tests and build debug APK
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
