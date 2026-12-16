@@ -74,8 +74,23 @@ internal data class WorkoutRow(
     val repetitions: List<String> = listOf(""),
     val weight: String = "",
     val originalIndex: Int? = null,
-    val firstSet: Int = 0
+    val firstSet: Int = 0,
+    val setOrigins: List<Int?> = repetitions.indices.map { if (originalIndex == null) null else firstSet + it }
 ) : Serializable {
+    fun appendSet(): WorkoutRow = copy(
+        repetitions = repetitions + "",
+        setOrigins = repetitions.indices.map { setOrigins.getOrNull(it) } + listOf(null)
+    )
+
+    fun removeSet(position: Int): WorkoutRow {
+        require(position in repetitions.indices)
+        val retained = repetitions.indices.filter { it != position }
+        return copy(
+            repetitions = retained.map(repetitions::get).ifEmpty { listOf("") },
+            setOrigins = retained.map { setOrigins.getOrNull(it) }.ifEmpty { listOf(null) }
+        )
+    }
+
     val valid: Boolean get() = validExerciseName(name) &&
         repetitions.size in 1..MAX_WORKOUT_SETS && repetitions.all { repCount(it) != null } &&
         (weight.isBlank() || loadGrams(weight) != null)
