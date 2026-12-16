@@ -18,6 +18,15 @@ data class TimerSignalSettings(
  * scheduling jitter; cues that miss it are discarded instead of being replayed.
  */
 object TimerSignals {
+    enum class Voice { WORK, REST }
+
+    fun tabataVoice(kind: TimerKind, cue: TimerCue, optedIn: Boolean, soundEnabled: Boolean): Voice? =
+        if (kind != TimerKind.TABATA || !optedIn || !soundEnabled) null else when (cue) {
+            TimerCue.WORK_START -> Voice.WORK
+            TimerCue.REST_START, TimerCue.CYCLE_REST_START -> Voice.REST
+            TimerCue.WARN, TimerCue.COMPLETE -> null
+        }
+
     const val MAX_CUE_LATENESS_MS = 200L
 
     fun supportsWarnings(kind: TimerKind): Boolean = kind == TimerKind.TABATA

@@ -17,7 +17,8 @@ import dev.mishakov.pockethub.model.timers.TimerSignalSettings
 object TimerFeedback {
     private const val TAG = "PocketHubTimer"
 
-    fun play(context: Context, cue: TimerCue, settings: TimerSignalSettings) {
+    fun play(context: Context, cue: TimerCue, settings: TimerSignalSettings,
+        voice: dev.mishakov.pockethub.model.timers.TimerSignals.Voice? = null) {
         if (!settings.hasFeedback) return
         Log.i(
             TAG,
@@ -25,7 +26,7 @@ object TimerFeedback {
         )
         if (settings.soundEnabled) {
             try {
-                TimerAudio.play(context.applicationContext, cue)
+                TimerAudio.play(context.applicationContext, cue, voice)
             } catch (error: Exception) {
                 // Audio must never break the timer state machine.
                 Log.w(TAG, "AUDIO_ERROR cue=${cue.name}", error)

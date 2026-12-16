@@ -272,7 +272,9 @@ class TimerService : Service() {
         val slot = if (event.cue == TimerCue.WARN) "warn" else event.cue.name
         if (!gate.claim(TimerSignalGate.key(event.session.id, event.atElapsedMs, slot)) || !stillCurrent()) return
         Log.i(TAG, "CUE kind=${kind.id} id=${event.session.id} cue=${event.cue} at=${event.atElapsedMs} now=${SystemClock.elapsedRealtime()}")
-        TimerFeedback.play(this, event.cue, signalStore.settingsFor(kind))
+        val settings = signalStore.settingsFor(kind)
+        val voice = TimerSignals.tabataVoice(kind, event.cue, signalStore.tabataVoiceEnabled(), settings.soundEnabled)
+        TimerFeedback.play(this, event.cue, settings, voice)
     }
 
     private fun updateWakeLock(until: Long?) {

@@ -1,4 +1,4 @@
-"""Disposable Android CI: signed .18 UI WebDAV binding -> signed candidate update.
+"""Disposable Android CI: signed predecessor UI WebDAV binding -> signed candidate update.
 
 Run the adjacent HTTPS fixture first, with its CA trusted by this disposable
 emulator's normal system trust. This script will not change device TLS trust,
@@ -53,6 +53,8 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("candidate_version")
     parser.add_argument("candidate_code", type=int)
+    parser.add_argument("previous_version", nargs="?", default="0.50.0-beta.18")
+    parser.add_argument("previous_code", nargs="?", default="34")
     args = parser.parse_args()
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     assert adb("get-serialno").strip().startswith("emulator-")
@@ -61,7 +63,7 @@ def main():
     if PACKAGE in adb("shell", "pm", "list", "packages", PACKAGE):
         raise RuntimeError("A clean disposable emulator is required")
     print(adb("install", args.previous).strip())
-    check_version("0.50.0-beta.18", "34")
+    check_version(args.previous_version, args.previous_code)
     launch_sync()
     for control, value in (
         ("HTTPS-папка WebDAV", "https://10.0.2.2:8843/fixture/"),
@@ -93,7 +95,7 @@ def main():
     else:
         raise RuntimeError("After update, no fresh authenticated request reached the disposable HTTPS fixture")
     find_text("Успешно")
-    print("PASS: signed in-place .18 upgrade retained linked WebDAV, manual credentials and Auto=off; new ntfy opt-in remains off.")
+    print(f"PASS: signed in-place {args.previous_version} upgrade retained linked WebDAV, manual credentials and Auto=off; new ntfy opt-in remains off.")
 
 
 if __name__ == "__main__":
