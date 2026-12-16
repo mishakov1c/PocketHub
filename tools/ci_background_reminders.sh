@@ -40,7 +40,7 @@ probe() {
 }
 wait_for_log() {
   local trace
-  for _ in {1..60}; do
+  for (( attempt=0; attempt<${2:-60}; attempt++ )); do
     trace=$(timeout 5s adb shell run-as "$pkg" cat files/reminder-diagnostics.log 2>/dev/null || true)
     if grep -Fq "$1" <<< "$trace"; then
       grep -F "$1" <<< "$trace" | tail -1 | tee -a "$report"
@@ -68,6 +68,19 @@ wait_for_log 'ACTIVITY_STOP'
 sleep 15
 adb shell dumpsys package "$pkg" | grep -E 'User 0: .*stopped=false notLaunched=false'
 adb shell cmd jobscheduler get-job-state "$pkg" 8410
+# This job is created by the production Activity only on Home. No scheduler
+# command accelerates or executes it. Bound time covers its five-minute delay.
+wait_for_log 'SYNC_JOB_HOME auto=true periodic=true' 15
+wait_for_log 'SYNC_JOB_CALLBACK id=8412 accepted=true' 360
+wait_for_log 'SYNC_JOB_CONFIG_UNAVAILABLE id=8412'
+wait_for_log 'SYNC_JOB_FINISHED id=8412 retry=true'
+adb shell run-as "$pkg" cat files/reminder-diagnostics.log | awk '
+  /ACTIVITY_STOP/ { home=1 }
+  /ACTIVITY_RESUME/ { home=0 }
+  /SYNC_JOB_CALLBACK id=8412 accepted=true/ { if (home) proved=1 }
+  END { exit !proved }
+'
+echo 'PASS: Android invoked registered follow-up after Home, without opening the app or forcing a job; synthetic credentials unavailable' | tee -a "$report"
 # Android 15 may also deliver BOOT_COMPLETED when the newly installed app
 # first leaves stopped state. Never count a pre-reboot line or alarm as proof.
 adb shell run-as "$pkg" mv files/reminder-diagnostics.log files/before-reboot.log
@@ -86,6 +99,7 @@ wait_for_log 'RECEIVER_FINISHED action=android.intent.action.BOOT_COMPLETED'
 adb shell cmd jobscheduler get-job-state "$pkg" 8410
 adb shell cmd jobscheduler run -f "$pkg" 8410
 wait_for_log 'SYNC_JOB_CONFIG_UNAVAILABLE id=8410'
+wait_for_log 'SYNC_JOB_FINISHED id=8410 retry=true'
 power=1
 adb shell dumpsys battery unplug
 adb shell input keyevent KEYCODE_SLEEP
