@@ -4,7 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class ShoppingLocalTest {
     @Test fun roundTripPreservesOrderSelectionCollapseAndExactQuantity() {
         val a = ShoppingLocalItem(title = "Молоко", quantity = " ½ л / две пачки ")

@@ -224,7 +224,7 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
         val item = editingList?.items?.firstOrNull { it.id == target.itemId }
         var name by remember { mutableStateOf(if (target.lists) editingList?.title.orEmpty() else item?.title.orEmpty()) }
         var quantity by remember { mutableStateOf(item?.quantity.orEmpty()) }
-        val valid = name.isNotBlank() && name.trim().length <= 120 && quantity.length <= 80
+        val valid = name.isNotBlank() && name.trim().length <= 100 && quantity.trim().length <= 40
         val focus = androidx.compose.ui.focus.FocusRequester()
         val nameFocus = remember { focus }
         LaunchedEffect(Unit) { nameFocus.requestFocus() }
