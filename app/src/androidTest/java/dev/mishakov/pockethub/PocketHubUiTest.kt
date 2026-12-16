@@ -189,6 +189,23 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun reminderListPlacesDeliveredUnclosedBeforeUpcoming() {
+        val old = ReminderEntity("ui-fixture-0", "Старое непогашенное", "2020-12-01T12:00:00",
+            "once", false, null, null, lastHandledLocal = "2020-12-01T12:00:00", explicitlyActive = true)
+        val next = ReminderEntity("ui-fixture-1", "Будущее", "2099-12-01T12:00:00",
+            "once", true, null, null, favorite = true)
+        runBlocking { reminders.save(next); reminders.save(old) }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+        compose.waitUntil(5_000) {
+            listOf(old, next).all { compose.onAllNodes(hasTestTag("reminder-card-${it.id}")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        val oldTop = compose.onNodeWithTag("reminder-card-${old.id}").fetchSemanticsNode().boundsInRoot.top
+        val nextTop = compose.onNodeWithTag("reminder-card-${next.id}").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Oldest still incomplete must appear first", oldTop < nextTop)
+    }
+
+    @Test
     fun favoriteAppearsOnHomeAndCanBeRemovedFromList() {
         val id = "ui-fixture-0"
         val title = "Избранное на главной"

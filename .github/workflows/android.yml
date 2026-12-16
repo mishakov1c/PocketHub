@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/tabata-voice-no-ntfy-beta20']
+    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21']
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.20 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.21 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.20'
-  BETA_VERSION_CODE: '36'
-  PREVIOUS_VERSION: '0.50.0-beta.19'
-  PREVIOUS_VERSION_CODE: '35'
-  PREVIOUS_APK_SHA256: '90016512dad0826915ff14f4a69335e115bcea535069acbacd08b3da1178ba17'
+  BETA_VERSION: '0.50.0-beta.21'
+  BETA_VERSION_CODE: '37'
+  PREVIOUS_VERSION: '0.50.0-beta.20'
+  PREVIOUS_VERSION_CODE: '36'
+  PREVIOUS_APK_SHA256: 'd32b4463900536154b03e234d942ff34d45a3e37a1acfdaf2b4716892fc7a4b0'
 
 jobs:
   debug-build:
@@ -193,6 +193,7 @@ jobs:
           cases = [case for p in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml")
                    for case in ET.parse(p).iter("testcase")]
           required = {
+              ("PocketHubUiTest", "reminderListPlacesDeliveredUnclosedBeforeUpcoming"),
               ("PocketHubUiTest", "optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake"),
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
               ("ReminderWakeRetirementDeviceTest", "pairedStateErasureLeavesUnrelatedStateAndRemovesRuntime"),
@@ -286,7 +287,7 @@ jobs:
 
 
   build-unsigned-beta19-rehearsal:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/tabata-voice-no-ntfy-beta20') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -325,7 +326,7 @@ jobs:
           if-no-files-found: error
 
   rehearse-signed-reminder-binding:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/tabata-voice-no-ntfy-beta20') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
@@ -353,7 +354,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.19' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.20' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -396,7 +397,7 @@ jobs:
 
 
       - name: Rehearse full Android 35 preservation and Tabata voice default
-        if: github.ref_name == 'feature/tabata-voice-no-ntfy-beta20'
+        if: github.ref_name == 'feature/reminder-attention-beta21'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -485,7 +486,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.19 to signed 0.50.0-beta.20 on Android 35
+      - name: Upgrade published 0.50.0-beta.20 to signed 0.50.0-beta.21 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

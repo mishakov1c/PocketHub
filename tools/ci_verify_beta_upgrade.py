@@ -394,6 +394,12 @@ def check_version(name, code):
         raise RuntimeError(f"Expected {PACKAGE} {name} ({code}), got names {names}, codes {codes}")
 
 
+def tabata_voice_switch(checked):
+    return wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                and any(child.get("content-desc") == "Голос Табаты: Дмитрий" for child in node.iter("node"))
+                and node.get("checkable") == "true" and node.get("checked") == checked), None))
+
+
 if __name__ == "__main__":
     previous, candidate, previous_version, previous_code, candidate_version, candidate_code = sys.argv[1:]
     check_wallet_capture = int(candidate_code) >= 33
@@ -402,6 +408,9 @@ if __name__ == "__main__":
     previous_sections = open_timer_settings(previous_code)
     tap(timer_switch("false", previous_sections))
     timer_switch("true", previous_sections)
+    if int(previous_code) >= 36:
+        tap(tabata_voice_switch("false"))
+        tabata_voice_switch("true")
     if int(previous_code) >= 27:
         seed_workout()
     if int(previous_code) >= 28:
@@ -413,7 +422,10 @@ if __name__ == "__main__":
     check_version(candidate_version, candidate_code)
     candidate_sections = open_timer_settings(candidate_code)
     timer_switch("true", candidate_sections)
-    if int(candidate_code) == 36:
+    if int(previous_code) >= 36:
+        tabata_voice_switch("true")
+        print("Existing Tabata voice selection retained through upgrade")
+    elif int(candidate_code) == 36:
         wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
                     and any(child.get("content-desc") == "Голос Табаты: Дмитрий" for child in node.iter("node"))
                     and node.get("checkable") == "true" and node.get("checked") == "false"), None))
