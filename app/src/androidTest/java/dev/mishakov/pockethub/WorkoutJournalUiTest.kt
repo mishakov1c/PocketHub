@@ -352,6 +352,8 @@ class WorkoutJournalUiTest {
             }
         } finally {
             finishSyntheticRun()
+            // This test saves an edited synthetic record; clean it only after assertions.
+            if (file.exists()) assertTrue(file.delete())
             assertFalse(file.exists())
         }
     }
