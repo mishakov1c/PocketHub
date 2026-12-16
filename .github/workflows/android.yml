@@ -96,6 +96,19 @@ jobs:
           path: build/workout-interop/roundtrip.jsonl
           if-no-files-found: error
 
+      - name: Verify synthetic paired device weight round-trip
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight'
+        run: |
+          test "$(wc -l < build/workout-weights-interop/android-return.jsonl)" -eq 7
+          sha256sum build/workout-weights-interop/android-return.jsonl
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight'
+        with:
+          name: PocketHub-workout-weights-interop
+          path: build/workout-weights-interop/android-return.jsonl
+          if-no-files-found: error
+
       - name: Audit resolved Gradle dependencies against OSV
         run: |
           mkdir -p build
