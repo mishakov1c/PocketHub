@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.19",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В настройках синхронизации напоминаний появился добровольно подключаемый «Сигнал с ПК». Привязанный AppShelf может попросить PocketHub проверить облако через ntfy/UnifiedPush без Google. Сигнал не содержит текста напоминаний или облачных реквизитов. По умолчанию функция выключена.\n- Уведомления о напоминаниях, уже загруженных на телефон, по-прежнему работают отдельно. Сигнал ускоряет проверку новых записей, но не гарантирует, что Android завершит обмен сразу.\n- В «О приложении» заметки к обновлению показываются только на языке интерфейса. Старые заметки без языковых разделов отображаются как есть.\n\n## English\n\n- Reminder sync has an opt-in PC wake signal. A paired AppShelf can request a PocketHub cloud check through ntfy/UnifiedPush without Google. The signal contains no reminder text or cloud credentials. It is off by default.\n- Existing local reminder delivery is unchanged. The wake signal requests a cloud check; Android may still defer or interrupt the exchange.\n- About shows tagged release notes only in the interface language and preserves older notes without language sections.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.19.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.19/PocketHub-0.50.0-beta.19.apk",
+          "size": 16477592,
+          "digest": "sha256:90016512dad0826915ff14f4a69335e115bcea535069acbacd08b3da1178ba17"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.18",
       "draft": false,
       "prerelease": true,
