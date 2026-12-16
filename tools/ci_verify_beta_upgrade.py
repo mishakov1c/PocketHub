@@ -265,7 +265,7 @@ def verify_system_capture(screen, visible):
     raise RuntimeError(f"Unexpected Android system capture policy for {screen}")
 
 
-def verify_wallet(capture=None):
+def verify_wallet(capture=None, after_update=True):
     card = wait_for_ui(lambda nodes: label(nodes, "CIWallet") if label(nodes, "EAN-8") is not None else None)
     if capture is True:
         verify_system_capture("Wallet list after update", True)
@@ -275,10 +275,10 @@ def verify_wallet(capture=None):
                 if label(nodes, "CIWallet") is not None else None)
     print("Non-empty wallet verified via list and barcode viewer: CIWallet, EAN-8")
     if capture is not None:
-        verify_system_capture("Wallet card after update" if capture else "Wallet card before update", capture)
+        verify_system_capture("Wallet card after update" if after_update else "Wallet card before update", capture)
 
 
-def seed_wallet(check_blocked_capture=False):
+def seed_wallet(previous_capture=None):
     install_only_test_image()
     adb("shell", "am", "force-stop", PACKAGE)
     open_settings()
@@ -299,7 +299,7 @@ def seed_wallet(check_blocked_capture=False):
                      if label(nodes, "EAN-8") is not None else None))
     adb("shell", "input", "text", "CIWallet")
     tap(wait_for_ui(lambda nodes: label(nodes, "Сохранить") if label(nodes, "CIWallet") is not None else None))
-    verify_wallet(capture=False if check_blocked_capture else None)
+    verify_wallet(capture=previous_capture, after_update=False)
 
 
 def open_reminder_list():
@@ -388,7 +388,7 @@ if __name__ == "__main__":
     if int(previous_code) >= 27:
         seed_workout()
     if int(previous_code) >= 28:
-        seed_wallet(check_blocked_capture=check_wallet_capture)
+        seed_wallet(previous_capture=(int(previous_code) >= 33) if check_wallet_capture else None)
     if int(previous_code) >= 31:
         seed_existing_reminder()
     adb("shell", "am", "force-stop", PACKAGE)

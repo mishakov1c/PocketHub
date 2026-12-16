@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/wallet-enable-diagnostic-beta18']
+    branches: ['feature/sync-integration', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.17 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.18 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -21,9 +21,9 @@ on:
 env:
   BETA_VERSION: '0.50.0-beta.18'
   BETA_VERSION_CODE: '34'
-  PREVIOUS_VERSION: '0.50.0-beta.16'
-  PREVIOUS_VERSION_CODE: '32'
-  PREVIOUS_APK_SHA256: '3be1f6f520bdb3ed5a0d1d85465e332bedf220e13cbf2d1bf659040df98f1747'
+  PREVIOUS_VERSION: '0.50.0-beta.17'
+  PREVIOUS_VERSION_CODE: '33'
+  PREVIOUS_APK_SHA256: 'eec50b0d87185285fd4c9c55c943a695088569160c47de50d88559ce94795231'
 
 jobs:
   debug-build:
@@ -246,11 +246,11 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Verify the unpublished release candidate
-        if: inputs.release_candidate && !inputs.publish_beta || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
+        if: inputs.release_candidate && !inputs.publish_beta
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -262,7 +262,7 @@ jobs:
           sha256sum "$APK" | tee app/build/outputs/apk/release/app-release-unsigned.apk.sha256
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) || (github.ref == 'refs/heads/feature/wallet-enable-diagnostic-beta18' && github.event_name == 'push')
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -345,7 +345,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.16 to signed 0.50.0-beta.17 on Android 35
+      - name: Upgrade published 0.50.0-beta.17 to signed 0.50.0-beta.18 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
