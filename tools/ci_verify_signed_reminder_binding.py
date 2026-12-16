@@ -7,6 +7,8 @@ write app files, or install on a physical phone. No real accounts.
 import argparse
 import os
 import re
+import time
+from pathlib import Path
 from xml.etree import ElementTree
 
 from ci_verify_beta_upgrade import PACKAGE, adb, check_version, label, open_settings, tap
@@ -82,7 +84,15 @@ def main():
     find_text("Автосинхронизация", expected_checked="false")
     find_text("Подключить ntfy", scroll=True)
     launch_sync()
+    receipts = Path(os.environ["PHW_SYNTHETIC_DAV_RECEIPTS"])
+    before = len(receipts.read_text(encoding="ascii").splitlines())
     tap(find_text("Синхронизировать сейчас"))
+    for _ in range(30):
+        if len(receipts.read_text(encoding="ascii").splitlines()) > before:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("After update, no fresh authenticated request reached the disposable HTTPS fixture")
     find_text("Успешно")
     print("PASS: signed in-place .18 upgrade retained linked WebDAV, manual credentials and Auto=off; new ntfy opt-in remains off.")
 
