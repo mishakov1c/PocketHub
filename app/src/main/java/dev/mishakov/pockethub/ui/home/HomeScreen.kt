@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
@@ -77,6 +78,7 @@ internal fun HomeScreen(
     onOpenTimers: (TimerKind) -> Unit,
     onOpenWorkout: (() -> Unit)?,
     onOpenWallet: (() -> Unit)?,
+    onOpenShopping: (() -> Unit)?,
     onToggleTimer: (TimerSession) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -141,6 +143,12 @@ internal fun HomeScreen(
                     ModuleTile(
                         "Кошелёк", HubIcon.WALLET, "Карты со штрихкодами и QR",
                         highlighted = false, onClick = onOpenWallet
+                    )
+                }
+                if (onOpenShopping != null) {
+                    ModuleTile(
+                        stringResource(R.string.shopping_title), HubIcon.BASKET, stringResource(R.string.shopping_subtitle),
+                        highlighted = false, onClick = onOpenShopping
                     )
                 }
                 HomeSyncConflicts()

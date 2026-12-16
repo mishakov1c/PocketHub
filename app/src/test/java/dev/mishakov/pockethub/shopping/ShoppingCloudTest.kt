@@ -1,0 +1,227 @@
+package dev.mishakov.pockethub.shopping
+
+import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ShoppingCloudTest {
+    private val space = "00000000-0000-4000-8000-000000000064"
+    private class Remote : ShoppingRemote {
+        val docs = linkedMapOf<String, String>()
+        var exists = false
+        var unsafe = false
+        var failAfterUpload = false
+        var offline = false
+        var uploads = 0
+        override suspend fun list(): List<String>? {
+            check(!offline)
+            return if (exists) docs.keys.toList() else null
+        }
+        override suspend fun read(name: String) = docs.getValue(name)
+        override suspend fun prove(create: Boolean) {
+            if (unsafe) throw ShoppingCreateOnlyUnverified()
+            if (!exists && !create) error("Missing folder")
+            exists = true
+        }
+        override suspend fun upload(name: String, body: String) {
+            uploads++
+            check(docs.putIfAbsent(name, body) in listOf(null, body))
+            if (failAfterUpload) error("Interrupted after PUT")
+        }
+    }
+    private fun local(): ShoppingLocal {
+        val context = RuntimeEnvironment.getApplication()
+        File(context.noBackupFilesDir, "shopping-local-v1.json").delete()
+        return ShoppingLocal(context)
+    }
+
+    @Test fun enrollmentNeverWritesBeforeConsentOrWithUnsafeProvider() = runBlocking {
+        val disk = local()
+        val list = ShoppingLocalList(title = "Test list", items = listOf(ShoppingLocalItem(title = "Water", quantity = "2 l")))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        val preview = cloud.preview()
+        assertEquals(0, remote.uploads)
+        assertNull(disk.read().history)
+        remote.unsafe = true
+        assertTrue(runCatching { cloud.enable(preview) }.exceptionOrNull() is ShoppingCreateOnlyUnverified)
+        assertEquals(0, remote.uploads)
+        assertEquals(list, disk.read().lists.single())
+    }
+
+    @Test fun lostAckRetriesWithoutDuplicatesAndNeverSendsOldQueueToChangedAccount() = runBlocking {
+        val disk = local()
+        val item = ShoppingLocalItem(title = "Water", quantity = "2 l")
+        val list = ShoppingLocalList(title = "Test list", items = listOf(item))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        var account = "a".repeat(64)
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, account, remote) }
+        val preview = cloud.preview()
+        remote.failAfterUpload = true
+        assertTrue(runCatching { cloud.enable(preview) }.isFailure)
+        assertEquals(1, remote.docs.size)
+        assertTrue(disk.read().history!!.active)
+        assertEquals(2, disk.read().history!!.pending)
+        account = "b".repeat(64)
+        assertTrue(runCatching { cloud.sync() }.exceptionOrNull() is ShoppingAccountChanged)
+        assertEquals(1, remote.uploads)
+        account = "a".repeat(64)
+        remote.failAfterUpload = false
+        cloud.sync()
+        val synced = cloud.sync()
+        assertEquals(0, synced.history!!.pending)
+        assertEquals(2, remote.docs.size)
+        assertEquals(2, remote.uploads)
+        assertEquals("2 l", synced.lists.single().items.single().quantity)
+        val missing = remote.docs.keys.first()
+        remote.docs.remove(missing)
+        assertTrue(runCatching { cloud.sync() }.isFailure)
+        assertEquals(synced, disk.read())
+    }
+
+    @Test fun realAndroidOutboxProducesPortableOrderedOperations() = runBlocking<Unit> {
+        val disk = local()
+        val tea = ShoppingLocalItem(title = "Synthetic tea", quantity = "2,5 кг")
+        val rice = ShoppingLocalItem(title = "Synthetic rice")
+        val list = ShoppingLocalList(title = "Android smoke", items = listOf(tea, rice))
+        disk.mutate { it.copy(lists = listOf(list), selectedListId = list.id) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        cloud.enable(cloud.preview())
+        disk.mutate(ShoppingEntity(list.id, tea.id)) { old ->
+            val rows = old.lists.single().items.associateBy { it.id }
+            old.copy(lists = listOf(old.lists.single().copy(items = listOf(rows.getValue(rice.id),
+                rows.getValue(tea.id).copy(quantity = "2,75 кг")))))
+        }
+        val state = cloud.sync()
+        assertEquals(4, remote.docs.size)
+        assertEquals(listOf(rice.id, tea.id), state.lists.single().items.map { it.id })
+        assertEquals("2,75 кг", state.lists.single().items.last().quantity)
+        val out = System.getenv("GITHUB_WORKSPACE")?.let { File(it, "build/shopping-interop/android.jsonl") }
+        if (out != null) {
+            out.parentFile.mkdirs()
+            out.writeText(remote.docs.values.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+        }
+    }
+
+    @Test fun explicitChoiceIsLocalEvenWhenTheNetworkFailsAndLaterRetries() = runBlocking<Unit> {
+        val disk = local()
+        val item = ShoppingLocalItem(title = "Original")
+        val list = ShoppingLocalList(title = "Synthetic list", items = listOf(item))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        val enrolled = cloud.enable(cloud.preview())
+        val entity = ShoppingEntity(list.id, item.id)
+        val itemRoot = enrolled.history!!.replica().projection.getValue(entity).heads
+        disk.mutate { local -> local.copy(lists = listOf(local.lists.single().copy(
+            items = listOf(local.lists.single().items.single().copy(title = "Phone"))))) }
+        val windows = ShoppingOperation(space, "00000000-0000-4000-8000-000000000099",
+            entity, itemRoot, ShoppingPatch(title = "Windows"))
+        remote.docs[windows.filename] = windows.json()
+        val conflict = cloud.sync().history!!.replica().projection.getValue(entity)
+        assertEquals(setOf("Phone", "Windows"), conflict.conflicts.getValue(ShoppingField.TITLE).map { it.value }.toSet())
+        remote.offline = true
+        assertTrue(runCatching { cloud.choose(entity, conflict.heads, ShoppingField.TITLE, windows.id) }.isFailure)
+        val chosen = disk.read()
+        assertEquals("Windows", chosen.lists.single().items.single().title)
+        assertEquals(1, chosen.history!!.pending)
+        assertTrue(chosen.history.replica().projection.getValue(entity).conflicts.isEmpty())
+        remote.offline = false
+        assertEquals(0, cloud.sync().history!!.pending)
+    }
+
+    @Test fun actualWindowsOutboxImportsThenReturnsExplicitAndroidEditWithoutDuplication() = runBlocking<Unit> {
+        val windows = requireNotNull(javaClass.getResourceAsStream("/shopping-windows-outbox.jsonl"))
+            .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+        assertEquals(5, windows.size)
+        val server = Remote().apply { exists = true }
+        val scope = JSONObject(windows.first()).getString("spaceId")
+        windows.forEach { line ->
+            val event = JSONObject(line)
+            val file = "phs2-${event.getString("eventId")}.json"
+            assertNull(server.docs.put(file, line))
+        }
+        val seed = server.docs.toMap()
+        val disk = local()
+        disk.mutate { it.copy(lists = listOf(ShoppingLocalList(
+            title = "Synthetic Android copy", items = listOf(ShoppingLocalItem(title = "Android honey"))))) }
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(scope, "a".repeat(64), server) }
+        val enrolled = cloud.enable(cloud.preview())
+        assertEquals(2, enrolled.lists.size)
+        val target = enrolled.lists.single { it.title == "Синтетический список" }
+        assertEquals(listOf("Яблоки", "Овсянка"), target.items.map { it.title })
+        assertEquals("2,5 кг", target.items.first().quantity)
+        val apple = target.items.first().id
+        disk.mutate { current ->
+            current.copy(lists = current.lists.map { list ->
+                if (list.id != target.id) list else list.copy(items = list.items.map {
+                    if (it.id == apple) it.copy(quantity = "3 кг") else it
+                })
+            })
+        }
+        val sent = cloud.sync()
+        val uploads = server.uploads
+        assertEquals(8, server.docs.size)
+        assertEquals(3, uploads)
+        seed.forEach { (path, line) -> assertEquals(line, server.docs[path]) }
+        val reopened = ShoppingLocal(RuntimeEnvironment.getApplication()).read()
+        assertEquals(sent, reopened)
+        assertEquals(sent, cloud.sync())
+        assertEquals(uploads, server.uploads)
+        assertEquals("3 кг", sent.lists.single { it.id == target.id }.items.first().quantity)
+        System.getenv("GITHUB_WORKSPACE")?.let { root ->
+            val artifact = File(root, "build/shopping-interop/windows-roundtrip.jsonl")
+            artifact.parentFile.mkdirs()
+            artifact.writeText(server.docs.values.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+        }
+    }
+
+    @Test fun exactWindowsFixtureConvergesWithReverseInventoryAndExplicitDeletion() {
+        val text = javaClass.getResourceAsStream("/shopping-v2-golden.json")!!.bufferedReader().use { it.readText() }
+        val fixture = JSONObject(text)
+        val events = fixture.getJSONArray("events").let { arr ->
+            (0 until arr.length()).associate { i ->
+                val json = arr.getJSONObject(i)
+                val id = json.getString("eventId")
+                id to readShoppingOperation("phs2-$id.json", json.toString(), space)
+            }
+        }
+        val cases = fixture.getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val selected = case.getJSONArray("events").let { arr -> (0 until arr.length()).map { events.getValue(arr.getString(it)) } }
+            val graph = ShoppingReplica(space, selected.reversed())
+            assertEquals(ShoppingReplica(space, selected).ordered, graph.ordered)
+            val lists = case.getJSONArray("lists")
+            assertEquals((0 until lists.length()).map { lists.getString(it) }, graph.listOrder)
+            val items = case.getJSONObject("items")
+            graph.listOrder.forEach { list ->
+                val expected = items.getJSONArray(list)
+                assertEquals((0 until expected.length()).map { expected.getString(it) }, graph.itemOrder[list].orEmpty())
+            }
+            val expected = case.getJSONArray("conflicts").let { arr -> (0 until arr.length()).map { k ->
+                val c = arr.getJSONObject(k)
+                Triple(c.getString("listId"), if (c.isNull("itemId")) null else c.getString("itemId"), c.getString("field"))
+            }.toSet() }
+            val actual = graph.projection.values.flatMap { projection ->
+                val fields = projection.conflicts.keys.map { it.name.lowercase(Locale.ROOT) } +
+                    if (projection.deleteVsEdit.isNotEmpty()) listOf("delete/edit") else emptyList()
+                fields.map { Triple(projection.entity.listId, projection.entity.itemId, it) }
+            }.toSet()
+            assertEquals(case.getString("name"), expected, actual)
+        }
+    }
+}
