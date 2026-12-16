@@ -251,13 +251,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_push_notices.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: (inputs.release_candidate || (github.event_name == 'push' && github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && startsWith(github.event.head_commit.message, '[candidate-beta] '))) && !inputs.publish_beta
+        if: inputs.release_candidate && !inputs.publish_beta
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -269,7 +269,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -279,9 +279,49 @@ jobs:
           if-no-files-found: error
 
 
+
+  build-unsigned-beta19-rehearsal:
+    if: github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+      - name: Build unsigned candidate and verify package, trust, and notices
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --no-daemon
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/aapt" dump badging "$apk" \
+            | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/candidate-manifest.txt"
+          ! grep -E 'networkSecurityConfig|SyntheticPushDistributor|debuggable.*0xffffffff' "$RUNNER_TEMP/candidate-manifest.txt"
+          python3 tools/ci_verify_push_notices.py "$apk"
+          (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-rehearsal-unsigned
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk.sha256
+          retention-days: 1
+          if-no-files-found: error
+
   rehearse-signed-reminder-binding:
     if: github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
-    needs: debug-build
+    needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -291,7 +331,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: PocketHub-beta-unsigned
+          name: PocketHub-rehearsal-unsigned
           path: candidate
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
