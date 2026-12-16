@@ -255,6 +255,7 @@ private fun TimerSettings(
         }
     }
     TimerVolumePreference()
+    TabataVoicePreference()
 
     if (confirmDisable) {
         AlertDialog(
@@ -317,4 +318,24 @@ private fun TimerVolumePreference() {
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text("Отмена") } }
     )
+}
+
+
+@Composable
+private fun TabataVoicePreference() {
+    val app = LocalContext.current.applicationContext
+    val store = remember(app) { TimerSignalStore.get(app) }
+    var voice by remember(store) { mutableStateOf(store.tabataVoiceEnabled()) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Row(Modifier.fillMaxWidth().padding(HubSpacing.card), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Голос Табаты: Дмитрий", style = MaterialTheme.typography.titleMedium)
+                Text("По-русски говорит «Работа» или «Отдых» вместо сигнала. Действует только со звуком.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = voice, onCheckedChange = { store.setTabataVoiceEnabled(it); voice = it },
+                modifier = Modifier.testTag("settings-tabata-voice")
+                    .semantics { contentDescription = "Голос Табаты: Дмитрий" })
+        }
+    }
 }

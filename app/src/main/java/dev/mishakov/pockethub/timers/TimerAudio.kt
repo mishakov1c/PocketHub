@@ -9,6 +9,7 @@ import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.data.timer.TimerVolumeChannel
 import dev.mishakov.pockethub.model.timers.TimerCue
+import dev.mishakov.pockethub.model.timers.TimerSignals.Voice
 
 /**
  * SoundPool audio attributes are immutable. Keep one pool per selected usage,
@@ -24,9 +25,9 @@ object TimerAudio {
         synchronized(this) { samplesFor(context) }
     }
 
-    fun play(context: Context, cue: TimerCue) {
+    fun play(context: Context, cue: TimerCue, voice: Voice? = null) {
         synchronized(this) {
-            samplesFor(context).play(cue)
+            samplesFor(context).play(cue, voice)
         }
     }
 
@@ -49,6 +50,8 @@ object TimerAudio {
         private val failed = mutableSetOf<Int>()
         private val pending = mutableMapOf<Int, Pair<TimerCue, Long>>()
         private val samples: Map<TimerCue, Int>
+
+        private val voices: Map<Voice, Int>
 
         init {
             pool.setOnLoadCompleteListener { _, sampleId, status ->
@@ -74,9 +77,19 @@ object TimerAudio {
                 TimerCue.CYCLE_REST_START to pool.load(context, R.raw.timer_cycle_start, 1),
                 TimerCue.COMPLETE to pool.load(context, R.raw.timer_complete, 1)
             )
+            voices = mapOf(
+                Voice.WORK to pool.load(context, R.raw.tabata_dmitri_work, 1),
+                Voice.REST to pool.load(context, R.raw.tabata_dmitri_rest, 1)
+            )
         }
 
-        fun play(cue: TimerCue) {
+        fun play(cue: TimerCue, voice: Voice?) {
+            // Only play a ready voice sample at this exact boundary. Never enqueue speech.
+            val speech = voice?.let { voices[it] }
+            if (speech != null && speech in loaded && pool.play(speech, 1f, 1f, 1, 0, 1f) != 0) {
+                Log.i(TAG, "TABATA_VOICE cue=${cue.name} usage=$usage")
+                return
+            }
             val sample = samples.getValue(cue)
             when {
                 sample in loaded -> playLoaded(sample, cue)
