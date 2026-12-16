@@ -42,7 +42,6 @@ android {
 }
 
 dependencies {
-    implementation("org.unifiedpush.android:connector:3.3.5")
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.13.0")

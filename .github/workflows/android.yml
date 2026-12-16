@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send']
+    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/retire-reminder-ntfy']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -21,9 +21,9 @@ on:
 env:
   BETA_VERSION: '0.50.0-beta.19'
   BETA_VERSION_CODE: '35'
-  PREVIOUS_VERSION: '0.50.0-beta.18'
-  PREVIOUS_VERSION_CODE: '34'
-  PREVIOUS_APK_SHA256: 'cbfedc8d87f52dde270d5f274c89c4979d6331729e6cdf58a3162dda9ca6a47c'
+  PREVIOUS_VERSION: '0.50.0-beta.19'
+  PREVIOUS_VERSION_CODE: '35'
+  PREVIOUS_APK_SHA256: '90016512dad0826915ff14f4a69335e115bcea535069acbacd08b3da1178ba17'
 
 jobs:
   debug-build:
@@ -116,8 +116,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Verify pinned UnifiedPush and Tink attributions in debug APK
-        run: python3 tools/ci_verify_push_notices.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify absence of retired UnifiedPush runtime in debug APK
+        run: python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/debug/app-debug.apk
 
       - name: Enable KVM for the Android emulator
         run: |
@@ -189,8 +189,7 @@ jobs:
                    for case in ET.parse(p).iter("testcase")]
           required = {
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
-              ("ReminderPushEncryptionDeviceTest", "decryptedWakeCommitsSyntheticReminderThroughExistingExchange"),
-              ("ReminderPushEncryptionDeviceTest", "encryptedWireIsAuthenticatedAndCiphertextTamperingFails"),
+              ("ReminderWakeRetirementDeviceTest", "pairedStateErasureLeavesUnrelatedStateAndRemovesRuntime"),
               ("SyncConflictDialogTest", "compactDialogScrollsToEveryActionAndShowsProgressAndFeedback"),
               ("WalletPrivateCloudUiTest", "previewFirstOfflineFavoriteCompetingEditAndExplicitChoice"),
               ("WalletPrivateCloudUiTest", "stalePreviewCannotEnableOrUploadToAnotherAccount"),
@@ -254,7 +253,7 @@ jobs:
         if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: |
           gradle :app:assembleRelease --no-daemon
-          python3 tools/ci_verify_push_notices.py app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
         if: inputs.release_candidate && !inputs.publish_beta
@@ -281,7 +280,7 @@ jobs:
 
 
   build-unsigned-beta19-rehearsal:
-    if: github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/retire-reminder-ntfy') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -308,7 +307,7 @@ jobs:
             | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'"
           "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/candidate-manifest.txt"
           ! grep -E 'networkSecurityConfig|SyntheticPushDistributor|debuggable.*0xffffffff' "$RUNNER_TEMP/candidate-manifest.txt"
-          python3 tools/ci_verify_push_notices.py "$apk"
+          python3 tools/ci_verify_no_push_runtime.py "$apk"
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -320,7 +319,7 @@ jobs:
           if-no-files-found: error
 
   rehearse-signed-reminder-binding:
-    if: github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/retire-reminder-ntfy') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
@@ -366,7 +365,7 @@ jobs:
             test -s "$output.cert"
           done
           cmp rehearsal-before.apk.cert rehearsal-after.apk.cert
-          python3 tools/ci_verify_push_notices.py rehearsal-after.apk
+          python3 tools/ci_verify_no_push_runtime.py rehearsal-after.apk
       - name: Enable KVM for the trusted synthetic fixture
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -450,8 +449,8 @@ jobs:
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
           echo "Сертификат SHA-256: $certificate"
 
-      - name: Verify pinned UnifiedPush and Tink attributions in the signed APK
-        run: python3 tools/ci_verify_push_notices.py "$APK"
+      - name: Verify absence of retired UnifiedPush runtime in the signed APK
+        run: python3 tools/ci_verify_no_push_runtime.py "$APK"
 
       - name: Enable KVM for the signed upgrade test
         run: |
