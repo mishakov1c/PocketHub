@@ -36,7 +36,9 @@ internal data class Workout(
     init { require(entries.isNotEmpty()) }
 
     /** Explicit copy only: never carry across the date, workout ID, repetitions or load. */
-    fun emptyRows() = entries.map { WorkoutRow(name = it.nameAtTime) }
+    fun emptyRows() = entries.map { entry ->
+        WorkoutRow(name = entry.nameAtTime, standard = StandardExercise.entries.firstOrNull { it.id == entry.exerciseId.toString() })
+    }
 
     fun edit(): WorkoutDraft {
         val rows = entries.flatMapIndexed { index, entry ->
@@ -74,7 +76,8 @@ internal data class WorkoutRow(
     val repetitions: List<String> = listOf(""),
     val weight: String = "",
     val originalIndex: Int? = null,
-    val firstSet: Int = 0
+    val firstSet: Int = 0,
+    val standard: StandardExercise? = null
 ) : Serializable {
     val valid: Boolean get() = validExerciseName(name) &&
         repetitions.size in 1..MAX_WORKOUT_SETS && repetitions.all { repCount(it) != null } &&

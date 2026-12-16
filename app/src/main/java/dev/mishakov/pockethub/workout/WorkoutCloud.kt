@@ -12,6 +12,7 @@ import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.WorkoutDirectory
 import dev.mishakov.pockethub.sync.transport.workoutDirectory
+import dev.mishakov.pockethub.sync.transport.exerciseAliasDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -26,6 +27,7 @@ internal class WorkoutEndpoint(
     val parent: ImmutableObjectStore,
     val directory: WorkoutDirectory,
     val sameAccount: () -> Boolean = { true },
+    val aliases: WorkoutDirectory? = null,
     val current: suspend () -> Boolean
 )
 
@@ -97,6 +99,46 @@ internal class WorkoutCloud(
         if (directory.listNames().sorted() != names.sorted()) throw IncompleteWorkoutHistory()
         verify()
         return events
+    }
+
+    suspend fun reviewExerciseAliases(localOnly: Boolean): WorkoutAliasReview = serialized {
+        val target = if (localOnly) null else endpoint()
+        val scope = if (target == null) AliasScope.local
+            else AliasScope.bound(target.binding)
+        val aliasStore = ExerciseAliasStore(store, scope)
+        val current = aliasStore.snapshot()
+        val editable = target == null || (target.current() && target.sameAccount() &&
+            JSONObject(current.journal).syncStatus(target.binding).enabled)
+        WorkoutAliasReview(scope, current, aliasStore.graphOf(current), target?.title, editable)
+    }
+
+    suspend fun confirmExerciseAlias(review: WorkoutAliasReview, source: String, targetId: String?): Boolean = serialized {
+        require(review.editable)
+        if (review.scope != AliasScope.local) {
+            val target = endpoint() ?: throw WorkoutDisconnected()
+            if (review.scope != AliasScope.bound(target.binding) || !target.current() || !target.sameAccount() ||
+                !JSONObject(store.snapshot()).syncStatus(target.binding).enabled) throw WorkoutDisconnected()
+        }
+        val aliasStore = ExerciseAliasStore(store, review.scope)
+        aliasStore.recordUserChoice(source, targetId, review.graph.heads(source).map { it.id }, review.profile.journal)
+    }
+
+    /** Explicitly requested from the diary, never from reminders, timers or push callbacks. */
+    suspend fun synchronizeExerciseAliases(scope: AliasScope): Int = serialized {
+        val target = endpoint() ?: throw WorkoutDisconnected()
+        if (scope != AliasScope.bound(target.binding)) throw WorkoutDisconnected()
+        val sibling = target.aliases ?: throw WorkoutDisconnected()
+        val aliasStore = ExerciseAliasStore(store, scope)
+        val before = aliasStore.snapshot()
+        val exchange = ExerciseAliasTransfer(target.binding.space, sibling) {
+            target.verify()
+            if (!JSONObject(store.snapshot()).syncStatus(target.binding).enabled) throw WorkoutDisconnected()
+        }
+        val next = exchange.exchange(before.entries)
+        target.verify()
+        if (!JSONObject(store.snapshot()).syncStatus(target.binding).enabled) throw WorkoutDisconnected()
+        aliasStore.applyRemote(before, next)
+        next.size
     }
 
     /** Preview issues only GET/PROPFIND, including when the child directory does not yet exist. */
@@ -187,7 +229,7 @@ internal fun workoutCloud(context: Context): WorkoutCloud {
         WorkoutEndpoint(WorkoutBinding(space, scope, generation), config.provider.title,
             markerReader(config), workoutDirectory(config), sameAccount = {
                 source.load() == config && WorkoutConsent.epoch(device, config.password) == generation
-            }) {
+            }, aliases = exerciseAliasDirectory(config)) {
             PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT) &&
                 source.savedProvider() == config.provider &&
                 dao.connection()?.spaceId == space && device == dao.clock()?.deviceId

@@ -52,6 +52,10 @@ import dev.mishakov.pockethub.workout.MAX_WORKOUT_SETS
 import dev.mishakov.pockethub.workout.Workout
 import dev.mishakov.pockethub.workout.WorkoutDraft
 import dev.mishakov.pockethub.workout.WorkoutRow
+import dev.mishakov.pockethub.workout.StandardExercise
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
 import dev.mishakov.pockethub.workout.loadGrams
 import dev.mishakov.pockethub.workout.repCount
 import dev.mishakov.pockethub.workout.validExerciseName
@@ -200,7 +204,7 @@ private fun WorkoutRowEditor(
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value = row.name, onValueChange = { if (it.length <= MAX_EXERCISE_NAME) onChange(row.copy(name = it)) },
+                    value = row.name, onValueChange = { if (it.length <= MAX_EXERCISE_NAME) onChange(row.copy(name = it, standard = null)) },
                     label = { Text("Упражнение " + (index + 1)) },
                     enabled = !busy, singleLine = true,
                     isError = checkFields && !validExerciseName(row.name),
@@ -210,6 +214,27 @@ private fun WorkoutRowEditor(
                 if (removable) IconButton(onClick = onRemove, enabled = !busy,
                     modifier = Modifier.testTag("workout-remove-row-$index")) {
                     OutlineIcon(HubIcon.CLOSE, "Убрать упражнение " + (index + 1))
+                }
+            }
+            if (row.originalIndex == null) {
+                var showNames by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(
+                        onClick = { showNames = true }, enabled = !busy,
+                        modifier = Modifier.testTag("workout-standard-$index")
+                    ) { Text(row.standard?.let(::standardName) ?: "Стандартное упражнение") }
+                    DropdownMenu(expanded = showNames, onDismissRequest = { showNames = false }) {
+                        StandardExercise.entries.forEach { exercise ->
+                            DropdownMenuItem(
+                                text = { Text(standardName(exercise)) },
+                                modifier = Modifier.testTag("workout-standard-" + exercise.wireKey),
+                                onClick = {
+                                    showNames = false
+                                    onChange(row.copy(name = standardName(exercise), standard = exercise))
+                                }
+                            )
+                        }
+                    }
                 }
             }
             Text("Повторы по подходам", style = MaterialTheme.typography.labelLarge)
