@@ -4,10 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.json.JSONObject
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
+// Exercise the same Android JSONObject parser used by the journal store.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class WorkoutStatisticsTest {
     private val today = LocalDate.parse("2026-12-15")
     private fun row(day: Int, id: Long, vararg sets: WorkoutSet) =
