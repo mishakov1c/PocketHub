@@ -85,16 +85,24 @@ internal object ReminderPushLink {
         }) changed()
     }
 
-    @Synchronized fun receive(context: Context, instance: String, message: PushMessage) {
+    @Synchronized fun receive(
+        context: Context,
+        instance: String,
+        message: PushMessage,
+        database: () -> ReminderDatabase = { ReminderDatabase.getInstance(context) },
+        cloud: (ReminderDatabase) -> ReminderCloudSync = { ReminderCloudSync(context, it) },
+        nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
+        onTimeout: () -> Unit = { ReminderSyncJob.schedulePending(context) }
+    ): Job? {
         if (!message.decrypted || message.content.size !in 110..121 ||
-            !SyncHealth.enabled(context) || work?.isActive == true) return
-        work = scope.launch {
+            !SyncHealth.enabled(context) || work?.isActive == true) return null
+        val job = scope.launch {
             var accepted = false
             try {
                 val completed = withTimeoutOrNull(WORK_MS) {
-                    val db = ReminderDatabase.getInstance(context)
+                    val db = database()
                     val space = db.syncDao().connection()?.spaceId ?: return@withTimeoutOrNull false
-                    val now = System.currentTimeMillis() / 1000
+                    val now = nowSeconds()
                     accepted = ReminderPushState.update(context) { state ->
                         if (state == null || state.optString("space") != space || state.optString("instance") != instance ||
                             state.optString("endpoint").isBlank() || !SyncHealth.enabled(context)) return@update null
@@ -109,7 +117,7 @@ internal object ReminderPushLink {
                     }
                     if (!accepted) return@withTimeoutOrNull false
                     ReminderDiagnostics.recordState(context, "SYNC_PUSH_ACCEPTED")
-                    ReminderCloudSync(context, db).synchronizeFromPush { candidate ->
+                    cloud(db).synchronizeFromPush { candidate ->
                         val current = ReminderPushState.read(context)
                         candidate == space && current != null && current.optString("instance") == instance &&
                             current.optString("endpoint").isNotBlank()
@@ -118,19 +126,22 @@ internal object ReminderPushLink {
                 }
                 if (accepted && completed == null) {
                     ReminderDiagnostics.recordState(context, "SYNC_PUSH_TIMEOUT")
-                    ReminderSyncJob.schedulePending(context)
+                    onTimeout()
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (accepted) ReminderDiagnostics.recordState(context, "SYNC_PUSH_FAILED")
             }
         }
+        work = job
+        return job
     }
 }
 
 class ReminderUnifiedPushService : PushService() {
-    override fun onMessage(message: PushMessage, instance: String) =
+    override fun onMessage(message: PushMessage, instance: String) {
         ReminderPushLink.receive(applicationContext, instance, message)
+    }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         // Binder receipt must return promptly; no disk/Keystore on its callback thread.
