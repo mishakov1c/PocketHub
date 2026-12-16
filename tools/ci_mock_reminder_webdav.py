@@ -8,6 +8,7 @@ import base64
 import hmac
 import re
 import ssl
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
@@ -67,6 +68,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     f"<d:prop><d:resourcetype>{resource}</d:resourcetype></d:prop>"
                     "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
 
+        if self.server.receipts:
+            with self.server.receipts.open("a", encoding="ascii") as out:
+                out.write("authenticated PROPFIND\n")
         body = ('<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">'
                 + row(FOLDER, True)
                 + "".join(row(FOLDER + name) for name in sorted(self.server.objects))
@@ -110,9 +114,11 @@ def main():
     parser.add_argument("--cert", required=True)
     parser.add_argument("--key", required=True)
     parser.add_argument("--port", type=int, default=8843)
+    parser.add_argument("--receipts", type=Path)
     args = parser.parse_args()
     server = HTTPServer(("127.0.0.1", args.port), FixtureHandler)
     server.objects = {}
+    server.receipts = args.receipts
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(args.cert, args.key)
