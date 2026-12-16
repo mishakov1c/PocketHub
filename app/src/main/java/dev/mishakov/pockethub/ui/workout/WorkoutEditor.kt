@@ -3,7 +3,6 @@ package dev.mishakov.pockethub.ui.workout
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -131,6 +130,15 @@ internal fun WorkoutEditor(
                     draft.originalStamp == null) {
                     OutlinedButton(
                         onClick = {
+                            val rows = previous.repeatRows()
+                            rowKeys = rows.map { Any() }
+                            onChange(draft.copy(rows = rows))
+                        },
+                        enabled = !busy && draft.rows == listOf(WorkoutRow()),
+                        modifier = Modifier.fillMaxWidth().testTag("workout-repeat")
+                    ) { Text("Повторить прошлую") }
+                    OutlinedButton(
+                        onClick = {
                             val rows = previous.emptyRows()
                             rowKeys = rows.map { Any() }
                             onChange(draft.copy(rows = rows))
@@ -212,29 +220,50 @@ private fun WorkoutRowEditor(
                     OutlineIcon(HubIcon.CLOSE, "Убрать упражнение " + (index + 1))
                 }
             }
-            Text("Повторы по подходам", style = MaterialTheme.typography.labelLarge)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                row.repetitions.forEachIndexed { position, value ->
-                    // Sets only append/drop at the end, so the position is stable within its keyed row.
-                    key(position) {
-                        val target = focus?.takeIf { it.position == position }
-                        val focusModifier = if (target == null) Modifier else Modifier
-                            .focusRequester(target.requester)
-                            .bringIntoViewRequester(target.reveal)
-                            .onGloballyPositioned { target.placed = true }
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("№", Modifier.width(26.dp), style = MaterialTheme.typography.labelMedium)
+                Text("Повторы", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Text("Вес, кг", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            }
+            row.repetitions.forEachIndexed { position, value ->
+                key(position) {
+                    val target = focus?.takeIf { it.position == position }
+                    val focusModifier = if (target == null) Modifier else Modifier
+                        .focusRequester(target.requester)
+                        .bringIntoViewRequester(target.reveal)
+                        .onGloballyPositioned { target.placed = true }
+                    val weight = row.weightAt(position)
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text((position + 1).toString().padStart(2, '0'), Modifier.width(26.dp),
+                            style = MaterialTheme.typography.labelMedium)
                         OutlinedTextField(
                             value = value, onValueChange = { next ->
                                 if (next.length <= 12) onChange(row.copy(repetitions = row.repetitions.toMutableList().apply {
                                     set(position, next)
                                 }))
                             },
-                            label = { Text("№ " + (position + 1)) }, singleLine = true, enabled = !busy,
+                            label = { Text("Повторы ${position + 1}") },
+                            singleLine = true, enabled = !busy,
                             isError = (checkFields || value.isNotEmpty()) && repCount(value) == null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.width(80.dp).then(focusModifier).testTag("workout-reps-$index-$position")
+                            modifier = Modifier.weight(1f).then(focusModifier).testTag("workout-reps-$index-$position")
+                        )
+                        OutlinedTextField(
+                            value = weight,
+                            onValueChange = { next ->
+                                if (next.length <= 16) {
+                                    val weights = row.repetitions.indices.map(row::weightAt).toMutableList()
+                                    weights[position] = next
+                                    onChange(row.copy(weightsBySet = weights))
+                                }
+                            },
+                            label = { Text("Вес ${position + 1}") }, placeholder = { Text("Необязательно") },
+                            singleLine = true, enabled = !busy,
+                            isError = weight.isNotBlank() && loadGrams(weight) == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).testTag("workout-weight-$index-$position")
                         )
                     }
                 }
@@ -244,7 +273,7 @@ private fun WorkoutRowEditor(
                     onClick = {
                         if (!busy && row.repetitions.size < MAX_WORKOUT_SETS) {
                             onAddSet()
-                            onChange(row.copy(repetitions = row.repetitions + ""))
+                            onChange(row.appendSet())
                         }
                     },
                     enabled = !busy && row.repetitions.size < MAX_WORKOUT_SETS,
@@ -254,23 +283,11 @@ private fun WorkoutRowEditor(
                     Text("Подход")
                 }
                 if (row.repetitions.size > 1) IconButton(
-                    onClick = { onChange(row.copy(repetitions = row.repetitions.dropLast(1))) },
+                    onClick = { onChange(row.dropFinalSet()) },
                     enabled = !busy, modifier = Modifier.testTag("workout-remove-set-$index")
                 ) { OutlineIcon(HubIcon.MINUS, "Убрать последний подход") }
             }
-            val badLoad = row.weight.isNotBlank() && loadGrams(row.weight) == null
-            OutlinedTextField(
-                value = row.weight,
-                onValueChange = { if (it.length <= 16) onChange(row.copy(weight = it)) },
-                label = { Text("Доп. вес, кг") },
-                placeholder = { Text("Необязательно") },
-                supportingText = {
-                    Text(if (badLoad) "Положительное число, до 3 знаков после запятой" else "Для всех подходов этого упражнения")
-                },
-                isError = badLoad, singleLine = true, enabled = !busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth().testTag("workout-weight-$index")
-            )
+
         }
     }
 }
