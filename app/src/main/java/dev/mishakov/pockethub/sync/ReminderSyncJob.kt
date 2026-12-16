@@ -157,7 +157,6 @@ class ReminderSyncJob : JobService() {
                 if (AndroidSyncConfigSource(context).savedProvider() != null) app?.startSyncObserver()
             } else {
                 app?.stopSyncObserver()
-            dev.mishakov.pockethub.sync.push.ReminderPushLink.cancelRunning()
                 for (id in listOf(PERIODIC, PENDING, FOLLOW_UP)) scheduler(context).cancel(id)
             }
         }
