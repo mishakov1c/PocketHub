@@ -116,14 +116,14 @@ internal class ShoppingLocal private constructor(private val file: AtomicFile) {
 internal object ShoppingLocalCodec {
     private fun canonical(id: String) = UUID.fromString(id).toString() == id
 
-    private fun validate(state: ShoppingLocalState): ShoppingLocalState {
+    fun validate(state: ShoppingLocalState): ShoppingLocalState {
         val ids = hashSetOf<String>()
-        require(state.lists.size <= 128)
+        require(state.lists.size <= SHOPPING_LIST_LIMIT)
         require(state.selectedListId == null || state.lists.any { it.id == state.selectedListId })
         for (list in state.lists) {
             require(ids.add(list.id) && canonical(list.id))
             require(list.title.isNotBlank() && list.title.length <= 120)
-            require(list.items.size <= 2048)
+            require(list.items.size <= SHOPPING_ITEM_LIMIT)
             for (item in list.items) {
                 require(ids.add(item.id) && canonical(item.id) && canonical(item.revision))
                 require(item.title.isNotBlank() && item.title.length <= 200)
@@ -168,12 +168,12 @@ internal object ShoppingLocalCodec {
                 .also { it.replica() }
         } else null
         val lists = document.getJSONArray("lists")
-        require(lists.length() <= 128)
+        require(lists.length() <= SHOPPING_LIST_LIMIT)
         return validate(ShoppingLocalState(
             lists = List(lists.length()) { index ->
                 val l = lists.getJSONObject(index)
                 val items = l.getJSONArray("items")
-                require(items.length() <= 2048)
+                require(items.length() <= SHOPPING_ITEM_LIMIT)
                 ShoppingLocalList(l.string("id"), l.string("title"), List(items.length()) { item ->
                     val i = items.getJSONObject(item)
                     ShoppingLocalItem(i.string("id"), i.string("title"), i.nullableString("quantity"),

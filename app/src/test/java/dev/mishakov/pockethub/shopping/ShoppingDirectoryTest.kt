@@ -93,7 +93,7 @@ class ShoppingDirectoryTest {
 
     private fun endpoint(provider: SyncProvider, http: FakeHttp, isCurrent: suspend () -> Boolean = { true }): ShoppingDirectory {
         val config = SyncConfig(provider, when (provider) {
-            SyncProvider.WEBDAV -> "https://example.invalid/private/"
+            SyncProvider.WEBDAV, SyncProvider.NEXTCLOUD -> "https://example.invalid/private/"
             SyncProvider.MAIL -> "private"
             SyncProvider.YANDEX -> "disk:/private"
         }, "synthetic", "synthetic")

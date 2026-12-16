@@ -35,6 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private class ShoppingDraftChanged : IllegalStateException()
+
 private data class ShoppingEditor(val listId: String?, val itemId: String? = null, val lists: Boolean = false)
 private data class ShoppingConfirm(val listId: String, val itemId: String? = null, val clear: Boolean = false)
 
@@ -109,8 +111,9 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
             val result = try {
                 withContext(Dispatchers.IO) { disk.mutate(moved, f) }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                scope.launch { snackbar.showSnackbar(context.getString(R.string.shopping_save_failed)) }
+            catch (e: Exception) {
+                val message = if (e is ShoppingDraftChanged) R.string.shopping_changed else R.string.shopping_save_failed
+                scope.launch { snackbar.showSnackbar(context.getString(message)) }
                 null
             } finally { busy = false }
             if (result != null) {
@@ -349,7 +352,9 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
     editor?.let { target -> key(target) {
         val editingList = snapshot?.lists?.firstOrNull { it.id == target.listId }
         val item = editingList?.items?.firstOrNull { it.id == target.itemId }
-        var name by remember { mutableStateOf(if (target.lists) editingList?.title.orEmpty() else item?.title.orEmpty()) }
+        val startingTitle = remember { editingList?.title }
+        val startingRevision = remember { item?.revision }
+        var name by remember { mutableStateOf(if (target.lists) startingTitle.orEmpty() else item?.title.orEmpty()) }
         var quantity by remember { mutableStateOf(item?.quantity.orEmpty()) }
         val valid = name.isNotBlank() && name.trim().length <= 100 && quantity.trim().length <= 40 &&
             name.trim().none(Char::isISOControl) && quantity.trim().none(Char::isISOControl)
@@ -362,6 +367,13 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
             val text = name.trim()
             val amount = quantity.trim().ifBlank { null }
             change(after = { editor = null }) { s ->
+                if (target.listId != null) {
+                    val latest = s.lists.firstOrNull { it.id == target.listId } ?: throw ShoppingDraftChanged()
+                    if (target.lists && latest.title != startingTitle) throw ShoppingDraftChanged()
+                    if (target.itemId != null && (startingRevision == null ||
+                        latest.items.firstOrNull { it.id == target.itemId }?.revision != startingRevision))
+                        throw ShoppingDraftChanged()
+                }
                 if (target.lists && target.listId == null) s.copy(
                     lists = s.lists + ShoppingLocalList(id, text, emptyList(), false), selectedListId = id)
                 else s.copy(lists = s.lists.map { current ->
@@ -370,7 +382,7 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
                     else if (target.itemId == null) current.copy(items = current.items +
                         ShoppingLocalItem(id, text, amount, false, java.util.UUID.randomUUID().toString()))
                     else current.copy(items = current.items.map { row ->
-                        if (row.id == target.itemId && row.revision == item?.revision)
+                        if (row.id == target.itemId)
                             row.copy(title = text, quantity = amount, revision = java.util.UUID.randomUUID().toString()) else row
                     })
                 })
@@ -398,14 +410,21 @@ internal fun ShoppingScreen(onBack: () -> Unit) {
     confirmation?.let { action ->
         val title = if (action.clear) R.string.shopping_clear_confirm else if (action.itemId == null)
             R.string.shopping_delete_list else R.string.shopping_confirm_delete
+        val startingList = remember(action) { snapshot?.lists?.firstOrNull { it.id == action.listId } }
         val observed = remember(action) {
-            snapshot?.lists?.firstOrNull { it.id == action.listId }?.items
-                ?.filter { it.purchased || it.id == action.itemId }.orEmpty().associate { it.id to it.revision }
+            startingList?.items?.filter { it.purchased || it.id == action.itemId }.orEmpty()
+                .associate { it.id to it.revision }
         }
         AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(stringResource(title)) },
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 change(after = { confirmation = null }) { s ->
+                    val latest = s.lists.firstOrNull { it.id == action.listId } ?: throw ShoppingDraftChanged()
+                    if (action.itemId != null && (observed[action.itemId] == null ||
+                        latest.items.firstOrNull { it.id == action.itemId }?.revision != observed[action.itemId]))
+                        throw ShoppingDraftChanged()
                     if (action.itemId == null && !action.clear) {
+                        if (latest.copy(purchasedCollapsed = false) != startingList?.copy(purchasedCollapsed = false))
+                            throw ShoppingDraftChanged()
                         val remaining = s.lists.filterNot { it.id == action.listId }
                         s.copy(lists = remaining,
                             selectedListId = s.selectedListId.takeIf { it != action.listId } ?: remaining.firstOrNull()?.id)

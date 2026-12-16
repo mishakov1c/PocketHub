@@ -61,7 +61,7 @@ internal class ShoppingCloud(
         val events = listed.sorted().map {
             val text = ep.remote.read(it)
             bytes += text.encodeToByteArray(throwOnInvalidSequence = true).size
-            require(bytes <= 32L * 1024 * 1024)
+            require(bytes <= SHOPPING_V2_BYTES)
             readShoppingOperation(it, text, ep.space)
         }
         check(ep.remote.list()?.sorted() == listed.sorted())
@@ -113,11 +113,11 @@ internal class ShoppingCloud(
     suspend fun choose(entity: ShoppingEntity, heads: List<String>, field: ShoppingField, choice: String?, delete: Boolean? = null): ShoppingLocalState = locked {
         val start = disk.read()
         require(start.history?.active == true)
-        val ep = connection(start)
-        val current = exchange(ep)
-        val h = chooseShoppingConflict(requireNotNull(current.history), entity, heads, field, choice, delete)
-        disk.compareAndSet(current, projectShopping(current, h))
-        exchange(ep)
+        // The explicit choice applies locally even if the network is unavailable.
+        // Any later unseen head stays independent and can conflict with this choice.
+        val h = chooseShoppingConflict(requireNotNull(start.history), entity, heads, field, choice, delete)
+        val saved = disk.compareAndSet(start, projectShopping(start, h))
+        exchange(connection(saved))
     }
 
     private suspend fun exchange(ep: ShoppingEndpoint): ShoppingLocalState {

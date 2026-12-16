@@ -38,8 +38,8 @@ internal fun projectShopping(state: ShoppingLocalState, history: ShoppingHistory
         }
         ShoppingLocalList(id, list.title, rows, prior?.purchasedCollapsed ?: false)
     }
-    return state.copy(lists = lists, history = history,
-        selectedListId = state.selectedListId?.takeIf { id -> lists.any { it.id == id } } ?: lists.firstOrNull()?.id)
+    return ShoppingLocalCodec.validate(state.copy(lists = lists, history = history,
+        selectedListId = state.selectedListId?.takeIf { id -> lists.any { it.id == id } } ?: lists.firstOrNull()?.id))
 }
 
 /** The edit and its immutable outbox event are committed in the same local AtomicFile. */

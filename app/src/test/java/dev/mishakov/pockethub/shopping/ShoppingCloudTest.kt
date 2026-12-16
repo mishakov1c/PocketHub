@@ -1,7 +1,5 @@
 package dev.mishakov.pockethub.shopping
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -9,6 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.Locale
@@ -22,8 +21,12 @@ class ShoppingCloudTest {
         var exists = false
         var unsafe = false
         var failAfterUpload = false
+        var offline = false
         var uploads = 0
-        override suspend fun list() = if (exists) docs.keys.toList() else null
+        override suspend fun list(): List<String>? {
+            check(!offline)
+            return if (exists) docs.keys.toList() else null
+        }
         override suspend fun read(name: String) = docs.getValue(name)
         override suspend fun prove(create: Boolean) {
             if (unsafe) throw ShoppingCreateOnlyUnverified()
@@ -37,7 +40,7 @@ class ShoppingCloudTest {
         }
     }
     private fun local(): ShoppingLocal {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = RuntimeEnvironment.getApplication()
         File(context.noBackupFilesDir, "shopping-local-v1.json").delete()
         return ShoppingLocal(context)
     }
@@ -111,6 +114,33 @@ class ShoppingCloudTest {
             out.parentFile.mkdirs()
             out.writeText(remote.docs.values.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
         }
+    }
+
+    @Test fun explicitChoiceIsLocalEvenWhenTheNetworkFailsAndLaterRetries() = runBlocking<Unit> {
+        val disk = local()
+        val item = ShoppingLocalItem(title = "Original")
+        val list = ShoppingLocalList(title = "Synthetic list", items = listOf(item))
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        val enrolled = cloud.enable(cloud.preview())
+        val entity = ShoppingEntity(list.id, item.id)
+        val itemRoot = enrolled.history!!.replica().projection.getValue(entity).heads
+        disk.mutate { local -> local.copy(lists = listOf(local.lists.single().copy(
+            items = listOf(local.lists.single().items.single().copy(title = "Phone"))))) }
+        val windows = ShoppingOperation(space, "00000000-0000-4000-8000-000000000099",
+            entity, itemRoot, ShoppingPatch(title = "Windows"))
+        remote.docs[windows.filename] = windows.json()
+        val conflict = cloud.sync().history!!.replica().projection.getValue(entity)
+        assertEquals(setOf("Phone", "Windows"), conflict.conflicts.getValue(ShoppingField.TITLE).map { it.value }.toSet())
+        remote.offline = true
+        assertTrue(runCatching { cloud.choose(entity, conflict.heads, ShoppingField.TITLE, windows.id) }.isFailure)
+        val chosen = disk.read()
+        assertEquals("Windows", chosen.lists.single().items.single().title)
+        assertEquals(1, chosen.history!!.pending)
+        assertTrue(chosen.history.replica().projection.getValue(entity).conflicts.isEmpty())
+        remote.offline = false
+        assertEquals(0, cloud.sync().history!!.pending)
     }
 
     @Test fun exactWindowsFixtureConvergesWithReverseInventoryAndExplicitDeletion() {

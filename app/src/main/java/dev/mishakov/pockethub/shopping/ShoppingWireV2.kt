@@ -12,7 +12,10 @@ internal const val SHOPPING_V2_NAMESPACE = "shopping-v1"
 internal const val SHOPPING_V2_PROBE = "shopping-create-check-v2.dat"
 internal const val SHOPPING_V2_PROBE_BODY = "shopping-conditional-create-v2"
 internal const val SHOPPING_V2_PROBE_ATTEMPT = "shopping-overwrite-must-fail-v2"
-internal const val SHOPPING_V2_LIMIT = 10000
+internal const val SHOPPING_V2_LIMIT = 4096
+internal const val SHOPPING_V2_BYTES = 16L * 1024 * 1024
+internal const val SHOPPING_LIST_LIMIT = 100
+internal const val SHOPPING_ITEM_LIMIT = 2048
 private const val OBJECT_LIMIT = 64 * 1024
 
 internal fun shoppingUuid(value: String): String {
@@ -168,7 +171,7 @@ internal class ShoppingReplica(space: String, input: List<ShoppingOperation>) {
             val old = byId.putIfAbsent(it.id, it)
             if (old == null) bytes += utf8Size(it.json())
             else require(old == it)
-            require(bytes <= 32L * 1024 * 1024 && byId.size <= SHOPPING_V2_LIMIT)
+            require(bytes <= SHOPPING_V2_BYTES && byId.size <= SHOPPING_V2_LIMIT)
         }
         events = byId
         val groups = byId.values.groupBy { it.entity }
