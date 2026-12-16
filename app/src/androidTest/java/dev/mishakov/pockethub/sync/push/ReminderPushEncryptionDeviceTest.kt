@@ -1,6 +1,10 @@
 package dev.mishakov.pockethub.sync.push
 
 import android.util.Base64
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import org.unifiedpush.android.connector.UnifiedPush
 import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
@@ -40,7 +44,7 @@ class ReminderPushEncryptionDeviceTest {
         val manager = DefaultKeyManager(context)
         val id = "test-rfc8291-" + java.util.UUID.randomUUID()
         try {
-            manager.generate(id)
+            registerSyntheticDistributor(context, id)
             val sub = requireNotNull(manager.getPublicKeySet(id))
             val nonce = "00112233445566778899aabbccddeeff"
             val wire = "ph-sync-v1\n1800000000\n$nonce\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb".toByteArray()
@@ -53,7 +57,7 @@ class ReminderPushEncryptionDeviceTest {
             sealed[sealed.lastIndex] = (sealed.last().toInt() xor 1).toByte()
             assertNull(runCatching { manager.decrypt(id, sealed) }.getOrNull())
         } finally {
-            manager.delete(id)
+            unregisterSyntheticDistributor(context, id)
         }
     }
 
@@ -94,7 +98,7 @@ class ReminderPushEncryptionDeviceTest {
                 override fun save(config: SyncConfig) = error("No persistence")
                 override fun clear() = error("No persistence")
             }
-            manager.generate(id)
+            registerSyntheticDistributor(context, id)
             val sub = requireNotNull(manager.getPublicKeySet(id))
             val nonce = "00112233445566778899aabbccddeeff"
             val wire = "ph-sync-v1\n1800000000\n$nonce\ne9c8a9029eaa1ab3a145d034b96d3e0c1398d45542c9f8edcf1b50ce8c867bcb".toByteArray()
@@ -109,7 +113,7 @@ class ReminderPushEncryptionDeviceTest {
             assertTrue(ReminderPushState.read(context)?.optJSONObject("used")?.has(nonce) == true)
         } finally {
             ReminderPushLink.revoke(context)
-            manager.delete(id)
+            unregisterSyntheticDistributor(context, id)
             db.close()
             health.edit().apply {
                 if (originalAuto == null) remove(SyncHealth.AUTO)
@@ -119,6 +123,23 @@ class ReminderPushEncryptionDeviceTest {
             ReminderScheduler(context, regularDb.reminderDao(), regularDb.occurrenceDao())
                 .reconcile("push-ci-restore")
         }
+    }
+
+    private fun registerSyntheticDistributor(context: Context, instance: String) {
+        check(context.packageName == "dev.mishakov.pockethub.release.dev")
+        check(android.os.Build.HARDWARE in listOf("ranchu", "goldfish"))
+        context.packageManager.setComponentEnabledSetting(
+            ComponentName(context.packageName, "dev.mishakov.pockethub.sync.push.SyntheticPushDistributor"),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        UnifiedPush.saveDistributor(context, context.packageName)
+        UnifiedPush.register(context, instance = instance, messageForDistributor = "Synthetic CI")
+    }
+
+    private fun unregisterSyntheticDistributor(context: Context, instance: String) {
+        UnifiedPush.unregister(context, instance)
+        context.packageManager.setComponentEnabledSetting(
+            ComponentName(context.packageName, "dev.mishakov.pockethub.sync.push.SyntheticPushDistributor"),
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
     }
 
     /** Test-only single-record implementation of RFC8291 section 3 + RFC8188. */
