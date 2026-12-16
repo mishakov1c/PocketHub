@@ -305,6 +305,7 @@ class WorkoutJournalUiTest {
                 tag("workout-reps-0-$last").assertIsNotFocused()
                 assertEquals("12", field("workout-reps-0-$last"))
                 tap("workout-remove-set-0")
+                tag("workout-remove-set-0-0").performClick()
                 tag("workout-reps-0-$last").assertDoesNotExist()
                 addAndType(scenario, 0, last, 8)
                 tag("workout-add-set-0").assertIsNotEnabled()
