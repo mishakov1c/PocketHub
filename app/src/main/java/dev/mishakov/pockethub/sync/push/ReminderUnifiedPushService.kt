@@ -142,7 +142,9 @@ internal object ReminderPushLink {
 
 class ReminderUnifiedPushService : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
-        ReminderPushLink.receive(applicationContext, instance, message)
+        if (!PushDeviceTestHook.dispatch(applicationContext, instance, message)) {
+            ReminderPushLink.receive(applicationContext, instance, message)
+        }
     }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
