@@ -1342,7 +1342,7 @@ class PocketHubUiTest {
             shell("input keyevent KEYCODE_SLEEP")
             compose.waitUntil(5_000) { !power.isInteractive }
             compose.waitUntil(15_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=REST_START") }
-            assertFalse(power.isInteractive)
+            assertTrue(!power.isInteractive)
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
             compose.waitUntil(5_000) { power.isInteractive }
