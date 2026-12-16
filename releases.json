@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.22",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n- В дневнике можно убрать любой подход. Остальные подходы и их записанный вес остаются на месте.\n- Стандартные упражнения и подтверждённые связи позволяют сопоставить записи с ПК и телефона. Одинаковые названия сами по себе не объединяются; исходные тренировки не переписываются.\n- Обновление с beta.21: прежний порядок напоминаний и настройка голоса Табаты сохраняются. Экспериментальный сигнал ntfy не возвращён.\n\n### English\n- Remove any set in the workout journal without changing the other sets or their recorded weights.\n- Use standard exercises and explicit identity links to align diary records across devices. Matching names alone never merge exercises, and original workouts are not rewritten.\n- Updating from beta.21 preserves reminder ordering and the Tabata voice setting. Experimental ntfy notifications remain removed.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.22.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.22/PocketHub-0.50.0-beta.22.apk",
+          "size": 14989467,
+          "digest": "sha256:4a77741c5500062f4f5692ae1acc3fc58828ad72eca6cd691521419afcd949e0"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.21",
       "draft": false,
       "prerelease": true,
