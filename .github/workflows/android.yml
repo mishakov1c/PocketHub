@@ -116,6 +116,9 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Verify pinned UnifiedPush and Tink attributions in debug APK
+        run: python3 tools/ci_verify_push_notices.py app/build/outputs/apk/debug/app-debug.apk
+
       - name: Enable KVM for the Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -186,6 +189,8 @@ jobs:
                    for case in ET.parse(p).iter("testcase")]
           required = {
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
+              ("ReminderPushEncryptionDeviceTest", "decryptedWakeCommitsSyntheticReminderThroughExistingExchange"),
+              ("ReminderPushEncryptionDeviceTest", "encryptedWireIsAuthenticatedAndCiphertextTamperingFails"),
               ("SyncConflictDialogTest", "compactDialogScrollsToEveryActionAndShowsProgressAndFeedback"),
               ("WalletPrivateCloudUiTest", "previewFirstOfflineFavoriteCompetingEditAndExplicitChoice"),
               ("WalletPrivateCloudUiTest", "stalePreviewCannotEnableOrUploadToAnotherAccount"),
@@ -247,7 +252,9 @@ jobs:
 
       - name: Build the release candidate
         if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
-        run: gradle :app:assembleRelease --no-daemon
+        run: |
+          gradle :app:assembleRelease --no-daemon
+          python3 tools/ci_verify_push_notices.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
         if: inputs.release_candidate && !inputs.publish_beta
@@ -337,6 +344,9 @@ jobs:
           grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
           echo "Сертификат SHA-256: $certificate"
+
+      - name: Verify pinned UnifiedPush and Tink attributions in the signed APK
+        run: python3 tools/ci_verify_push_notices.py "$APK"
 
       - name: Enable KVM for the signed upgrade test
         run: |
