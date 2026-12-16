@@ -33,26 +33,25 @@ internal fun readWalletImage(input: InputStream): WalletCode? {
     options.inJustDecodeBounds = false
     options.inPreferredConfig = Bitmap.Config.ARGB_8888
     val bitmap = requireNotNull(BitmapFactory.decodeByteArray(raw, 0, raw.size, options))
+    return try { scanWalletBitmap(bitmap) } finally { bitmap.recycle() }
+}
+
+private fun scanWalletBitmap(bitmap: Bitmap): WalletCode? {
     val width = bitmap.width
     val height = bitmap.height
-    val y = try {
-        val gray = ByteArray(width * height)
-        val row = IntArray(width)
-        for (r in 0 until height) {
-            bitmap.getPixels(row, 0, width, 0, r, width, 1)
-            for (c in 0 until width) {
-                val p = row[c]
-                val alpha = p ushr 24
-                val value = ((p shr 16 and 255) + 2 * (p shr 8 and 255) + (p and 255)) / 4
-                // Black on a transparent background must decode as black on white.
-                gray[r * width + c] = (255 - (255 - value) * alpha / 255).toByte()
-            }
+    val gray = ByteArray(width * height)
+    val row = IntArray(width)
+    for (r in 0 until height) {
+        bitmap.getPixels(row, 0, width, 0, r, width, 1)
+        for (c in 0 until width) {
+            val p = row[c]
+            val alpha = p ushr 24
+            val value = ((p shr 16 and 255) + 2 * (p shr 8 and 255) + (p and 255)) / 4
+            // Black on a transparent background must decode as black on white.
+            gray[r * width + c] = (255 - (255 - value) * alpha / 255).toByte()
         }
-        gray
-    } finally {
-        bitmap.recycle()
     }
-    return decodeCode(y, width, height)
+    return decodeCode(gray, width, height)
 }
 
 private const val LOCAL_PHOTO_BYTES = 2 * 1024 * 1024
@@ -130,7 +129,7 @@ internal fun readWalletPhotoWithCopy(resolver: ContentResolver, uri: Uri, scan: 
         if (!scan) return WalletPhotoImport(null, copy, false)
         // Keep a usable local photo even if the customer opts to type the code.
         var unsupported = false
-        val code = try { readWalletImage(raw.inputStream()) } catch (_: UnsupportedCode) {
+        val code = try { scanWalletBitmap(bitmap) } catch (_: UnsupportedCode) {
             unsupported = true
             null
         }

@@ -133,9 +133,10 @@ class WalletUiTest {
                     scenario.onActivity { applied = it.window.attributes.screenBrightness == 1f }
                     applied
                 }
-                tag("brightness").performClick()
+                tag("brightness").assertIsOn().performClick().assertIsOff()
                 scenario.onActivity { assertEquals(0.37f, it.window.attributes.screenBrightness, 0.001f) }
-                tag("brightness").performClick()
+                tag("brightness").performClick().assertIsOn()
+                scenario.onActivity { assertEquals(1f, it.window.attributes.screenBrightness, 0.001f) }
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
                 scenario.onActivity { assertEquals(0.37f, it.window.attributes.screenBrightness, 0.001f) }
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
