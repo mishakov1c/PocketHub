@@ -1,0 +1,63 @@
+name: Workout statistics upgrade lab
+on:
+  push:
+    branches: ['feature/workout-statistics-upgrade-lab']
+permissions:
+  contents: read
+jobs:
+  disposable-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - name: Build exact predecessor and exact candidate with the same disposable debug identity
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" d20d007f3451c3f0eb2aca370c7823b3db68a00f
+          git worktree add --detach "$RUNNER_TEMP/candidate" 346cd0b4a8dcd823034d885d910e0ece4dde0557
+          (cd "$RUNNER_TEMP/baseline" && gradle :app:assembleDebug --no-daemon)
+          (cd "$RUNNER_TEMP/candidate" && gradle :app:assembleDebug --no-daemon)
+          before="$(find "$RUNNER_TEMP/baseline/app/build/outputs/apk/debug" -name '*.apk' -print -quit)"
+          after="$(find "$RUNNER_TEMP/candidate/app/build/outputs/apk/debug" -name '*.apk' -print -quit)"
+          cp "$before" "$RUNNER_TEMP/baseline.apk"
+          cp "$after" "$RUNNER_TEMP/candidate.apk"
+          for label in baseline candidate; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/$label.apk" |
+              grep 'Signer #1 certificate SHA-256 digest:' > "$RUNNER_TEMP/$label.cert"
+          done
+          cmp "$RUNNER_TEMP/baseline.cert" "$RUNNER_TEMP/candidate.cert"
+          jq '.journal' "$RUNNER_TEMP/candidate/app/src/test/resources/workout-statistics-v1.json" > "$RUNNER_TEMP/seed.json"
+          test "$(jq '.workouts|length' "$RUNNER_TEMP/seed.json")" -eq 7
+      - name: Enable disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install "$RUNNER_TEMP/baseline.apk"
+            adb shell run-as dev.mishakov.pockethub.release.dev mkdir -p no_backup
+            adb shell -T "run-as dev.mishakov.pockethub.release.dev sh -c 'cat > no_backup/workouts-v1.json'" < "$RUNNER_TEMP/seed.json"
+            adb exec-out run-as dev.mishakov.pockethub.release.dev cat no_backup/workouts-v1.json > "$RUNNER_TEMP/before.json"
+            cmp "$RUNNER_TEMP/seed.json" "$RUNNER_TEMP/before.json"
+            adb install -r "$RUNNER_TEMP/candidate.apk"
+            adb shell am start -W -n dev.mishakov.pockethub.release.dev/dev.mishakov.pockethub.MainActivity
+            adb exec-out run-as dev.mishakov.pockethub.release.dev cat no_backup/workouts-v1.json > "$RUNNER_TEMP/after.json"
+            cmp "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"
+            test "$(jq '.workouts|length' "$RUNNER_TEMP/after.json")" -eq 7
+            echo 'Disposable same-signer install -r preserved all seven synthetic workouts byte-for-byte.'
