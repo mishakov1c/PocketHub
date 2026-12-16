@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +33,55 @@ class ReleaseNotesTest {
             assertEquals(0, line.level)
             assertTrue(line.text.spanStyles.isEmpty())
         }
+    }
+
+    @Test
+    fun choosesOnlyExplicitLanguageAndPreservesItsMarkdownWithCrLf() {
+        val notes = listOf(
+            "# Unlocalized preamble",
+            "## ENGLISH ###",
+            "- English change",
+            "### Русский:",
+            "#### Что изменилось",
+            "- **Русский пункт**",
+            "3. Текст с #42 и English",
+            "## **English**",
+            "- More English"
+        ).joinToString("\r\n")
+        assertEquals(
+            "#### Что изменилось\n- **Русский пункт**\n3. Текст с #42 и English",
+            releaseNotesForLanguage(notes, "ru-RU")
+        )
+        assertEquals("- English change\n\n- More English", releaseNotesForLanguage(notes, "en_US"))
+    }
+
+    @Test
+    fun translatedSingleLanguageNeverSubstitutesForTheRequestedLanguage() {
+        assertEquals("- Русские заметки", releaseNotesForLanguage("## Русский\n- Русские заметки", "ru"))
+        assertNull(releaseNotesForLanguage("### English\n- English only", "ru"))
+        assertNull(releaseNotesForLanguage("### Русский\n\n### English\n- English only", "ru"))
+        assertNull(releaseNotesForLanguage("## Русский\n- Русские заметки\n## English\n- English", "fr"))
+    }
+
+    @Test
+    fun preservesLegacyTextExactlyIncludingHeadingsLineEndingsAndTrailingSpace() {
+        val original = "# PocketHub 0.50.0-beta.8\r\n## Что изменилось\r\n- **Список**\r\n  "
+        assertEquals(original, releaseNotesForLanguage(original, "ru"))
+    }
+
+    @Test
+    fun ignoresFakeLanguageHeadingsInFencedCodeAndQuotedContent() {
+        val legacy = "Документация\n~~~markdown\n### English\n~~~\n> ## English\n    ## English\n- Русский"
+        assertEquals(legacy, releaseNotesForLanguage(legacy, "ru"))
+        val ru = "- Пример:\n```markdown\n### English\n```\n- Последняя строка"
+        val bilingual = "## Русский\n$ru\n## English\n- Hidden"
+        assertEquals(ru, releaseNotesForLanguage(bilingual, "ru"))
+    }
+
+    @Test
+    fun extremelyLongUnmarkedHeadingIsPreservedWithoutImplyingALanguage() {
+        val notes = "### " + " ".repeat(70_000) + "не язык"
+        assertEquals(notes, releaseNotesForLanguage(notes, "ru"))
     }
 
     @Test
