@@ -1318,6 +1318,49 @@ class PocketHubUiTest {
         }
     }
 
+    @Test
+    fun optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake() {
+        val signals = TimerSignalStore.get(context)
+        val old = signals.tabataVoiceEnabled()
+        val priorSound = signals.settingsFor(TimerKind.TABATA).soundEnabled
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        requireNotNull(power)
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-timers").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-tabata-voice").performScrollTo().assertIsOff().performClick().assertIsOn()
+            activity.recreate()
+            compose.onNodeWithTag("settings-tabata-voice").performScrollTo().assertIsOn()
+            signals.setSoundEnabled(TimerKind.TABATA, true)
+            clearTimerLog()
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 5, workSeconds = 4, restSeconds = 4, rounds = 8
+            )))
+            compose.waitUntil(8_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=WARN voice=WORK") }
+            shell("input keyevent KEYCODE_SLEEP")
+            compose.waitUntil(5_000) { !power.isInteractive }
+            compose.waitUntil(85_000) { shell("logcat -d -s PocketHubTimer:I").contains("AUDIO_PLAY cue=COMPLETE") }
+            assertTrue(!power.isInteractive)
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            compose.waitUntil(5_000) { power.isInteractive }
+            val log = shell("logcat -d -s PocketHubTimer:I")
+            val voices = Regex("TABATA_VOICE cue=WARN voice=(WORK|REST)").findAll(log).map { it.groupValues[1] }.toList()
+            assertEquals(List(7) { listOf("WORK", "REST") }.flatten() + listOf("WORK"), voices)
+            assertEquals(33, Regex("AUDIO_PLAY cue=WARN").findAll(log).count())
+            assertEquals(0, Regex("AUDIO_PLAY cue=(WORK_START|REST_START|CYCLE_REST_START)").findAll(log).count())
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            signals.setTabataVoiceEnabled(old)
+            signals.setSoundEnabled(TimerKind.TABATA, priorSound)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
     private fun openExercises() = compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
 
     private fun assertExercise(round: Int, name: String) {

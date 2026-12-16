@@ -55,7 +55,6 @@ internal class ReminderCloudSync(
                     true
                 }
                 if (cleared) {
-                    dev.mishakov.pockethub.sync.push.ReminderPushLink.revoke(context)
                     ReminderSyncJob.setEnabled(context, false)
                     ReminderSyncJob.cancelConflictDelivery(context)
                     SyncHealth.prefs(context).edit().clear().apply()
@@ -152,12 +151,6 @@ internal class ReminderCloudSync(
     suspend fun synchronizeAutomatically(jobId: Int? = null, opportunity: Boolean = false): SyncPassResult =
         SyncHealth.automatic(context, database, configSource, jobId, opportunity) { current, beforeInventory ->
             exchange(current, if (jobId == null) 3 else 1, beforeInventory)
-        }
-
-    internal suspend fun synchronizeFromPush(guard: suspend (String) -> Boolean): SyncPassResult =
-        SyncHealth.automatic(context, database, configSource, null,
-            pushGuard = guard, fromPush = true) { current, beforeInventory ->
-            exchange(current, 1, beforeInventory)
         }
 
     /** Verify the cloud revision now; commit and reconcile locally before returning. */

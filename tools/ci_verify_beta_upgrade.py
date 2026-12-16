@@ -73,7 +73,9 @@ def find_timer_switch(nodes, checked, sections):
     if sections:
         if label(nodes, "Таймеры") is None or label(nodes, "Включить таймеры") is None:
             return None
-        return only_switch(nodes, checked)
+        return next((n for n in nodes if n.get("package") == PACKAGE and
+                     any(child.get("content-desc") == "Включить таймеры" for child in n.iter("node")) and n.get("checkable") == "true"
+                     and n.get("clickable") == "true" and n.get("checked") == checked), None) or only_switch(nodes, checked)
 
     # Before versionCode 24 the switch lived directly in the Modules card.
     for card in nodes:
@@ -396,6 +398,11 @@ if __name__ == "__main__":
     check_version(candidate_version, candidate_code)
     candidate_sections = open_timer_settings(candidate_code)
     timer_switch("true", candidate_sections)
+    if int(candidate_code) == 36:
+        wait_for_ui(lambda nodes: next((node for node in nodes if node.get("package") == PACKAGE
+                    and any(child.get("content-desc") == "Голос Табаты: Дмитрий" for child in node.iter("node"))
+                    and node.get("checkable") == "true" and node.get("checked") == "false"), None))
+        print("Russian Tabata voice remains off after in-place upgrade")
     if candidate_sections:
         verify_update_entry(candidate_version)
     if int(previous_code) >= 27:
