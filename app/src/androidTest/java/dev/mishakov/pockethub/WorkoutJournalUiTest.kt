@@ -125,10 +125,10 @@ class WorkoutJournalUiTest {
 
                 input("workout-name-0", "Движение А")
                 input("workout-reps-0-0", "9")
+                input("workout-weight-0-0", "4,25")
                 tag("workout-add-set-0").performScrollTo().performClick()
                 tag("workout-reps-0-1").assertIsFocused()
                 input("workout-reps-0-1", "6")
-                input("workout-weight-0-0", "4,25")
                 scenario.recreate()
                 waitFor("workout-weight-0-0")
                 assertEquals("4,25", field("workout-weight-0-0"))
