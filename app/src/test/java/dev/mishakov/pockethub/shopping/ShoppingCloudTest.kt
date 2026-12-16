@@ -88,6 +88,31 @@ class ShoppingCloudTest {
         assertEquals(synced, disk.read())
     }
 
+    @Test fun realAndroidOutboxProducesPortableOrderedOperations() = runBlocking<Unit> {
+        val disk = local()
+        val tea = ShoppingLocalItem(title = "Synthetic tea", quantity = "2,5 кг")
+        val rice = ShoppingLocalItem(title = "Synthetic rice")
+        val list = ShoppingLocalList(title = "Android smoke", items = listOf(tea, rice))
+        disk.mutate { it.copy(lists = listOf(list), selectedListId = list.id) }
+        val remote = Remote()
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        cloud.enable(cloud.preview())
+        disk.mutate(ShoppingEntity(list.id, tea.id)) { old ->
+            val rows = old.lists.single().items.associateBy { it.id }
+            old.copy(lists = listOf(old.lists.single().copy(items = listOf(rows.getValue(rice.id),
+                rows.getValue(tea.id).copy(quantity = "2,75 кг")))))
+        }
+        val state = cloud.sync()
+        assertEquals(4, remote.docs.size)
+        assertEquals(listOf(rice.id, tea.id), state.lists.single().items.map { it.id })
+        assertEquals("2,75 кг", state.lists.single().items.last().quantity)
+        val out = System.getenv("GITHUB_WORKSPACE")?.let { File(it, "build/shopping-interop/android.jsonl") }
+        if (out != null) {
+            out.parentFile.mkdirs()
+            out.writeText(remote.docs.values.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+        }
+    }
+
     @Test fun exactWindowsFixtureConvergesWithReverseInventoryAndExplicitDeletion() {
         val text = javaClass.getResourceAsStream("/shopping-v2-golden.json")!!.bufferedReader().use { it.readText() }
         val fixture = JSONObject(text)

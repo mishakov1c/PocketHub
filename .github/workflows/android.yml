@@ -96,6 +96,19 @@ jobs:
           path: build/workout-interop/roundtrip.jsonl
           if-no-files-found: error
 
+      - name: Verify the synthetic Shopping return fixture
+        if: github.ref == 'refs/heads/feature/shopping-android-local'
+        run: |
+          test "$(wc -l < build/shopping-interop/android.jsonl)" -eq 4
+          sha256sum build/shopping-interop/android.jsonl
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref == 'refs/heads/feature/shopping-android-local'
+        with:
+          name: PocketHub-shopping-interop
+          path: build/shopping-interop/android.jsonl
+          if-no-files-found: error
+
       - name: Audit resolved Gradle dependencies against OSV
         run: |
           mkdir -p build
