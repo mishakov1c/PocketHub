@@ -283,7 +283,9 @@ internal fun ReminderEntity.nextManageableTarget(
 internal data class ReminderListEntry(
     val item: ReminderEntity,
     val shownTime: LocalDateTime?,
-    val exception: ReminderOccurrenceEntity?
+    val exception: ReminderOccurrenceEntity?,
+    val attentionTime: LocalDateTime? = shownTime,
+    val completed: Boolean = false
 )
 
 internal fun reminderListEntries(
@@ -297,10 +299,26 @@ internal fun reminderListEntries(
     val exception = target?.let { next ->
         exceptions.firstOrNull { it.originalDateTime() == next.slot }
     }
-    ReminderListEntry(item, time, exception)
+    // Display ordering does not change the notification/manageable target.
+    val once = RepeatRule.fromKey(item.repeat) == RepeatRule.ONCE
+    val completed = once && exceptions.any { it.stateValue() == OccurrenceState.COMPLETED }
+    val attention = if (!item.explicitlyActive || completed) null else buildList {
+        target?.effectiveLocal?.let(::add)
+        val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
+        if (handled != null && (once || handled.toLocalDate() == now.toLocalDate()) &&
+            exceptions.none { it.originalDateTime() == handled }) add(handled)
+        // Delivered explicit occurrences may still be incomplete; skips and
+        // completed occurrences are never attention candidates.
+        exceptions.forEach { row ->
+            val effective = row.effectiveDateTime()
+            if (row.stateValue()?.isDeliverable == true && effective != null &&
+                (once || effective.toLocalDate() == now.toLocalDate())) add(effective)
+        }
+    }.minByOrNull { it.atZone(now.zone).toInstant() }
+    ReminderListEntry(item, time, exception, attention, completed)
 }.sortedWith(compareBy<ReminderListEntry>(
-    { !it.item.active },
-    { it.shownTime?.atZone(now.zone)?.toInstant() ?: java.time.Instant.MAX },
+    { when { it.completed -> 2; it.attentionTime != null -> 0; else -> 1 } },
+    { (it.attentionTime ?: it.shownTime)?.atZone(now.zone)?.toInstant() ?: java.time.Instant.MAX },
     { it.item.title.lowercase() },
     { it.item.id }
 ))

@@ -117,7 +117,11 @@ internal fun HomeReminders(
             if (action.stateValue()?.isDeliverable != false || due?.toLocalDate() != now.toLocalDate())
                 return@mapNotNull null
             item to action
-        }.sortedBy { (_, action) -> action.effectiveLocal ?: action.originalSlot }
+        }.sortedWith(compareBy<Pair<ReminderEntity, ReminderOccurrenceEntity>>(
+            { (_, action) -> action.stateValue() == OccurrenceState.COMPLETED },
+            { (_, action) -> action.effectiveLocal ?: action.originalSlot },
+            { (item, _) -> item.id }, { (_, action) -> action.id }
+        ))
     }
     var showClosed by rememberSaveable { mutableStateOf(false) }
     val prefs = remember(context) { context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE) }
