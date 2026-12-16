@@ -336,6 +336,8 @@ class WorkoutJournalUiTest {
                 tag("workout-reps-0-2").assertDoesNotExist()
                 assertEquals("31", field("workout-reps-1-0"))
                 back()
+                compose.onNodeWithText("Выйти", useUnmergedTree = false).performClick()
+                waitFor("workout-open-0")
                 assertEquals(original, runBlocking { WorkoutStore(app).load() })
 
                 tag("workout-open-0").performClick()
