@@ -11,6 +11,7 @@ class SyntheticPushDistributor : BroadcastReceiver() {
             android.os.Build.HARDWARE !in listOf("ranchu", "goldfish")) return
         if (intent.action != "org.unifiedpush.android.distributor.REGISTER") return
         val token = intent.getStringExtra("token") ?: return
+        latestToken = token
         val reply = Intent("org.unifiedpush.android.connector.NEW_ENDPOINT")
             .setPackage(context.packageName)
             .putExtra("token", token)
@@ -18,4 +19,5 @@ class SyntheticPushDistributor : BroadcastReceiver() {
         // No socket/request: this is an in-process synthetic capability.
         context.sendBroadcast(reply)
     }
+    companion object { @Volatile var latestToken: String? = null }
 }
