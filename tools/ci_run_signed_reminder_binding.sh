@@ -69,7 +69,9 @@ adb shell restorecon "$target"
 adb shell stat "$target" >/dev/null
 export PHW_SYNTHETIC_DAV_RECEIPTS="$work/authenticated-receipts"
 touch "$PHW_SYNTHETIC_DAV_RECEIPTS"
-python3 tools/ci_mock_reminder_webdav.py --cert "$work/peer.crt" --key "$work/peer.key" \
+seed=()
+if [[ -n "${PHW_TRACE_CARRIER_DIR:-}" ]]; then seed=(--seed "$PHW_TRACE_CARRIER_DIR"); fi
+python3 tools/ci_mock_reminder_webdav.py "${seed[@]}" --cert "$work/peer.crt" --key "$work/peer.key" \
   --receipts "$PHW_SYNTHETIC_DAV_RECEIPTS" &
 server=$!
 for i in {1..40}; do
@@ -85,4 +87,17 @@ curl --silent --show-error --fail --max-time 4 --cacert "$work/ca.pem" \
   https://10.0.2.2:8843/fixture/ >/dev/null
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
-python3 tools/ci_verify_signed_reminder_binding.py "$@"
+if [[ -n "${PHW_TRACE_CARRIER_DIR:-}" ]]; then
+  adb install app/build/outputs/apk/debug/app-debug.apk
+  adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb shell appops set dev.mishakov.pockethub.release.dev SCHEDULE_EXACT_ALARM allow
+  adb shell pm grant dev.mishakov.pockethub.release.dev android.permission.POST_NOTIFICATIONS
+  mkdir -p build/safe-trace
+  adb shell am instrument -w -e class dev.mishakov.pockethub.SafeCloudCarrierDeviceTest \
+    dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner | tee build/safe-trace/device.txt
+  grep -F 'OK (1 test)' build/safe-trace/device.txt
+  adb exec-out run-as dev.mishakov.pockethub.release.dev cat files/ci-safe-cloud-trace.txt > build/safe-trace/android.txt
+  cp "$PHW_TRACE_CARRIER_DIR/pc-trace.txt" build/safe-trace/windows.txt
+else
+  python3 tools/ci_verify_signed_reminder_binding.py "$@"
+fi

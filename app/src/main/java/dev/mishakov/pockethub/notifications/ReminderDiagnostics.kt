@@ -28,6 +28,7 @@ object ReminderDiagnostics {
 
     @Synchronized
     fun record(context: Context, event: String, error: Throwable? = null) {
+        SafeCloudTrace.observe(context, event)
         try {
             val failure = error?.let {
                 " error=${it.javaClass.simpleName}: ${it.message.orEmpty().take(400)}"

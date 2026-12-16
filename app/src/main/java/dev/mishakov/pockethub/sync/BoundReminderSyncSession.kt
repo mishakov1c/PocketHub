@@ -16,6 +16,7 @@ internal class BoundReminderSyncSession(
     private val validateCredentials: () -> Unit = {},
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
+    internal var onFetch: (Int?) -> Unit = {}
     private val identityStore = SyncSpaceIdentityStore(objects)
     private val transport = ImmutableObjectTransport(objects)
     private val lock = Mutex()
@@ -28,12 +29,14 @@ internal class BoundReminderSyncSession(
             val identity = active
             if (useVerifiedListing) {
                 beforeInventory()
+                onFetch(null)
                 val listing = identityStore.listBound(requireNotNull(identity))
-                return transport.readListed(listing).also { validateCredentials() }
+                return transport.readListed(listing).also { validateCredentials(); onFetch(it.size) }
             }
             identity?.let { identityStore.requireBound(it) }
             beforeInventory()
-            return transport.readAll().also { validateCredentials() }
+            onFetch(null)
+            return transport.readAll().also { validateCredentials(); onFetch(it.size) }
         }
 
         override suspend fun putImmutable(envelope: SyncEnvelope) {

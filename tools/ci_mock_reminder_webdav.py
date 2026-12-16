@@ -115,9 +115,10 @@ def main():
     parser.add_argument("--key", required=True)
     parser.add_argument("--port", type=int, default=8843)
     parser.add_argument("--receipts", type=Path)
+    parser.add_argument("--seed", type=Path)
     args = parser.parse_args()
     server = HTTPServer(("127.0.0.1", args.port), FixtureHandler)
-    server.objects = {}
+    server.objects = {} if args.seed is None else {p.name: p.read_bytes() for p in args.seed.glob('ph*.json')}
     server.receipts = args.receipts
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2

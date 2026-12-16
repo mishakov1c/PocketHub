@@ -1,0 +1,49 @@
+name: Safe reminder trace Windows carrier
+on:
+  push:
+    branches: ['feature/reminder-safe-cloud-trace-paired']
+permissions:
+  contents: read
+jobs:
+  carrier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - name: Check exact Windows carrier then build Android test APKs
+        run: |
+          echo '01065ca5752687c7d4c8c20a1b61052c9a9e3f488a8bac82578b751c153486c4  app/src/test/resources/native-reminder-carrier/pc-trace.txt' | sha256sum --check
+          echo 'f874d4b3add842efbcc1e17d1accff91a1071647801d82b023f80ab64a87eb8f  app/src/test/resources/native-reminder-carrier/ph-space-v1.json' | sha256sum --check
+          echo 'cbc65a79648e26f7e2404e5bae1ceeff50c1d428989da8da8c2f8f02c699128f  app/src/test/resources/native-reminder-carrier/ph1-6366389a213f8ee84790002ba29bcdf88adf3eef21a25bcc4536207663b39b07-1.json' | sha256sum --check
+          gradle :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real HTTPS WebDAV replay and redacted mobile trace export
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          PHW_TRACE_CARRIER_DIR: app/src/test/resources/native-reminder-carrier
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -writable-system
+          script: bash tools/ci_run_signed_reminder_binding.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PocketHub-safe-carrier-traces
+          path: build/safe-trace/
+          if-no-files-found: error
