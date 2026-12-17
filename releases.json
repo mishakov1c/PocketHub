@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.24",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n\n- У дневника тренировок компактная шапка. Кнопка записи сразу под ней; число тренировок видно рядом с заголовком истории.\n- Значок облака открывает состояние обмена, последнее подтверждённое время в текущем сеансе, когда оно известно, ручное обновление и настройки. «Связи упражнений» находятся в меню ⋮.\n- История, редактор, индивидуальный вес подходов и облачный формат не менялись.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.24.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.24/PocketHub-0.50.0-beta.24.apk",
+          "size": 15022235,
+          "digest": "sha256:1540a67e8702ac3cfa49b1c1d82bdf925163f19c05e6fef107614e53c8a39abc"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.23",
       "draft": false,
       "prerelease": true,
