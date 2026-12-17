@@ -54,6 +54,12 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
             val source = row.originalIndex?.let { previous?.getJSONObject(it) }
             val exerciseId = if (source == null && row.standard != null) {
                 catalog.ensureStandard(row.standard, name)
+            } else if (source == null && row.copiedExerciseId != null) {
+                // Repeating a custom exercise must not select a namesake with a different ID.
+                if (records.none { workout -> workout.entries.any {
+                        it.exerciseId == row.copiedExerciseId && it.nameAtTime.trim() == name
+                    } }) throw WorkoutChanged()
+                row.copiedExerciseId.toString()
             } else if (source != null && source.getString("nameAtTime").equals(name, true)) {
                 source.getString("exerciseId")
             } else {
@@ -63,9 +69,9 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
             val entry = if (source == null) JSONObject() else JSONObject(source.toString())
             val before = entry.optJSONArray("sets")
             val sets = JSONArray()
-            val grams = loadGrams(row.weight)
             row.repetitions.forEachIndexed { offset, input ->
                 // The source offset travels with the cell, even after it moves left.
+                val grams = loadGrams(row.weightAt(offset))
                 val retained = row.setOrigins.getOrNull(offset)?.let { before?.getJSONObject(it) }
                 val set = retained?.let { JSONObject(it.toString()) } ?: JSONObject()
                 sets.put(set.put("reps", requireNotNull(repCount(input)))
@@ -75,7 +81,7 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
         }
         item.put("id", draft.id.toString()).put("localDate", draft.localDate.toString())
             .put("updatedAtUtc", timestamp.toString()).put("entries", entries)
-        if (old == null) workouts.put(item)
+        if (old == null) workouts.put(item) else protectJournal(".before-per-set-weight")
     }
 
     suspend fun delete(workout: Workout): List<Workout> {
@@ -123,23 +129,28 @@ internal class WorkoutStore(private val file: File, private val generation: (sus
             if (expectedJournal != null && current.toString() != expectedJournal) throw WorkoutChanged()
             action(requireNotNull(file.parentFile), current) { destination, bytes ->
                 if (current.getJSONArray("workouts").length() != 0) {
-                    val backup = File(requireNotNull(file.parentFile), file.name + ".before-aliases")
-                    if (!backup.exists()) {
-                        val originalBytes = Files.readAllBytes(file.toPath())
-                        require(originalBytes.isNotEmpty() && originalBytes.size <= MAX_FILE_BYTES)
-                        writeAtomic(backup, originalBytes)
-                        require(Files.readAllBytes(backup.toPath()).contentEquals(originalBytes))
-                    } else {
-                        require(backup.isFile && backup.length() in 1L..MAX_FILE_BYTES.toLong())
-                        val original = JSONTokener(Files.readAllBytes(backup.toPath())
-                            .decodeToString(throwOnInvalidSequence = true))
-                        val preserved = original.nextValue() as JSONObject
-                        require(preserved.get("schemaVersion") == 1 && preserved.records().isNotEmpty() &&
-                            original.nextClean() == '\u0000')
-                    }
+                    protectJournal(".before-aliases")
                 }
                 writeAtomic(destination, bytes)
             }
+        }
+    }
+
+    // Called only under the journal lock, before replacing existing user data.
+    private fun protectJournal(suffix: String) {
+        val backup = File(requireNotNull(file.parentFile), file.name + suffix)
+        if (!backup.exists()) {
+            val originalBytes = Files.readAllBytes(file.toPath())
+            require(originalBytes.isNotEmpty() && originalBytes.size <= MAX_FILE_BYTES)
+            writeAtomic(backup, originalBytes)
+            require(Files.readAllBytes(backup.toPath()).contentEquals(originalBytes))
+        } else {
+            require(backup.isFile && backup.length() in 1L..MAX_FILE_BYTES.toLong())
+            val original = JSONTokener(Files.readAllBytes(backup.toPath())
+                .decodeToString(throwOnInvalidSequence = true))
+            val preserved = original.nextValue() as JSONObject
+            require(preserved.get("schemaVersion") == 1 && preserved.records().isNotEmpty() &&
+                original.nextClean() == '\u0000')
         }
     }
 

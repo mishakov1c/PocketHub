@@ -132,7 +132,7 @@ def workout_fields(nodes):
               and node.get("class") == "android.widget.EditText" and node.get("enabled") == "true"]
     if len(fields) != 3:
         return None
-    return sorted(fields, key=lambda x: int(re.findall(r"\d+", x.attrib["bounds"])[1]))
+    return sorted(fields, key=lambda x: tuple(map(int, re.findall(r"\d+", x.attrib["bounds"])))[1::-1])
 
 
 def verify_workout():

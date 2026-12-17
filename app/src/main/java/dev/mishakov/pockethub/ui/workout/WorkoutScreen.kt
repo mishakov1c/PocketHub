@@ -169,7 +169,8 @@ internal fun WorkoutScreen(onBack: () -> Unit) {
         }
     } else if (current != null && records != null) {
         WorkoutEditor(
-            current, records.firstOrNull(), saving, error, ::back,
+            current, records.maxWithOrNull(compareBy<Workout> { it.localDate }
+                .thenBy { it.updatedAtUtc }.thenBy { it.id.toString() }), saving, error, ::back,
             onChange = { if (!saving) { draft = it; dirty = true; error = null } },
             onSave = { save { store.save(current) } }
         )
