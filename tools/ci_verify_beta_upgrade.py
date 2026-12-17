@@ -132,7 +132,15 @@ def workout_fields(nodes):
               and node.get("class") == "android.widget.EditText" and node.get("enabled") == "true"]
     if len(fields) != 3:
         return None
-    return sorted(fields, key=lambda x: tuple(map(int, re.findall(r"\d+", x.attrib["bounds"])))[1::-1])
+
+    # Numeric inputs share a vertically centered row in the per-set editor.
+    # The focused weight's two-line hint makes that field taller on narrow
+    # screens, so sorting by its top edge would swap it with repetitions.
+    def field_order(field):
+        left, top, _, bottom = map(int, re.findall(r"\d+", field.attrib["bounds"]))
+        return top + bottom, left
+
+    return sorted(fields, key=field_order)
 
 
 def verify_diary_controls():
