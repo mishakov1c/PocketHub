@@ -630,7 +630,7 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
                 if (item.purchased) OutlineIcon(HubIcon.CHECK, color = MaterialTheme.colorScheme.primary, size = 22.dp)
                 else Surface(Modifier.size(19.dp), shape = androidx.compose.foundation.shape.CircleShape,
                     color = androidx.compose.ui.graphics.Color.Transparent,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline))
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {}
             }
             Row(Modifier.weight(1f).heightIn(min = 48.dp)
                 .clickable(enabled = enabled, onClick = edit)
