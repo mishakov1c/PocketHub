@@ -118,7 +118,8 @@ class ShoppingStageOneUiTest {
             override suspend fun list(): List<String>? = null
             override suspend fun read(name: String): String = error("No remote files")
             override suspend fun prove(create: Boolean) {
-                throw dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified()
+                throw dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified(
+                    dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED)
             }
             override suspend fun upload(name: String, body: String) { writes++; error("Unexpected remote write") }
         }
