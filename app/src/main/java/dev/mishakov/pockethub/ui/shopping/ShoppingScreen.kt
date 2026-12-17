@@ -58,7 +58,9 @@ private fun <T> List<T>.shift(index: Int, by: Int): List<T> {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, transfer: ShoppingCloud? = null,
-    onOpenCloudSettings: (() -> Unit)? = null) {
+    onOpenCloudSettings: (() -> Unit)? = null, sharedUi: SharedListsUi = SharedListsUi()) {
+    var showShared by rememberSaveable { mutableStateOf(false) }
+    var sharedConsent by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current.applicationContext
     val disk = remember(context, local) { local ?: ShoppingLocal(context) }
     val cloud = remember(disk, transfer) { transfer ?: shoppingCloud(context, disk) }
@@ -206,7 +208,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
-        if (snapshot != null) Surface(
+        if (!showShared && snapshot != null) Surface(
             modifier = Modifier.imePadding().navigationBarsPadding(), shadowElevation = 2.dp
         ) {
             if (list == null) {
@@ -245,6 +247,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).testTag("shopping-list")) {
             HubHeader(stringResource(R.string.shopping_title), onBack = onBack) {
+                if (showShared) return@HubHeader
                 val active = history?.active == true
                 val (icon, label) = when {
                     cloudBusy -> HubIcon.REPEAT to R.string.shopping_sync_running
@@ -277,6 +280,14 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             modifier = Modifier.testTag("shopping-add-advanced"))
                         DropdownMenuItem(text = { Text(stringResource(R.string.shopping_rename_list)) },
                             onClick = { menu = null; editor = ShoppingEditor(id, lists = true) })
+                        sharedUi.copyPersonal?.let { copy ->
+                            DropdownMenuItem(text = { Text(stringResource(R.string.shopping_share_copy)) },
+                                onClick = { menu = null; copy(id) })
+                        }
+                        DropdownMenuItem(text = { Text(stringResource(R.string.shopping_share_make_common)) },
+                            enabled = sharedUi.verified && sharedUi.makeShared != null && !busy,
+                            onClick = { menu = null; sharedConsent = id },
+                            modifier = Modifier.testTag("shopping-make-shared"))
                         if (snapshot?.lists?.firstOrNull { it.id == id }?.items?.any { it.purchased } == true) DropdownMenuItem(
                             text = { Text(stringResource(R.string.shopping_clear_confirm).removeSuffix("?"),
                                 color = MaterialTheme.colorScheme.error) },
@@ -287,6 +298,14 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             onClick = { menu = null; confirmation = ShoppingConfirm(id) })
                     }
                 }
+            }
+            SharedListsSelector(showShared, sharedUi.verified && sharedUi.rows.any { it.unseenCursor != null }) {
+                if (showShared != it) menu = null
+                showShared = it
+            }
+            if (showShared) {
+                SharedListsPane(sharedUi, Modifier.weight(1f))
+                return@Column
             }
             if (snapshot == null) {
                 if (failed) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.shopping_load_failed)) }
@@ -374,6 +393,20 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                     }
                 }
             }
+        }
+    }
+
+    sharedConsent?.let { id ->
+        val selectedForSharing = snapshot?.lists?.firstOrNull { it.id == id }
+        if (selectedForSharing != null && sharedUi.verified && sharedUi.makeShared != null) {
+            AlertDialog(onDismissRequest = { sharedConsent = null },
+                title = { Text(stringResource(R.string.shopping_share_make_common)) },
+                text = { Text(stringResource(R.string.shopping_share_consent, selectedForSharing.title)) },
+                confirmButton = { TextButton(onClick = {
+                    sharedConsent = null
+                    sharedUi.makeShared.invoke(id)
+                }) { Text(stringResource(R.string.shopping_share_make_common)) } },
+                dismissButton = { TextButton(onClick = { sharedConsent = null }) { Text(stringResource(android.R.string.cancel)) } })
         }
     }
 
