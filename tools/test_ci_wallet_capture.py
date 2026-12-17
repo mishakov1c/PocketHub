@@ -1,7 +1,8 @@
 import struct
 import unittest
+from unittest.mock import patch
 
-from ci_verify_beta_upgrade import system_capture_has_app_content
+from ci_verify_beta_upgrade import system_capture_has_app_content, verify_system_capture
 
 
 def frame(body, extra_header=True):
@@ -25,3 +26,25 @@ class WalletSystemCaptureTest(unittest.TestCase):
         for invalid in (b"", frame((0, 0, 0))[:-11], struct.pack("<III", 300, 640, 999) + bytes(12)):
             with self.assertRaises(RuntimeError):
                 system_capture_has_app_content(invalid)
+
+    def probe(self, frames, visible):
+        with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}), \
+                patch("ci_verify_beta_upgrade.adb", return_value="1"), \
+                patch("ci_verify_beta_upgrade.time.sleep"), \
+                patch("ci_verify_beta_upgrade.subprocess.check_output", side_effect=frames) as read:
+            verify_system_capture("synthetic fixture", visible)
+            return read.call_count
+
+    def test_short_read_resets_the_two_complete_frame_requirement(self):
+        for visible, rgb in ((True, (246, 246, 246)), (False, (0, 0, 0))):
+            full = frame(rgb)
+            self.assertEqual(4, self.probe([full, full[:-4], full, full], visible))
+
+    def test_short_or_unexpected_frames_never_count_as_protection(self):
+        black = frame((0, 0, 0))
+        with self.assertRaisesRegex(RuntimeError, "Unexpected Android system capture policy"):
+            self.probe([black[:-11]] * 8, False)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected raw emulator screencap length"):
+            self.probe([black + b"extra", black, black], False)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected raw emulator screencap format"):
+            self.probe([struct.pack("<III", 300, 640, 999), black, black], False)

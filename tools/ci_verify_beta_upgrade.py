@@ -263,18 +263,26 @@ def open_wallet():
     tap(wait_for_ui(lambda nodes: label(nodes, "Кошелёк") if label(nodes, "PocketHub") is not None else None))
 
 
-def system_capture_has_app_content(frame):
+class IncompleteCapture(RuntimeError):
+    """A short ADB read is not evidence of either screen visibility or protection."""
+
+
+def system_capture_has_app_content(frame, *, require_colorspace=False):
     # Android's raw screencap stream: width, height, format, and (newer SDKs)
     # color space, followed by tightly packed rows. Never write the frame to disk.
     if len(frame) < 12:
-        raise RuntimeError("Incomplete emulator screencap header")
+        raise IncompleteCapture("Incomplete emulator screencap header")
     width, height, pixel_format = struct.unpack_from("<III", frame)
     channels = {1: 4, 2: 4, 3: 3, 5: 4}.get(pixel_format)
     if not channels or not (24 <= width <= 4096 and 24 <= height <= 4096):
         raise RuntimeError("Unexpected raw emulator screencap format or viewport")
     start = len(frame) - width * height * channels
+    # Current API 35 screencap writes four 32-bit words. Do not mistake a frame
+    # truncated by exactly one pixel for the old three-word header.
+    if start < (16 if require_colorspace else 12):
+        raise IncompleteCapture(f"Short screencap: {len(frame)} bytes for {width}x{height}x{channels}")
     if start not in (12, 16):
-        raise RuntimeError("Incomplete raw emulator screencap rows")
+        raise RuntimeError("Unexpected raw emulator screencap length")
     # Exclude status/navigation bars. An ordinary light or dark app surface
     # is not fully black; Android omits the protected surface in these fixtures.
     hits = 0
@@ -291,8 +299,18 @@ def verify_system_capture(screen, visible):
         raise RuntimeError("The screenshot probe requires a disposable CI emulator")
     consecutive = 0
     for _ in range(8):
-        frame = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=15)
-        if system_capture_has_app_content(frame) == visible:
+        # shell -T avoids PTY translation and preserves the command exit status.
+        frame = subprocess.check_output(["adb", "shell", "-T", "screencap"], timeout=15)
+        try:
+            captured = system_capture_has_app_content(frame, require_colorspace=True)
+        except IncompleteCapture as failure:
+            # Use the same eight-attempt budget. A short frame breaks the streak;
+            # malformed headers, oversized frames and transport errors still fail.
+            consecutive = 0
+            print(f"Discarding incomplete emulator read: {failure}")
+            time.sleep(0.3)
+            continue
+        if captured == visible:
             consecutive += 1
         else:
             consecutive = 0
