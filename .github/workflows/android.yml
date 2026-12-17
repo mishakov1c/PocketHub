@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.24 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.25 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.24'
-  BETA_VERSION_CODE: '40'
-  PREVIOUS_VERSION: '0.50.0-beta.23'
-  PREVIOUS_VERSION_CODE: '39'
-  PREVIOUS_APK_SHA256: 'ca668d99e8e63bafb14751a6ed840172425b7b44d53365dee5e1264c5fe5de96'
+  BETA_VERSION: '0.50.0-beta.25'
+  BETA_VERSION_CODE: '41'
+  PREVIOUS_VERSION: '0.50.0-beta.24'
+  PREVIOUS_VERSION_CODE: '40'
+  PREVIOUS_APK_SHA256: '1540a67e8702ac3cfa49b1c1d82bdf925163f19c05e6fef107614e53c8a39abc'
 
 jobs:
   debug-build:
@@ -334,7 +334,7 @@ jobs:
 
 
   build-unsigned-beta19-rehearsal:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -373,7 +373,7 @@ jobs:
           if-no-files-found: error
 
   rehearse-signed-reminder-binding:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
@@ -401,7 +401,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -444,7 +444,7 @@ jobs:
 
 
       - name: Rehearse full Android 35 preservation and Tabata voice default
-        if: github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -533,7 +533,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.23 to signed 0.50.0-beta.24 on Android 35
+      - name: Upgrade published 0.50.0-beta.24 to signed 0.50.0-beta.25 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
