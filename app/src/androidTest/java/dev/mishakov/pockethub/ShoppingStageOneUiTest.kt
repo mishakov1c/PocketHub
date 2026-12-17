@@ -76,6 +76,14 @@ class ShoppingStageOneUiTest {
                 awaitTag("row")
                 tag("progress").assertIsDisplayed()
                 compose.onNodeWithText("2 шт.").assertIsDisplayed()
+                val rowHeight = tag("row").fetchSemanticsNode().boundsInRoot.height
+                tag("row").performTouchInput { swipeLeft() }
+                awaitTag("swipe-edit")
+                tag("swipe-delete").assertIsDisplayed()
+                assertEquals(rowHeight, tag("row").fetchSemanticsNode().boundsInRoot.height, 0.5f)
+                screenshot("03b-swipe-dark")
+                tag("row").performTouchInput { swipeRight() }
+                tag("swipe-edit").assertDoesNotExist()
                 assertEquals("2 шт.", local.read().lists.single().items.single().quantity)
                 tag("check").performClick()
                 awaitTag("purchased")
@@ -139,6 +147,88 @@ class ShoppingStageOneUiTest {
                 assertEquals(0, writes)
             }
         } finally {
+            files.forEach { it.delete() }
+        }
+    }
+
+    @Test fun cloudShowsSuccessOnlyAfterVerifiedReadbackAndNeverForUnresolvedConflict() {
+        check(app.packageName == "dev.mishakov.pockethub.release.dev")
+        val file = File(app.noBackupFilesDir, "shopping-local-v1.json")
+        val files = listOf(file, File(file.path + ".bak"), File(file.path + ".new"))
+        assertTrue(files.none(File::exists))
+        val local = ShoppingLocal(app)
+        val item = ShoppingLocalItem(title = "Original")
+        val list = ShoppingLocalList(title = "Travel", items = listOf(item))
+        val entity = ShoppingEntity(list.id, item.id)
+        val docs = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val uploadStarted = java.util.concurrent.atomic.AtomicBoolean()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val space = "00000000-0000-4000-8000-000000000064"
+        val remote = object : ShoppingRemote {
+            @Volatile var exists = false
+            override suspend fun list(): List<String>? = if (exists) docs.keys.toList() else null
+            override suspend fun read(name: String): String = docs.getValue(name)
+            override suspend fun prove(create: Boolean) {
+                check(exists || create)
+                exists = true
+            }
+            override suspend fun upload(name: String, body: String) {
+                uploadStarted.set(true)
+                check(release.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                check(docs.putIfAbsent(name, body) == null)
+            }
+        }
+        val cloud = ShoppingCloud(local) { ShoppingEndpoint(space, "a".repeat(64), remote) }
+        val complete = app.getString(R.string.shopping_sync_complete)
+        val running = app.getString(R.string.shopping_sync_running)
+        try {
+            local.mutate { it.copy(lists = listOf(list), selectedListId = list.id) }
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                activity.onActivity { screen ->
+                    screen.setContent { PocketHubTheme(true) { ShoppingScreen(onBack = {}, local = local, transfer = cloud) } }
+                }
+                awaitTag("cloud")
+                compose.onNodeWithContentDescription(complete).assertDoesNotExist()
+                tag("cloud").performClick()
+                tag("confirm-private").performScrollTo().performClick()
+                tag("preview-cloud").performScrollTo().performClick()
+                awaitTag("enable-cloud")
+                tag("enable-cloud").performScrollTo().performClick()
+                compose.waitUntil(8_000) { uploadStarted.get() }
+                assertTrue(docs.isEmpty())
+                assertTrue(requireNotNull(local.read().history).pending > 0)
+                compose.onNodeWithText(running).assertIsDisplayed()
+                compose.onNodeWithText(complete).assertDoesNotExist()
+                compose.onNodeWithContentDescription(complete).assertDoesNotExist()
+                screenshot("10-cloud-running-dark")
+                release.countDown()
+                awaitTag("sync-now")
+                assertEquals(0, requireNotNull(local.read().history).pending)
+                assertEquals(2, docs.size)
+                compose.onNodeWithText(complete).assertIsDisplayed()
+                screenshot("11-cloud-synced-dark")
+                val heads = requireNotNull(local.read().history).replica().projection.getValue(entity).heads
+                local.mutate { snapshot ->
+                    snapshot.copy(lists = listOf(list.copy(items = listOf(item.copy(title = "Phone edit")))))
+                }
+                val peer = ShoppingOperation(space, "00000000-0000-4000-8000-000000000099",
+                    entity, heads, ShoppingPatch(title = "PC edit"))
+                docs[peer.filename] = peer.json()
+                tag("sync-now").performScrollTo().performClick()
+                val conflictLabel = app.getString(R.string.shopping_conflicts, 1)
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText(conflictLabel).fetchSemanticsNodes().isNotEmpty()
+                }
+                val state = requireNotNull(local.read().history)
+                assertEquals(0, state.pending)
+                assertEquals(setOf("Phone edit", "PC edit"), state.replica().projection.getValue(entity)
+                    .conflicts.getValue(ShoppingField.TITLE).map { it.value }.toSet())
+                compose.onNodeWithText(complete).assertDoesNotExist()
+                compose.onNodeWithContentDescription(complete).assertDoesNotExist()
+                screenshot("12-cloud-conflict-dark")
+            }
+        } finally {
+            release.countDown()
             files.forEach { it.delete() }
         }
     }

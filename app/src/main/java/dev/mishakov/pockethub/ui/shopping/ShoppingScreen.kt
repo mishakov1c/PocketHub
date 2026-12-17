@@ -144,6 +144,13 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
         }
     }
     val snapshot = state
+    val history = snapshot?.history
+    val conflicts = remember(history) {
+        history?.takeIf { it.active }?.replica()?.projection?.values.orEmpty()
+            .filter { it.conflicts.isNotEmpty() || it.deleteVsEdit.isNotEmpty() }
+    }
+    val synced = history?.active == true && lastSuccess != null &&
+        history.pending == 0 && conflicts.isEmpty()
     val list = snapshot?.lists?.firstOrNull { it.id == snapshot?.selectedListId } ?: snapshot?.lists?.firstOrNull()
     fun moveList(id: String, step: Int) = change(moved = ShoppingEntity(id, null)) { s ->
         s.copy(lists = s.lists.shift(s.lists.indexOfFirst { it.id == id }, step))
@@ -238,11 +245,11 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).testTag("shopping-list")) {
             HubHeader(stringResource(R.string.shopping_title), onBack = onBack) {
-                val active = snapshot?.history?.active == true
-                val synced = active && lastSuccess != null && snapshot?.history?.pending == 0
+                val active = history?.active == true
                 val (icon, label) = when {
                     cloudBusy -> HubIcon.REPEAT to R.string.shopping_sync_running
                     cloudMessage != 0 -> HubIcon.CLOUD_ALERT to R.string.shopping_sync_failed
+                    conflicts.isNotEmpty() -> HubIcon.CLOUD_ALERT to R.string.shopping_conflicts
                     synced -> HubIcon.CLOUD_CHECK to R.string.shopping_sync_complete
                     active -> HubIcon.REPEAT to R.string.shopping_sync_on
                     else -> HubIcon.CLOUD_OFF to R.string.shopping_local_status
@@ -252,8 +259,11 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                         if (cloudBusy) CircularProgressIndicator(Modifier.size(21.dp).semantics {
                             contentDescription = context.getString(R.string.shopping_sync_running)
                         }, strokeWidth = 2.dp)
-                        else OutlineIcon(icon, stringResource(label), color = if (cloudMessage != 0)
-                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        else OutlineIcon(icon,
+                            if (label == R.string.shopping_conflicts) stringResource(label, conflicts.size)
+                            else if (cloudMessage != 0) stringResource(cloudMessage) else stringResource(label),
+                            color = if (cloudMessage != 0 || conflicts.isNotEmpty()) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (list != null) Box {
@@ -368,9 +378,6 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }
 
     if (details) {
-        val history = snapshot?.history
-        val conflicts = remember(history) { history?.replica()?.projection?.values.orEmpty()
-            .filter { it.conflicts.isNotEmpty() || it.deleteVsEdit.isNotEmpty() } }
         AlertDialog(onDismissRequest = { if (!cloudBusy) { details = false; preview = null } },
             title = { Text(stringResource(R.string.shopping_cloud)) },
             text = {
@@ -399,15 +406,16 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             }
                         }
                         history?.active == true -> {
-                            Text(stringResource(if (lastSuccess != null && history.pending == 0)
-                                R.string.shopping_sync_complete else R.string.shopping_sync_on))
+                            if (conflicts.isEmpty())
+                                Text(stringResource(if (synced) R.string.shopping_sync_complete else R.string.shopping_sync_on))
                             lastSuccess?.let { time ->
                                 val formatted = android.text.format.DateFormat.getDateFormat(context).format(time) + " " +
                                     android.text.format.DateFormat.getTimeFormat(context).format(time)
                                 Text(stringResource(R.string.shopping_last_sync, formatted))
                             }
                             if (history.pending > 0) Text(stringResource(R.string.shopping_pending, history.pending))
-                            TextButton(onClick = { cloudAction { state = cloud.sync(); lastSuccess = System.currentTimeMillis() } }) {
+                            TextButton(onClick = { cloudAction { state = cloud.sync(); lastSuccess = System.currentTimeMillis() } },
+                                modifier = Modifier.testTag("shopping-sync-now")) {
                                 Text(stringResource(R.string.shopping_sync_now))
                             }
                             TextButton(onClick = { cloudAction { state = cloud.disable(); lastSuccess = null
@@ -604,7 +612,7 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
     val removeLabel = stringResource(R.string.shopping_delete)
     val earlier = stringResource(R.string.shopping_earlier)
     val later = stringResource(R.string.shopping_later)
-    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp)
+    Box(Modifier.fillMaxWidth().heightIn(min = 50.dp)
         .reorderGesture(item.id, false, move)
         .pointerInput(item.id, enabled) {
             if (!enabled) return@pointerInput
@@ -613,36 +621,49 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
                 if (sum < -32.dp.toPx()) revealed = true
                 if (sum > 32.dp.toPx()) revealed = false
             }) { change, drag -> change.consume(); sum += drag }
-        }.testTag("shopping-row"), verticalAlignment = Alignment.CenterVertically) {
-        val label = stringResource(R.string.shopping_check_label, item.title)
-        Box(Modifier.size(48.dp).testTag("shopping-check")
-            .toggleable(item.purchased, enabled = enabled, role = Role.Checkbox, onValueChange = check)
-            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-            if (item.purchased) OutlineIcon(HubIcon.CHECK, color = MaterialTheme.colorScheme.primary, size = 22.dp)
-            else Surface(Modifier.size(19.dp), shape = androidx.compose.foundation.shape.CircleShape,
-                color = androidx.compose.ui.graphics.Color.Transparent,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline))
-        }
-        Row(Modifier.weight(1f).heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = edit)
-            .semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction(editLabel) { edit(); true },
-                    CustomAccessibilityAction(removeLabel) { remove(); true },
-                    CustomAccessibilityAction(earlier) { move(-1); true },
-                    CustomAccessibilityAction(later) { move(1); true })
-            }.padding(end = 12.dp).testTag("shopping-edit"), verticalAlignment = Alignment.CenterVertically) {
-            Text(item.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = if (item.purchased) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None)
-            item.quantity?.takeIf(String::isNotBlank)?.let {
-                Text(it, Modifier.padding(start = 8.dp).widthIn(max = 88.dp), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }.testTag("shopping-row"), contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val label = stringResource(R.string.shopping_check_label, item.title)
+            Box(Modifier.size(48.dp).testTag("shopping-check")
+                .toggleable(item.purchased, enabled = enabled, role = Role.Checkbox, onValueChange = check)
+                .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                if (item.purchased) OutlineIcon(HubIcon.CHECK, color = MaterialTheme.colorScheme.primary, size = 22.dp)
+                else Surface(Modifier.size(19.dp), shape = androidx.compose.foundation.shape.CircleShape,
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline))
+            }
+            Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                .clickable(enabled = enabled, onClick = edit)
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(editLabel) { edit(); true },
+                        CustomAccessibilityAction(removeLabel) { remove(); true },
+                        CustomAccessibilityAction(earlier) { move(-1); true },
+                        CustomAccessibilityAction(later) { move(1); true })
+                }.padding(end = 12.dp).testTag("shopping-edit"), verticalAlignment = Alignment.CenterVertically) {
+                Text(item.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (item.purchased) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None)
+                item.quantity?.takeIf(String::isNotBlank)?.let {
+                    Text(it, Modifier.padding(start = 8.dp).widthIn(max = 88.dp), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        if (revealed) {
-            IconButton(onClick = edit) { OutlineIcon(HubIcon.EDIT, editLabel) }
-            TextButton(onClick = remove) { Text(removeLabel) }
+        // matchParentSize children do not affect the measured Box dimensions.
+        if (revealed) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { revealed = false; edit() }, enabled = enabled,
+                        modifier = Modifier.size(48.dp).testTag("shopping-swipe-edit")) {
+                        OutlineIcon(HubIcon.EDIT, editLabel)
+                    }
+                    IconButton(onClick = { revealed = false; remove() }, enabled = enabled,
+                        modifier = Modifier.size(48.dp).testTag("shopping-swipe-delete")) {
+                        OutlineIcon(HubIcon.DELETE, removeLabel, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
         }
     }
     HorizontalDivider()
