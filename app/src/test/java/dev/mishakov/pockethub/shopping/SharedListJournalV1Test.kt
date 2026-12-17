@@ -46,11 +46,11 @@ class SharedListJournalV1Test {
         val baseline = journal().snapshot()
         assertEquals(listOf(other.id), baseline.pending.map { it.id })
         assertEquals(listOf(first.filename), baseline.trusted.map { it.name })
-        assertTrue(journal().noticeBatchesAfter(0).isEmpty())
+        assertTrue(journal().let { it.noticeBatchesAfter(it.noticeCursor()).batches.isEmpty() })
         val verified = baseline.trusted + record(newPeer, peer)
         assertTrue(journal().commit(SharedDurableReceiptV1(pin, baseline.revision, verified,
             listOf(record(newPeer, peer)), emptySet())))
-        val batch = journal().noticeBatchesAfter(baseline.revision).single()
+        val batch = journal().let { it.noticeBatchesAfter(it.noticeCursor(baseline.revision)).batches.single() }
         assertEquals(listOf(first.entity.listId), batch.before.listOrder)
         assertEquals(setOf(first.entity.listId, newPeer.entity.listId), batch.after.listOrder.toSet())
         assertEquals(peer, batch.records.single().author)
@@ -87,4 +87,34 @@ class SharedListJournalV1Test {
         assertEquals(op.id, journal().snapshot().pending.single().id)
         assertFalse(File(temp.root, "shopping-local-v1.json").exists())
     }
+    @Test fun noticePagesNeverSkipAnAdmittedCommitAndCursorIsPinned() = runBlocking<Unit> {
+        val journal = journal()
+        journal.initialize(proof())
+        val initial = journal.snapshot()
+        assertTrue(journal.commit(SharedDurableReceiptV1(pin, initial.revision, emptyList(), emptyList(), emptySet())))
+        for (n in 1..18) {
+            val old = journal.snapshot()
+            val record = record(root(n), peer)
+            assertTrue(journal.commit(SharedDurableReceiptV1(pin, old.revision,
+                old.trusted + record, listOf(record), emptySet())))
+        }
+        val first = journal.noticeBatchesAfter(journal.noticeCursor())
+        assertEquals(16, first.batches.size)
+        assertTrue(first.hasMore)
+        assertEquals(first.batches.last().revision, first.next.through)
+        assertTrue(runCatching { journal.noticeBatchesAfter(first.next, 17) }.isFailure)
+        assertTrue(runCatching {
+            journal.noticeBatchesAfter(first.next.copy(binding = pin.copy(authenticatedAccountIdentity = "other")))
+        }.isFailure)
+        val reopened = journal()
+        val next = reopened.noticeBatchesAfter(first.next)
+        assertFalse(next.hasMore)
+        assertEquals((1..18).map { root(it).filename },
+            (first.batches + next.batches).map { it.records.single().name })
+        assertEquals(first.batches.last().after.listOrder, next.batches.first().before.listOrder)
+        assertTrue(reopened.noticeBatchesAfter(next.next).batches.isEmpty())
+        generation = "g2"
+        assertTrue(runCatching { reopened.noticeBatchesAfter(next.next) }.isFailure)
+    }
+
 }

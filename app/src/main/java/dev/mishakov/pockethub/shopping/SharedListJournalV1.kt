@@ -9,7 +9,12 @@ import java.io.RandomAccessFile
 import java.util.Base64
 import java.util.UUID
 
-/** Dedicated per-profile storage. Supply an app-owned, non-backed-up profile directory. */
+/**
+ * Dedicated per-profile storage. Supply an app-owned, non-backed-up profile directory.
+ * The owner must serialize credential generation changes with operations through a shared
+ * credential lease, and hold a current lease for delivery of results. A callback alone cannot
+ * atomically cut off an external account switch or a provider authorization change.
+ */
 internal class SharedListJournalV1(
     profileDirectory: File,
     private val pin: SharedListBindingV1,
@@ -39,9 +44,9 @@ internal class SharedListJournalV1(
     private val room get() = pin.expectedManifest.room
     private fun live() = activeCredentialGeneration() == pin.credentialGeneration
     private fun requireLive() { check(live()) { "Shared credential generation changed" } }
-    private fun current(): State {
+    private fun current(validateGraph: Boolean = true): State {
         requireLive()
-        val s = load()
+        val s = load(validateGraph)
         check(!s.revoked) { "Shared journal revoked" }
         requireLive()
         return s
@@ -122,14 +127,43 @@ internal class SharedListJournalV1(
         true
     }
 
-    fun noticeBatchesAfter(since: Long): List<NoticeBatch> = locked {
-        val s = current()
-        require(since in 0..s.revision)
-        fun through(revision: Long) = ShoppingReplica(room.toString(),
-            s.trusted.values.filter { s.arrivedAt.getValue(it.name) <= revision }.map { it.decode(room) })
-        s.arrivedAt.entries.filter { it.value > since }.groupBy { it.value }.toSortedMap().map { (rev, names) ->
-            NoticeBatch(rev, through(rev - 1), through(rev), names.map { s.trusted.getValue(it.key) })
+    /** Checkpoint only after consuming the page. Its binding prevents reuse for a different account. */
+    internal data class NoticeCursor(val binding: SharedListBindingV1, val through: Long)
+    internal data class NoticePage(
+        val batches: List<NoticeBatch>,
+        val next: NoticeCursor,
+        val hasMore: Boolean,
+        val journalRevision: Long
+    )
+
+    fun noticeCursor(through: Long = 0L): NoticeCursor = NoticeCursor(pin, through)
+
+    fun noticeBatchesAfter(cursor: NoticeCursor, pageSize: Int = MAX_NOTICE_PAGE): NoticePage {
+        require(cursor.binding == pin && pageSize in 1..MAX_NOTICE_PAGE)
+        val s = locked { current(validateGraph = false) }
+        require(cursor.through in 0..s.revision)
+
+        // No interprocess or global JVM lock while computing the before/after projections.
+        val groups = s.arrivedAt.entries.groupBy { it.value }.toSortedMap()
+        val selected = groups.keys.filter { it > cursor.through }.take(pageSize + 1)
+        val decoded = ArrayList<ShoppingOperation>()
+        for ((rev, group) in groups) {
+            if (rev > cursor.through) break
+            group.forEach { decoded.add(s.trusted.getValue(it.key).decode(room)) }
         }
+        var before = ShoppingReplica(room.toString(), decoded)
+        val batches = selected.take(pageSize).map { revision ->
+            val records = groups.getValue(revision).map { s.trusted.getValue(it.key) }
+            decoded.addAll(records.map { it.decode(room) })
+            val after = ShoppingReplica(room.toString(), decoded)
+            NoticeBatch(revision, before, after, records).also { before = after }
+        }
+        locked {
+            val latest = current(validateGraph = false)
+            check(latest.revision == s.revision) { "Shared notice snapshot changed; retry without advancing cursor" }
+        }
+        val next = NoticeCursor(pin, batches.lastOrNull()?.revision ?: cursor.through)
+        return NoticePage(batches, next, selected.size > pageSize, s.revision)
     }
 
     /** Stop all new snapshots/commits; keep verified records and pending edits on disk. */
@@ -142,10 +176,11 @@ internal class SharedListJournalV1(
         }
     }
 
-    private fun validate(s: State) {
+    private fun validate(s: State, validateGraph: Boolean = true) {
         check(s.trusted.size <= SHOPPING_V2_LIMIT && s.pending.size <= SHOPPING_V2_LIMIT)
         check(s.trusted.keys == s.arrivedAt.keys && s.arrivedAt.values.all { it in 0..s.revision })
         check(s.trusted.values.all { it.author != UUID(0L, 0L) })
+        if (!validateGraph) return
         val known = s.trusted.values.map { it.decode(room) }
         ShoppingReplica(room.toString(), known)
         ShoppingReplica(room.toString(), known + s.pending.values)
@@ -156,7 +191,7 @@ internal class SharedListJournalV1(
         .put("actor", pin.actor.toString()).put("room", room.toString())
         .put("epoch", pin.expectedManifest.epoch).put("owner", pin.expectedManifest.owner.toString())
 
-    private fun load(): State {
+    private fun load(validateGraph: Boolean = true): State {
         val obj = storage.openRead().use { stream ->
             check(stream.channel.size() in 1..MAX_BYTES) { "Oversized or empty shared journal" }
             JSONObject(stream.readBytes().decodeToString(throwOnInvalidSequence = true))
@@ -186,7 +221,7 @@ internal class SharedListJournalV1(
             val op = SharedVerifiedRecordV1(name, pin.actor, bytes(row)).decode(room)
             check(s.pending.put(name, op) == null)
         }
-        validate(s)
+        validate(s, validateGraph)
         return s
     }
 
@@ -235,6 +270,7 @@ internal class SharedListJournalV1(
 
     private companion object {
         val processGate = Any()
+        const val MAX_NOTICE_PAGE = 16
         const val MAX_BYTES = 3 * SHOPPING_V2_BYTES + 2L * 1024 * 1024
     }
 }
