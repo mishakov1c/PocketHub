@@ -4,8 +4,6 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -89,59 +87,66 @@ class SharedListsPaneTest {
     private fun settings(label: Int) = compose.onNodeWithText(app.getString(label))
 
     @Test fun syntheticSharedPanelsInBothThemes() {
-        listOf(true, false).forEach { dark ->
-            val theme = if (dark) "dark" else "light"
-            withContent(content = {
-                PocketHubTheme(dark) {
-                    Column(Modifier.fillMaxSize()) {
-                        SharedListsSelector(true, false) {}
-                        SharedListsPane(SharedListsUi())
+        val directory = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "shared-screen-fixture").toFile()
+        val fixtureContext = object : ContextWrapper(app) {
+            override fun getNoBackupFilesDir(): File = directory
+        }
+        val local = ShoppingLocal(fixtureContext)
+        val transfer = ShoppingCloud(local) { null }
+        try {
+            listOf(true, false).forEach { dark ->
+                val theme = if (dark) "dark" else "light"
+                withContent(content = {
+                    PocketHubTheme(dark) {
+                        ShoppingScreen(onBack = {}, local = local, transfer = transfer,
+                            sharedUi = SharedListsUi())
                     }
+                }) {
+                    compose.onNodeWithTag("shopping-shared-segment").performClick()
+                    compose.onNodeWithTag("shopping-shared-disconnected").assertIsDisplayed()
+                    capture("unbound-$theme")
                 }
-            }) {
-                compose.onNodeWithTag("shopping-shared-disconnected").assertIsDisplayed()
-                capture("unbound-$theme")
-            }
 
-            val preferences = SharedListsPreferences()
-            var opened: Pair<String, String?>? = null
-            withContent(content = {
-                PocketHubTheme(dark) {
-                    var prefs by remember { mutableStateOf(preferences) }
-                    Column(Modifier.fillMaxSize()) {
-                        SharedListsSelector(true, true) {}
-                        SharedListsPane(SharedListsUi(
-                            connection = SharedListsConnection.VERIFIED,
-                            provider = "Fixture", folder = "Совместная папка · тест",
-                            participants = "2",
-                            rows = listOf(SharedListsRowUi("market", "Продукты", "fixture-r7", listOf(
-                                SharedListsItemUi("milk", "Молоко", "2 л", false, true),
-                                SharedListsItemUi("bread", "Хлеб", null, true),
-                            )), SharedListsRowUi("trip", "В поездку")),
-                            preferences = prefs, savePreferences = { prefs = it },
-                            openList = { id, cursor -> opened = id to cursor },
+                val preferences = SharedListsPreferences()
+                var opened: Pair<String, String?>? = null
+                withContent(content = {
+                    PocketHubTheme(dark) {
+                        var prefs by remember { mutableStateOf(preferences) }
+                        ShoppingScreen(onBack = {}, local = local, transfer = transfer, sharedUi = SharedListsUi(
+                                connection = SharedListsConnection.VERIFIED,
+                                provider = "Fixture", folder = "Совместная папка · тест",
+                                participants = "2",
+                                rows = listOf(SharedListsRowUi("market", "Продукты", "fixture-r7", listOf(
+                                    SharedListsItemUi("milk", "Молоко", "2 л", false, true),
+                                    SharedListsItemUi("bread", "Хлеб", null, true),
+                                )), SharedListsRowUi("trip", "В поездку")),
+                                preferences = prefs, savePreferences = { prefs = it },
+                                openList = { id, cursor -> opened = id to cursor },
                         ))
                     }
+                }) {
+                    compose.onNodeWithTag("shopping-shared-segment").performClick()
+                    compose.onNodeWithTag("shopping-shared-list-market").assertIsDisplayed()
+                    compose.runOnIdle { assertEquals(null, opened) }
+                    capture("unread-$theme")
+                    compose.onNodeWithTag("shopping-shared-list-market").performClick()
+                    compose.onNodeWithText("Молоко").assertIsDisplayed()
+                    compose.runOnIdle { assertEquals("market" to "fixture-r7", opened) }
+                    capture("row-$theme")
+                    settings(R.string.shopping_share_sync).performClick()
+                    compose.onNodeWithText(app.getString(R.string.shopping_share_folder, "Совместная папка · тест")).assertIsDisplayed()
+                    settings(R.string.shopping_share_manage_access).assertDoesNotExist()
+                    capture("folder-$theme")
+                    settings(android.R.string.cancel).performClick()
+                    settings(R.string.shopping_share_notifs).performClick()
+                    settings(R.string.shopping_share_notify_added).assertIsDisplayed()
+                    settings(R.string.shopping_share_notify_names).assertIsDisplayed()
+                    capture("preferences-$theme")
+                    settings(android.R.string.cancel).performClick()
                 }
-            }) {
-                compose.onNodeWithTag("shopping-shared-list-market").assertIsDisplayed()
-                compose.runOnIdle { assertEquals(null, opened) }
-                capture("unread-$theme")
-                compose.onNodeWithTag("shopping-shared-list-market").performClick()
-                compose.onNodeWithText("Молоко").assertIsDisplayed()
-                compose.runOnIdle { assertEquals("market" to "fixture-r7", opened) }
-                capture("row-$theme")
-                settings(R.string.shopping_share_sync).performClick()
-                compose.onNodeWithText(app.getString(R.string.shopping_share_folder, "Совместная папка · тест")).assertIsDisplayed()
-                settings(R.string.shopping_share_manage_access).assertDoesNotExist()
-                capture("folder-$theme")
-                settings(android.R.string.cancel).performClick()
-                settings(R.string.shopping_share_notifs).performClick()
-                settings(R.string.shopping_share_notify_added).assertIsDisplayed()
-                settings(R.string.shopping_share_notify_names).assertIsDisplayed()
-                capture("preferences-$theme")
-                settings(android.R.string.cancel).performClick()
             }
+        } finally {
+            check(directory.deleteRecursively())
         }
     }
 
