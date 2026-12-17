@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v0.50.0-beta.23",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n- Вес в дневнике тренировок теперь задаётся для каждого подхода отдельно. Можно вводить дробные значения через запятую или точку и оставлять поле пустым.\n- Новый подход подставляет предыдущий вес. «Повторить прошлую» копирует повторы и вес, не меняя исходную тренировку.\n- При удалении подхода остальные веса остаются с нужными повторами. Формат обмена с AppShelf не изменился. Перед первой правкой старой записи сохраняется локальная копия дневника.\n\n### English\n- Set the weight separately for every set. Use a comma or point for decimals, or leave weight blank.\n- Each new set starts with the previous weight. Repeat the last workout with all reps and weights without changing the original.\n- Removing a set keeps the remaining weights with their reps. AppShelf sync stays on the same format. A local snapshot protects your journal before the first edit of a saved workout.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.23.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.23/PocketHub-0.50.0-beta.23.apk",
+          "size": 15005851,
+          "digest": "sha256:ca668d99e8e63bafb14751a6ed840172425b7b44d53365dee5e1264c5fe5de96"
+        }
+      ]
+    },
+    {
       "tag_name": "v0.50.0-beta.22",
       "draft": false,
       "prerelease": true,
