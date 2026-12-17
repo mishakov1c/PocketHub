@@ -2,8 +2,6 @@ package dev.mishakov.pockethub.shopping
 
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.sync.transport.SyncHttpStatusException
 import java.net.SocketTimeoutException
@@ -12,6 +10,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -27,7 +26,7 @@ class ShoppingSyncSchedulerTest {
     }
 
     @Test fun onlyAnEnabledAndConsentingStoreSchedulesOnePersistedJob() {
-        val app = ApplicationProvider.getApplicationContext<Context>()
+        val app = RuntimeEnvironment.getApplication()
         val disk = ShoppingLocal(app)
         val scheduler = app.getSystemService(JobScheduler::class.java)!!
         val before = disk.read()
