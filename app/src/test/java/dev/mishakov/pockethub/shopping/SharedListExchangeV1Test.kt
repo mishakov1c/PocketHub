@@ -42,6 +42,9 @@ class SharedListExchangeV1Test {
     private inner class Fixture {
         val docs = linkedMapOf<String, SharedVerifiedRecordV1>()
         val denied = mutableSetOf<String>()
+        val demoted = mutableSetOf<String>()
+        var afterCreate: () -> Unit = {}
+        var afterRead: () -> Unit = {}
         val offline = mutableSetOf<String>()
         var incomplete = false
         var unproven = false
@@ -54,18 +57,23 @@ class SharedListExchangeV1Test {
                 if (b.authenticatedAccountIdentity in denied) return null
                 return SharedMountProofV1(manifest.encode(), SharedListProviderObservationV1(
                     b.authority, b.folderIdentity, b.authenticatedAccountIdentity, b.credentialGeneration,
-                    b.actor, alice, if (b.actor == alice) SharedListRole.OWNER else SharedListRole.EDITOR,
-                    mayRead = true, mayCreate = true, atomicCreateVerified = !unproven))
+                    b.actor, alice, when {
+                        b.authenticatedAccountIdentity in demoted -> SharedListRole.VIEWER
+                        b.actor == alice -> SharedListRole.OWNER
+                        else -> SharedListRole.EDITOR
+                    }, mayRead = true, mayCreate = b.authenticatedAccountIdentity !in demoted,
+                    atomicCreateVerified = !unproven))
             }
             override suspend fun inventory() = SharedCompleteInventoryV1(docs.keys.toList(), !incomplete)
             override suspend fun read(name: String, byteLimit: Int): SharedVerifiedRecordV1 {
                 if (hideAfterWrite) throw IOException("synthetic eventual visibility")
-                return docs.getValue(name).also { check(it.size <= byteLimit) }
+                return docs.getValue(name).also { check(it.size <= byteLimit); afterRead() }
             }
             override suspend fun createOnly(name: String, bytes: ByteArray): SharedCreateResultV1 {
                 if (name in docs) return SharedCreateResultV1.EXISTS
                 docs[name] = SharedVerifiedRecordV1(name, b.actor, bytes)
                 writes++
+                afterCreate()
                 return if (loseAck) SharedCreateResultV1.UNKNOWN else SharedCreateResultV1.CREATED
             }
         }
@@ -155,4 +163,36 @@ class SharedListExchangeV1Test {
         assertEquals(1, journal.trusted.size)
         assertEquals(1, f.writes)
     }
+    @Test fun demotionAfterCreateOrAtClosingVerificationNeverAcknowledgesPending() = runBlocking<Unit> {
+        for (late in listOf(false, true)) {
+            val f = Fixture()
+            val account = "account-B"
+            val b = binding(account, bob)
+            val journal = MemoryJournal(b)
+            val root = rootOp()
+            journal.pending = listOf(root)
+            if (late) {
+                var reads = 0
+                f.afterRead = { if (++reads == 2) f.demoted += account }
+            } else f.afterCreate = { f.demoted += account }
+            val exchange = SharedListExchangeV1(journal, f.mount(b))
+
+            assertTrue(runCatching { exchange.exchange() }.isFailure)
+            assertEquals(1, f.writes)
+            assertEquals(listOf(root), journal.pending)
+            assertNull(journal.receipt)
+            assertTrue(journal.trusted.isEmpty())
+            assertTrue(runCatching { exchange.exchange() }.isFailure)
+            assertEquals(listOf(root), journal.pending)
+
+            // Read-only replication with no local pending work still works for a viewer.
+            val viewer = MemoryJournal(b)
+            assertEquals(1, SharedListExchangeV1(viewer, f.mount(b)).exchange().verified.size)
+            f.demoted.clear()
+            assertEquals(setOf(root.id), exchange.exchange().acknowledgedIds)
+            assertTrue(journal.pending.isEmpty())
+            assertEquals(1, f.writes)
+        }
+    }
+
 }

@@ -22,7 +22,8 @@ class SharedListBindingV1Test {
             "\ufeff$manifest", manifest.replace("v1", "v2"), manifest.replace("epoch=1", "epoch=01"),
             manifest.replace("epoch=1", "epoch=0"), manifest.replace("epoch=1", "epoch=2147483648"),
             manifest.replace("epoch=1", "epoch=+1"), manifest.replace("epoch=1", "epoch= 1"),
-            manifest.replace("11111111", "00000000").replace("1111-4111-8111-111111111111", "0000-0000-0000-000000000000")
+            manifest.replace("room=11111111-1111-4111-8111-111111111111", "room=00000000-0000-0000-0000-000000000000"),
+            manifest.replace("owner=22222222-2222-4222-8222-222222222222", "owner=00000000-0000-0000-0000-000000000000")
         ).forEach { assertNull(SharedListManifestV1.decode(it.toByteArray())) }
     }
 

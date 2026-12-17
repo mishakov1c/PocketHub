@@ -81,6 +81,8 @@ internal class SharedListExchangeV1(
 
     suspend fun exchange(): SharedDurableReceiptV1 {
         val current = journal.snapshot()
+        val required = if (current.pending.isEmpty()) SharedListAction.READ else SharedListAction.APPEND
+        guard(current, required)
         val room = current.binding.expectedManifest.room
         val expected = inventory(current)
         val trusted = current.trusted.associateBy { it.name }
@@ -116,6 +118,7 @@ internal class SharedListExchangeV1(
             guard(current, SharedListAction.APPEND)
             when (transport.createOnly(op.filename, next.bytes())) {
                 SharedCreateResultV1.CREATED, SharedCreateResultV1.EXISTS, SharedCreateResultV1.UNKNOWN -> {
+                    guard(current, SharedListAction.APPEND)
                     val received = exactRead(current, op.filename, next.size)
                     check(next.matches(received)) { "Shared publication not confirmed" }
                     found[op.filename] = received
@@ -127,7 +130,7 @@ internal class SharedListExchangeV1(
         for ((name, record) in found)
             check(record.matches(exactRead(current, name, record.size))) { "Shared object changed during exchange" }
         check(inventory(current) == found.keys) { "Shared inventory changed during verification" }
-        guard(current, SharedListAction.READ)
+        guard(current, required)
         val receipt = SharedDurableReceiptV1(current.binding, current.revision, found.values.toList(),
             replica.ordered.mapNotNull { op -> found[op.filename]?.takeIf {
                 it.author != current.binding.actor && it.name !in trusted
