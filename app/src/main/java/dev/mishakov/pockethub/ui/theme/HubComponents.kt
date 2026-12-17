@@ -72,6 +72,10 @@ internal enum class HubIcon(outline: String) {
     EDIT("M4 16l12-12 4 4L8 20H4Zm10-10 4 4"),
     DELETE("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"),
     ADD("M12 5v14M5 12h14"),
+    MORE_VERTICAL("M12 5v.1M12 12v.1M12 19v.1"),
+    CLOUD_CHECK("M6 19a5 5 0 0 1-.9-9.9A7 7 0 0 1 18.6 10a4.5 4.5 0 0 1-.6 9ZM8.8 12.3l2.2 2.2 4.6-4.6"),
+    CLOUD_OFF("M3 3l18 18M8 6a7 7 0 0 1 10.6 4 4.5 4.5 0 0 1 2.8 6.6M16 19H6a5 5 0 0 1-.9-9.9l.4-1"),
+    CLOUD_ALERT("M6 19a5 5 0 0 1-.9-9.9A7 7 0 0 1 18.6 10a4.5 4.5 0 0 1-.6 9ZM12 9v3M12 15v.1"),
     INFO("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-8v.1"),
     VOLUME("M4 9v6h4l5 4V5L8 9H4M16 8.5a5 5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12"),
     VOLUME_OFF("M4 9v6h4l5 4V5L8 9H4M16.5 9.5l5 5m0-5-5 5"),
@@ -100,7 +104,7 @@ internal fun OutlineIcon(
         scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) {
             when (icon) {
                 HubIcon.PLAY -> drawPath(icon.path, color)
-                HubIcon.PAUSE -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
+                HubIcon.PAUSE, HubIcon.MORE_VERTICAL -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
                 else -> drawPath(icon.path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }

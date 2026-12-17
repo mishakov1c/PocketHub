@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.workout.IncompleteWorkoutHistory
 import dev.mishakov.pockethub.workout.JournalFull
 import dev.mishakov.pockethub.workout.WorkoutChanged
@@ -42,12 +42,17 @@ import dev.mishakov.pockethub.workout.WorkoutReport
 import dev.mishakov.pockethub.workout.WorkoutSyncStatus
 import dev.mishakov.pockethub.workout.workoutCloud
 import dev.mishakov.pockethub.workout.workoutRecord
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private fun workoutSyncError(failure: Exception) = when (failure) {
     is WorkoutDisconnected -> "Проверьте подключение в «Настройки → Синхронизация», затем включите обмен дневника отдельно."
+    is UnknownHostException, is NoRouteToHostException, is ConnectException ->
+        "Не удалось подключиться к облаку. Проверьте сеть и повторите."
     is WorkoutChanged -> "Данные изменились. Обновите список и повторите выбор."
     is IncompleteWorkoutHistory -> "История в облаке неполная или изменилась. Проверьте папку и повторите."
     is JournalFull -> "Недостаточно места в дневнике. Исходные данные сохранены."
@@ -59,7 +64,10 @@ private fun workoutSyncError(failure: Exception) = when (failure) {
 @Composable
 internal fun WorkoutSyncPanel(
     moduleEnabled: Boolean,
+    lastExchange: MutableState<Long?>,
     refresh: Int = 0,
+    controlsEnabled: Boolean = true,
+    onSettings: (() -> Unit)? = null,
     onReload: (suspend () -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -74,98 +82,136 @@ internal fun WorkoutSyncPanel(
     var message by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
 
+    var unavailable by remember { mutableStateOf(false) }
+    var completed by remember(refresh) { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+
+    fun failure(error: Exception) {
+        failed = true
+        unavailable = error is WorkoutDisconnected || error is UnknownHostException ||
+            error is NoRouteToHostException || error is ConnectException
+        message = workoutSyncError(error)
+    }
+
     suspend fun perform(action: suspend () -> WorkoutReport?) {
         if (busy) return
         busy = true
+        completed = false
         failed = false
         message = null
         try {
-            val result = action()
-            if (result != null) {
-                conflicts = result.conflicts
-                message = "Получено: " + result.received + " · Отправлено: " + result.sent
+            // Even a failed pass can have applied local changes. Reload as before, but
+            // don't display a receipt until both the exchange and the reload succeeded.
+            val report = try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failure(error)
+                conflicts = emptyList()
+                null
+            }
+            if (report != null) {
+                conflicts = report.conflicts
+                message = "Получено: " + report.received + " · Отправлено: " + report.sent
+            }
+            val current = cloud.status()
+            state = current
+            onReload?.invoke()
+            if (!current.enabled) lastExchange.value = null
+            if (report != null && report.conflicts.isEmpty() && current.enabled &&
+                current.pending == 0 && current.conflicts == 0) {
+                lastExchange.value = System.currentTimeMillis()
+                completed = true
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failed = true
-            message = workoutSyncError(error)
-            conflicts = emptyList()
+            failure(error)
         } finally {
             busy = false
         }
-        try {
-            state = cloud.status()
-            onReload?.invoke()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            failed = true
-            message = workoutSyncError(error)
-        }
     }
 
+    // Keep this outside the dialog. Tapping the cloud must not start or cancel an exchange.
     LaunchedEffect(cloud, refresh, moduleEnabled) {
         try {
             state = cloud.status()
+            if (state?.enabled != true) lastExchange.value = null
             if (!settings && moduleEnabled && state?.enabled == true) perform { cloud.synchronize() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failed = true
-            message = workoutSyncError(error)
+            failure(error)
+        }
+    }
+
+    fun chooseConflict() {
+        if (conflicts.isNotEmpty()) choosing = true else scope.launch {
+            perform { cloud.synchronize() }
+            choosing = conflicts.isNotEmpty()
         }
     }
 
     val enabled = state?.enabled == true
-    if (!settings && !enabled && message == null) return
-    val content = if (settings) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)
-    Column(content, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (settings) {
-            Row(
-                Modifier.fillMaxWidth().testTag("workout-sync-toggle")
-                    .toggleable(value = enabled, enabled = !busy && state != null && (moduleEnabled || enabled),
-                        role = Role.Switch) { next ->
-                        scope.launch {
-                            perform {
-                                if (next) preview = cloud.preview() else {
-                                    cloud.disable()
-                                    conflicts = emptyList()
-                                    message = "Обмен выключен. На телефоне и в облаке данные останутся."
-                                }
-                                null
-                            }
-                        }
-                    }.heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Синхронизация дневника", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Switch(checked = enabled, onCheckedChange = null, enabled = !busy && (moduleEnabled || enabled))
-            }
-            Text(when {
-                !moduleEnabled -> "Для обмена включите дневник. Пока он скрыт, обмен приостановлен."
-                enabled -> "Обмен при открытии дневника и после изменений. Резервная копия напоминаний дневник не включает."
-                else -> "По умолчанию записи только на телефоне. Для обмена используется отдельная папка выбранного облака."
-            }, style = MaterialTheme.typography.bodySmall)
+    val count = state?.conflicts ?: 0
+    if (!settings) {
+        val status = when {
+            busy -> JournalCloud.RUNNING
+            failed -> if (unavailable) JournalCloud.UNAVAILABLE else JournalCloud.ERROR
+            state == null -> JournalCloud.CHECKING
+            !enabled || !moduleEnabled -> JournalCloud.OFF
+            count > 0 -> JournalCloud.CONFLICT
+            (state?.pending ?: 0) > 0 -> JournalCloud.PENDING
+            completed -> JournalCloud.DONE
+            else -> JournalCloud.CHECKING
         }
+        WorkoutCloudButton(status, controlsEnabled) { details = true }
+        if (details && !choosing) WorkoutCloudDetails(
+            status, lastExchange.value, message, count,
+            canRefresh = controlsEnabled && !busy && enabled && moduleEnabled,
+            onRefresh = { scope.launch { perform { cloud.synchronize() } } },
+            onConflict = ::chooseConflict,
+            onSettings = { details = false; requireNotNull(onSettings).invoke() },
+            onDismiss = { details = false }
+        )
+    } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().testTag("workout-sync-toggle")
+                .toggleable(value = enabled, enabled = !busy && state != null && (moduleEnabled || enabled),
+                    role = Role.Switch) { next ->
+                    scope.launch {
+                        perform {
+                            if (next) preview = cloud.preview() else {
+                                cloud.disable()
+                                conflicts = emptyList()
+                                message = "Обмен выключен. На телефоне и в облаке данные останутся."
+                            }
+                            null
+                        }
+                    }
+                }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Синхронизация дневника", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Switch(checked = enabled, onCheckedChange = null, enabled = !busy && (moduleEnabled || enabled))
+        }
+        Text(when {
+            !moduleEnabled -> "Для обмена включите дневник. Пока он скрыт, обмен приостановлен."
+            enabled -> "Обмен при открытии дневника и после изменений. Резервная копия напоминаний дневник не включает."
+            else -> "По умолчанию записи только на телефоне. Для обмена используется отдельная папка выбранного облака."
+        }, style = MaterialTheme.typography.bodySmall)
         if (enabled && moduleEnabled) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val count = state?.conflicts ?: 0
                 Column(Modifier.weight(1f)) {
                     if (count > 0) TextButton(
                         enabled = !busy, modifier = Modifier.testTag("workout-conflicts"),
-                        onClick = {
-                            if (conflicts.isNotEmpty()) choosing = true else scope.launch {
-                                perform { cloud.synchronize() }
-                                choosing = conflicts.isNotEmpty()
-                            }
-                        }
+                        onClick = ::chooseConflict
                     ) { Text("Конфликты: " + count, color = MaterialTheme.colorScheme.error) }
-                    else if (!settings) Text("Облако", style = MaterialTheme.typography.labelLarge)
                 }
                 TextButton(enabled = !busy, onClick = { scope.launch { perform { cloud.synchronize() } } },
                     modifier = Modifier.testTag("workout-sync-now")) {
-                    Text(if (settings) "Синхронизировать" else "Обновить")
+                    Text("Синхронизировать")
                 }
             }
         }

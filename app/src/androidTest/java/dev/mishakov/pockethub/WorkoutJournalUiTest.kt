@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -45,6 +49,10 @@ import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.WorkoutDirectory
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
 import dev.mishakov.pockethub.ui.workout.WorkoutHistoryHeader
+import dev.mishakov.pockethub.ui.workout.WorkoutCloudButton
+import dev.mishakov.pockethub.ui.workout.JournalCloud
+import dev.mishakov.pockethub.ui.workout.WorkoutScreen
+import dev.mishakov.pockethub.ui.workout.workoutCount
 import dev.mishakov.pockethub.workout.MAX_WORKOUT_SETS
 import dev.mishakov.pockethub.workout.WorkoutBinding
 import dev.mishakov.pockethub.workout.WorkoutCloud
@@ -56,6 +64,10 @@ import dev.mishakov.pockethub.workout.WorkoutRow
 import dev.mishakov.pockethub.workout.StandardExercise
 import dev.mishakov.pockethub.workout.WorkoutStore
 import java.io.File
+import java.net.UnknownHostException
+import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -121,6 +133,8 @@ class WorkoutJournalUiTest {
                 toggleModule(true)
                 openJournal()
                 tag("workout-empty").assertIsDisplayed()
+                tag("workout-count").assertTextEquals("0 тренировок")
+                tag("workout-exercise-identity").assertDoesNotExist()
                 tag("workout-new").performClick()
                 tag("workout-copy").assertDoesNotExist()
                 tag("workout-save").performClick()
@@ -173,6 +187,7 @@ class WorkoutJournalUiTest {
                 tag("workout-save").performClick()
                 waitFor("workout-open-0")
                 compose.onNodeWithText("Движение А: 15").assertExists()
+                tag("workout-count").assertTextEquals("2 тренировки")
                 capture("workout-history")
                 tag("workout-delete-0").performClick()
                 compose.onNodeWithText("Отмена").performClick()
@@ -182,6 +197,7 @@ class WorkoutJournalUiTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(hasText("Движение А: 15")).fetchSemanticsNodes().isEmpty()
                 }
+                tag("workout-count").assertTextEquals("1 тренировка")
                 back()
                 toggleModule(false)
                 compose.onNodeWithText("Дневник тренировок").assertDoesNotExist()
@@ -411,8 +427,11 @@ class WorkoutJournalUiTest {
                     PocketHubTheme {
                         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
                             Column(Modifier.width(280.dp).padding(top = 40.dp)) {
-                                WorkoutHistoryHeader("Дневник тренировок", "Дневник", "Облако", true, {}) { taps++ }
-                                WorkoutHistoryHeader("Workout journal", "Journal", "Cloud", true, {}) { taps++ }
+                                for (title in listOf("Дневник тренировок", "Workout journal")) {
+                                    WorkoutHistoryHeader(title, true, {}, {}) {
+                                        WorkoutCloudButton(JournalCloud.OFF, true) { taps++ }
+                                    }
+                                }
                             }
                         }
                     }
@@ -421,12 +440,94 @@ class WorkoutJournalUiTest {
             for (name in listOf("Дневник тренировок", "Workout journal")) {
                 compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, name)).assertIsDisplayed()
             }
-            compose.onNodeWithText("Дневник").assertIsDisplayed()
-            compose.onNodeWithText("Journal").assertIsDisplayed()
-            compose.onNodeWithText("Облако").assertIsDisplayed().performClick()
-            compose.onNodeWithText("Cloud").assertIsDisplayed().performClick()
+            for ((index, name) in listOf("Дневник тренировок", "Workout journal").withIndex()) {
+                val title = compose.onNodeWithText(name).assertIsDisplayed().fetchSemanticsNode()
+                val layouts = mutableListOf<TextLayoutResult>()
+                val measure = title.config[SemanticsActions.GetTextLayoutResult]
+                compose.runOnIdle { assertTrue(measure.action!!.invoke(layouts)) }
+                assertFalse(layouts.single().hasVisualOverflow)
+                compose.onAllNodes(hasTestTag("workout-cloud"))[index].assertIsDisplayed().performClick()
+            }
+            compose.onNodeWithText("Облако").assertDoesNotExist()
+            compose.onNodeWithText("Cloud").assertDoesNotExist()
             compose.waitForIdle()
             assertEquals(2, taps)
+        }
+    }
+
+    private fun awaitCloud(label: String) {
+        val badge = hasTestTag("workout-cloud") and SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, label)
+        compose.waitUntil(10_000) { compose.onAllNodes(badge).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test fun compactHistoryKeepsFullTitleAndTouchTargetsInBothThemesAndLargeText() {
+        val file = File(app.noBackupFilesDir, "workouts-v1.json")
+        assertFalse(file.exists())
+        assertFalse(PocketHubModule.isEnabled(app, PocketHubModule.WORKOUT))
+        assertEquals("11 тренировок", workoutCount(11))
+        assertEquals("21 тренировка", workoutCount(21))
+        assertEquals("102 тренировки", workoutCount(102))
+        try {
+            val store = WorkoutStore(app)
+            runBlocking {
+                for (day in listOf(14, 17)) store.save(WorkoutDraft(localDate = LocalDate.of(2026, 12, day),
+                    rows = listOf(
+                        WorkoutRow("Отжимания", listOf("8", "7", "7")),
+                        WorkoutRow("Подтягивания", listOf("2", "2", "1")),
+                        WorkoutRow("Приседания", listOf("12", "10", "8"), weightsBySet = listOf("8", "12", "16"))
+                    )))
+            }
+            val mode = mutableStateOf(false to 1f)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        val (dark, scale) = mode.value
+                        PocketHubTheme(dark = dark) {
+                            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                                WorkoutScreen(onBack = {})
+                            }
+                        }
+                    }
+                }
+                waitFor("workout-new")
+                awaitCloud("Синхронизация выключена")
+                for ((dark, scale) in listOf(false to 1f, true to 1f, false to 1.6f, true to 2f)) {
+                    compose.runOnIdle { mode.value = dark to scale }
+                    compose.waitForIdle()
+                    val title = tag("workout-heading").assertIsDisplayed().assertTextEquals("Дневник тренировок")
+                        .fetchSemanticsNode()
+                    val result = mutableListOf<TextLayoutResult>()
+                    val measure = title.config[SemanticsActions.GetTextLayoutResult]
+                    compose.runOnIdle { assertTrue(measure.action!!.invoke(result)) }
+                    assertFalse(result.single().hasVisualOverflow)
+                    val cloud = tag("workout-cloud").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    val menu = tag("workout-more").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    val add = tag("workout-new").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue(cloud.right <= menu.left)
+                    assertTrue(title.boundsInRoot.right <= cloud.left || title.boundsInRoot.top >= cloud.bottom)
+                    assertTrue(title.boundsInRoot.bottom <= add.top)
+                    val min = (48 * app.resources.displayMetrics.density + 0.5f).toInt()
+                    assertTrue(cloud.width >= min && cloud.height >= min && menu.width >= min && menu.height >= min)
+                    tag("workout-count").assertIsDisplayed().assertTextEquals("2 тренировки")
+                    tag("workout-open-0").assertIsDisplayed()
+                    tag("workout-sync-now").assertDoesNotExist()
+                    tag("workout-sync-message").assertDoesNotExist()
+                    tag("workout-exercise-identity").assertDoesNotExist()
+                    val theme = if (dark) "dark" else "light"
+                    capture(if (scale == 1f) "workout-history-$theme" else "workout-large-$theme")
+                }
+                tag("workout-cloud").performClick()
+                tag("workout-sync-now").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+                tag("workout-cloud-settings").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithContentDescription("Закрыть").performScrollTo().performClick()
+                tag("workout-more").performClick()
+                tag("workout-exercise-identity").assertIsDisplayed()
+                capture("workout-more-large")
+            }
+        } finally {
+            finishSyntheticRun()
+            if (file.exists()) assertTrue(file.delete())
         }
     }
 
@@ -444,11 +545,15 @@ class WorkoutJournalUiTest {
         val files = java.util.concurrent.ConcurrentHashMap<String, String>()
         files[filename] = """{"schemaVersion":1,"spaceId":"$space","eventId":"$event","workoutId":"$workout","parents":[],"workout":{"id":"$workout","localDate":"2026-02-01","updatedAtUtc":"2026-02-01T04:05:06Z","entries":[{"exerciseId":"00000000-0000-4000-8000-000000000003","nameAtTime":"С устройства Б","sets":[{"reps":4,"weightGrams":null}]}],"restSeconds":90}}"""
         val reads = java.util.concurrent.atomic.AtomicInteger()
+        val pause = AtomicReference<CompletableDeferred<Unit>?>(null)
+        val failure = AtomicReference<Exception?>(null)
         val parent = object : ImmutableObjectStore {
             override suspend fun listNames(): List<String> = error("No reminder listing")
             override suspend fun createIfAbsent(name: String, content: String): Unit = error("No writes to parent")
             override suspend fun read(name: String): String {
                 reads.incrementAndGet()
+                pause.get()?.await()
+                failure.get()?.let { throw it }
                 assertEquals(SyncSpaceIdentity.OBJECT_NAME, name)
                 return SyncSpaceIdentity(space).encode()
             }
@@ -475,8 +580,14 @@ class WorkoutJournalUiTest {
                 toggleModule(true)
                 openJournal()
                 tag("workout-sync-now").assertDoesNotExist()
+                awaitCloud("Синхронизация выключена")
+                tag("workout-cloud").performClick()
+                tag("workout-cloud-status").assertTextEquals("Синхронизация выключена")
+                tag("workout-last-sync").assertDoesNotExist()
+                tag("workout-sync-now").assertIsNotEnabled()
                 assertEquals(0, reads.get())
-                tag("workout-cloud-settings").performClick()
+                capture("workout-cloud-off")
+                tag("workout-cloud-settings").performScrollTo().performClick()
                 fun toggle() = tag("workout-sync-toggle").performScrollTo()
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(hasTestTag("workout-sync-toggle")).fetchSemanticsNodes()
@@ -493,6 +604,14 @@ class WorkoutJournalUiTest {
                 waitFor("workout-conflicts")
                 toggle().assertIsOn()
                 assertEquals(2, files.size)
+                back()
+                waitFor("workout-new")
+                awaitCloud("Нужно выбрать версию")
+                tag("workout-cloud").performClick()
+                tag("workout-last-sync").assertDoesNotExist()
+                tag("workout-conflicts").performScrollTo().assertIsDisplayed()
+                tag("workout-cloud-settings").performScrollTo().performClick()
+                waitFor("workout-conflicts")
                 tag("workout-conflicts").performScrollTo().performClick()
                 waitFor("workout-variant-0")
                 tag("workout-variant-0").performScrollTo().performClick()
@@ -504,8 +623,50 @@ class WorkoutJournalUiTest {
                 assertEquals(1, runBlocking { local.load() }.size)
                 back()
                 waitFor("workout-new")
-                waitFor("workout-sync-now")
-                tag("workout-cloud-settings").performClick()
+                awaitCloud("Синхронизация завершена")
+                val initialReads = reads.get()
+                tag("workout-cloud").performClick()
+                tag("workout-last-sync").assertIsDisplayed()
+                tag("workout-cloud-status").assertTextEquals("Синхронизация завершена")
+                assertEquals(initialReads, reads.get())
+                capture("workout-cloud-ok")
+                val gate = CompletableDeferred<Unit>()
+                pause.set(gate)
+                try {
+                    tag("workout-sync-now").performScrollTo().performClick()
+                    awaitCloud("Идёт синхронизация…")
+                    tag("workout-sync-now").assertIsNotEnabled()
+                    tag("workout-cloud-status").assertTextEquals("Идёт синхронизация…")
+                    capture("workout-cloud-running")
+                    compose.onNodeWithContentDescription("Закрыть").performClick()
+                    awaitCloud("Идёт синхронизация…")
+                    compose.waitUntil(10_000) { reads.get() > initialReads }
+                    tag("workout-cloud").performClick()
+                    assertEquals(initialReads + 1, reads.get())
+                    tag("workout-sync-now").assertIsNotEnabled()
+                } finally {
+                    pause.set(null)
+                    gate.complete(Unit)
+                }
+                awaitCloud("Синхронизация завершена")
+                val receipt = tag("workout-last-sync").fetchSemanticsNode().config[SemanticsProperties.Text]
+                failure.set(UnknownHostException("synthetic-offline"))
+                tag("workout-sync-now").performScrollTo().performClick()
+                awaitCloud("Облако недоступно")
+                tag("workout-cloud-status").assertTextEquals("Облако недоступно")
+                tag("workout-sync-message").assertTextEquals("Не удалось подключиться к облаку. Проверьте сеть и повторите.")
+                capture("workout-cloud-unavailable")
+                failure.set(IllegalArgumentException("synthetic-private-value"))
+                tag("workout-sync-now").performScrollTo().performClick()
+                awaitCloud("Ошибка синхронизации")
+                tag("workout-sync-message").assertTextEquals("Проверьте формат и размер данных в облаке. Обмен остановлен.")
+                assertEquals(receipt, tag("workout-last-sync").fetchSemanticsNode().config[SemanticsProperties.Text])
+                capture("workout-cloud-error")
+                failure.set(null)
+                tag("workout-sync-now").performScrollTo().performClick()
+                awaitCloud("Синхронизация завершена")
+                tag("workout-cloud-settings").performScrollTo().performClick()
+                waitFor("workout-sync-toggle")
                 waitFor("workout-sync-now")
                 toggle().assertIsOn().performClick()
                 compose.waitUntil(10_000) {
@@ -564,7 +725,9 @@ class WorkoutJournalUiTest {
                 val records = runBlocking { WorkoutStore(app).load() }
                 assertEquals(setOf(legacy, canonical), records.map { it.entries.single().exerciseId.toString() }.toSet())
 
-                tag("workout-exercise-identity").performClick()
+                tag("workout-exercise-identity").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Меню дневника").performClick()
+                tag("workout-exercise-identity").assertIsDisplayed().performClick()
                 waitFor("workout-exercise-identity-panel")
                 val list = tag("workout-exercise-identity-panel")
                 val source = "workout-exercise-identity-" + legacy

@@ -92,6 +92,8 @@ def main(previous, candidate, candidate_version="0.50.0-beta.21", candidate_code
     tap(find_visible("Убрать подход № 2", partial=True))
     tap(find_visible("Сохранить"))
     history("CITest: 7 / 11 · 2 кг")
+    if int(candidate_code) >= 40:
+        tap(find_visible("Меню дневника"))
     tap(find_visible("Связи упражнений"))
     tap(find_visible("CITest ·", partial=True))
     tap(find_visible("Отжимания ·", partial=True))
@@ -106,6 +108,8 @@ def main(previous, candidate, candidate_version="0.50.0-beta.21", candidate_code
     else:
         launch_journal()
     history("CITest: 7 / 11 · 2 кг")
+    if int(candidate_code) >= 40:
+        tap(find_visible("Меню дневника"))
     tap(find_visible("Связи упражнений"))
     find_visible("→ Отжимания", partial=True)
     print(f"PASS: actual signed public beta.21 → {candidate_version} retained profile and voice setting; set removal and exact alias persisted after a cold restart.")

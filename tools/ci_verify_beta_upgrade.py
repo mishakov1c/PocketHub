@@ -135,6 +135,27 @@ def workout_fields(nodes):
     return sorted(fields, key=lambda x: tuple(map(int, re.findall(r"\d+", x.attrib["bounds"])))[1::-1])
 
 
+def verify_diary_controls():
+    """Check both new routes on the upgraded, opt-out synthetic diary (not a real account)."""
+    def item(text):
+        return wait_for_ui(lambda nodes: label(nodes, text))
+
+    item("1 тренировка")
+    tap(item("Облако дневника"))
+    item("Синхронизация выключена")
+    item("Обновить")
+    tap(item("Настройки облака"))
+    item("Синхронизация дневника")
+    back()
+    item("Записать тренировку")
+    tap(item("Меню дневника"))
+    tap(item("Связи упражнений"))
+    item("Упражнения из дневника")
+    back()
+    item("1 тренировка")
+    print("PASS: journal count, cloud details, settings and exercise links after in-place upgrade")
+
+
 def verify_workout():
     # Check the on-disk record through the actual history and editor, not just the module toggle.
     expected = "CITest: 7 · 2 кг"
@@ -436,6 +457,8 @@ if __name__ == "__main__":
         adb("shell", "am", "force-stop", PACKAGE)
         adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/dev.mishakov.pockethub.MainActivity")
         open_journal()
+        if int(candidate_code) >= 40 or os.environ.get("GITHUB_REF_NAME") == "feature/diary-compact-header":
+            verify_diary_controls()
         verify_workout()
         print(f"Non-empty journal retained through signed {previous_version} -> {candidate_version}")
     if int(previous_code) >= 28:
