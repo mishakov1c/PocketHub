@@ -20,6 +20,7 @@ import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
+import dev.mishakov.pockethub.ui.shopping.ShoppingScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
 import dev.mishakov.pockethub.ui.wallet.WalletScreen
@@ -61,6 +62,7 @@ internal fun PocketHubNavHost(
         PocketHubDestination.Home -> {
             val walletEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WALLET) }
             val workoutEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT) }
+            val shoppingEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING) }
             val rows by repository.reminders.collectAsState(initial = null)
             HomeScreen(
                 rows = rows,
@@ -73,6 +75,7 @@ internal fun PocketHubNavHost(
                 onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },
                 onOpenTimers = { navigation.navigate(PocketHubDestination.Timers(it)) },
                 onOpenWallet = if (walletEnabled) ({ navigation.navigate(PocketHubDestination.Wallet) }) else null,
+                onOpenShopping = if (shoppingEnabled) ({ navigation.navigate(PocketHubDestination.Shopping) }) else null,
                 onOpenWorkout = if (workoutEnabled) ({ navigation.navigate(PocketHubDestination.Workout) }) else null,
                 onToggleTimer = { toggleTimer(context, it) },
                 onOpenSettings = { navigation.navigate(PocketHubDestination.Settings) }
@@ -109,6 +112,14 @@ internal fun PocketHubNavHost(
         PocketHubDestination.Wallet -> {
             if (PocketHubModule.isEnabled(context, PocketHubModule.WALLET)) {
                 WalletScreen(onBack = { navigation.back() })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
+
+        PocketHubDestination.Shopping -> {
+            if (PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING)) {
+                ShoppingScreen(onBack = { navigation.back() })
             } else {
                 LaunchedEffect(navigation) { navigation.back() }
             }

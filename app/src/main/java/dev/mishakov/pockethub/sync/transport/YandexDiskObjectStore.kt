@@ -16,13 +16,14 @@ internal class YandexDiskObjectStore(
     private val http: SyncHttp = OkHttpSyncHttp(),
     private val journal: Boolean = false,
     private val wallet: WalletArea? = null,
-    private val aliases: Boolean = false
+    private val aliases: Boolean = false,
+    private val shopping: ShoppingObjectPolicy? = null
 ) : WalletConditionalDirectory {
     private val auth = "OAuth $token"
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
     init {
-        require(listOf(journal, wallet != null, aliases).count { it } <= 1)
+        require(listOf(journal, wallet != null, aliases, shopping != null).count { it } <= 1)
         require(folder.startsWith("disk:/") && !folder.endsWith("/") && folder.length > 6)
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
@@ -30,12 +31,12 @@ internal class YandexDiskObjectStore(
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal || wallet != null || aliases)
+        require(journal || wallet != null || aliases || shopping != null)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal || wallet != null || aliases)
+        require(journal || wallet != null || aliases || shopping != null)
         val url = base.newBuilder().addQueryParameter("path", folder).build()
         http.request("PUT", url, auth, body = "").expect(201, 409)
     }
@@ -59,8 +60,8 @@ internal class YandexDiskObjectStore(
             val items = embedded.getJSONArray("items")
             val total = embedded.getInt("total")
             require(total >= 0 && items.length() <= 100)
-            if (journal || wallet != null || aliases) {
-                val limit = wallet?.let { it.limit + 1 } ?: if (aliases) dev.mishakov.pockethub.workout.MAX_ALIAS_FILES else dev.mishakov.pockethub.workout.EVENT_LIMIT
+            if (journal || wallet != null || aliases || shopping != null) {
+                val limit = wallet?.let { it.limit + 1 } ?: shopping?.limit ?: if (aliases) dev.mishakov.pockethub.workout.MAX_ALIAS_FILES else dev.mishakov.pockethub.workout.EVENT_LIMIT
                 require(total <= limit && offset + items.length() <= total)
                 require(firstTotal == null || firstTotal == total)
                 firstTotal = total
@@ -68,9 +69,10 @@ internal class YandexDiskObjectStore(
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
-                if (journal || wallet != null || aliases) require(seen.add(name))
+                if (journal || wallet != null || aliases || shopping != null) require(seen.add(name))
                 if (wallet != null) require(wallet.allowsFile(name))
-                if (wallet != null || inventoryObject(name, journal, aliases)) {
+                if (shopping != null) require(shopping.accepts(name))
+                if (wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
                     require(item.getString("type") == "file")
                     names.add(name)
                 }
@@ -108,7 +110,7 @@ internal class YandexDiskObjectStore(
         parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(wallet?.allowsFile(name) ?: acceptsCloudObject(name, journal, aliases))
+        require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }

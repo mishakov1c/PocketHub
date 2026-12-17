@@ -33,11 +33,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
@@ -67,6 +69,7 @@ private enum class SettingsSection(val tag: String, val title: String, val subti
     TIMERS("timers", "Таймеры", "Включение и звук", HubIcon.TIMER),
     WORKOUT("workout", "Дневник тренировок", "Включение и хранение записей", HubIcon.DUMBBELL),
     WALLET("wallet", "Кошелёк", "Карты со штрихкодами и QR", HubIcon.WALLET),
+    SHOPPING("shopping", "Списки", "Личные списки", HubIcon.BASKET),
     ABOUT("about", "О приложении", "Обновления и перенос данных", HubIcon.INFO)
 }
 
@@ -91,7 +94,9 @@ internal fun SettingsScreen(
 
     Scaffold { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
-            HubHeader(section?.title ?: "Настройки", onBack = ::back)
+            val heading = if (section == SettingsSection.SHOPPING) stringResource(R.string.shopping_title)
+                else section?.title ?: "Настройки"
+            HubHeader(heading, onBack = ::back)
             // Keep the header accessible and avoid inheriting another section's scroll position.
             key(section) {
                 val scroll = if (section == null) menuScroll else rememberScrollState()
@@ -106,6 +111,7 @@ internal fun SettingsScreen(
                         SettingsSection.TIMERS -> TimerSettings(timersEnabled, activeTimerCount, onTimersEnabledChange)
                         SettingsSection.WORKOUT -> WorkoutSettings()
                         SettingsSection.WALLET -> WalletSettings()
+                        SettingsSection.SHOPPING -> ShoppingSettings()
                         SettingsSection.ABOUT -> {
                             UpdatePanel(updates, versionName, permissionRevision)
                             BackupPanel(onDataRestored)
@@ -148,10 +154,12 @@ private fun SettingsMenu(onOpen: (SettingsSection) -> Unit) {
                 ) {
                     HubIconTile(item.icon)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                        val shopping = item == SettingsSection.SHOPPING
+                        Text(if (shopping) stringResource(R.string.shopping_title) else item.title,
+                            style = MaterialTheme.typography.titleMedium)
                         val sync = item == SettingsSection.SYNC
                         Text(
-                            if (sync) syncSubtitle else item.subtitle,
+                            if (sync) syncSubtitle else if (shopping) stringResource(R.string.shopping_subtitle) else item.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (sync && conflicts > 0) MaterialTheme.colorScheme.error
                                 else MaterialTheme.colorScheme.onSurfaceVariant
@@ -187,6 +195,29 @@ private fun WorkoutSettings() {
                 "По умолчанию записи остаются на телефоне. Для синхронизации нажмите значок облака в дневнике и выберите «Настройки облака». В резервную копию напоминаний тренировки не входят.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun ShoppingSettings() {
+    val context = LocalContext.current
+    val module = PocketHubModule.SHOPPING
+    var enabled by remember(context) { mutableStateOf(PocketHubModule.isEnabled(context, module)) }
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Row(
+                Modifier.fillMaxWidth().testTag("settings-shopping-enabled")
+                    .toggleable(value = enabled, role = Role.Switch) { value ->
+                        PocketHubModule.setEnabled(context, module, value)
+                        enabled = PocketHubModule.isEnabled(context, module)
+                    }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.shopping_enable), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            Text(stringResource(R.string.shopping_private), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
