@@ -40,6 +40,7 @@ internal data class ShoppingPreview(
 internal class ShoppingCloud(
     private val disk: ShoppingLocal,
     private val pending: () -> Unit = {},
+    private val enrolled: () -> Unit = {},
     private val endpoint: suspend (Boolean) -> ShoppingEndpoint?
 ) {
     private companion object { val gate = Mutex() }
@@ -99,6 +100,7 @@ internal class ShoppingCloud(
         ep.remote.prove(create = before.history?.confirmed.orEmpty().isEmpty())
         if (!ep.current()) throw ShoppingAccountChanged()
         disk.compareAndSet(before, preview.staged)
+        enrolled()
         pending()
         exchange(ep)
     }
@@ -111,6 +113,25 @@ internal class ShoppingCloud(
     suspend fun sync(): ShoppingLocalState = locked {
         val before = disk.read()
         if (before.history?.active != true) before else exchange(connection(before))
+    }
+
+    /** Reconcile the platform schedule without contacting any cloud endpoint. */
+    suspend fun verifyPullBinding() {
+        val before = disk.read()
+        if (before.history?.active != true) throw ShoppingNotConnected()
+        connection(before)
+    }
+
+    /** An incoming wake never sends the outgoing queue or runs a provider write probe. */
+    suspend fun pull(): ShoppingLocalState = locked {
+        val before = disk.read()
+        val history = before.history
+        if (history?.active != true) return@locked before
+        val ep = connection(before)
+        val (_, incoming) = inventory(ep, history)
+        val result = merge(before, history, incoming)
+        if (!ep.current()) throw ShoppingAccountChanged()
+        disk.compareAndSet(before, result)
     }
 
     suspend fun choose(entity: ShoppingEntity, heads: List<String>, field: ShoppingField, choice: String?, delete: Boolean? = null): ShoppingLocalState = locked {
@@ -178,7 +199,11 @@ private fun shoppingAccount(space: String, device: String, config: SyncConfig, e
 
 internal fun shoppingCloud(context: Context, disk: ShoppingLocal): ShoppingCloud {
     val app = context.applicationContext
-    return ShoppingCloud(disk, pending = { ShoppingSyncScheduler.request(app, pendingOnly = true) }) resolve@{ create ->
+    return ShoppingCloud(
+        disk,
+        pending = { ShoppingSyncScheduler.request(app, pendingOnly = true) },
+        enrolled = { ShoppingPullScheduler.ensure(app) }
+    ) resolve@{ create ->
         if (!PocketHubModule.isEnabled(app, PocketHubModule.SHOPPING)) return@resolve null
         val dao = ReminderDatabase.getInstance(app).syncDao()
         val space = dao.connection()?.spaceId ?: return@resolve null

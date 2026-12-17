@@ -28,6 +28,7 @@ class HubApplication : Application() {
             val cm = getSystemService(ConnectivityManager::class.java)
             // The persisted job resumes pending work even if this process never observes the network.
             dev.mishakov.pockethub.shopping.ShoppingSyncScheduler.request(app, pendingOnly = true)
+            dev.mishakov.pockethub.shopping.ShoppingPullScheduler.reconcile(app)
             if (cm != null) {
                 val initial = cm.activeNetwork
                 var first = true

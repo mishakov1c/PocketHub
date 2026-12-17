@@ -328,7 +328,11 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             TextButton(onClick = { cloudAction { state = cloud.sync() } }) {
                                 Text(stringResource(R.string.shopping_sync_now))
                             }
-                            TextButton(onClick = { cloudAction { state = cloud.disable(); if (transfer == null) ShoppingSyncScheduler.cancel(context) } },
+                            TextButton(onClick = { cloudAction { state = cloud.disable()
+                                if (transfer == null) {
+                                    ShoppingSyncScheduler.cancel(context)
+                                    ShoppingPullScheduler.cancel(context)
+                                } } },
                                 modifier = Modifier.testTag("shopping-disable-cloud")) {
                                 Text(stringResource(R.string.shopping_pause))
                             }

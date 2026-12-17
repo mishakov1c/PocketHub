@@ -23,6 +23,7 @@ class ShoppingCloudTest {
         var failAfterUpload = false
         var offline = false
         var uploads = 0
+        var probes = 0
         var afterUpload: () -> Unit = {}
         override suspend fun list(): List<String>? {
             check(!offline)
@@ -30,6 +31,7 @@ class ShoppingCloudTest {
         }
         override suspend fun read(name: String) = docs.getValue(name)
         override suspend fun prove(create: Boolean) {
+            probes++
             if (unsafe) throw ShoppingCreateOnlyUnverified()
             if (!exists && !create) error("Missing folder")
             exists = true
@@ -112,6 +114,32 @@ class ShoppingCloudTest {
         assertEquals(oldUploads + 1, remote.uploads)
         assertEquals(2, disk.read().history!!.pending)
         assertEquals(2, disk.read().lists.single().items.size)
+    }
+
+    @Test fun pullDoesNotProbeOrUploadPendingEditsAndRejectsAChangedBinding() = runBlocking<Unit> {
+        val disk = local()
+        disk.mutate { it.copy(lists = listOf(ShoppingLocalList(title = "Personal list"))) }
+        val remote = Remote()
+        var epoch = "a".repeat(64)
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, epoch, remote) }
+        cloud.enable(cloud.preview())
+        disk.mutate { old ->
+            old.copy(lists = old.lists.map { it.copy(items = listOf(ShoppingLocalItem(title = "Local draft"))) })
+        }
+        val uploads = remote.uploads
+        val probes = remote.probes
+        val pulled = cloud.pull()
+        assertEquals(uploads, remote.uploads)
+        assertEquals(probes, remote.probes)
+        assertEquals(1, pulled.history!!.pending)
+        assertEquals("Local draft", pulled.lists.single().items.single().title)
+
+        epoch = "b".repeat(64)
+        assertTrue(runCatching { cloud.pull() }.exceptionOrNull() is ShoppingAccountChanged)
+        assertEquals(pulled, disk.read())
+        cloud.disable()
+        assertFalse(cloud.pull().history!!.active)
+        assertEquals(uploads, remote.uploads)
     }
 
     @Test fun realAndroidOutboxProducesPortableOrderedOperations() = runBlocking<Unit> {

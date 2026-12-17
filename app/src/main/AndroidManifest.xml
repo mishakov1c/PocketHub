@@ -101,6 +101,7 @@
             </intent-filter>
         </receiver>
         <service android:name=".wallet.WalletTransferJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <service android:name=".shopping.ShoppingPullJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".shopping.ShoppingSyncJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".sync.ReminderSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
     </application>

@@ -25,6 +25,35 @@ class ShoppingSyncSchedulerTest {
         assertFalse(retryShoppingSync(ShoppingAccountChanged()))
     }
 
+    @Test fun periodicPullKeepsItsOwnSlotEvenWithNothingPendingAndCancelsIndependently() {
+        val app: Context = RuntimeEnvironment.getApplication()
+        val disk = ShoppingLocal(app)
+        val scheduler = app.getSystemService(JobScheduler::class.java)!!
+        PocketHubModule.setEnabled(app, PocketHubModule.SHOPPING, true)
+        ShoppingPullScheduler.ensure(app)
+        assertNull(scheduler.getPendingJob(ShoppingPullScheduler.ID))
+
+        val before = disk.read()
+        val clean = ShoppingHistory("00000000-0000-4000-8000-000000000064", "a".repeat(64),
+            true, emptyList(), emptySet())
+        disk.compareAndSet(before, before.copy(history = clean))
+        repeat(3) { ShoppingPullScheduler.ensure(app) }
+        ShoppingSyncScheduler.request(app, pendingOnly = true)
+        assertNull(scheduler.getPendingJob(ShoppingSyncScheduler.ID))
+        val pull = scheduler.allPendingJobs.single { it.id == ShoppingPullScheduler.ID }
+        assertTrue(pull.isPeriodic)
+        assertTrue(pull.isPersisted)
+        assertEquals(15 * 60_000L, pull.intervalMillis)
+
+        ShoppingSyncScheduler.request(app)
+        assertNotNull(scheduler.getPendingJob(ShoppingSyncScheduler.ID))
+        disk.disableCloud()
+        ShoppingPullScheduler.cancel(app)
+        ShoppingPullScheduler.ensure(app)
+        assertNull(scheduler.getPendingJob(ShoppingPullScheduler.ID))
+        assertNotNull(scheduler.getPendingJob(ShoppingSyncScheduler.ID))
+    }
+
     @Test fun onlyAnEnabledAndConsentingStoreSchedulesOnePersistedJob() {
         val app = RuntimeEnvironment.getApplication()
         val disk = ShoppingLocal(app)
