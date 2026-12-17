@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.shopping
 
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
+import android.content.Context
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.sync.transport.SyncHttpStatusException
 import java.net.SocketTimeoutException
