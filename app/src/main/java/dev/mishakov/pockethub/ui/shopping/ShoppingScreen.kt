@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.ui.shopping
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -18,7 +21,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,7 +57,8 @@ private fun <T> List<T>.shift(index: Int, by: Int): List<T> {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, transfer: ShoppingCloud? = null) {
+internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, transfer: ShoppingCloud? = null,
+    onOpenCloudSettings: (() -> Unit)? = null) {
     val context = LocalContext.current.applicationContext
     val disk = remember(context, local) { local ?: ShoppingLocal(context) }
     val cloud = remember(disk, transfer) { transfer ?: shoppingCloud(context, disk) }
@@ -67,6 +74,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     var preview by remember { mutableStateOf<ShoppingPreview?>(null) }
     var privateConfirmed by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
+    var lastSuccess by rememberSaveable { mutableStateOf<Long?>(null) }
     var cloudMessage by remember { mutableIntStateOf(0) }
     fun cloudError(e: Exception): Int = when (e) {
         is ShoppingNotConnected, is ShoppingAccountChanged -> R.string.shopping_unavailable
@@ -130,6 +138,11 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
             }
         }
     }
+    val providerName by produceState<String?>(null, context, details) {
+        if (details && transfer == null) value = withContext(Dispatchers.IO) {
+            runCatching { AndroidSyncConfigSource(context).load()?.provider?.title }.getOrNull()
+        }
+    }
     val snapshot = state
     val list = snapshot?.lists?.firstOrNull { it.id == snapshot?.selectedListId } ?: snapshot?.lists?.firstOrNull()
     fun moveList(id: String, step: Int) = change(moved = ShoppingEntity(id, null)) { s ->
@@ -165,15 +178,19 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }
 
     var quickTitle by rememberSaveable(list?.id) { mutableStateOf("") }
+    var quickQuantity by rememberSaveable(list?.id) { mutableStateOf("") }
+    val normalizedQuantity = quickQuantity.trim()
+    val validQuantity = normalizedQuantity.length <= 40 && normalizedQuantity.none(Char::isISOControl)
+    val quickFocus = remember(list?.id) { FocusRequester() }
     val normalizedQuickTitle = quickTitle.trim()
     val validQuickTitle = normalizedQuickTitle.isNotEmpty() && normalizedQuickTitle.length <= 100 &&
         normalizedQuickTitle.none(Char::isISOControl)
 
     fun addQuickItem() {
         val target = list ?: return
-        if (!validQuickTitle || busy) return
-        val item = ShoppingLocalItem(title = normalizedQuickTitle)
-        change(after = { quickTitle = "" }) { current ->
+        if (!validQuickTitle || !validQuantity || busy) return
+        val item = ShoppingLocalItem(title = normalizedQuickTitle, quantity = normalizedQuantity.ifBlank { null })
+        change(after = { quickTitle = ""; quickQuantity = ""; quickFocus.requestFocus() }) { current ->
             if (current.lists.none { it.id == target.id }) throw ShoppingDraftChanged()
             current.copy(lists = current.lists.map { row ->
                 if (row.id == target.id) row.copy(items = row.items + item) else row
@@ -199,18 +216,21 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedTextField(value = quickTitle, onValueChange = { quickTitle = it },
                         enabled = !busy, singleLine = true,
-                        label = { Text(stringResource(R.string.shopping_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text(stringResource(R.string.shopping_add_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         isError = quickTitle.isNotBlank() && !validQuickTitle,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("shopping-quick-name"))
-                    FilledIconButton(onClick = { addQuickItem() }, enabled = !busy && validQuickTitle,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(quickFocus).testTag("shopping-quick-name"))
+                    OutlinedTextField(quickQuantity, { quickQuantity = it }, enabled = !busy,
+                        singleLine = true, placeholder = { Text(stringResource(R.string.shopping_quantity_short),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        isError = !validQuantity, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
+                        modifier = Modifier.width(76.dp).testTag("shopping-composer-quantity"))
+                    FilledIconButton(onClick = { addQuickItem() },
+                        enabled = !busy && validQuickTitle && validQuantity,
                         modifier = Modifier.size(48.dp).testTag("shopping-quick-add")) {
                         OutlineIcon(HubIcon.ADD, stringResource(R.string.shopping_add))
-                    }
-                    IconButton(onClick = { editor = ShoppingEditor(list.id, draftTitle = quickTitle) },
-                        enabled = !busy, modifier = Modifier.size(48.dp).testTag("shopping-add")) {
-                        OutlineIcon(HubIcon.EDIT, stringResource(R.string.shopping_quantity))
                     }
                 }
             }
@@ -218,13 +238,44 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).testTag("shopping-list")) {
             HubHeader(stringResource(R.string.shopping_title), onBack = onBack) {
-                IconButton(onClick = { details = true }, modifier = Modifier.testTag("shopping-cloud")) {
-                    val color = when {
-                        cloudMessage != 0 -> MaterialTheme.colorScheme.error
-                        snapshot?.history?.active == true -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                val active = snapshot?.history?.active == true
+                val synced = active && lastSuccess != null && snapshot?.history?.pending == 0
+                val (icon, label) = when {
+                    cloudBusy -> HubIcon.REPEAT to R.string.shopping_sync_running
+                    cloudMessage != 0 -> HubIcon.CLOUD_ALERT to R.string.shopping_sync_failed
+                    synced -> HubIcon.CLOUD_CHECK to R.string.shopping_sync_complete
+                    active -> HubIcon.REPEAT to R.string.shopping_sync_on
+                    else -> HubIcon.CLOUD_OFF to R.string.shopping_local_status
+                }
+                Box {
+                    IconButton(onClick = { details = true }, modifier = Modifier.testTag("shopping-cloud")) {
+                        if (cloudBusy) CircularProgressIndicator(Modifier.size(21.dp).semantics {
+                            contentDescription = context.getString(R.string.shopping_sync_running)
+                        }, strokeWidth = 2.dp)
+                        else OutlineIcon(icon, stringResource(label), color = if (cloudMessage != 0)
+                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    OutlineIcon(HubIcon.REPEAT, stringResource(R.string.shopping_cloud), color = color)
+                }
+                if (list != null) Box {
+                    IconButton(onClick = { menu = list.id }, modifier = Modifier.testTag("shopping-list-menu")) {
+                        OutlineIcon(HubIcon.MORE_VERTICAL, stringResource(R.string.shopping_manage_list))
+                    }
+                    DropdownMenu(expanded = menu != null, onDismissRequest = { menu = null }) {
+                        val id = menu ?: list.id
+                        DropdownMenuItem(text = { Text(stringResource(R.string.shopping_add)) },
+                            onClick = { menu = null; editor = ShoppingEditor(list.id, draftTitle = quickTitle) },
+                            modifier = Modifier.testTag("shopping-add-advanced"))
+                        DropdownMenuItem(text = { Text(stringResource(R.string.shopping_rename_list)) },
+                            onClick = { menu = null; editor = ShoppingEditor(id, lists = true) })
+                        if (snapshot?.lists?.firstOrNull { it.id == id }?.items?.any { it.purchased } == true) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.shopping_clear_confirm).removeSuffix("?"),
+                                color = MaterialTheme.colorScheme.error) },
+                            onClick = { menu = null; confirmation = ShoppingConfirm(id, clear = true) },
+                            modifier = Modifier.testTag("shopping-clear-completed"))
+                        DropdownMenuItem(text = { Text(stringResource(R.string.shopping_delete_list).removeSuffix("?"),
+                            color = MaterialTheme.colorScheme.error) },
+                            onClick = { menu = null; confirmation = ShoppingConfirm(id) })
+                    }
                 }
             }
             if (snapshot == null) {
@@ -235,7 +286,13 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
             val editLabel = stringResource(R.string.shopping_manage_list)
             val earlier = stringResource(R.string.shopping_earlier)
             val later = stringResource(R.string.shopping_later)
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp),
+            if (list == null) {
+                Text(stringResource(R.string.shopping_no_lists), Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
+            val tabs = rememberLazyListState()
+            LazyRow(state = tabs, contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().testTag("shopping-tabs")) {
                 items(snapshot.lists, key = { it.id }) { tab ->
@@ -243,7 +300,16 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                     FilterChip(selected = list?.id == tab.id, onClick = select,
                         label = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.widthIn(max = 170.dp)
-                            .reorderGesture(tab.id, horizontal = true, onMove = { moveList(tab.id, it) })
+                            .reorderGesture(tab.id, horizontal = true, onMove = { moveList(tab.id, it) },
+                                resolveMove = { distance ->
+                                    val visible = tabs.layoutInfo.visibleItemsInfo.filter { it.key is String }
+                                    val source = visible.firstOrNull { it.key == tab.id }
+                                    if (source == null) 0 else {
+                                        val target = source.offset + source.size / 2f + distance
+                                        val closest = visible.minByOrNull { kotlin.math.abs(it.offset + it.size / 2f - target) }
+                                        (closest?.index ?: source.index) - source.index
+                                    }
+                                })
                             .semantics {
                                 customActions = listOf(
                                     CustomAccessibilityAction(editLabel) { menu = tab.id; true },
@@ -252,16 +318,21 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             }.testTag("shopping-tab"))
                 }
                 item {
-                    IconButton(onClick = { editor = ShoppingEditor(null, lists = true) }, enabled = !busy) {
+                    IconButton(onClick = { editor = ShoppingEditor(null, lists = true) }, enabled = !busy, modifier = Modifier.testTag("shopping-new-list")) {
                         OutlineIcon(HubIcon.ADD, stringResource(R.string.shopping_new_list))
                     }
                 }
-                if (list != null) item {
-                    TextButton(onClick = { menu = list.id }) { Text(stringResource(R.string.shopping_list_actions)) }
-                }
+
             }
-            if (list == null) return@Column
             val purchased = list.items.filter { it.purchased }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                .testTag("shopping-progress"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.shopping_count, purchased.size, list.items.size),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LinearProgressIndicator(progress = { if (list.items.isEmpty()) 0f else
+                    purchased.size.toFloat() / list.items.size },
+                    modifier = Modifier.fillMaxWidth().height(3.dp))
+            }
             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("shopping-rows")) {
                 if (list.items.isEmpty()) item {
                     Text(stringResource(R.string.shopping_empty), Modifier.padding(16.dp),
@@ -283,9 +354,6 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (list.purchasedCollapsed) "▸" else "▾")
                                 }
-                                TextButton(onClick = { confirmation = ShoppingConfirm(list.id, clear = true) }) {
-                                    Text(stringResource(R.string.shopping_clear))
-                                }
                             }
                         }
                     }
@@ -306,7 +374,15 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
         AlertDialog(onDismissRequest = { if (!cloudBusy) { details = false; preview = null } },
             title = { Text(stringResource(R.string.shopping_cloud)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).testTag("shopping-cloud-status"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    providerName?.let { Text(stringResource(R.string.shopping_provider, it)) }
+                    if (onOpenCloudSettings != null && !cloudBusy) TextButton(onClick = {
+                        details = false
+                        preview = null
+                        onOpenCloudSettings()
+                    }, modifier = Modifier.testTag("shopping-cloud-settings")) {
+                        Text(stringResource(R.string.shopping_cloud_settings))
+                    }
                     val enrollment = preview
                     when {
                         cloudBusy -> Text(stringResource(R.string.shopping_sync_running))
@@ -315,20 +391,26 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             val count = staged?.replica()?.projection?.values.orEmpty()
                                 .count { it.conflicts.isNotEmpty() || it.deleteVsEdit.isNotEmpty() }
                             Text(stringResource(R.string.shopping_preview,
-                                "shopping-v1", enrollment.before.lists.sumOf { it.items.size },
+                                enrollment.before.lists.sumOf { it.items.size },
                                 enrollment.incoming.mapNotNull { it.entity.itemId }.distinct().size, count))
-                            TextButton(onClick = { cloudAction { preview = null; state = cloud.enable(enrollment) } },
+                            TextButton(onClick = { cloudAction { preview = null; state = cloud.enable(enrollment); lastSuccess = System.currentTimeMillis() } },
                                 modifier = Modifier.testTag("shopping-enable-cloud")) {
                                 Text(stringResource(R.string.shopping_confirm))
                             }
                         }
                         history?.active == true -> {
-                            Text(stringResource(R.string.shopping_sync_on))
-                            Text(stringResource(R.string.shopping_pending, history.pending))
-                            TextButton(onClick = { cloudAction { state = cloud.sync() } }) {
+                            Text(stringResource(if (lastSuccess != null && history.pending == 0)
+                                R.string.shopping_sync_complete else R.string.shopping_sync_on))
+                            lastSuccess?.let { time ->
+                                val formatted = android.text.format.DateFormat.getDateFormat(context).format(time) + " " +
+                                    android.text.format.DateFormat.getTimeFormat(context).format(time)
+                                Text(stringResource(R.string.shopping_last_sync, formatted))
+                            }
+                            if (history.pending > 0) Text(stringResource(R.string.shopping_pending, history.pending))
+                            TextButton(onClick = { cloudAction { state = cloud.sync(); lastSuccess = System.currentTimeMillis() } }) {
                                 Text(stringResource(R.string.shopping_sync_now))
                             }
-                            TextButton(onClick = { cloudAction { state = cloud.disable()
+                            TextButton(onClick = { cloudAction { state = cloud.disable(); lastSuccess = null
                                 if (transfer == null) {
                                     ShoppingSyncScheduler.cancel(context)
                                     ShoppingPullScheduler.cancel(context)
@@ -395,24 +477,13 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                 Text(stringResource(R.string.shopping_close))
             } })
     }
-    menu?.let { id ->
-        AlertDialog(onDismissRequest = { menu = null }, title = { Text(stringResource(R.string.shopping_manage_list)) },
-            text = {
-                Column {
-                    TextButton(onClick = { menu = null; editor = ShoppingEditor(id, lists = true) }) { Text(stringResource(R.string.shopping_rename_list)) }
-                    TextButton(onClick = { moveList(id, -1); menu = null }) { Text(stringResource(R.string.shopping_earlier)) }
-                    TextButton(onClick = { moveList(id, 1); menu = null }) { Text(stringResource(R.string.shopping_later)) }
-                    TextButton(onClick = { menu = null; confirmation = ShoppingConfirm(id) }) { Text(stringResource(R.string.shopping_delete_list)) }
-                }
-            }, confirmButton = { TextButton(onClick = { menu = null }) { Text(stringResource(R.string.shopping_close)) } })
-    }
     editor?.let { target -> key(target) {
         val editingList = snapshot?.lists?.firstOrNull { it.id == target.listId }
         val item = editingList?.items?.firstOrNull { it.id == target.itemId }
         val startingTitle = remember { editingList?.title }
         val startingRevision = remember { item?.revision }
         var name by remember { mutableStateOf(if (target.lists) startingTitle.orEmpty() else item?.title ?: target.draftTitle) }
-        var quantity by remember { mutableStateOf(item?.quantity.orEmpty()) }
+        var quantity by remember { mutableStateOf(item?.quantity ?: if (!target.lists && target.itemId == null) quickQuantity else "") }
         val valid = name.isNotBlank() && name.trim().length <= 100 && quantity.trim().length <= 40 &&
             name.trim().none(Char::isISOControl) && quantity.trim().none(Char::isISOControl)
         val focus = androidx.compose.ui.focus.FocusRequester()
@@ -424,7 +495,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
             val text = name.trim()
             val amount = quantity.trim().ifBlank { null }
             change(after = {
-                if (!target.lists && target.itemId == null) quickTitle = ""
+                if (!target.lists && target.itemId == null) { quickTitle = ""; quickQuantity = "" }
                 editor = null
             }) { s ->
                 if (target.listId != null) {
@@ -500,19 +571,27 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
 }
 
 @Composable
-private fun Modifier.reorderGesture(key: String, horizontal: Boolean, onMove: (Int) -> Unit): Modifier {
+private fun Modifier.reorderGesture(key: String, horizontal: Boolean, onMove: (Int) -> Unit, resolveMove: ((Float) -> Int)? = null): Modifier {
     val move by rememberUpdatedState(onMove)
-    return pointerInput(key, horizontal) {
+    val resolver by rememberUpdatedState(resolveMove)
+    var displacement by remember(key) { mutableFloatStateOf(0f) }
+    var held by remember(key) { mutableStateOf(false) }
+    return zIndex(if (held) 1f else 0f).graphicsLayer {
+        if (horizontal) translationX = displacement else translationY = displacement
+        if (held) alpha = .9f
+    }.pointerInput(key, horizontal) {
         var sum = 0f
-        detectDragGesturesAfterLongPress(onDragStart = { sum = 0f }, onDragEnd = {
+        detectDragGesturesAfterLongPress(onDragStart = { sum = 0f; held = true },
+            onDragCancel = { held = false; displacement = 0f }, onDragEnd = {
+            held = false
+            displacement = 0f
             val threshold = if (horizontal) 80.dp.toPx() else 50.dp.toPx()
-            if (kotlin.math.abs(sum) >= threshold * .55f) {
-                val steps = kotlin.math.round(sum / threshold).toInt()
-                if (steps != 0) move(steps)
-            }
+            val steps = resolver?.invoke(sum) ?: kotlin.math.round(sum / threshold).toInt()
+            if (steps != 0) move(steps)
         }) { change, drag ->
             change.consume()
             sum += if (horizontal) drag.x else drag.y
+            displacement = sum
         }
     }
 }
@@ -536,8 +615,14 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
             }) { change, drag -> change.consume(); sum += drag }
         }.testTag("shopping-row"), verticalAlignment = Alignment.CenterVertically) {
         val label = stringResource(R.string.shopping_check_label, item.title)
-        Checkbox(checked = item.purchased, onCheckedChange = check, enabled = enabled,
-            modifier = Modifier.size(48.dp).testTag("shopping-check").semantics { contentDescription = label })
+        Box(Modifier.size(48.dp).testTag("shopping-check")
+            .toggleable(item.purchased, enabled = enabled, role = Role.Checkbox, onValueChange = check)
+            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+            if (item.purchased) OutlineIcon(HubIcon.CHECK, color = MaterialTheme.colorScheme.primary, size = 22.dp)
+            else Surface(Modifier.size(19.dp), shape = androidx.compose.foundation.shape.CircleShape,
+                color = androidx.compose.ui.graphics.Color.Transparent,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline))
+        }
         Row(Modifier.weight(1f).heightIn(min = 48.dp)
             .clickable(enabled = enabled, onClick = edit)
             .semantics {
@@ -548,6 +633,7 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
                     CustomAccessibilityAction(later) { move(1); true })
             }.padding(end = 12.dp).testTag("shopping-edit"), verticalAlignment = Alignment.CenterVertically) {
             Text(item.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (item.purchased) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None)
             item.quantity?.takeIf(String::isNotBlank)?.let {
                 Text(it, Modifier.padding(start = 8.dp).widthIn(max = 88.dp), maxLines = 1,

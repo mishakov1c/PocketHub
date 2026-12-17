@@ -83,9 +83,10 @@ internal fun SettingsScreen(
     timersEnabled: Boolean,
     activeTimerCount: Int,
     onTimersEnabledChange: (Boolean) -> Unit,
-    onDataRestored: () -> Unit
+    onDataRestored: () -> Unit,
+    openSync: Boolean = false
 ) {
-    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    var section by rememberSaveable(openSync) { mutableStateOf<SettingsSection?>(if (openSync) SettingsSection.SYNC else null) }
     val menuScroll = rememberScrollState()
     fun back() {
         if (section == null) onBack() else section = null

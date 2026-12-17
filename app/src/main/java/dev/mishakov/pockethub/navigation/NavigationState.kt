@@ -12,6 +12,7 @@ sealed interface PocketHubDestination {
     data object Wallet : PocketHubDestination
     data object Shopping : PocketHubDestination
     data object Settings : PocketHubDestination
+    data object CloudSettings : PocketHubDestination
 }
 
 /**
@@ -29,6 +30,7 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
                     key == "wallet" -> PocketHubDestination.Wallet
                     key == "shopping" -> PocketHubDestination.Shopping
                     key == "settings" -> PocketHubDestination.Settings
+                    key == "settings/sync" -> PocketHubDestination.CloudSettings
                     key.startsWith("timers/") -> TimerKind.entries.firstOrNull { it.id == key.substringAfter("/") }
                         ?.let { PocketHubDestination.Timers(it) }
                     else -> null
@@ -56,6 +58,7 @@ class NavigationState(initial: PocketHubDestination = PocketHubDestination.Home)
             PocketHubDestination.Wallet -> "wallet"
             PocketHubDestination.Shopping -> "shopping"
             PocketHubDestination.Settings -> "settings"
+            PocketHubDestination.CloudSettings -> "settings/sync"
             is PocketHubDestination.Timers -> "timers/${destination.tab.id}"
         }
     })
