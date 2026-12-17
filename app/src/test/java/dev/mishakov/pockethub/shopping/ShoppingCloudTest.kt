@@ -23,6 +23,7 @@ class ShoppingCloudTest {
         var failAfterUpload = false
         var offline = false
         var uploads = 0
+        var afterUpload: () -> Unit = {}
         override suspend fun list(): List<String>? {
             check(!offline)
             return if (exists) docs.keys.toList() else null
@@ -36,6 +37,7 @@ class ShoppingCloudTest {
         override suspend fun upload(name: String, body: String) {
             uploads++
             check(docs.putIfAbsent(name, body) in listOf(null, body))
+            afterUpload()
             if (failAfterUpload) error("Interrupted after PUT")
         }
     }
@@ -89,6 +91,27 @@ class ShoppingCloudTest {
         remote.docs.remove(missing)
         assertTrue(runCatching { cloud.sync() }.isFailure)
         assertEquals(synced, disk.read())
+    }
+
+    @Test fun invalidatedLeaseDoesNotSendTheNextEventOrDropPendingChanges() = runBlocking<Unit> {
+        val disk = local()
+        val list = ShoppingLocalList(title = "Test list")
+        disk.mutate { it.copy(lists = listOf(list)) }
+        val remote = Remote()
+        var current = true
+        val cloud = ShoppingCloud(disk) { ShoppingEndpoint(space, "a".repeat(64), remote) { current } }
+        cloud.enable(cloud.preview())
+        disk.mutate { state ->
+            state.copy(lists = state.lists.map { row ->
+                row.copy(items = listOf(ShoppingLocalItem(title = "Keys"), ShoppingLocalItem(title = "Gloves")))
+            })
+        }
+        val oldUploads = remote.uploads
+        remote.afterUpload = { current = false }
+        assertTrue(runCatching { cloud.sync() }.exceptionOrNull() is ShoppingAccountChanged)
+        assertEquals(oldUploads + 1, remote.uploads)
+        assertEquals(2, disk.read().history!!.pending)
+        assertEquals(2, disk.read().lists.single().items.size)
     }
 
     @Test fun realAndroidOutboxProducesPortableOrderedOperations() = runBlocking<Unit> {

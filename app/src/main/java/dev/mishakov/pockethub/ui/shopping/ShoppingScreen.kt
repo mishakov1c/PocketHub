@@ -34,6 +34,7 @@ import dev.mishakov.pockethub.ui.theme.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 
 private class ShoppingDraftChanged : IllegalStateException()
@@ -67,7 +68,6 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
     var privateConfirmed by remember { mutableStateOf(false) }
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudMessage by remember { mutableIntStateOf(0) }
-    var exchangeRequest by remember { mutableIntStateOf(0) }
     fun cloudError(e: Exception): Int = when (e) {
         is ShoppingNotConnected, is ShoppingAccountChanged -> R.string.shopping_unavailable
         is ShoppingIncompleteV2 -> R.string.shopping_incomplete
@@ -94,15 +94,15 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
         try {
             state = withContext(Dispatchers.IO) { disk.read() }
             failed = false
-            if (state?.history?.active == true) exchangeRequest++
+            if (transfer == null) withContext(Dispatchers.IO) { ShoppingSyncScheduler.request(context) }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    LaunchedEffect(exchangeRequest, cloudBusy, editor, confirmation) {
-        if (exchangeRequest > 0 && !cloudBusy && editor == null && confirmation == null &&
-            state?.history?.active == true) {
-            exchangeRequest = 0
-            cloudAction { state = cloud.sync() }
+    LaunchedEffect(disk) {
+        disk.changes.collect {
+            try { state = withContext(Dispatchers.IO) { disk.read() } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { failed = true }
         }
     }
     fun change(moved: ShoppingEntity? = null, after: (suspend (ShoppingLocalState) -> Unit)? = null, f: (ShoppingLocalState) -> ShoppingLocalState) {
@@ -110,7 +110,13 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
         busy = true
         scope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { disk.mutate(moved, f) }
+                withContext(Dispatchers.IO) {
+                    disk.mutate(moved, f).also { saved ->
+                        if (transfer == null && saved.history?.active == true && saved.history.pending > 0) {
+                            ShoppingSyncScheduler.request(context, pendingOnly = true)
+                        }
+                    }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val message = if (e is ShoppingDraftChanged) R.string.shopping_changed else R.string.shopping_save_failed
@@ -119,7 +125,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
             } finally { busy = false }
             if (result != null) {
                 state = result
-                if (result.history?.active == true && result.history.pending > 0) exchangeRequest++
+
                 after?.invoke(result)
             }
         }
@@ -322,7 +328,7 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                             TextButton(onClick = { cloudAction { state = cloud.sync() } }) {
                                 Text(stringResource(R.string.shopping_sync_now))
                             }
-                            TextButton(onClick = { cloudAction { state = cloud.disable() } },
+                            TextButton(onClick = { cloudAction { state = cloud.disable(); if (transfer == null) ShoppingSyncScheduler.cancel(context) } },
                                 modifier = Modifier.testTag("shopping-disable-cloud")) {
                                 Text(stringResource(R.string.shopping_pause))
                             }

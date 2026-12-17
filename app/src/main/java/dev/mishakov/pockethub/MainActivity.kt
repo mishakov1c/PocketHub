@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch(Dispatchers.IO) { dev.mishakov.pockethub.shopping.ShoppingSyncScheduler.request(applicationContext) }
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_RESUME")
         lifecycleScope.launch(Dispatchers.IO) {
             // Diagnostics must not block local reminders or a foreground exchange.

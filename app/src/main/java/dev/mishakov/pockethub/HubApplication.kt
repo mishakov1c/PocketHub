@@ -23,6 +23,27 @@ class HubApplication : Application() {
         recovery.launch { dev.mishakov.pockethub.sync.RetiredReminderWake.remove(this@HubApplication) }
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
+        recovery.launch {
+            val app = this@HubApplication
+            val cm = getSystemService(ConnectivityManager::class.java)
+            // The persisted job resumes pending work even if this process never observes the network.
+            dev.mishakov.pockethub.shopping.ShoppingSyncScheduler.request(app, pendingOnly = true)
+            if (cm != null) {
+                val initial = cm.activeNetwork
+                var first = true
+                runCatching {
+                    cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) {
+                            val startup = first && network == initial
+                            first = false
+                            if (!startup) recovery.launch {
+                                dev.mishakov.pockethub.shopping.ShoppingSyncScheduler.request(app)
+                            }
+                        }
+                    })
+                }
+            }
+        }
         val config = AndroidSyncConfigSource(this)
         if (config.savedProvider() != null) startSyncObserver()
         if (config.credentialRevision() != null) recovery.launch {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
@@ -25,7 +26,7 @@ internal interface ShoppingRemote {
     suspend fun upload(name: String, body: String)
 }
 
-internal data class ShoppingEndpoint(val space: String, val account: String, val remote: ShoppingRemote)
+internal data class ShoppingEndpoint(val space: String, val account: String, val remote: ShoppingRemote, val current: suspend () -> Boolean = { true })
 internal class ShoppingNotConnected : IllegalStateException()
 internal class ShoppingAccountChanged : IllegalStateException()
 internal data class ShoppingPreview(
@@ -38,6 +39,7 @@ internal data class ShoppingPreview(
 
 internal class ShoppingCloud(
     private val disk: ShoppingLocal,
+    private val pending: () -> Unit = {},
     private val endpoint: suspend (Boolean) -> ShoppingEndpoint?
 ) {
     private companion object { val gate = Mutex() }
@@ -95,14 +97,15 @@ internal class ShoppingCloud(
         check(ep.space == preview.endpoint.space && ep.account == preview.endpoint.account)
         check(inventory(ep, before.history) == (preview.present to preview.incoming))
         ep.remote.prove(create = before.history?.confirmed.orEmpty().isEmpty())
+        if (!ep.current()) throw ShoppingAccountChanged()
         disk.compareAndSet(before, preview.staged)
+        pending()
         exchange(ep)
     }
 
-    suspend fun disable(): ShoppingLocalState = locked {
-        val before = disk.read()
-        if (before.history?.active != true) before
-        else disk.compareAndSet(before, before.copy(history = before.history.copy(active = false)))
+    suspend fun disable(): ShoppingLocalState = withContext(Dispatchers.IO) {
+        ShoppingLease.generation.incrementAndGet()
+        disk.disableCloud()
     }
 
     suspend fun sync(): ShoppingLocalState = locked {
@@ -117,6 +120,7 @@ internal class ShoppingCloud(
         // Any later unseen head stays independent and can conflict with this choice.
         val h = chooseShoppingConflict(requireNotNull(start.history), entity, heads, field, choice, delete)
         val saved = disk.compareAndSet(start, projectShopping(start, h))
+        pending()
         exchange(connection(saved))
     }
 
@@ -128,16 +132,23 @@ internal class ShoppingCloud(
         val ready = merge(before, h, incoming)
         val journal = requireNotNull(ready.history)
         val pending = journal.records.filter { it.id !in journal.confirmed }
+        if (!ep.current()) throw ShoppingAccountChanged()
         disk.compareAndSet(before, ready)
         if (pending.isEmpty()) return ready
         ep.remote.prove(create = false)
-        for (event in pending) ep.remote.upload(event.filename, event.json())
+        for (event in pending) {
+            if (!ep.current()) throw ShoppingAccountChanged()
+            ep.remote.upload(event.filename, event.json())
+        }
         val (_, after) = inventory(ep, journal)
         val result = merge(ready, journal, after)
         check(requireNotNull(result.history).confirmed.containsAll(pending.map { it.id }))
+        if (!ep.current()) throw ShoppingAccountChanged()
         return disk.compareAndSet(ready, result)
     }
 }
+
+private object ShoppingLease { val generation = AtomicLong() }
 
 private object ShoppingIdentity {
     @Synchronized fun key(create: Boolean): SecretKey? {
@@ -152,9 +163,9 @@ private object ShoppingIdentity {
     }
 }
 
-private fun shoppingAccount(space: String, device: String, config: SyncConfig, key: SecretKey): String {
+private fun shoppingAccount(space: String, device: String, config: SyncConfig, epoch: String, key: SecretKey): String {
     val mac = Mac.getInstance("HmacSHA256").apply { init(key) }
-    for (part in listOf("shopping-consent/2", space, device, config.provider.id, config.folder, config.username, config.password)) {
+    for (part in listOf("shopping-consent/2", space, device, config.provider.id, config.folder, config.username, config.password, epoch)) {
         val bytes = part.encodeToByteArray(throwOnInvalidSequence = true)
         try {
             mac.update(bytes.size.toString().encodeToByteArray())
@@ -167,26 +178,31 @@ private fun shoppingAccount(space: String, device: String, config: SyncConfig, k
 
 internal fun shoppingCloud(context: Context, disk: ShoppingLocal): ShoppingCloud {
     val app = context.applicationContext
-    return ShoppingCloud(disk) resolve@{ create ->
+    return ShoppingCloud(disk, pending = { ShoppingSyncScheduler.request(app, pendingOnly = true) }) resolve@{ create ->
         if (!PocketHubModule.isEnabled(app, PocketHubModule.SHOPPING)) return@resolve null
         val dao = ReminderDatabase.getInstance(app).syncDao()
         val space = dao.connection()?.spaceId ?: return@resolve null
         val device = dao.clock()?.deviceId ?: return@resolve null
         val source = AndroidSyncConfigSource(app)
+        val epoch = source.credentialRevision(create = create) ?: return@resolve null
         val config = source.load() ?: return@resolve null
-        val account = shoppingAccount(space, device, config, ShoppingIdentity.key(create) ?: return@resolve null)
-        val directory = ShoppingDirectory(config, OkHttpSyncHttp(strictUtf8 = true), space, SHOPPING_V2_NAMESPACE,
-            SHOPPING_V2_PROBE, SHOPPING_V2_PROBE_BODY, SHOPPING_V2_PROBE_ATTEMPT, ::shoppingV2File, SHOPPING_V2_LIMIT) current@{
-            if (!PocketHubModule.isEnabled(app, PocketHubModule.SHOPPING) ||
+        val generation = ShoppingLease.generation.get()
+        val account = shoppingAccount(space, device, config, epoch, ShoppingIdentity.key(create) ?: return@resolve null)
+        val current: suspend () -> Boolean = current@{
+            if (generation != ShoppingLease.generation.get() || source.credentialRevision() != epoch ||
+                !PocketHubModule.isEnabled(app, PocketHubModule.SHOPPING) ||
                 dao.connection()?.spaceId != space || dao.clock()?.deviceId != device || source.load() != config) return@current false
             val key = ShoppingIdentity.key(false) ?: return@current false
-            shoppingAccount(space, device, config, key) == account
+            source.credentialRevision() == epoch && shoppingAccount(space, device, config, epoch, key) == account
         }
+        if (!current()) return@resolve null
+        val directory = ShoppingDirectory(config, OkHttpSyncHttp(strictUtf8 = true), space, SHOPPING_V2_NAMESPACE,
+            SHOPPING_V2_PROBE, SHOPPING_V2_PROBE_BODY, SHOPPING_V2_PROBE_ATTEMPT, ::shoppingV2File, SHOPPING_V2_LIMIT, current)
         ShoppingEndpoint(space, account, object : ShoppingRemote {
             override suspend fun list() = directory.list()
             override suspend fun read(name: String) = directory.read(name)
             override suspend fun prove(create: Boolean) = directory.proveCreateOnly(create)
             override suspend fun upload(name: String, body: String) = directory.upload(name, body)
-        })
+        }, current)
     }
 }

@@ -6,6 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class ShoppingLocalItem(
     val id: String = UUID.randomUUID().toString(),
@@ -37,8 +39,12 @@ internal data class ShoppingLocalState(
         })
 }
 
+internal class ShoppingConcurrentEdit : IllegalStateException("Lists changed; retry")
+
 internal class ShoppingLocal private constructor(private val file: AtomicFile) {
     constructor(context: Context) : this(AtomicFile(File(context.noBackupFilesDir, "shopping-local-v1.json")))
+
+    val changes get() = revisions.asStateFlow()
 
     fun read(): ShoppingLocalState = synchronized(lock) { readLocked() }
 
@@ -67,9 +73,16 @@ internal class ShoppingLocal private constructor(private val file: AtomicFile) {
         }
 
     fun compareAndSet(expected: ShoppingLocalState, updated: ShoppingLocalState): ShoppingLocalState = synchronized(lock) {
-        check(readLocked() == expected) { "Shopping changed; retry" }
+        if (readLocked() != expected) throw ShoppingConcurrentEdit()
         if (updated != expected) writeLocked(updated)
         updated
+    }
+
+    fun disableCloud(): ShoppingLocalState = synchronized(lock) {
+        val before = readLocked()
+        val history = before.history ?: return@synchronized before
+        if (!history.active) return@synchronized before
+        before.copy(history = history.copy(active = false)).also { writeLocked(it) }
     }
 
     private fun writeLocked(next: ShoppingLocalState) {
@@ -80,6 +93,7 @@ internal class ShoppingLocal private constructor(private val file: AtomicFile) {
             output.write(bytes)
             output.fd.sync()
             file.finishWrite(output)
+            revisions.value++
         } catch (failure: Exception) {
             file.failWrite(output)
             throw failure
@@ -108,6 +122,7 @@ internal class ShoppingLocal private constructor(private val file: AtomicFile) {
     }
 
     companion object {
+        private val revisions = MutableStateFlow(0L)
         private val lock = Any()
         private const val maxBytes = 40 * 1024 * 1024
     }
