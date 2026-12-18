@@ -141,11 +141,13 @@ class ShoppingDirectoryTest {
         for (provider in SyncProvider.entries) {
             val http = FakeHttp(space, provider == SyncProvider.YANDEX, unsafe = true)
             val d = endpoint(provider, http)
-            assertTrue(runCatching { d.proveCreateOnly(true) }.exceptionOrNull() is ShoppingCreateOnlyUnverified)
+            val error = runCatching { d.proveCreateOnly(true) }.exceptionOrNull() as ShoppingCreateOnlyUnverified
+            assertEquals(ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED, error.reason)
             assertTrue(runCatching { d.upload(name, "TEST") }.isFailure)
             assertEquals(0, http.uploads)
             assertEquals(SHOPPING_V2_PROBE_ATTEMPT, http.docs[SHOPPING_V2_PROBE])
-            assertTrue(runCatching { d.list() }.exceptionOrNull() is ShoppingCreateOnlyUnverified)
+            val retry = runCatching { d.list() }.exceptionOrNull() as ShoppingCreateOnlyUnverified
+            assertEquals(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH, retry.reason)
         }
     }
 }
