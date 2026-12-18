@@ -9,7 +9,22 @@ import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
 import dev.mishakov.pockethub.sync.defaultReminderObjectStore
+import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
+import dev.mishakov.pockethub.data.remainingToday
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import dev.mishakov.pockethub.sync.SyncClockEntity
+import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
+import dev.mishakov.pockethub.sync.ReminderSyncCollections
 import java.io.IOException
+import java.io.File
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.util.Base64
+import org.json.JSONObject
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -299,5 +314,128 @@ class MailReminderObjectStoreTest {
                 runCatching { MailReminderObjectStore(url, "fixture", "secret", {}, dav).listNames() }.isFailure)
             assertTrue(dav.requests.isEmpty())
         }
+    }
+
+    private val pairedSeries = ReminderEntity(
+        "series-7", "Book 10 min", "2027-02-27T08:00:00", "daily", true, null, null
+    )
+    private val pairedMove = LocalDateTime.parse("2027-02-28T16:11:00")
+    private val pairedId = ReminderOccurrenceIdentity.id(pairedSeries.id, LocalDateTime.parse(pairedSeries.dueLocal))
+    private val pairedClock = Clock.fixed(Instant.parse("2027-02-27T08:01:00Z"), ZoneOffset.UTC)
+
+    private suspend fun authorPairedMove(db: ReminderDatabase, dav: Dav): BoundReminderSyncSession {
+        dav.files[markerPath] = marker.encode()
+        db.syncDao().saveClock(SyncClockEntity(deviceId = "android-mail-pair", counter = 0))
+        ReminderRepository(db).save(pairedSeries)
+        val active = BoundReminderSyncSession(db, MailReminderObjectStore(root, "fixture", "synthetic", {}, dav))
+        active.confirmFirstSync(active.prepareFirstSync())
+        val result = ReminderOccurrenceRepository(db, pairedClock)
+            .move(pairedSeries.id, listOf(pairedSeries.dueLocal), pairedSeries.dueLocal, pairedMove)
+        assertTrue(result.applied)
+        assertEquals(1, active.synchronize().uploaded)
+        assertTrue(db.syncDao().pending(10).isEmpty())
+        val installed = requireNotNull(db.occurrenceDao().getById(pairedId))
+        assertEquals(pairedSeries.dueLocal, installed.originalSlot)
+        assertEquals("moved", installed.state)
+        assertEquals("2027-02-28T16:11:00", installed.effectiveLocal)
+        assertPairedSchedule(db, "2027-02-28T16:11:00")
+        return active
+    }
+
+    private suspend fun assertPairedSchedule(db: ReminderDatabase, adjusted: String) {
+        val saved = requireNotNull(db.reminderDao().getById(pairedSeries.id))
+        assertEquals(pairedSeries.dueLocal, saved.dueLocal)
+        val day = LocalDateTime.parse("2027-02-28T07:00:00").atZone(ZoneOffset.UTC)
+        val rows = saved.remainingToday(day, db.occurrenceDao().getForSeries(pairedSeries.id))
+        assertEquals(setOf(
+            pairedSeries.dueLocal to adjusted,
+            "2027-02-28T08:00:00" to "2027-02-28T08:00:00"
+        ), rows.map { ReminderDates.formatStorage(it.originalSlot) to ReminderDates.formatStorage(it.effectiveLocal) }.toSet())
+        assertEquals(2, rows.map { it.occurrenceId }.distinct().size)
+    }
+
+    private fun portable(dav: Dav): Map<String, String> = dav.files
+        .mapKeys { it.key.substringAfterLast('/') }
+        .filterKeys { it == SyncSpaceIdentity.OBJECT_NAME || SyncWire.isChangeName(it) }.toSortedMap()
+
+    @Test fun androidEmitsActualPortableReminderFixture(): Unit = runBlocking {
+        val db = database()
+        try {
+            val dav = Dav()
+            authorPairedMove(db, dav)
+            val files = portable(dav)
+            assertEquals(3, files.size)
+            val envelopes = files.filterKeys(SyncWire::isChangeName).map { (name, bytes) -> SyncWire.decode(name, bytes) }
+            assertEquals(setOf(ReminderSyncCollections.REMINDERS, ReminderSyncCollections.OCCURRENCES),
+                envelopes.map { it.collection }.toSet())
+            val change = envelopes.single { it.collection == ReminderSyncCollections.OCCURRENCES }.change
+            assertEquals("android-mail-pair", change.revision.deviceId)
+            assertEquals(pairedId, change.recordId)
+            assertEquals("2027-02-28T16:11:00", ReminderOccurrenceCodec.decode(pairedId, change.payload!!).effectiveLocal)
+            val fileMap = JSONObject()
+            for ((name, payload) in files)
+                fileMap.put(name, Base64.getEncoder().encodeToString(payload.toByteArray(Charsets.UTF_8)))
+            val json = JSONObject().put("schema", 1).put("files", fileMap).toString()
+            System.getenv("POCKETHUB_MAIL_PAIR_OUTPUT")?.takeIf { it.isNotBlank() }?.let { path ->
+                File(path).also { it.parentFile.mkdirs(); it.writeText(json + "\n", Charsets.UTF_8) }
+            }
+        } finally { db.close() }
+    }
+
+    @Test fun androidAcceptsActualWindowsAuthoredReplyOnlyOnce(): Unit = runBlocking {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/mail-reminder-pair/windows-to-android.json")) {
+            "The exact Windows ephemeral test output is required for the round trip"
+        }.use { it.readBytes() }
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("1ea78395e67f72fc123151833107c2b37db7591c74f6687170e4a4fc0eeb9959", digest)
+        val returned = JSONObject(bytes.toString(Charsets.UTF_8))
+        assertEquals(setOf("schema", "files"), returned.keys().asSequence().toSet())
+        assertEquals(1, returned.getInt("schema"))
+        val encoded = returned.getJSONObject("files")
+        val files = encoded.keys().asSequence().associateWith { name ->
+            require(name == SyncSpaceIdentity.OBJECT_NAME || SyncWire.isChangeName(name))
+            Base64.getDecoder().decode(encoded.getString(name)).toString(Charsets.UTF_8)
+        }
+        val db = database()
+        try {
+            val dav = Dav()
+            val active = authorPairedMove(db, dav)
+            val authored = portable(dav)
+            assertEquals(3, authored.size)
+            for ((name, body) in authored) assertEquals(name, body, files[name])
+            val added = (files.keys - authored.keys).single()
+            val ownHead = authored.filterKeys(SyncWire::isChangeName)
+                .map { (name, body) -> SyncWire.decode(name, body) }
+                .single { it.collection == ReminderSyncCollections.OCCURRENCES }
+            val reply = SyncWire.decode(added, files.getValue(added))
+            assertEquals(ReminderSyncCollections.OCCURRENCES, reply.collection)
+            assertEquals(pairedId, reply.change.recordId)
+            assertNotEquals(ownHead.revision.deviceId, reply.revision.deviceId)
+            assertTrue(reply.revision.counter > ownHead.revision.counter)
+            val snoozed = ReminderOccurrenceCodec.decode(pairedId, reply.change.payload!!)
+            assertEquals("snoozed", snoozed.state)
+            assertEquals(pairedSeries.dueLocal, snoozed.originalSlot)
+            assertEquals("2027-02-28T16:21:00", snoozed.effectiveLocal)
+            assertEquals(ownHead.revision.counter, snoozed.baseCounter)
+            assertEquals(ownHead.revision.deviceId, snoozed.baseDevice)
+
+            dav.files["/isolated/" + added] = files.getValue(added)
+            val writeCount = dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL", "DELETE") }
+            val pass = active.synchronize()
+            assertEquals(0, pass.conflicts)
+            assertEquals(0, pass.uploaded)
+            assertEquals(1, pass.applied)
+            assertPairedSchedule(db, "2027-02-28T16:21:00")
+            assertEquals(reply.revision.counter,
+                db.syncDao().record(ReminderSyncCollections.OCCURRENCES, pairedId)?.counter)
+            val replay = active.synchronize()
+            assertEquals(0, replay.applied)
+            assertEquals(0, replay.uploaded)
+            assertEquals(writeCount, dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL", "DELETE") })
+            assertEquals(files, portable(dav))
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            assertFalse(dav.files.keys.any { "occurrence-audit-v1" in it })
+        } finally { db.close() }
     }
 }
