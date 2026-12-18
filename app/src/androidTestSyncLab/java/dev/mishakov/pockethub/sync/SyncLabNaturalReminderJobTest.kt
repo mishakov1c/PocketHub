@@ -59,7 +59,9 @@ class SyncLabNaturalReminderJobTest {
         assertTrue(dav.putNew(SyncWire.name(remote.revision), SyncWire.encode(
             SyncEnvelope(ReminderSyncCollections.REMINDERS, remote))))
         assertNull(database.reminderDao().getById(row.id))
-        assertNull(pendingAlarm())
+        // Empty-profile reconciliation creates the PendingIntent token before
+        // cancelling its AlarmManager entry. Token existence alone does not
+        // mean there is an alarm; require the new ALARM_SET epoch below.
         AndroidSyncConfigSource(context).save(config)
         assertEquals(config, AndroidSyncConfigSource(context).load())
         ReminderDiagnostics.clear(context)
@@ -83,7 +85,16 @@ class SyncLabNaturalReminderJobTest {
                 SystemClock.elapsedRealtime() < deadline) delay(500)
             val trace = events()
             val found = trace.map(::stage).filter { it >= 0 }.distinct()
-            evidence("SYNC_LAB_NATURAL_JOB stages=" + found.joinToString(",") { allowed[it] })
+            val elapsed = Regex(" elapsed=([0-9]+) ")
+            val times = trace.mapNotNull { line ->
+                val index = stage(line)
+                val millis = elapsed.find(line)?.groupValues?.get(1)?.toLongOrNull()
+                if (index < 0 || millis == null) null else index to millis
+            }.distinctBy { it.first }
+            val scheduledAt = times.firstOrNull { it.first == 0 }?.second
+            evidence("SYNC_LAB_NATURAL_JOB stages=" + times.joinToString(",") {
+                allowed[it.first] + "+" + (scheduledAt?.let { baselineMs -> it.second - baselineMs } ?: -1L) + "ms"
+            })
             if (prefs.getLong(SyncHealth.BACKGROUND_OK, 0L) <= baseline) {
                 val scheduled = found.contains(0)
                 val started = found.contains(1)
