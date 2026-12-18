@@ -1,11 +1,13 @@
 package dev.mishakov.pockethub.sync
 
 import androidx.room.Room
+import dev.mishakov.pockethub.data.PocketHubBackup
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.deliveryGroups
+import dev.mishakov.pockethub.data.nextScheduledUnseen
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
@@ -71,6 +73,37 @@ class ReminderHistoryV1DeliveryCounterexampleTest {
                         assertEquals(ReminderDates.parseStorage(effective), group.effectiveLocal)
                     }
                     else -> assertFalse("closed state must stay inert: $state", containsException)
+                }
+                if (state == OccurrenceState.SKIPPED) {
+                    assertEquals(OccurrenceState.SKIPPED.key, stored.state)
+                    assertNull("v1 skip must not fabricate an effective time", stored.effectiveLocal)
+                    assertNull("wire import must not create local timing evidence", stored.localAudit)
+                    val beforeClosed = ZonedDateTime.parse("2026-12-10T12:00:00Z")
+                    val next = requireNotNull(ReminderDates.parseStorage("2026-12-12T09:00:00"))
+                    assertEquals(next, installedSeries.nextScheduledUnseen(beforeClosed, listOf(stored)))
+                    assertTrue(groups.any { it.plannedSlot == next })
+
+                    val oldSpace = "12345678-1234-4123-8123-123456789abc"
+                    database.syncDao().bindConnection(SyncConnectionEntity(spaceId = oldSpace))
+                    assertEquals(oldSpace, database.syncDao().connection()?.spaceId)
+                    val decodedBackup = PocketHubBackup(app, database).export().inputStream()
+                        .use { PocketHubBackup.read(it) }
+                    val restored = Room.inMemoryDatabaseBuilder(app, ReminderDatabase::class.java).build()
+                    try {
+                        PocketHubBackup(app, restored).restore(decodedBackup)
+                        assertNull("logical backup must not attach to the old cloud", restored.syncDao().connection())
+                        val restoredSkip = requireNotNull(restored.occurrenceDao().getById(occurrenceId))
+                        val restoredSeries = requireNotNull(restored.reminderDao().getById(series.id))
+                        assertEquals(stored, restoredSkip)
+                        assertNull(restoredSkip.effectiveLocal)
+                        assertNull(restoredSkip.localAudit)
+                        assertEquals(next, restoredSeries.nextScheduledUnseen(beforeClosed, listOf(restoredSkip)))
+                        val restoredGroups = restoredSeries.deliveryGroups(later, listOf(restoredSkip))
+                        assertTrue(restoredGroups.any { it.plannedSlot == next })
+                        assertFalse(restoredGroups.any { it.plannedSlot == slot || occurrenceId in it.exceptionIds })
+                    } finally {
+                        restored.close()
+                    }
                 }
                 assertEquals(series.repeat, installedSeries.repeat)
                 assertEquals(series.dueLocal, installedSeries.dueLocal)
