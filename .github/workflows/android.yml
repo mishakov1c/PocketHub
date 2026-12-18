@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.26 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.27 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.26'
-  BETA_VERSION_CODE: '42'
-  PREVIOUS_VERSION: '0.50.0-beta.25'
-  PREVIOUS_VERSION_CODE: '41'
-  PREVIOUS_APK_SHA256: 'b47a84cb02cd40d066f0a2b5af77eff5ce8db675076d7c8b9c9903b9c683464b'
+  BETA_VERSION: '0.50.0-beta.27'
+  BETA_VERSION_CODE: '43'
+  PREVIOUS_VERSION: '0.50.0-beta.26'
+  PREVIOUS_VERSION_CODE: '42'
+  PREVIOUS_APK_SHA256: '5f26a0c8b2e99731d1ad8aa152e2614f7dfd7a32131184754c18544539d9e4ae'
 
 jobs:
   debug-build:
@@ -336,7 +336,7 @@ jobs:
 
 
   build-unsigned-beta19-rehearsal:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -375,7 +375,7 @@ jobs:
           if-no-files-found: error
 
   rehearse-signed-reminder-binding:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
@@ -403,7 +403,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.26' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -535,7 +535,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.25 to signed 0.50.0-beta.26 on Android 35
+      - name: Upgrade published 0.50.0-beta.26 to signed 0.50.0-beta.27 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
