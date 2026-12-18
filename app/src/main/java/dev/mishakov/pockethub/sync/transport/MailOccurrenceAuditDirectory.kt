@@ -76,7 +76,7 @@ internal class MailOccurrenceAuditDirectory(
     }
 
     private fun auditObject(name: String): HttpUrl {
-        require(Regex("audit-[0-9a-f]{64}\.json").matches(name))
+        require(Regex("audit-[0-9a-f]{64}[.]json").matches(name))
         return objectAt(audit, name)
     }
 
