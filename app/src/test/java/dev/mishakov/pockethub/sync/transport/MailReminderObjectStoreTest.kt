@@ -131,9 +131,6 @@ class MailReminderObjectStoreTest {
             "http://webdav.cloud.mail.ru/isolated/",
             "https://webdav.cloud.mail.ru:8443/isolated/",
             "https://webdav.cloud.mail.ru./isolated/",
-            "https://webdav.cloud.mail.ru/",
-            "https://webdav.cloud.mail.ru/isolated/%2e%2e/other/",
-            "https://webdav.cloud.mail.ru/isolated%2Fother/",
             "https://bad@webdav.cloud.mail.ru/isolated/",
             "https://webdav.cloud.mail.ru/isolated/?alias=yes"
         )
@@ -245,5 +242,62 @@ class MailReminderObjectStoreTest {
             assertEquals(immutable, committed())
             assertEquals(listOf(reminder), db.reminderDao().getAllForBackup())
         } finally { db.close() }
+    }
+
+    @Test fun sameEscapedNamedRootUsesSameAddressForReadsAndMarker(): Unit = runBlocking {
+        for (url in listOf(
+            "https://webdav.cloud.mail.ru/Family%2050%25/",
+            "https://webdav.cloud.mail.ru/%D0%A1%D0%B5%D0%BC%D1%8C%D1%8F%20A/"
+        )) {
+            val dav = Dav()
+            val store = MailReminderObjectStore(url, "fixture", "secret", {}, dav)
+            val markerPath = url.toHttpUrl().encodedPath + SyncSpaceIdentity.OBJECT_NAME
+            assertNull(SyncSpaceIdentityStore(store).inspect())
+            val created = SyncSpaceIdentityStore(store).confirm(null)
+            assertEquals(created, SyncSpaceIdentityStore(store).inspect())
+            assertEquals(created, SyncSpaceIdentity.decode(dav.files.getValue(markerPath)))
+            assertTrue(dav.requests.all { it.second.startsWith(url.toHttpUrl().encodedPath) })
+        }
+    }
+
+    @Test fun previouslyReadableAmbiguousMailRootsNeverBindOrWrite(): Unit = runBlocking {
+        for (url in listOf(
+            "https://webdav.cloud.mail.ru/",
+            "https://webdav.cloud.mail.ru/Family%2520/",
+            "https://webdav.cloud.mail.ru/Family%2FWork/",
+            "https://webdav.cloud.mail.ru/First/%2e%2e/Family/",
+            "https://webdav.cloud.mail.ru/%d0%a1/"
+        )) {
+            val db = database()
+            try {
+                val dav = Dav()
+                dav.files[url.toHttpUrl().encodedPath + SyncSpaceIdentity.OBJECT_NAME] = marker.encode()
+                val store = MailReminderObjectStore(url, "fixture", "secret", {}, dav)
+                assertEquals(marker, SyncSpaceIdentityStore(store).inspect())
+                val session = BoundReminderSyncSession(db, store)
+                val preview = session.prepareFirstSync()
+                val failure = runCatching { session.confirmFirstSync(preview) }.exceptionOrNull()
+                assertTrue(url, failure is IOException && failure.message!!.contains("read-only"))
+                assertTrue(runCatching { store.createIfAbsent(name, "never") }.isFailure)
+                assertNull(db.syncDao().connection())
+                assertTrue(dav.requests.all { it.first == "PROPFIND" || it.first == "GET" })
+            } finally { db.close() }
+        }
+    }
+
+    @Test fun mailStoreRejectsUnsafeOriginsBeforeAnyRequest(): Unit = runBlocking {
+        for (url in listOf(
+            "http://webdav.cloud.mail.ru/Fam/",
+            "https://webdav.cloud.mail.ru:8443/Fam/",
+            "https://webdav.cloud.mail.ru./Fam/",
+            "https://webdav.cloud.mail.ru.evil.test/Fam/",
+            "https://who@webdav.cloud.mail.ru/Fam/",
+            "https://@webdav.cloud.mail.ru/Fam/"
+        )) {
+            val dav = Dav()
+            assertTrue(url,
+                runCatching { MailReminderObjectStore(url, "fixture", "secret", {}, dav).listNames() }.isFailure)
+            assertTrue(dav.requests.isEmpty())
+        }
     }
 }

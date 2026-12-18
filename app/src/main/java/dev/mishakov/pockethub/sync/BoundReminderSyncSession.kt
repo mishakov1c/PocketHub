@@ -12,7 +12,7 @@ import kotlinx.coroutines.sync.withLock
 /** The only intended entry for a future confirmed-account UI. */
 internal class BoundReminderSyncSession(
     private val database: ReminderDatabase,
-    objects: ImmutableObjectStore,
+    private val objects: ImmutableObjectStore,
     private val beforeInventory: () -> Unit = {},
     private val validateCredentials: () -> Unit = {},
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {},
@@ -71,6 +71,7 @@ internal class BoundReminderSyncSession(
     suspend fun confirmFirstSync(preview: Preview): SyncPassResult = lock.withLock {
         require(preview.owner === this && preview.merge.conflicts.isEmpty()) { "First sync requires an unambiguous preview" }
         require(database.syncDao().connection() == null) { "Database already connected" }
+        (objects as? MailReminderObjectStore)?.requireWritable()
         val identity = identityStore.confirm(preview.observedSpace)
         preview.confirmed(identity)
         active = identity

@@ -1,7 +1,6 @@
 package dev.mishakov.pockethub.sync.transport
 
 import java.io.IOException
-import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,9 +18,10 @@ internal class MailReminderObjectStore(
     private val http: SyncHttp = OkHttpSyncHttp(strictUtf8 = true),
     private val credentialRevision: String? = null
 ) : ImmutableObjectStore {
-    private val root = canonicalRoot(folderUrl)
+    private val root = readRoot(folderUrl)
+    private val writable = canonicalWriteRoot(folderUrl, root)
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
-    private val delegate = WebDavObjectStore(folderUrl, username, password, http)
+    private val delegate = WebDavObjectStore(root.toString(), username, password, http)
     private val stage = root.newBuilder().addPathSegment("reminder-stage-v1").addPathSegment("").build()
     private val lock = Mutex()
     private var qualified = false
@@ -36,7 +36,12 @@ internal class MailReminderObjectStore(
 
     override suspend fun read(name: String): String = request("GET", committed(name)).expect(200).body
 
+    internal fun requireWritable() {
+        if (!writable) throw IOException("This Mail.ru folder is read-only for reminder synchronization. Specify a canonical named folder to enable safe writes.")
+    }
+
     override suspend fun createIfAbsent(name: String, content: String) = lock.withLock {
+        requireWritable()
         val target = committed(name)
         require(content.toByteArray(Charsets.UTF_8).size <= 8 * 1024 * 1024)
         val bound = activeSpace
@@ -129,24 +134,44 @@ internal class MailReminderObjectStore(
         internal fun isMailEndpoint(value: String): Boolean =
             value.toHttpUrlOrNull()?.host?.trimEnd('.') == MAIL_HOST
 
-        private fun canonicalRoot(value: String): HttpUrl {
-            // Validate the original path too: OkHttp otherwise normalizes dot paths and backslashes.
-            require(value == value.trim() && value.none { it in "\\\r\n\u0000" })
-            val raw = URI(value)
+        private fun readRoot(value: String): HttpUrl {
             val parsed = value.toHttpUrl()
             require(parsed.isHttps && parsed.host == MAIL_HOST && parsed.port == 443 &&
-                raw.host?.equals(MAIL_HOST, ignoreCase = true) == true && raw.userInfo == null &&
                 parsed.username.isEmpty() && parsed.password.isEmpty() &&
                 parsed.query == null && parsed.fragment == null)
-            val original = requireNotNull(raw.rawPath)
-            require(original.startsWith("/") && !original.endsWith("//"))
-            val rawSegments = original.removePrefix("/").removeSuffix("/").split("/")
-            val segments = parsed.pathSegments.let { if (it.last().isEmpty()) it.dropLast(1) else it }
-            require(segments.size == rawSegments.size && segments.all { part ->
-                part.isNotBlank() && part !in listOf(".", "..") && part.none { c -> c in "/\\%\r\n\u0000" }
-            })
+            // Parsed credentials are empty even for a raw empty userinfo segment.
+            val authority = value.trim().substringAfter("://").substringBefore('/').substringBefore('\\')
+            require('@' !in authority && value.none { it in "\r\n\u0000" })
             return if (parsed.encodedPath.endsWith("/")) parsed
             else parsed.newBuilder().addPathSegment("").build()
+        }
+
+        private fun canonicalWriteRoot(value: String, root: HttpUrl): Boolean {
+            if (value != value.trim() || '\\' in value || root.encodedPath == "/") return false
+            val slash = value.indexOf('/', value.indexOf("://") + 3)
+            if (slash < 0) return false
+            val raw = value.substring(slash).let { if (it.endsWith("/")) it else "$it/" }
+            if (raw != root.encodedPath) return false
+            val encoded = raw.substring(1, raw.length - 1).split('/')
+            val segments = root.pathSegments.dropLast(1)
+            return segments.size == encoded.size && segments.zip(encoded).all { (decoded, segment) ->
+                decoded.isNotBlank() && decoded.trim() !in listOf(".", "..") &&
+                    decoded.none { it in "/\\:<>\"*|" || it.isISOControl() } &&
+                    !HEX_ESCAPE.containsMatchIn(decoded) && encodeSegment(decoded) == segment
+            }
+        }
+
+        private val HEX_ESCAPE = Regex("%[0-9A-Fa-f]{2}")
+        private const val HEX = "0123456789ABCDEF"
+
+        // Same unreserved characters and uppercase escapes as Uri.EscapeDataString.
+        private fun encodeSegment(decoded: String): String = buildString {
+            for (byte in decoded.toByteArray(Charsets.UTF_8)) {
+                val n = byte.toInt() and 255
+                val c = n.toChar()
+                if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-._~") append(c)
+                else { append('%'); append(HEX[n shr 4]); append(HEX[n and 15]) }
+            }
         }
     }
 }
