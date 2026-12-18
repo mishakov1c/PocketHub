@@ -41,6 +41,7 @@ internal class OkHttpSyncHttp(
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
+        .apply { if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB) proxy(java.net.Proxy.NO_PROXY) }
         .callTimeout(45, TimeUnit.SECONDS)
         .build(),
     private val maxResponseBytes: Long = 8L * 1024 * 1024
@@ -50,6 +51,7 @@ internal class OkHttpSyncHttp(
         body: String?, contentType: String
     ): SyncHttpResponse = suspendCancellableCoroutine { continuation ->
         require(url.isHttps && url.username.isEmpty() && url.password.isEmpty())
+        if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB) SyncLabPolicy.requireRequest(url, authorization, headers)
         val request = Request.Builder().url(url).apply {
             authorization?.let { header("Authorization", it) }
             for ((name, value) in headers) header(name, value)

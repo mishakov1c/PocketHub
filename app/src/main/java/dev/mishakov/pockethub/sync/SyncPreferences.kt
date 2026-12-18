@@ -77,8 +77,13 @@ internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
         val username = prefs.getString("username", null).orEmpty()
         val sealed = prefs.getString("password", null)?.takeIf { it.isNotBlank() } ?: return@synchronized null
         runCatching {
-            SyncConfig(provider, folder, username, secret.open(sealed))
+            SyncConfig(provider, folder, username, secret.open(sealed)).also(::checkLabConfig)
         }.getOrNull()
+    }
+
+    private fun checkLabConfig(config: SyncConfig) {
+        if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB)
+            dev.mishakov.pockethub.sync.transport.SyncLabPolicy.requireConfig(config)
     }
 
     override fun clear() = synchronized(lock) {
@@ -86,6 +91,7 @@ internal class AndroidSyncConfigSource(context: Context) : SyncConfigSource {
     }
 
     override fun save(config: SyncConfig) = synchronized(lock) {
+        checkLabConfig(config)
         if (load() == config) return@synchronized
         check(prefs.edit()
             .putString("provider", config.provider.id)

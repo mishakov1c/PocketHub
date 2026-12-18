@@ -21,6 +21,7 @@ internal class UpdateClient(
 
     suspend fun check(context: Context, force: Boolean = false): FeedResult =
         gate.withLock {
+            if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB) return@withLock FeedResult(emptyList(), false)
             val now = android.os.SystemClock.elapsedRealtime()
             lastSuccess?.let {
                 if (!force && now - lastChecked < 300_000) return@withLock it.copy(cached = true)

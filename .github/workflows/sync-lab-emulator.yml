@@ -1,0 +1,45 @@
+name: PocketHub Sync Lab emulator isolation
+on:
+  push:
+    branches: [test/pockethub-sync-lab-emulator]
+permissions:
+  contents: read
+jobs:
+  lab-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - name: Build isolated APK and endpoint policy tests
+        run: gradle -PsyncLabEmulatorTests=true :app:testSyncLabUnitTest --tests '*.SyncLabPolicyTest'
+             :app:assembleSyncLab :app:assembleSyncLabAndroidTest :app:assembleDebug --no-daemon
+      - name: Allow KVM on the disposable runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify APK and two separate app installations on a CI emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: bash tools/test_sync_lab_emulator.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pockethub-sync-lab-emulator-only
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/syncLab/*.apk
+            build/sync-lab-evidence.txt

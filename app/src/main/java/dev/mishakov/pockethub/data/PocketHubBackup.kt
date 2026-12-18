@@ -55,6 +55,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
     }
 
     suspend fun restore(backup: BackupContents): Unit = withContext(Dispatchers.IO + NonCancellable) {
+        check(!dev.mishakov.pockethub.BuildConfig.SYNC_LAB) { "Backup import is disabled in Sync Lab" }
         ReminderRepository.mutationLock.withLock {
             backup.reminders.forEach(::validateReminder)
             backup.occurrences.forEach(::validateOccurrence)

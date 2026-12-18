@@ -15,6 +15,7 @@ android {
         versionCode = 43
         versionName = "0.50.0-beta.27"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "SYNC_LAB", "false")
     }
 
     compileOptions {
@@ -24,6 +25,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     buildTypes {
@@ -32,6 +34,15 @@ android {
             versionNameSuffix = "-dev"
         }
     }
+
+    buildTypes.create("syncLab") {
+        initWith(buildTypes.getByName("debug"))
+        applicationIdSuffix = ".synclab"
+        versionNameSuffix = "-sync-lab"
+        matchingFallbacks += "debug"
+        buildConfigField("boolean", "SYNC_LAB", "true")
+    }
+    testBuildType = if (providers.gradleProperty("syncLabEmulatorTests").orNull == "true") "syncLab" else "debug"
 
     testOptions {
         unitTests.isIncludeAndroidResources = true

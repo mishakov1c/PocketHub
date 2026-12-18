@@ -19,6 +19,7 @@ internal object ApkDownloader {
 
     suspend fun download(context: Context, release: UpdateRelease,
                          progress: (Long) -> Unit = {}): File = gate.withLock {
+        check(!dev.mishakov.pockethub.BuildConfig.SYNC_LAB) { "Updates are disabled in Sync Lab" }
         val destination = verifiedFile(context, release)
         var stored = false
         try {
