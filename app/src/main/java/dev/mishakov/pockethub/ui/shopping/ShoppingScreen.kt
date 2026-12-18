@@ -209,7 +209,8 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
         if (!showShared && snapshot != null) Surface(
-            modifier = Modifier.imePadding().navigationBarsPadding(), shadowElevation = 2.dp
+            modifier = Modifier.imePadding().navigationBarsPadding(),
+            color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp
         ) {
             if (list == null) {
                 Button(onClick = { editor = ShoppingEditor(null, lists = true) },
@@ -220,26 +221,29 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                     Text(stringResource(R.string.shopping_new_list))
                 }
             } else {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(value = quickTitle, onValueChange = { quickTitle = it },
-                        enabled = !busy, singleLine = true,
-                        placeholder = { Text(stringResource(R.string.shopping_add_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        isError = quickTitle.isNotBlank() && !validQuickTitle,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(quickFocus).testTag("shopping-quick-name"))
-                    OutlinedTextField(quickQuantity, { quickQuantity = it }, enabled = !busy,
-                        singleLine = true, placeholder = { Text(stringResource(R.string.shopping_quantity_short),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        isError = !validQuantity, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
-                        modifier = Modifier.width(76.dp).testTag("shopping-composer-quantity"))
-                    FilledIconButton(onClick = { addQuickItem() },
-                        enabled = !busy && validQuickTitle && validQuantity,
-                        modifier = Modifier.size(48.dp).testTag("shopping-quick-add")) {
-                        OutlineIcon(HubIcon.ADD, stringResource(R.string.shopping_add))
+                Column {
+                    ShoppingRowDivider()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedTextField(value = quickTitle, onValueChange = { quickTitle = it },
+                            enabled = !busy, singleLine = true,
+                            placeholder = { Text(stringResource(R.string.shopping_add_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            isError = quickTitle.isNotBlank() && !validQuickTitle,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(quickFocus).testTag("shopping-quick-name"))
+                        OutlinedTextField(quickQuantity, { quickQuantity = it }, enabled = !busy,
+                            singleLine = true, placeholder = { Text(stringResource(R.string.shopping_quantity_short),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            isError = !validQuantity, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addQuickItem() }),
+                            modifier = Modifier.width(76.dp).testTag("shopping-composer-quantity"))
+                        FilledIconButton(onClick = { addQuickItem() },
+                            enabled = !busy && validQuickTitle && validQuantity,
+                            modifier = Modifier.size(48.dp).testTag("shopping-quick-add")) {
+                            OutlineIcon(HubIcon.ADD, stringResource(R.string.shopping_add))
+                        }
                     }
                 }
             }
@@ -275,10 +279,15 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                     }
                     DropdownMenu(expanded = menu != null, onDismissRequest = { menu = null }) {
                         val id = menu ?: list.id
+                        Text(snapshot?.lists?.firstOrNull { it.id == id }?.title ?: list.title,
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        ShoppingRowDivider()
                         DropdownMenuItem(text = { Text(stringResource(R.string.shopping_add)) },
                             onClick = { menu = null; editor = ShoppingEditor(list.id, draftTitle = quickTitle) },
                             modifier = Modifier.testTag("shopping-add-advanced"))
                         DropdownMenuItem(text = { Text(stringResource(R.string.shopping_rename_list)) },
+                            leadingIcon = { OutlineIcon(HubIcon.EDIT) },
                             onClick = { menu = null; editor = ShoppingEditor(id, lists = true) })
                         sharedUi.copyPersonal?.let { copy ->
                             DropdownMenuItem(text = { Text(stringResource(R.string.shopping_share_copy)) },
@@ -293,8 +302,10 @@ internal fun ShoppingScreen(onBack: () -> Unit, local: ShoppingLocal? = null, tr
                                 color = MaterialTheme.colorScheme.error) },
                             onClick = { menu = null; confirmation = ShoppingConfirm(id, clear = true) },
                             modifier = Modifier.testTag("shopping-clear-completed"))
+                        ShoppingRowDivider()
                         DropdownMenuItem(text = { Text(stringResource(R.string.shopping_delete_list).removeSuffix("?"),
                             color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { OutlineIcon(HubIcon.DELETE, color = MaterialTheme.colorScheme.error) },
                             onClick = { menu = null; confirmation = ShoppingConfirm(id) })
                     }
                 }
@@ -699,5 +710,10 @@ private fun ShoppingProductRow(item: ShoppingLocalItem, enabled: Boolean, check:
             }
         }
     }
-    HorizontalDivider()
+    ShoppingRowDivider()
+}
+
+@Composable
+internal fun ShoppingRowDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 }

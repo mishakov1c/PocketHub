@@ -36,6 +36,11 @@ class ShoppingDirectoryTest {
     private class FakeHttp(val space: String, val yandex: Boolean, val unsafe: Boolean = false) : SyncHttp {
         var exists = false
         val docs = linkedMapOf<String, String>()
+        val staging = linkedMapOf<String, String>()
+        var stageExists = false
+        var directMailWrites = 0
+        var stagedMoves = 0
+        var lieOnMoveConflict = false
         var uploads = 0
         var signedPath = ""
         var requests = 0
@@ -62,6 +67,46 @@ class ShoppingDirectoryTest {
                 assertEquals("GET", method)
                 return SyncHttpResponse(200, SyncSpaceIdentity(space).encode())
             }
+            if (url.host == "webdav.cloud.mail.ru" && path.contains("/shopping-stage-v2")) {
+                if (path.endsWith("/shopping-stage-v2")) {
+                    assertEquals("MKCOL", method)
+                    val result = if (stageExists) 405 else 201
+                    stageExists = true
+                    return SyncHttpResponse(result, "")
+                }
+                assertTrue(stageExists)
+                val temporary = path.substringAfterLast('/')
+                assertTrue(temporary.matches(Regex("stage-[0-9a-f-]{36}[.]dat")))
+                return when (method) {
+                    "PUT" -> {
+                        assertEquals("*", headers["If-None-Match"])
+                        assertNull(staging.put(temporary, requireNotNull(body)))
+                        SyncHttpResponse(201, "")
+                    }
+                    "GET" -> SyncHttpResponse(200, staging.getValue(temporary))
+                    "DELETE" -> {
+                        assertNotNull(staging.remove(temporary))
+                        SyncHttpResponse(200, "")
+                    }
+                    "MOVE" -> {
+                        assertEquals("F", headers["Overwrite"])
+                        val destination = requireNotNull(headers["Destination"])
+                        assertTrue(destination.startsWith("https://webdav.cloud.mail.ru/private/shopping-v1/"))
+                        val file = destination.substringAfterLast('/')
+                        assertTrue(file == SHOPPING_V2_PROBE || shoppingV2File(file))
+                        stagedMoves++
+                        if (file in docs && !unsafe) {
+                            if (lieOnMoveConflict) docs[file] = staging.getValue(temporary)
+                            SyncHttpResponse(412, "")
+                        } else {
+                            if (file != SHOPPING_V2_PROBE) uploads++
+                            docs[file] = requireNotNull(staging.remove(temporary))
+                            SyncHttpResponse(201, "")
+                        }
+                    }
+                    else -> error(method)
+                }
+            }
             val folder = "/$SHOPPING_V2_NAMESPACE"
             assertTrue(path.contains(folder))
             if (path.endsWith(folder)) {
@@ -84,7 +129,9 @@ class ShoppingDirectoryTest {
                         "<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
                 }
                 return SyncHttpResponse(207, "<d:multistatus xmlns:d=\"DAV:\">" +
-                    respond("$path/", "<d:collection/>") + docs.keys.joinToString("") { respond("$path/$it", "") } +
+                    respond("$path/", "<d:collection/>") +
+                    (if (stageExists) respond("$path/shopping-stage-v2/", "<d:collection/>") else "") +
+                    docs.keys.joinToString("") { respond("$path/$it", "") } +
                     "</d:multistatus>")
             }
             val file = path.substringAfterLast('/')
@@ -99,7 +146,9 @@ class ShoppingDirectoryTest {
             if (method == "GET") return SyncHttpResponse(200, docs.getValue(file))
             assertEquals("PUT", method)
             if (!yandex) assertEquals("*", headers["If-None-Match"])
-            if (file in docs && !unsafe) return SyncHttpResponse(if (yandex) 409 else 412, "")
+            val mail = url.host == "webdav.cloud.mail.ru"
+            if (mail) directMailWrites++
+            if (file in docs && !unsafe && !mail) return SyncHttpResponse(if (yandex) 409 else 412, "")
             if (file != SHOPPING_V2_PROBE) uploads++
             docs[file] = requireNotNull(body)
             return SyncHttpResponse(201, "")
@@ -135,6 +184,44 @@ class ShoppingDirectoryTest {
             assertEquals(calls, http.requests)
             assertEquals("TEST", http.docs[name])
         }
+    }
+
+    @Test fun mailRepairsKnownPoisonedProbeWithoutResettingEventHistory() = runBlocking<Unit> {
+        val http = FakeHttp(space, yandex = false).apply {
+            exists = true
+            docs[SHOPPING_V2_PROBE] = SHOPPING_V2_PROBE_ATTEMPT
+            docs[name] = "Previously uploaded event"
+        }
+        val d = endpoint(SyncProvider.MAIL, http)
+        assertEquals(listOf(name), d.list())
+        d.proveCreateOnly(false)
+        val next = "phs2-00000000-0000-4000-8000-000000000002.json"
+        d.upload(next, "Queued edit")
+        assertTrue(runCatching { d.upload(name, "MUST NOT REPLACE") }.isFailure)
+        assertEquals("Previously uploaded event", http.docs[name])
+        assertEquals("Queued edit", http.docs[next])
+        assertEquals(SHOPPING_V2_PROBE_ATTEMPT, http.docs[SHOPPING_V2_PROBE])
+        assertEquals(0, http.directMailWrites)
+        assertEquals(3, http.stagedMoves)
+        assertTrue(http.staging.isEmpty())
+    }
+
+    @Test fun mailRejectsUnknownMarkerOrFalseConflictWithoutSendingData() = runBlocking<Unit> {
+        val http = FakeHttp(space, yandex = false).apply {
+            exists = true
+            docs[SHOPPING_V2_PROBE] = "Unknown content"
+        }
+        val d = endpoint(SyncProvider.MAIL, http)
+        assertEquals(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH,
+            (runCatching { d.proveCreateOnly(true) }.exceptionOrNull() as ShoppingCreateOnlyUnverified).reason)
+        assertEquals(0, http.stagedMoves)
+        http.docs[SHOPPING_V2_PROBE] = SHOPPING_V2_PROBE_ATTEMPT
+        http.lieOnMoveConflict = true
+        assertEquals(ShoppingCreateOnlyFailure.CONFLICT_READBACK_MISMATCH,
+            (runCatching { d.proveCreateOnly(false) }.exceptionOrNull() as ShoppingCreateOnlyUnverified).reason)
+        assertTrue(runCatching { d.upload(name, "Do not upload") }.isFailure)
+        assertEquals(0, http.uploads)
+        assertEquals(0, http.directMailWrites)
     }
 
     @Test fun overwriteProbeFailsClosedAndNeverWritesShoppingEvents() = runBlocking<Unit> {

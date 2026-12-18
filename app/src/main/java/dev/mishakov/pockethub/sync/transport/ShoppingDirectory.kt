@@ -47,6 +47,9 @@ internal class ShoppingDirectory(
         }
     }
 
+    private val isMail = config.provider == SyncProvider.MAIL
+    private fun acceptsProbe(value: String) = value == probeContent || (isMail && value == probeAttempt)
+
     private val policy = ShoppingObjectPolicy(limit + 1) { it == probeName || isObject(it) }
     private val root: WalletConditionalDirectory
     private val directory: WalletConditionalDirectory
@@ -58,7 +61,8 @@ internal class ShoppingDirectory(
             val rootUrl = config.provider.folderUrl(config.folder).toHttpUrl()
             root = WebDavObjectStore(rootUrl.toString(), config.username, config.password, guarded)
             directory = WebDavObjectStore(rootUrl.newBuilder().addPathSegment(namespace).addPathSegment("").build().toString(),
-                config.username, config.password, guarded, shopping = policy)
+                config.username, config.password, guarded, shopping = policy,
+                shoppingMail = isMail)
         }
     }
 
@@ -71,7 +75,7 @@ internal class ShoppingDirectory(
     suspend fun list(): List<String>? {
         identity()
         val names = directory.listIfPresent() ?: return null
-        if (probeName in names && directory.read(probeName) != probeContent)
+        if (probeName in names && !acceptsProbe(directory.read(probeName)))
             throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH)
         val eventNames = names.filterNot { it == probeName }
         if (eventNames.isNotEmpty() && probeName !in names) throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.MARKER_MISSING)
@@ -85,6 +89,7 @@ internal class ShoppingDirectory(
     }
 
     suspend fun proveCreateOnly(createIfMissing: Boolean) {
+        proved = false
         identity()
         if (directory.listIfPresent() == null) {
             check(createIfMissing)
@@ -95,11 +100,15 @@ internal class ShoppingDirectory(
             if (!createIfMissing || names.isNotEmpty()) throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.MARKER_MISSING)
             directory.putNew(probeName, probeContent)
         }
-        if (directory.read(probeName) != probeContent)
+        val initialProbe = directory.read(probeName)
+        if (!acceptsProbe(initialProbe))
             throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH)
-        if (directory.putNew(probeName, probeAttempt))
+        // Release .26 could have replaced the marker with this exact synthetic value.
+        // Leave it intact. Prove the new transport rejects the opposite bytes before any data upload.
+        val challenger = if (initialProbe == probeContent) probeAttempt else probeContent
+        if (directory.putNew(probeName, challenger))
             throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED)
-        if (directory.read(probeName) != probeContent)
+        if (directory.read(probeName) != initialProbe)
             throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.CONFLICT_READBACK_MISMATCH)
         identity()
         proved = true

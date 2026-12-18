@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,6 +22,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.R
 
@@ -82,12 +86,30 @@ private fun SharedUnreadLabel(label: String, unread: Boolean) {
 
 @Composable
 internal fun SharedListsSelector(shared: Boolean, unseen: Boolean, select: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!shared, { select(false) }, { Text(stringResource(R.string.shopping_share_personal)) },
-            modifier = Modifier.testTag("shopping-personal-segment"))
-        FilterChip(shared, { select(true) },
-            { SharedUnreadLabel(stringResource(R.string.shopping_share_shared), unseen) },
-            modifier = Modifier.testTag("shopping-shared-segment"))
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(Modifier.padding(horizontal = 3.dp).selectableGroup()) {
+            listOf(false, true).forEach { isShared ->
+                val selected = shared == isShared
+                Surface(
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { select(isShared) })
+                        .testTag(if (isShared) "shopping-shared-segment" else "shopping-personal-segment")
+                        .padding(vertical = 3.dp),
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                        SharedUnreadLabel(stringResource(if (isShared) R.string.shopping_share_shared
+                            else R.string.shopping_share_personal), isShared && unseen)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -110,7 +132,8 @@ internal fun SharedListsPane(state: SharedListsUi, modifier: Modifier = Modifier
         if (!state.verified) {
             Text(stringResource(if (state.connection == SharedListsConnection.UNAVAILABLE)
                 R.string.shopping_share_unavailable else R.string.shopping_share_disconnected),
-                modifier = Modifier.padding(16.dp).testTag("shopping-shared-disconnected"))
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("shopping-shared-disconnected"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             state.chooseFolder?.let { choose ->
                 Button(choose, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.shopping_share_select)) }
             }
@@ -151,20 +174,29 @@ internal fun SharedListsPane(state: SharedListsUi, modifier: Modifier = Modifier
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     items(list.items, key = { it.id }) { row ->
-                        Surface(color = if (row.new) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .38f)
-                            else MaterialTheme.colorScheme.surface) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                        Surface(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
+                            color = if (row.new) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                            contentColor = if (row.new) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = row.done, onCheckedChange = null, enabled = false,
                                     modifier = Modifier.padding(end = 4.dp))
-                                Text(row.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text(row.title, Modifier.weight(1f, fill = false), maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textDecoration = if (row.done) TextDecoration.LineThrough else TextDecoration.None)
+                                    if (row.new) SharedUnreadDot()
+                                }
                                 row.quantity?.takeIf { it.isNotBlank() }?.let {
                                     Text(it, Modifier.widthIn(max = 88.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (row.new) SharedUnreadDot()
                             }
                         }
-                        HorizontalDivider()
+                        if (!row.new) ShoppingRowDivider()
                     }
                 }
             }
