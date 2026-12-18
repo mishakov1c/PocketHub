@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.shopping
 
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
+import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyFailure
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -32,7 +33,7 @@ class ShoppingCloudTest {
         override suspend fun read(name: String) = docs.getValue(name)
         override suspend fun prove(create: Boolean) {
             probes++
-            if (unsafe) throw ShoppingCreateOnlyUnverified()
+            if (unsafe) throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED)
             if (!exists && !create) error("Missing folder")
             exists = true
         }

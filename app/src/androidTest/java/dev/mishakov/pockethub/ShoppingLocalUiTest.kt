@@ -52,8 +52,11 @@ class ShoppingLocalUiTest {
                 await("shopping-add")
                 compose.onNodeWithTag("shopping-add").performClick()
                 add("Тестовый список")
-                compose.onNodeWithTag("shopping-add").performClick()
-                add("Чай", "2 пачки")
+                await("shopping-quick-name")
+                compose.onNodeWithTag("shopping-quick-name").performTextInput("Чай")
+                compose.onNodeWithTag("shopping-composer-quantity").performTextInput("2 пачки")
+                compose.onNodeWithTag("shopping-quick-add").performClick()
+                await("shopping-row")
                 compose.onNodeWithText("2 пачки").assertIsDisplayed()
                 compose.onNodeWithTag("shopping-check").performClick()
                 await("shopping-purchased")
@@ -76,7 +79,7 @@ class ShoppingLocalUiTest {
                     compose.onAllNodes(hasText("Документы") and !hasTestTag("shopping-quick-name")).fetchSemanticsNodes().size == 1
                 }
                 activity.recreate()
-                await("shopping-edit")
+                await("shopping-row")
                 compose.onNodeWithText("Зарядное устройство").assertIsDisplayed()
                 compose.onNodeWithText("Документы").assertIsDisplayed()
                 compose.onNodeWithText("Тестовый список").performClick()

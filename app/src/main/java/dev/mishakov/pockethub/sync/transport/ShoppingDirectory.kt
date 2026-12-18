@@ -9,7 +9,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 internal class ShoppingObjectPolicy(val limit: Int, val accepts: (String) -> Boolean)
 
-internal class ShoppingCreateOnlyUnverified : IllegalStateException()
+internal enum class ShoppingCreateOnlyFailure {
+    MARKER_MISSING, INITIAL_READBACK_MISMATCH, CONFLICT_ACCEPTED, CONFLICT_READBACK_MISMATCH
+}
+
+internal class ShoppingCreateOnlyUnverified(
+    val reason: ShoppingCreateOnlyFailure? = null
+) : IllegalStateException(reason?.name)
 
 /** This endpoint is only constructed after the Shopping module is enabled and a user opens its cloud settings. */
 internal class ShoppingDirectory(
@@ -65,9 +71,10 @@ internal class ShoppingDirectory(
     suspend fun list(): List<String>? {
         identity()
         val names = directory.listIfPresent() ?: return null
-        if (probeName in names && directory.read(probeName) != probeContent) throw ShoppingCreateOnlyUnverified()
+        if (probeName in names && directory.read(probeName) != probeContent)
+            throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH)
         val eventNames = names.filterNot { it == probeName }
-        if (eventNames.isNotEmpty() && probeName !in names) throw ShoppingCreateOnlyUnverified()
+        if (eventNames.isNotEmpty() && probeName !in names) throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.MARKER_MISSING)
         identity()
         return eventNames
     }
@@ -85,12 +92,15 @@ internal class ShoppingDirectory(
         }
         val names = directory.listNames()
         if (probeName !in names) {
-            if (!createIfMissing || names.isNotEmpty()) throw ShoppingCreateOnlyUnverified()
+            if (!createIfMissing || names.isNotEmpty()) throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.MARKER_MISSING)
             directory.putNew(probeName, probeContent)
         }
-        if (directory.read(probeName) != probeContent ||
-            directory.putNew(probeName, probeAttempt) ||
-            directory.read(probeName) != probeContent) throw ShoppingCreateOnlyUnverified()
+        if (directory.read(probeName) != probeContent)
+            throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH)
+        if (directory.putNew(probeName, probeAttempt))
+            throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED)
+        if (directory.read(probeName) != probeContent)
+            throw ShoppingCreateOnlyUnverified(ShoppingCreateOnlyFailure.CONFLICT_READBACK_MISMATCH)
         identity()
         proved = true
     }

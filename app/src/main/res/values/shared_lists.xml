@@ -1,0 +1,29 @@
+<resources>
+    <string name="shopping_share_edit_list">Редактировать общий список</string>
+    <string name="shopping_share_personal">Личные</string>
+    <string name="shopping_share_shared">Общие</string>
+    <string name="shopping_share_unread">Непросмотренные изменения</string>
+    <string name="shopping_share_sync">Совместная синхронизация</string>
+    <string name="shopping_share_notifs">Уведомления</string>
+    <string name="shopping_share_unavailable">Общая папка не подключена. Поддержка совместного доступа не подтверждена.</string>
+    <string name="shopping_share_disconnected">Общая папка не подключена.</string>
+    <string name="shopping_share_select">Выбрать общую папку</string>
+    <string name="shopping_share_create">Создать общий список</string>
+    <string name="shopping_share_select_list">Выберите общий список.</string>
+    <string name="shopping_share_personal_copy">Создать личную копию</string>
+    <string name="shopping_share_mute">Отключить уведомления списка</string>
+    <string name="shopping_share_unmute">Включить уведомления списка</string>
+    <string name="shopping_share_provider">Облачное хранилище: %1$s</string>
+    <string name="shopping_share_folder">Общая папка: %1$s</string>
+    <string name="shopping_share_participants">Участники: %1$s</string>
+    <string name="shopping_share_manage_access">Управлять доступом в облаке</string>
+    <string name="shopping_share_notify_enabled">Получать уведомления</string>
+    <string name="shopping_share_notify_added">Добавление новых элементов</string>
+    <string name="shopping_share_notify_edited">Редактирование элементов</string>
+    <string name="shopping_share_notify_completed">Отметки выполнения</string>
+    <string name="shopping_share_notify_removed">Удаление элементов</string>
+    <string name="shopping_share_notify_names">Показывать названия элементов</string>
+    <string name="shopping_share_copy">Создать копию</string>
+    <string name="shopping_share_make_common">Сделать общим</string>
+    <string name="shopping_share_consent">Содержимое списка «%1$s» станет доступно участникам общей папки.</string>
+</resources>

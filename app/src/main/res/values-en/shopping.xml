@@ -5,7 +5,7 @@
     <string name="shopping_enable">Show on home screen</string>
     <string name="shopping_private">Turning the module off keeps your lists. Enable sync separately in Lists → Cloud.</string>
     <string name="shopping_back">Back</string>
-    <string name="shopping_cloud">Lists sync</string>
+    <string name="shopping_cloud">List sync</string>
     <string name="shopping_load_failed">Could not open the list. The file was not overwritten.</string>
     <string name="shopping_retry">Retry</string>
     <string name="shopping_empty">Your list is empty. Add your first item.</string>
@@ -29,11 +29,11 @@
     <string name="shopping_removed">Remove from the list</string>
     <string name="shopping_checked">Completed</string>
     <string name="shopping_needed">Not completed</string>
-    <string name="shopping_sync_on">Sync is on. The list updates when opened and after edits, using the separate shopping-v1 folder in your personal cloud.</string>
-    <string name="shopping_sync_prompt">Connect and confirm your cloud in Settings → Sync first. Preview makes no cloud writes. If enabled, lists merge in the separate shopping-v1 folder. PocketHub does not encrypt these list files at rest. Do not use a shared folder.</string>
-    <string name="shopping_preview">%1$s\nOn this phone: %2$d\nIn the cloud: %3$d\nNeeds a decision: %4$d</string>
+    <string name="shopping_sync_on">Sync is enabled</string>
+    <string name="shopping_sync_prompt">Connect a personal cloud first. This check does not write anything. PocketHub does not encrypt list files. Do not use a shared folder.</string>
+    <string name="shopping_preview">On this phone: %1$d\nIn the cloud: %2$d\nConflicts: %3$d</string>
     <string name="shopping_report">Received: %1$d · Sent: %2$d</string>
-    <string name="shopping_pause">Turn off sync</string>
+    <string name="shopping_pause">Disable sync</string>
     <string name="shopping_sync_now">Sync now</string>
     <string name="shopping_confirm">Enable sync</string>
     <string name="shopping_inspect">Preview</string>
@@ -65,4 +65,11 @@
     <string name="shopping_position_end">At the end</string>
     <string name="shopping_no_quantity">No quantity</string>
     <string name="shopping_private_confirm">This is my private cloud</string>
+    <string name="shopping_add_hint">Add item…</string>
+    <string name="shopping_quantity_short">Qty</string>
+    <string name="shopping_no_lists">No lists yet. Create your first list.</string>
+    <string name="shopping_sync_complete">Lists are synced</string>
+    <string name="shopping_last_sync">Last sync: %1$s</string>
+    <string name="shopping_provider">Cloud: %1$s</string>
+    <string name="shopping_cloud_settings">Cloud settings</string>
 </resources>

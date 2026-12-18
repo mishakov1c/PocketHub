@@ -119,13 +119,15 @@ internal fun PocketHubNavHost(
 
         PocketHubDestination.Shopping -> {
             if (PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING)) {
-                ShoppingScreen(onBack = { navigation.back() })
+                ShoppingScreen(onBack = { navigation.back() },
+                    onOpenCloudSettings = { navigation.navigate(PocketHubDestination.CloudSettings) })
             } else {
                 LaunchedEffect(navigation) { navigation.back() }
             }
         }
 
-        PocketHubDestination.Settings -> SettingsScreen(
+        PocketHubDestination.Settings, PocketHubDestination.CloudSettings -> SettingsScreen(
+            openSync = current == PocketHubDestination.CloudSettings,
             onBack = { navigation.back() },
             scheduler = scheduler,
             versionName = versionName,

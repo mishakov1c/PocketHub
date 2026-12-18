@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists']
+    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration']
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.25 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.26 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.25'
-  BETA_VERSION_CODE: '41'
-  PREVIOUS_VERSION: '0.50.0-beta.24'
-  PREVIOUS_VERSION_CODE: '40'
-  PREVIOUS_APK_SHA256: '1540a67e8702ac3cfa49b1c1d82bdf925163f19c05e6fef107614e53c8a39abc'
+  BETA_VERSION: '0.50.0-beta.26'
+  BETA_VERSION_CODE: '42'
+  PREVIOUS_VERSION: '0.50.0-beta.25'
+  PREVIOUS_VERSION_CODE: '41'
+  PREVIOUS_APK_SHA256: 'b47a84cb02cd40d066f0a2b5af77eff5ce8db675076d7c8b9c9903b9c683464b'
 
 jobs:
   debug-build:
@@ -206,6 +206,8 @@ jobs:
             bash tools/ci_background_reminders.sh
             bash -c 'mkdir -p build/ui-diagnostics; adb logcat -c; adb logcat -v threadtime > build/ui-diagnostics/logcat.txt 2>&1 & logger=$!; trap "kill $logger 2>/dev/null || true" EXIT; status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys activity activities > build/ui-diagnostics/activities.txt 2>&1 || true; timeout 20s adb shell dumpsys activity processes > build/ui-diagnostics/processes.txt 2>&1 || true; timeout 20s adb shell dumpsys window > build/ui-diagnostics/window.txt 2>&1 || true; timeout 20s adb exec-out run-as dev.mishakov.pockethub.release.dev cat files/reminder-diagnostics.log > build/ui-diagnostics/reminder-diagnostics.txt 2>&1 || true; fi; exit "$status"'
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
@@ -401,7 +403,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -533,7 +535,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.24 to signed 0.50.0-beta.25 on Android 35
+      - name: Upgrade published 0.50.0-beta.25 to signed 0.50.0-beta.26 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
