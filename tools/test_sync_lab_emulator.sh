@@ -27,7 +27,7 @@ adb -s "$serial" install app/build/outputs/apk/androidTest/syncLab/app-syncLab-a
 adb -s "$serial" shell pm list packages -U | tr -d '\r' | grep -E "^package:($lab|$baseline) uid:" > build/sync-lab-evidence.txt
 test "$(wc -l < build/sync-lab-evidence.txt)" -eq 2
 test "$(awk '{print $2}' build/sync-lab-evidence.txt | sort -u | wc -l)" -eq 2
-adb -s "$serial" shell am instrument -w -e class dev.mishakov.pockethub.sync.SyncLabExactReminderNotificationTest "$lab.test/androidx.test.runner.AndroidJUnitRunner" | tee -a build/sync-lab-evidence.txt
+adb -s "$serial" shell am instrument -w -e class dev.mishakov.pockethub.sync.SyncLabExactAlarmUiAuditTest "$lab.test/androidx.test.runner.AndroidJUnitRunner" | tee -a build/sync-lab-evidence.txt
 grep -F 'OK (1 test)' build/sync-lab-evidence.txt
-grep -F 'SYNC_LAB_EXACT_NOTIFICATION_PASS job=8411 receiver=true os_active=true notification_id=0 delay_ms=' build/sync-lab-evidence.txt
+grep -F 'SYNC_LAB_EXACT_UI_AUDIT label_ancestry=' build/sync-lab-evidence.txt
 sha256sum app/build/outputs/apk/syncLab/app-syncLab.apk | tee -a build/sync-lab-evidence.txt
