@@ -1,5 +1,10 @@
 package dev.mishakov.pockethub.sync.transport
 
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.sync.BoundReminderSyncSession
 import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
@@ -10,8 +15,21 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class MailReminderObjectStoreTest {
+    private fun database() = Room.inMemoryDatabaseBuilder(
+        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
+    ).build()
+
+    private val reminder = ReminderEntity(
+        "local", "Fixture", "2027-02-28T09:00:00", "daily", true, null, null
+    )
     private val root = "https://webdav.cloud.mail.ru/isolated/"
     private val marker = SyncSpaceIdentity("12345678-1234-4123-8123-123456789abc")
     private val name = SyncWire.name(SyncRevision(1, "test"))
@@ -26,6 +44,20 @@ class MailReminderObjectStoreTest {
         var noOpPut = false
         var foreignPut = false
         var afterPut: () -> Unit = {}
+        var interceptMove: (String) -> Int? = { null }
+        private var hasStage = false
+
+        private fun inventory(path: String): String {
+            val prefix = path.trimEnd('/') + "/"
+            val names = files.keys.filter { it.startsWith(prefix) && !it.removePrefix(prefix).contains("/") }
+            fun item(href: String, folder: Boolean) = "<d:response><d:href>" + href +
+                "</d:href><d:propstat><d:prop><d:resourcetype>" +
+                (if (folder) "<d:collection/>" else "") +
+                "</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            return "<d:multistatus xmlns:d=\"DAV:\">" + item(prefix, true) +
+                (if (hasStage) item(prefix + "reminder-stage-v1/", true) else "") +
+                names.joinToString("") { item(it, false) } + "</d:multistatus>"
+        }
 
         override suspend fun request(
             method: String, url: HttpUrl, authorization: String?, headers: Map<String, String>,
@@ -41,12 +73,14 @@ class MailReminderObjectStoreTest {
                     afterPut()
                     response(201)
                 }
-                "MKCOL" -> response(201)
+                "MKCOL" -> { hasStage = true; response(201) }
+                "PROPFIND" -> response(207, inventory(path))
                 "GET" -> files[path]?.let { response(200, it) } ?: response(404)
                 "DELETE" -> { files.remove(path); response(204) }
                 "MOVE" -> {
                     assertEquals("F", headers["Overwrite"])
                     val target = requireNotNull(headers["Destination"]).toHttpUrl().encodedPath
+                    interceptMove(target)?.let { return response(it) }
                     if (!breakMove && target in files) return response(412)
                     files[target] = requireNotNull(files.remove(path))
                     if (loseReply && target.endsWith(".json")) throw IOException("Synthetic lost reply")
@@ -145,5 +179,71 @@ class MailReminderObjectStoreTest {
         now += MailReminderProofCache.SUCCESS_MS
         pass("rootA:revA:spaceA")
         assertEquals(6, probes)
+    }
+
+    @Test fun noOpAndConcurrentMarkerCannotCommitFirstBinding(): Unit = runBlocking {
+        val db = database()
+        try {
+            ReminderRepository(db).save(reminder)
+            val dav = Dav()
+            fun session() = BoundReminderSyncSession(db, MailReminderObjectStore(root, "test", "secret", {}, dav))
+            val one = session()
+            val pre = one.prepareFirstSync()
+            assertFalse(dav.requests.any { it.first in listOf("PUT", "MOVE", "MKCOL") })
+            dav.interceptMove = { if (it == markerPath) 201 else null }
+            assertTrue(runCatching { one.confirmFirstSync(pre) }.isFailure)
+            assertNull(db.syncDao().connection())
+            assertFalse(markerPath in dav.files)
+            assertFalse(dav.files.keys.any { it.startsWith("/isolated/ph1-") })
+
+            val two = session()
+            val race = two.prepareFirstSync()
+            dav.interceptMove = {
+                if (it == markerPath) { dav.files[markerPath] = marker.encode(); 412 } else null
+            }
+            assertTrue(runCatching { two.confirmFirstSync(race) }.isFailure)
+            assertNull(db.syncDao().connection())
+            assertEquals(marker, SyncSpaceIdentity.decode(dav.files.getValue(markerPath)))
+            assertFalse(dav.files.keys.any { it.startsWith("/isolated/ph1-") })
+            assertEquals(listOf(reminder), db.reminderDao().getAllForBackup())
+        } finally { db.close() }
+    }
+
+    @Test fun ph1NoOpAndLostRepliesRespectOutboxThenReplay(): Unit = runBlocking {
+        val db = database()
+        try {
+            ReminderRepository(db).save(reminder)
+            val dav = Dav()
+            fun session() = BoundReminderSyncSession(db, MailReminderObjectStore(root, "test", "secret", {}, dav))
+            fun committed() = dav.files.filterKeys { it.startsWith("/isolated/ph1-") }
+            fun isEvent(path: String) = path.startsWith("/isolated/ph1-")
+
+            val first = session()
+            val preview = first.prepareFirstSync()
+            dav.interceptMove = { if (isEvent(it)) 201 else null }
+            assertTrue(runCatching { first.confirmFirstSync(preview) }.isFailure)
+            val bound = requireNotNull(db.syncDao().connection())
+            assertEquals(bound.spaceId, SyncSpaceIdentity.decode(dav.files.getValue(markerPath)).id)
+            val pending = db.syncDao().pending(10)
+            assertEquals(1, pending.size)
+            assertTrue(committed().isEmpty())
+
+            dav.interceptMove = { if (isEvent(it)) throw IOException("lost before commit") else null }
+            assertTrue(runCatching { session().synchronize() }.isFailure)
+            assertEquals(pending, db.syncDao().pending(10))
+            assertTrue(committed().isEmpty())
+
+            dav.interceptMove = { null }
+            dav.loseReply = true
+            assertEquals(1, session().synchronize().uploaded)
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            val immutable = committed()
+            assertEquals(1, immutable.size)
+            val count = dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL") }
+            assertEquals(0, session().synchronize().uploaded)
+            assertEquals(count, dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL") })
+            assertEquals(immutable, committed())
+            assertEquals(listOf(reminder), db.reminderDao().getAllForBackup())
+        } finally { db.close() }
     }
 }
