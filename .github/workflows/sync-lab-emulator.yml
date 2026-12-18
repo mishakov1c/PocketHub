@@ -1,7 +1,7 @@
-name: PocketHub Sync Lab emulator isolation
+name: PocketHub Sync Lab natural reminder JobScheduler
 on:
   push:
-    branches: [test/pockethub-sync-lab-emulator]
+    branches: [test/pockethub-sync-lab-natural-job]
 permissions:
   contents: read
 jobs:
