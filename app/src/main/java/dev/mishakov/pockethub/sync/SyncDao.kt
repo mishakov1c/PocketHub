@@ -55,6 +55,9 @@ internal interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun enqueue(change: SyncOutboxEntity)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE deviceId = :device AND counter = :counter)")
+    suspend fun hasPendingRevision(device: String, counter: Long): Boolean
+
     @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncOutboxEntity>
 

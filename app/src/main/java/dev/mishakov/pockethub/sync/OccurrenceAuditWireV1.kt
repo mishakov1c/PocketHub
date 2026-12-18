@@ -9,6 +9,7 @@ import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import java.io.StringReader
 import java.security.MessageDigest
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,6 +20,8 @@ internal object OccurrenceAuditWireV1 {
     const val MAX_BYTES = 8192
 
     data class Binding(val spaceId: String, val revision: SyncRevision, val occurrence: ReminderOccurrenceEntity) {
+        init { require(UUID.fromString(spaceId).toString() == spaceId) }
+
         val payloadSha256 get() = fingerprint(occurrence)
         val name get() = "audit-" + digest(
             "pockethub-appshelf/occurrence-audit-key-v1", spaceId, occurrence.id,

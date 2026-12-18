@@ -19,7 +19,7 @@ class OccurrenceAuditWireV1Test {
     private val changed = "2026-12-17T09:10:00"
     private val payload = """{"id":"$id","seriesId":"series-7","originalSlot":"$slot","state":"moved","effectiveLocal":"$next","changedLocal":"$changed"}"""
     private val row get() = ReminderOccurrenceCodec.decode(id, payload)
-    private val binding get() = OccurrenceAuditWireV1.Binding("test-space", SyncRevision(17, "device-a"), row)
+    private val binding get() = OccurrenceAuditWireV1.Binding("12345678-1234-4123-8123-123456789abc", SyncRevision(17, "device-a"), row)
     private val history = OccurrenceTimingAudit(listOf(OccurrenceTimingEdit(OccurrenceState.MOVED, slot, next, changed)), false)
 
     @Test fun sharedSemanticFingerprintDoesNotDependOnWirePropertyOrder() {
@@ -27,7 +27,7 @@ class OccurrenceAuditWireV1Test {
         assertEquals("d7fb7ae1f8447edbac101460b4c065f73e0857efca15e456ecaf08ae5115c003",
             OccurrenceAuditWireV1.fingerprint(row))
         assertEquals(binding.payloadSha256, OccurrenceAuditWireV1.fingerprint(ReminderOccurrenceCodec.decode(id, reordered)))
-        assertEquals("audit-c46344b84d9f08791321fa94b2514d6976207433f7e28f5f0d390b89b85d810e.json", binding.name)
+        assertEquals("audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json", binding.name)
     }
 
     @Test fun mismatchedBindingDuplicateFieldAndFabricatedHeadAreRejected() {

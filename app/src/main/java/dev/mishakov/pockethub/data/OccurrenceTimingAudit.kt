@@ -9,6 +9,14 @@ import org.json.JSONObject
 internal data class OccurrenceTimingEdit(val state: OccurrenceState, val from: String, val to: String, val at: String)
 
 internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>, val earlierUnknown: Boolean) {
+    fun encodeLocal(): String = JSONObject().put("earlierUnknown", earlierUnknown)
+        .put("edits", JSONArray().apply {
+            edits.forEach { edit ->
+                put(JSONObject().put("state", edit.state.key).put("from", edit.from)
+                    .put("to", edit.to).put("at", edit.at))
+            }
+        }).toString()
+
     companion object {
         private const val LIMIT = 32
 
@@ -51,14 +59,8 @@ internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>,
             val old = previous?.let(::read)
             val from = previous?.effectiveLocal ?: row.originalSlot
             val edits = old?.edits.orEmpty() + OccurrenceTimingEdit(state, from, next, at)
-            return JSONObject()
-                .put("earlierUnknown", old?.earlierUnknown == true || (previous != null && old == null) || edits.size > LIMIT)
-                .put("edits", JSONArray().apply {
-                    edits.takeLast(LIMIT).forEach { edit ->
-                        put(JSONObject().put("state", edit.state.key).put("from", edit.from)
-                            .put("to", edit.to).put("at", edit.at))
-                    }
-                }).toString()
+            return OccurrenceTimingAudit(edits.takeLast(LIMIT),
+                old?.earlierUnknown == true || (previous != null && old == null) || edits.size > LIMIT).encodeLocal()
         }
     }
 }
