@@ -77,6 +77,26 @@ class SyncLabIsolationTest {
 
     @Test fun realWebDavFixtureIsCreateOnlyOverScopedTls() = kotlinx.coroutines.runBlocking {
         val root = dev.mishakov.pockethub.sync.transport.SyncLabPolicy.ROOT
+        val localTls = java.net.URL(root).openConnection(java.net.Proxy.NO_PROXY)
+            as javax.net.ssl.HttpsURLConnection
+        try {
+            localTls.connectTimeout = 5_000
+            localTls.readTimeout = 5_000
+            localTls.instanceFollowRedirects = false
+            // A credential-free 401 proves the app can reach and validate the disposable fixture.
+            assertEquals(401, localTls.responseCode)
+        } catch (error: java.io.IOException) {
+            val kinds = generateSequence<Throwable>(error) { it.cause }
+                .map { it.javaClass.simpleName }.take(6).toList()
+            val reason = when {
+                error.message.orEmpty().contains("Trust anchor", ignoreCase = true) -> "trust-anchor"
+                error.message.orEmpty().contains("hostname", ignoreCase = true) -> "hostname"
+                else -> "unspecified"
+            }
+            throw AssertionError("Local fixture TLS preflight: $reason; $kinds")
+        } finally {
+            localTls.disconnect()
+        }
         val sync = dev.mishakov.pockethub.sync.transport.WebDavObjectStore(root, "sync-lab", "synthetic-fixture-only")
         val name = dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity.OBJECT_NAME
         val payload = """{"fixture":"PocketHub-emulator-only"}"""

@@ -65,6 +65,8 @@ internal class OkHttpSyncHttp(
                 // Do not propagate request URLs (signed links) or payloads into logs.
                 continuation.resumeWithException(if (e is java.net.SocketTimeoutException)
                     java.net.SocketTimeoutException("Cloud request timed out")
+                else if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB)
+                    IOException("Sync Lab request failed: " + e.javaClass.simpleName)
                 else IOException("Cloud request failed"))
             }
 

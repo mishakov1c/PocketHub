@@ -4,7 +4,7 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_NAME:-}" == test/pockethub-sync-lab-emulator ]]
 [[ $# == 1 && -f "$1" ]]
 test "$(grep -c '^-----BEGIN CERTIFICATE-----$' "$1")" = 1
-! grep -q 'PRIVATE KEY' "$1"
+if grep -q 'PRIVATE KEY' "$1"; then exit 1; fi
 openssl x509 -in "$1" -noout -ext basicConstraints | grep -F 'CA:TRUE'
 openssl x509 -in "$1" -checkend 60 -noout
 root=app/src/syncLab/res
