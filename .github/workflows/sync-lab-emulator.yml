@@ -1,7 +1,7 @@
-name: PocketHub Sync Lab natural reminder JobScheduler
+name: PocketHub Sync Lab natural Android notification
 on:
   push:
-    branches: [test/pockethub-sync-lab-natural-job]
+    branches: [test/pockethub-sync-lab-notification]
 permissions:
   contents: read
 jobs:
@@ -37,7 +37,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify APK and two separate app installations on a CI emulator
+      - name: Verify actual Android notification from imported reminder
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -45,6 +45,7 @@ jobs:
           target: google_apis
           script: bash tools/test_sync_lab_emulator.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: pockethub-sync-lab-emulator-only
           if-no-files-found: error

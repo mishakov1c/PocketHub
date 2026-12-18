@@ -29,5 +29,5 @@ test "$(wc -l < build/sync-lab-evidence.txt)" -eq 2
 test "$(awk '{print $2}' build/sync-lab-evidence.txt | sort -u | wc -l)" -eq 2
 adb -s "$serial" shell am instrument -w -e class dev.mishakov.pockethub.sync.SyncLabNaturalReminderJobTest "$lab.test/androidx.test.runner.AndroidJUnitRunner" | tee -a build/sync-lab-evidence.txt
 grep -F 'OK (1 test)' build/sync-lab-evidence.txt
-grep -F 'SYNC_LAB_NATURAL_JOB_PASS job=8411 imported=1 alarm_registered=true delivery_not_tested=true' build/sync-lab-evidence.txt
+grep -F 'SYNC_LAB_NOTIFICATION_PASS job=8411 receiver=true os_active=true notification_id=0 delay_ms=' build/sync-lab-evidence.txt
 sha256sum app/build/outputs/apk/syncLab/app-syncLab.apk | tee -a build/sync-lab-evidence.txt

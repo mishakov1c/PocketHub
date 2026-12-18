@@ -1,5 +1,15 @@
 package dev.mishakov.pockethub.sync
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.NotificationManager
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import dev.mishakov.pockethub.MainActivity
+import dev.mishakov.pockethub.notifications.ReminderNotifications
+import org.junit.Rule
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.job.JobScheduler
@@ -29,7 +39,9 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SyncLabNaturalReminderJobTest {
-    @Test fun naturallyDispatchedJobImportsAndRegistersAlarm() = runBlocking<Unit> {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun naturallyDispatchedJobImportsAndPublishesNotification() = runBlocking<Unit> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         assertTrue(BuildConfig.SYNC_LAB)
@@ -46,13 +58,43 @@ class SyncLabNaturalReminderJobTest {
         fun pendingAlarm(): PendingIntent? = PendingIntent.getBroadcast(context, 1, target,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
 
+        assertFalse("Fresh lab package must not have pre-granted notifications.",
+            ReminderNotifications.isAllowed(context))
+        val launch = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
+        ActivityScenario.launch<MainActivity>(launch).use {
+            compose.onNodeWithText("Разрешить уведомления").performClick()
+            val automation = instrumentation.uiAutomation
+            automation.serviceInfo = automation.serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            }
+            val controllers = setOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")
+            val permissionDeadline = SystemClock.elapsedRealtime() + 15_000L
+            var clicked = false
+            while (!clicked && SystemClock.elapsedRealtime() < permissionDeadline) {
+                val active = automation.rootInActiveWindow
+                if (active != null && active.packageName?.toString().orEmpty() in controllers) {
+                    clicked = controllers.asSequence().flatMap { controller ->
+                        active.findAccessibilityNodeInfosByViewId("$controller:id/permission_allow_button").asSequence()
+                    }.firstOrNull { it.isVisibleToUser && it.isEnabled }
+                        ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                }
+                if (!clicked) delay(250)
+            }
+            assertTrue("Normal Android notification permission dialog was not accepted.", clicked)
+            val grantDeadline = SystemClock.elapsedRealtime() + 10_000L
+            while (!ReminderNotifications.isAllowed(context) && SystemClock.elapsedRealtime() < grantDeadline) delay(250)
+            assertTrue("Notification permission not granted to the lab package.", ReminderNotifications.isAllowed(context))
+        }
+        // The Activity is actually finished before any sync binding or peer data.
+        // Do not request, override or assume exact-alarm access.
         assertNull(cloud.connectionId())
         assertTrue(dav.listNames().isEmpty())
         assertTrue(database.reminderDao().getAllForBackup().isEmpty())
         // Only establish the empty binding here. Seed the peer revision after
         // first sync, so no foreground path can import the actual reminder.
         cloud.confirmFirstSync(cloud.prepareFirstSync(config))
-        val time = LocalDateTime.now().plusMinutes(7).withSecond(0).withNano(0)
+        val time = LocalDateTime.now().plusMinutes(4).withSecond(0).withNano(0)
         val row = ReminderEntity("synthetic-natural-job", "Synthetic background check",
             ReminderDates.formatStorage(time), "once", true, null, null)
         val remote = SyncChange(row.id, SyncRevision(1, "synthetic-lab-peer"), ReminderSyncCodec.encode(row))
@@ -112,7 +154,32 @@ class SyncLabNaturalReminderJobTest {
             val epoch = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             assertTrue(trace.any { it.contains(" ALARM_SET mode=") && it.endsWith("epochMs=$epoch") })
             assertEquals(context.packageName, pendingAlarm()?.creatorPackage)
-            evidence("SYNC_LAB_NATURAL_JOB_PASS job=8411 imported=1 alarm_registered=true delivery_not_tested=true")
+            val exactAccess = alarmManager.canScheduleExactAlarms()
+            assertFalse("Test requires the default fresh-package inexact alarm policy.", exactAccess)
+            evidence("SYNC_LAB_NOTIFICATION_REGISTERED job=8411 exact_access=false")
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            val tag = ReminderNotifications.tag(row.id)
+            val waitMs = (epoch - System.currentTimeMillis()).coerceAtLeast(0L) + 120_000L
+            val notifyDeadline = SystemClock.elapsedRealtime() + waitMs
+            fun current() = notifications.activeNotifications.singleOrNull {
+                it.packageName == context.packageName && it.tag == tag && it.id == 0
+            }
+            while (current() == null && SystemClock.elapsedRealtime() < notifyDeadline) delay(500)
+            val published = current()
+            val alarmReceived = events().any { it.contains(" RECEIVER_ENTER action=" + ReminderScheduler.ACTION_ALARM) }
+            if (published == null) throw AssertionError(
+                "Registered inexact alarm; no matching OS notification within due time + 120s; receiver_seen=$alarmReceived")
+            assertTrue("No real alarm broadcast was observed.", alarmReceived)
+            assertEquals("pockethub_reminders_v1", published.notification.channelId)
+            assertEquals(row.dueLocal, published.notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT))
+            val traceDeadline = SystemClock.elapsedRealtime() + 5_000L
+            fun postedTrace() = events().any { it.contains(" NOTIFY_RETURNED id=" + row.id + " slot=" + row.dueLocal) }
+            while (!postedTrace() && SystemClock.elapsedRealtime() < traceDeadline) delay(100)
+            assertTrue("No scoped app post receipt after actual receiver.", postedTrace())
+            evidence("SYNC_LAB_NOTIFICATION_PASS job=8411 receiver=true os_active=true notification_id=0 delay_ms=" +
+                (published.postTime - epoch))
+            notifications.cancel(tag, 0)
+
         } finally {
             scheduler.cancel(id)
             pendingAlarm()?.let { alarmManager.cancel(it); it.cancel() }
