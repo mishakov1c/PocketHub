@@ -26,6 +26,11 @@ class SyncLabPairedReminderTest {
         val context = instrumentation.targetContext
         assertTrue(BuildConfig.SYNC_LAB)
         assertEquals("dev.mishakov.pockethub.release.synclab", context.packageName)
+        fun evidence(action: String, space: String) {
+            instrumentation.sendStatus(2, android.os.Bundle().apply {
+                putString("stream", "\nSYNC_LAB_ANDROID_${action} space=$space\n")
+            })
+        }
         val phase = InstrumentationRegistry.getArguments().getString("syncLabPairPhase")
         require(phase == "android-send" || phase == "android-return")
         val db = ReminderDatabase.getInstance(context)
@@ -49,7 +54,7 @@ class SyncLabPairedReminderTest {
             sync.synchronize(config)
             assertEquals(3, dav.listNames().size)
             assertTrue(db.syncDao().pending(1).isEmpty())
-            println("SYNC_LAB_ANDROID_SENT space=$space")
+            evidence("SENT", space)
         } else {
             val space = requireNotNull(sync.connectionId())
             assertEquals(space, InstrumentationRegistry.getArguments().getString("syncLabPairSpace"))
@@ -64,7 +69,7 @@ class SyncLabPairedReminderTest {
             assertTrue(db.syncDao().pending(1).isEmpty())
             sync.synchronize(config)
             assertEquals(4, dav.listNames().size)
-            println("SYNC_LAB_ANDROID_RETURNED space=$space")
+            evidence("RETURNED", space)
         }
     }
 }
