@@ -5,6 +5,7 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import android.net.ConnectivityManager
 import java.io.IOException
+import dev.mishakov.pockethub.sync.transport.MailReminderReadOnlyRootException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,7 +128,7 @@ internal object SyncHealth {
     }
 
     fun retryable(error: Exception): Boolean {
-        if (error !is IOException) return false
+        if (error !is IOException || error is MailReminderReadOnlyRootException) return false
         val code = Regex("HTTP (\\d{3})").find(error.message.orEmpty())?.groupValues?.get(1)?.toInt()
         return code == null || code == 408 || code == 429 || code in 500..599
     }

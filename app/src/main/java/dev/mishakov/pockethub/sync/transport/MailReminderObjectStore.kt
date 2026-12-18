@@ -9,6 +9,8 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+internal class MailReminderReadOnlyRootException : IOException("Mail.ru reminder root is read-only")
+
 /** Mail still speaks v1, but a PUT must never target a committed object. */
 internal class MailReminderObjectStore(
     folderUrl: String,
@@ -37,7 +39,7 @@ internal class MailReminderObjectStore(
     override suspend fun read(name: String): String = request("GET", committed(name)).expect(200).body
 
     internal fun requireWritable() {
-        if (!writable) throw IOException("This Mail.ru folder is read-only for reminder synchronization. Specify a canonical named folder to enable safe writes.")
+        if (!writable) throw MailReminderReadOnlyRootException()
     }
 
     override suspend fun createIfAbsent(name: String, content: String) = lock.withLock {

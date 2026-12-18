@@ -1,7 +1,11 @@
 package dev.mishakov.pockethub.sync
 
+import dev.mishakov.pockethub.sync.transport.MailReminderReadOnlyRootException
+
 /** Fixed messages only; exception details can contain a URL or provider response. */
 internal fun syncErrorMessage(error: Throwable): String {
+    if (error is MailReminderReadOnlyRootException)
+        return "Папка Mail.ru доступна только для чтения. Для отправки напоминаний укажите отдельную папку в облаке."
     val status = Regex("HTTP (\\d{3})").find(error.message.orEmpty())?.groupValues?.get(1)
     return when (status) {
         "401" -> "Неверный пароль или токен (HTTP 401)"
