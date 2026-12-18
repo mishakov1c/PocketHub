@@ -40,7 +40,10 @@ if ($Phase -eq 'android-send') {
 }
 $extra = @()
 if ($Phase -eq 'android-return') { $extra = @('-e','syncLabPairSpace',$Space) }
-$out = Invoke-Adb shell am instrument -w -e class dev.mishakov.pockethub.sync.SyncLabPairedReminderTest -e syncLabPairPhase $Phase @extra "$test/androidx.test.runner.AndroidJUnitRunner"
+$instrumentArgs = @('shell','am','instrument','-w','-e','class',
+    'dev.mishakov.pockethub.sync.SyncLabPairedReminderTest','-e','syncLabPairPhase',$Phase) +
+    $extra + @("$test/androidx.test.runner.AndroidJUnitRunner")
+$out = Invoke-Adb -ArgsForAdb $instrumentArgs
 $out | Out-Host
 if (!(($out | Out-String) -match 'OK \(1 test\)')) { throw 'Paired Android instrumentation failed.' }
 $boundary = if ($Phase -eq 'android-send') {'SENT'} else {'RETURNED'}
