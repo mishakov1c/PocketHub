@@ -92,33 +92,50 @@ class SyncLabExactReminderNotificationTest {
             val settingsPackages = setOf("com.android.settings", "com.google.android.settings")
             val exactDeadline = SystemClock.elapsedRealtime() + 15_000L
             var exactClicked = false
+            var settingsSeen = false
+            var appHeaderSeen = false
+            var labelSeen = false
+            var switchSeen = false
+            fun hasLabel(node: AccessibilityNodeInfo, value: String) =
+                node.isVisibleToUser && (node.text?.toString() == value || node.contentDescription?.toString() == value)
+            fun descendants(node: AccessibilityNodeInfo, depth: Int): Sequence<AccessibilityNodeInfo> = sequence {
+                yield(node)
+                if (depth > 0) for (index in 0 until node.childCount) {
+                    node.getChild(index)?.let { yieldAll(descendants(it, depth - 1)) }
+                }
+            }
             while (!exactClicked && SystemClock.elapsedRealtime() < exactDeadline) {
                 val page = automation.rootInActiveWindow
                 if (page != null && page.packageName?.toString().orEmpty() in settingsPackages) {
-                    val labHeader = page.findAccessibilityNodeInfosByText("PocketHub Sync Lab")
-                        .any { it.text?.toString() == "PocketHub Sync Lab" && it.isVisibleToUser }
-                    val title = page.findAccessibilityNodeInfosByText("Allow setting alarms and reminders")
-                        .filter { it.text?.toString() == "Allow setting alarms and reminders" && it.isVisibleToUser }
-                        .singleOrNull()
-                    // Never toggle on a general Settings page, another app's
-                    // page, or a Settings variant with an ambiguous control.
+                    settingsSeen = true
+                    val labHeader = descendants(page, 14).any { hasLabel(it, "PocketHub Sync Lab") }
+                    val title = descendants(page, 14).filter {
+                        hasLabel(it, "Allow setting alarms and reminders")
+                    }.firstOrNull()
+                    appHeaderSeen = appHeaderSeen || labHeader
+                    labelSeen = labelSeen || title != null
+                    // Same exact permission and package, with the platform's
+                    // Switch semantic role instead of a private resource id.
                     if (labHeader && title != null) {
-                        val preference = generateSequence(title.parent) { it.parent }.take(3)
-                            .firstOrNull { node ->
-                                node.findAccessibilityNodeInfosByViewId("android:id/switch_widget").size == 1
+                        val preference = generateSequence(title) { it.parent }.take(4)
+                            .map { node ->
+                                node to descendants(node, 5).filter {
+                                    it.isVisibleToUser && it.isEnabled && it.isCheckable &&
+                                        it.className?.toString() == "android.widget.Switch"
+                                }.toList()
                             }
-                        val switch = preference?.findAccessibilityNodeInfosByViewId("android:id/switch_widget")
-                            ?.singleOrNull()
-                        if (switch != null && switch.isVisibleToUser && switch.isEnabled &&
-                            switch.isCheckable && !switch.isChecked) {
+                            .firstOrNull { it.second.size == 1 }
+                        val switch = preference?.second?.singleOrNull()
+                        switchSeen = switchSeen || switch != null
+                        if (switch != null && !switch.isChecked) {
                             exactClicked = if (switch.isClickable) switch.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            else preference != null && preference.isClickable && preference.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            else preference.first.isClickable && preference.first.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         }
                     }
                 }
                 if (!exactClicked) delay(250)
             }
-            assertTrue("Package-specific lab exact-alarm switch not found or not clickable.", exactClicked)
+            assertTrue("Package-specific exact UI: settings=$settingsSeen labHeader=$appHeaderSeen label=$labelSeen switch=$switchSeen", exactClicked)
             val exactGrantDeadline = SystemClock.elapsedRealtime() + 10_000L
             while (!alarmManager.canScheduleExactAlarms() && SystemClock.elapsedRealtime() < exactGrantDeadline) delay(250)
             assertTrue("Settings did not grant exact alarm access to the lab package.", alarmManager.canScheduleExactAlarms())
