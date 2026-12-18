@@ -42,7 +42,8 @@ internal class OkHttpSyncHttp(
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
         .callTimeout(45, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val maxResponseBytes: Long = 8L * 1024 * 1024
 ) : SyncHttp {
     override suspend fun request(
         method: String, url: HttpUrl, authorization: String?, headers: Map<String, String>,
@@ -69,7 +70,7 @@ internal class OkHttpSyncHttp(
                 try {
                     val result = response.use {
                         val source = it.body.source()
-                        val max = 8L * 1024 * 1024
+                        val max = maxResponseBytes
                         if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
                         SyncHttpResponse(it.code, if (strictUtf8) {
                             source.readByteArray().decodeToString(throwOnInvalidSequence = true)
