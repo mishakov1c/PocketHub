@@ -136,4 +136,43 @@ class HistoryCorrectionWireV1Test {
             expected(completed.copy(payload = completed.payload!!.replace("\"baseDevice\":\"device-a\"", """"baseDevice":"\ud800"""")))
         }
     }
+
+    @Test fun standaloneProjectionPreservesTerminalHeadAndObjectAcrossReaders() {
+        val objects = mutableMapOf<String, ByteArray>()
+        val otherSpace = "22345678-1234-4123-8123-123456789abc"
+
+        fun createOnly(proposal: SyncChange): Boolean {
+            val canonical = expected(proposal)
+            val bytes = canonical.bytes()
+            val existing = objects.putIfAbsent(canonical.name, bytes) ?: bytes
+            return canonical.matches(canonical.name, existing)
+        }
+
+        // Read projection, not scheduler or transport composition.
+        fun result(head: SyncChange, original: String, bound: String = space,
+                   pending: Boolean = false, conflict: Boolean = false, modern: Boolean = true): String {
+            if (!modern || bound != space || pending || conflict) return original
+            val canonical = expected(head)
+            val bytes = objects[canonical.name] ?: return original
+            return if (canonical.matches(canonical.name, bytes)) "cancelled" else original
+        }
+
+        val reordered = skipped.copy(payload =
+            """{"changedLocal":"2026-12-17T09:10:00","effectiveLocal":null,"state":"skipped","originalSlot":"2026-12-17T08:00:00","seriesId":"series-7","id":"$id"}""")
+        assertTrue(createOnly(skipped))
+        assertTrue(createOnly(reordered))
+        assertEquals(1, objects.size)
+        assertEquals("cancelled", result(skipped, "skipped"))
+        assertEquals("skipped", result(skipped, "skipped", modern = false))
+        assertEquals("completed", result(completed, "completed"))
+        assertEquals("skipped", result(skipped, "skipped", bound = otherSpace))
+        assertEquals("skipped", result(skipped, "skipped", pending = true))
+        assertEquals("skipped", result(skipped, "skipped", conflict = true))
+        val key = expected(skipped).name
+        val foreign = expected(completed).bytes()
+        objects[key] = foreign
+        assertFalse(createOnly(skipped))
+        assertEquals("skipped", result(skipped, "skipped"))
+        assertArrayEquals(foreign, objects[key])
+    }
 }
