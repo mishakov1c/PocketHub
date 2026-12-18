@@ -39,8 +39,7 @@ internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>,
                 val last = edits.last()
                 val attached = when (row.stateValue()) {
                     OccurrenceState.MOVED, OccurrenceState.SNOOZED ->
-                        last.state.key == row.state && last.to == row.effectiveLocal &&
-                            (row.changedLocal == null || last.at == row.changedLocal)
+                        last.state.key == row.state && last.to == row.effectiveLocal
                     OccurrenceState.COMPLETED -> last.to == row.effectiveLocal
                     OccurrenceState.SKIPPED -> row.effectiveLocal == null
                     null -> false

@@ -30,6 +30,13 @@ class OccurrenceAuditWireV1Test {
         assertEquals("audit-c8337933a87da14c1deabe04fee141ecba84f068c6034df310762db562855316.json", binding.name)
     }
 
+    @Test fun actualEditTimeMayDifferFromEnvelopeCaptureTime() {
+        val earlier = history.copy(edits = listOf(history.edits.single().copy(at = "2026-12-17T08:55:00")))
+        val content = OccurrenceAuditWireV1.encode(binding, earlier)
+        assertEquals(earlier, OccurrenceAuditWireV1.decode(binding, binding.name, content))
+        assertEquals(earlier, OccurrenceTimingAudit.read(row.copy(localAudit = earlier.encodeLocal())))
+    }
+
     @Test fun mismatchedBindingDuplicateFieldAndFabricatedHeadAreRejected() {
         val content = OccurrenceAuditWireV1.encode(binding, history)
         assertEquals(history, OccurrenceAuditWireV1.decode(binding, binding.name, content))
