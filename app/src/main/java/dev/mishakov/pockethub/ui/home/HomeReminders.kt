@@ -324,7 +324,8 @@ private fun HomeReminderMenu(
         seriesActions = seriesActions,
         details = dev.mishakov.pockethub.ui.ReminderOccurrenceDetails(
             type = item.scheduleSummary(), original = row.slot, current = row.time,
-            lastChange = row.provenance(), changedLocal = row.exception?.changedLocal
+            lastChange = row.provenance(), changedLocal = row.exception?.changedLocal,
+            audit = row.exception?.let(OccurrenceTimingAudit::read)
         ),
         onFinished = onDismiss
     )

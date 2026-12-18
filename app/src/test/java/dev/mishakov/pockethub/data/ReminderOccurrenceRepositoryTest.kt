@@ -131,6 +131,39 @@ class ReminderOccurrenceRepositoryTest {
         assertEquals(item, database.reminderDao().getById(item.id))
     }
 
+    @Test fun offlineTimingEditsHaveExactSourceAndDestinationWithoutChangingOccurrenceWire() = runBlocking {
+        val item = series(repeat = "once")
+        seed(item)
+        val movedTime = "2026-12-11T12:00:00"
+        val changedAgain = "2026-12-11T13:00:00"
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal,
+            LocalDateTime.parse(movedTime)).applied)
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), movedTime,
+            LocalDateTime.parse(changedAgain)).applied)
+        val stored = requireNotNull(row(item, item.dueLocal))
+        val audit = requireNotNull(OccurrenceTimingAudit.read(stored))
+        assertFalse(audit.earlierUnknown)
+        assertEquals(listOf(item.dueLocal to movedTime, movedTime to changedAgain),
+            audit.edits.map { it.from to it.to })
+        assertTrue(database.syncDao().pending(10).all { it.payload?.contains("localAudit") == false })
+        assertNull(OccurrenceTimingAudit.read(stored.copy(effectiveLocal = movedTime)))
+    }
+
+    @Test fun existingLegacyMoveStartsKnownHistoryWithAnExplicitGap() = runBlocking {
+        val item = series(repeat = "once")
+        seed(item)
+        val previous = "2026-12-11T12:00:00"
+        val next = "2026-12-11T13:00:00"
+        database.occurrenceDao().save(ReminderOccurrenceEntity(
+            ReminderOccurrenceIdentity.id(item.id, LocalDateTime.parse(item.dueLocal)),
+            item.id, item.dueLocal, OccurrenceState.MOVED.key, previous
+        ))
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), previous, LocalDateTime.parse(next)).applied)
+        val audit = requireNotNull(OccurrenceTimingAudit.read(requireNotNull(row(item, item.dueLocal))))
+        assertTrue(audit.earlierUnknown)
+        assertEquals(previous to next, audit.edits.single().let { it.from to it.to })
+    }
+
     @Test fun skippedIsNotCompletedAndCompletedOnceCannotRing() = runBlocking {
         val one = series(repeat = "once")
         val two = one.copy(id = "s2")

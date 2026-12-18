@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.OccurrenceTarget
+import dev.mishakov.pockethub.data.OccurrenceTimingAudit
+import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import java.time.LocalDateTime
@@ -34,7 +36,8 @@ internal data class ReminderOccurrenceDetails(
     val original: LocalDateTime,
     val current: LocalDateTime,
     val lastChange: String?,
-    val changedLocal: String?
+    val changedLocal: String?,
+    val audit: OccurrenceTimingAudit? = null
 )
 
 private sealed interface OccurrenceStage {
@@ -161,7 +164,18 @@ internal fun ReminderOccurrenceDialogs(
                     Text(details.type)
                     Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
                     Text("Текущее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.current)))
-                    if (details.lastChange != null) {
+                    val audit = details.audit
+                    if (audit != null) {
+                        Text("История изменений", style = MaterialTheme.typography.titleSmall)
+                        if (audit.earlierUnknown) Text("Более ранние изменения неизвестны.")
+                        for (edit in audit.edits) {
+                            val action = if (edit.state == OccurrenceState.MOVED) "Перенос" else "Откладывание"
+                            Text(action + ": " + ReminderDates.formatDisplay(edit.from) +
+                                " → " + ReminderDates.formatDisplay(edit.to))
+                            Text("Изменено: " + ReminderDates.formatDisplay(edit.at),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (details.lastChange != null) {
                         Text("Последнее известное изменение", style = MaterialTheme.typography.titleSmall)
                         Text(details.lastChange)
                         details.changedLocal?.let { Text("Изменено: " + ReminderDates.formatDisplay(it)) }
