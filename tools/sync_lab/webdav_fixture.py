@@ -80,6 +80,11 @@ class Handler(BaseHTTPRequestHandler):
                 ("GET", "HEAD", "OPTIONS", "PROPFIND", "MKCOL", "PUT", "MOVE") else "OTHER") +
                 " " + str(status), flush=True)
         self.send_response(status)
+        # This fixture is HTTP/1.0 and deliberately closes each response.
+        # Explicit framing prevents optimistic pooled HTTP/1.1 clients from
+        # attempting a second request on the already-closed test socket.
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(body)))
         for key, value in (extra or {}).items():
