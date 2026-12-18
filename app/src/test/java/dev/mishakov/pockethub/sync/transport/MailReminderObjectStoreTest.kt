@@ -18,6 +18,7 @@ import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
 import java.io.IOException
 import java.io.File
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDateTime
@@ -378,6 +379,63 @@ class MailReminderObjectStoreTest {
             System.getenv("POCKETHUB_MAIL_PAIR_OUTPUT")?.takeIf { it.isNotBlank() }?.let { path ->
                 File(path).also { it.parentFile.mkdirs(); it.writeText(json + "\n", Charsets.UTF_8) }
             }
+        } finally { db.close() }
+    }
+
+    @Test fun androidAcceptsActualWindowsAuthoredReplyOnlyOnce(): Unit = runBlocking {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/mail-reminder-pair/windows-to-android.json")) {
+            "The exact Windows ephemeral test output is required for the round trip"
+        }.use { it.readBytes() }
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("1ea78395e67f72fc123151833107c2b37db7591c74f6687170e4a4fc0eeb9959", digest)
+        val returned = JSONObject(bytes.toString(Charsets.UTF_8))
+        assertEquals(setOf("schema", "files"), returned.keys().asSequence().toSet())
+        assertEquals(1, returned.getInt("schema"))
+        val encoded = returned.getJSONObject("files")
+        val files = encoded.keys().asSequence().associateWith { name ->
+            require(name == SyncSpaceIdentity.OBJECT_NAME || SyncWire.isChangeName(name))
+            Base64.getDecoder().decode(encoded.getString(name)).toString(Charsets.UTF_8)
+        }
+        val db = database()
+        try {
+            val dav = Dav()
+            val active = authorPairedMove(db, dav)
+            val authored = portable(dav)
+            assertEquals(3, authored.size)
+            for ((name, body) in authored) assertEquals(name, body, files[name])
+            val added = (files.keys - authored.keys).single()
+            val ownHead = authored.filterKeys(SyncWire::isChangeName)
+                .map { (name, body) -> SyncWire.decode(name, body) }
+                .single { it.collection == ReminderSyncCollections.OCCURRENCES }
+            val reply = SyncWire.decode(added, files.getValue(added))
+            assertEquals(ReminderSyncCollections.OCCURRENCES, reply.collection)
+            assertEquals(pairedId, reply.change.recordId)
+            assertNotEquals(ownHead.revision.deviceId, reply.revision.deviceId)
+            assertTrue(reply.revision.counter > ownHead.revision.counter)
+            val snoozed = ReminderOccurrenceCodec.decode(pairedId, reply.change.payload!!)
+            assertEquals("snoozed", snoozed.state)
+            assertEquals(pairedSeries.dueLocal, snoozed.originalSlot)
+            assertEquals("2027-02-28T16:21:00", snoozed.effectiveLocal)
+            assertEquals(ownHead.revision.counter, snoozed.baseCounter)
+            assertEquals(ownHead.revision.deviceId, snoozed.baseDevice)
+
+            dav.files["/isolated/" + added] = files.getValue(added)
+            val writeCount = dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL", "DELETE") }
+            val pass = active.synchronize()
+            assertEquals(0, pass.conflicts)
+            assertEquals(0, pass.uploaded)
+            assertEquals(1, pass.applied)
+            assertPairedSchedule(db, "2027-02-28T16:21:00")
+            assertEquals(reply.revision.counter,
+                db.syncDao().record(ReminderSyncCollections.OCCURRENCES, pairedId)?.counter)
+            val replay = active.synchronize()
+            assertEquals(0, replay.applied)
+            assertEquals(0, replay.uploaded)
+            assertEquals(writeCount, dav.requests.count { it.first in listOf("PUT", "MOVE", "MKCOL", "DELETE") })
+            assertEquals(files, portable(dav))
+            assertTrue(db.syncDao().pending(10).isEmpty())
+            assertFalse(dav.files.keys.any { "occurrence-audit-v1" in it })
         } finally { db.close() }
     }
 }
