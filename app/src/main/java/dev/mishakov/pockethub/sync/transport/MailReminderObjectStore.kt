@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync.transport
 
 import java.io.IOException
+import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -8,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Mail still speaks v1, but a PUT must never target a committed object. */
 internal class MailReminderObjectStore(
@@ -17,15 +19,7 @@ internal class MailReminderObjectStore(
     private val requireCurrent: () -> Unit,
     private val http: SyncHttp = OkHttpSyncHttp(strictUtf8 = true)
 ) : ImmutableObjectStore {
-    private val root = folderUrl.toHttpUrl().let {
-        require(it.isHttps && it.host == "webdav.cloud.mail.ru" && it.port == 443)
-        require(it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null)
-        val segments = it.pathSegments.dropLast(1)
-        require(it.encodedPath.endsWith("/") && segments.isNotEmpty() && segments.all { part ->
-            part.isNotBlank() && part !in listOf(".", "..") && part.none { c -> c in "/\\%\r\n\u0000" }
-        })
-        it
-    }
+    private val root = canonicalRoot(folderUrl)
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
     private val delegate = WebDavObjectStore(folderUrl, username, password, http)
     private val stage = root.newBuilder().addPathSegment("reminder-stage-v1").addPathSegment("").build()
@@ -133,4 +127,32 @@ internal class MailReminderObjectStore(
     }
 
     private fun at(folder: HttpUrl, name: String) = folder.newBuilder().addPathSegment(name).build()
+
+    companion object {
+        private const val MAIL_HOST = "webdav.cloud.mail.ru"
+
+        /** Recognize Mail even if saved under the old generic WebDAV option. */
+        internal fun isMailEndpoint(value: String): Boolean =
+            value.toHttpUrlOrNull()?.host?.trimEnd('.') == MAIL_HOST
+
+        private fun canonicalRoot(value: String): HttpUrl {
+            // Validate the original path too: OkHttp otherwise normalizes dot paths and backslashes.
+            require(value == value.trim() && value.none { it in "\\\r\n\u0000" })
+            val raw = URI(value)
+            val parsed = value.toHttpUrl()
+            require(parsed.isHttps && parsed.host == MAIL_HOST && parsed.port == 443 &&
+                raw.host?.equals(MAIL_HOST, ignoreCase = true) == true && raw.userInfo == null &&
+                parsed.username.isEmpty() && parsed.password.isEmpty() &&
+                parsed.query == null && parsed.fragment == null)
+            val original = requireNotNull(raw.rawPath)
+            require(original.startsWith("/") && !original.endsWith("//"))
+            val rawSegments = original.removePrefix("/").removeSuffix("/").split("/")
+            val segments = parsed.pathSegments.let { if (it.last().isEmpty()) it.dropLast(1) else it }
+            require(segments.size == rawSegments.size && segments.all { part ->
+                part.isNotBlank() && part !in listOf(".", "..") && part.none { c -> c in "/\\%\r\n\u0000" }
+            })
+            return if (parsed.encodedPath.endsWith("/")) parsed
+            else parsed.newBuilder().addPathSegment("").build()
+        }
+    }
 }

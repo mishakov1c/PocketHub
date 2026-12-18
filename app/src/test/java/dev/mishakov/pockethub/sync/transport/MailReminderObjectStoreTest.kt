@@ -1,6 +1,9 @@
 package dev.mishakov.pockethub.sync.transport
 
 import dev.mishakov.pockethub.sync.SyncRevision
+import dev.mishakov.pockethub.sync.SyncConfig
+import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.sync.defaultReminderObjectStore
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl
@@ -76,5 +79,27 @@ class MailReminderObjectStoreTest {
         dav.files[markerPath] = marker.encode().replace("12345678", "87654321")
         assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
         assertEquals("old", dav.files[eventPath])
+    }
+    @Test fun legacyWebDavRoutingCannotDowngradeMailProtection() = runTest {
+        // A rehydrated pre-MAIL settings record uses an absolute WebDAV URL.
+        val config = SyncConfig(SyncProvider.WEBDAV, root.removeSuffix("/"), "old-account", "secret")
+        val legacy = defaultReminderObjectStore(config) { error("Saved account or host changed") }
+        assertTrue(legacy is MailReminderObjectStore)
+        assertEquals("Saved account or host changed",
+            runCatching { legacy.read(SyncSpaceIdentity.OBJECT_NAME) }.exceptionOrNull()?.message)
+        val invalid = listOf(
+            "http://webdav.cloud.mail.ru/isolated/",
+            "https://webdav.cloud.mail.ru:8443/isolated/",
+            "https://webdav.cloud.mail.ru./isolated/",
+            "https://webdav.cloud.mail.ru/",
+            "https://webdav.cloud.mail.ru/isolated/%2e%2e/other/",
+            "https://webdav.cloud.mail.ru/isolated%2Fother/",
+            "https://bad@webdav.cloud.mail.ru/isolated/",
+            "https://webdav.cloud.mail.ru/isolated/?alias=yes"
+        )
+        for (url in invalid) assertTrue(url,
+            runCatching { defaultReminderObjectStore(config.copy(folder = url)) }.isFailure)
+        assertTrue(defaultReminderObjectStore(config.copy(folder = "https://dav.example.test/other/"))
+            is WebDavObjectStore)
     }
 }
