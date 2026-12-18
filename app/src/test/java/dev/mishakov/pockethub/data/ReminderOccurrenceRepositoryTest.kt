@@ -103,6 +103,76 @@ class ReminderOccurrenceRepositoryTest {
         assertEquals(0, dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now.plusDays(1)).done)
     }
 
+    @Test fun todayDistinguishesMovedAndNextPlannedAndSkipsOnlyTheSelectedSlot() = runBlocking {
+        val item = series()
+        seed(item)
+        val movedTime = LocalDateTime.parse("2026-12-12T11:00:00")
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal, movedTime).applied)
+        clock.value = Instant.parse("2026-12-12T08:00:00Z")
+        val now = clock.instant().atZone(ZoneOffset.UTC)
+        fun agenda(actions: List<ReminderOccurrenceEntity>) =
+            dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now).today
+        val visible = agenda(repository.pending(item.id))
+        assertEquals(2, visible.size)
+        val (planned, moved) = visible
+        assertEquals(item.id, planned.item.id)
+        assertEquals(item.id, moved.item.id)
+        assertNull(planned.provenance())
+        assertEquals("Перенесено с 11 декабря, 09:00", moved.provenance())
+        assertEquals(item.dueLocal, moved.slots.single())
+        val sameDayTime = LocalDateTime.parse("2026-12-12T10:00:00")
+        assertTrue(repository.move(item.id, planned.slots, planned.expected, sameDayTime).applied)
+        val bothMoved = agenda(repository.pending(item.id))
+        assertEquals(listOf(sameDayTime, movedTime), bothMoved.map { it.time })
+        assertEquals("Перенесено с 09:00", bothMoved.first().provenance())
+        assertEquals(moved.slot, bothMoved.last().slot)
+        assertTrue(repository.skip(item.id, moved.slots, moved.expected).applied)
+        assertEquals(listOf(bothMoved.first()), agenda(repository.pending(item.id)))
+        assertEquals(item, database.reminderDao().getById(item.id))
+    }
+
+    @Test fun offlineTimingEditsHaveExactSourceAndDestinationWithoutChangingOccurrenceWire() = runBlocking {
+        val item = series(repeat = "once")
+        seed(item)
+        val movedTime = "2026-12-11T12:00:00"
+        val changedAgain = "2026-12-11T13:00:00"
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal,
+            LocalDateTime.parse(movedTime)).applied)
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), movedTime,
+            LocalDateTime.parse(changedAgain)).applied)
+        val stored = requireNotNull(row(item, item.dueLocal))
+        val audit = requireNotNull(OccurrenceTimingAudit.read(stored))
+        assertFalse(audit.earlierUnknown)
+        assertEquals(listOf(item.dueLocal to movedTime, movedTime to changedAgain),
+            audit.edits.map { it.from to it.to })
+        val agenda = dev.mishakov.pockethub.ui.home.homeAgenda(
+            listOf(item), listOf(stored), clock.instant().atZone(ZoneOffset.UTC)
+        )
+        assertEquals("Перенесено с 12:00", agenda.today.single().provenance())
+        assertTrue(database.syncDao().pending(10).all { it.payload?.contains("localAudit") == false })
+        assertNull(OccurrenceTimingAudit.read(stored.copy(effectiveLocal = movedTime)))
+        assertTrue(repository.skip(item.id, listOf(item.dueLocal), changedAgain).applied)
+        val skipped = requireNotNull(row(item, item.dueLocal))
+        assertEquals(OccurrenceState.SKIPPED, skipped.stateValue())
+        assertNull(skipped.effectiveLocal)
+        assertEquals(audit, OccurrenceTimingAudit.read(skipped))
+    }
+
+    @Test fun existingLegacyMoveStartsKnownHistoryWithAnExplicitGap() = runBlocking {
+        val item = series(repeat = "once")
+        seed(item)
+        val previous = "2026-12-11T12:00:00"
+        val next = "2026-12-11T13:00:00"
+        database.occurrenceDao().save(ReminderOccurrenceEntity(
+            ReminderOccurrenceIdentity.id(item.id, LocalDateTime.parse(item.dueLocal)),
+            item.id, item.dueLocal, OccurrenceState.MOVED.key, previous
+        ))
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), previous, LocalDateTime.parse(next)).applied)
+        val audit = requireNotNull(OccurrenceTimingAudit.read(requireNotNull(row(item, item.dueLocal))))
+        assertTrue(audit.earlierUnknown)
+        assertEquals(previous to next, audit.edits.single().let { it.from to it.to })
+    }
+
     @Test fun skippedIsNotCompletedAndCompletedOnceCannotRing() = runBlocking {
         val one = series(repeat = "once")
         val two = one.copy(id = "s2")

@@ -8,7 +8,10 @@ import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentityStore
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +73,38 @@ class BoundReminderSyncSessionTest {
             // A fresh session simulates re-opening the app with the same durable binding.
             assertEquals(1, BoundReminderSyncSession(db, folder).synchronize().uploaded)
             assertTrue(db.syncDao().pending(10).isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test fun optionalHistoryStartsOnlyAfterAuthoritativeSuccessAndCannotChangeResult() = runBlocking {
+        val db = database()
+        try {
+            ReminderRepository(db).save(local)
+            val folder = Folder()
+            val captures = AtomicInteger()
+            val started = CompletableDeferred<Unit>()
+            val observer = OccurrenceAuditCoordinatorV1(db, this, { 1L }) {
+                captures.incrementAndGet()
+                started.complete(Unit)
+                throw IOException("Optional history adapter unavailable")
+            }
+            val session = BoundReminderSyncSession(db, folder, optionalAudit = observer)
+            val preview = session.prepareFirstSync()
+            assertEquals(0, captures.get())
+            folder.loseReceipt = true
+            try {
+                session.confirmFirstSync(preview)
+                fail("Expected upload receipt failure")
+            } catch (_: IOException) {}
+            assertEquals(0, captures.get())
+            assertEquals(1, db.syncDao().pending(1).size)
+
+            folder.loseReceipt = false
+            assertEquals(1, session.synchronize().uploaded)
+            withTimeout(5_000) { started.await() }
+            assertEquals(1, captures.get())
+            assertTrue(db.syncDao().pending(1).isEmpty())
+            assertEquals(listOf(local), db.reminderDao().getAllForBackup())
         } finally { db.close() }
     }
 

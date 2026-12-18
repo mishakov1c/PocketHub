@@ -214,11 +214,13 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?,
             baseCounter = if (row.has("baseCounter")) (row.get("baseCounter") as Number).toLong() else null,
             baseDevice = if (row.has("baseDevice")) row.get("baseDevice") as String else null,
-            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null
+            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null,
+            localAudit = if (row.has("localAudit")) row.get("localAudit") as String else null
         ).also(::validateOccurrence)
 
         private fun validateOccurrence(item: ReminderOccurrenceEntity) {
             require(item.occurrenceIssue() == null) { "Invalid occurrence exception" }
+            require(item.localAudit == null || OccurrenceTimingAudit.read(item) != null) { "Invalid local occurrence history" }
         }
 
         private fun readPreset(row: JSONObject) = TabataPresetEntity(
@@ -290,7 +292,10 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                     put("baseDevice", baseDevice)
                 }
             }
-            .apply { changedLocal?.let { put("changedLocal", it) } }
+            .apply {
+                changedLocal?.let { put("changedLocal", it) }
+                localAudit?.let { put("localAudit", it) }
+            }
 
         private fun TabataPresetEntity.toJson() = JSONObject()
             .put("id", id).put("name", name).put("config", config).put("createdAtMs", createdAtMs)

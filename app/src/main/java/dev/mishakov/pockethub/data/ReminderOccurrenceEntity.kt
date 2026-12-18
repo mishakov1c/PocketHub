@@ -25,7 +25,9 @@ data class ReminderOccurrenceEntity(
     val baseCounter: Long? = null,
     val baseDevice: String? = null,
     /** Author's local time, display only; never used to resolve conflicts. */
-    val changedLocal: String? = null
+    val changedLocal: String? = null,
+    /** Only known explicit local edits of this exact state. Not an occurrence wire field. */
+    val localAudit: String? = null
 ) {
     fun stateValue(): OccurrenceState? = OccurrenceState.fromKey(state)
 

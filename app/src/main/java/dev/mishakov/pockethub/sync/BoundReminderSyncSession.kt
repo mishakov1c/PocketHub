@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.sync
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectTransport
+import dev.mishakov.pockethub.sync.transport.MailReminderObjectStore
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentityStore
 import kotlinx.coroutines.sync.Mutex
@@ -11,10 +12,11 @@ import kotlinx.coroutines.sync.withLock
 /** The only intended entry for a future confirmed-account UI. */
 internal class BoundReminderSyncSession(
     private val database: ReminderDatabase,
-    objects: ImmutableObjectStore,
+    private val objects: ImmutableObjectStore,
     private val beforeInventory: () -> Unit = {},
     private val validateCredentials: () -> Unit = {},
-    onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
+    onCommitted: suspend (SyncAppliedBatch) -> Unit = {},
+    private val optionalAudit: OccurrenceAuditCoordinatorV1? = null
 ) {
     private val identityStore = SyncSpaceIdentityStore(objects)
     private val transport = ImmutableObjectTransport(objects)
@@ -41,6 +43,7 @@ internal class BoundReminderSyncSession(
             validateCredentials()
             identityStore.requireBound(identity)
             validateCredentials()
+            (objects as? MailReminderObjectStore)?.bindForWrite(identity)
             transport.putImmutable(envelope)
         }
     }
@@ -68,13 +71,17 @@ internal class BoundReminderSyncSession(
     suspend fun confirmFirstSync(preview: Preview): SyncPassResult = lock.withLock {
         require(preview.owner === this && preview.merge.conflicts.isEmpty()) { "First sync requires an unambiguous preview" }
         require(database.syncDao().connection() == null) { "Database already connected" }
+        (objects as? MailReminderObjectStore)?.requireWritable()
         val identity = identityStore.confirm(preview.observedSpace)
         preview.confirmed(identity)
         active = identity
         try {
             // The local binding commits with the merge, before any upload.
             // Lost upload receipts can be retried against the same space.
-            engine.confirmFirstSync(preview.merge, identity.id)
+            val generation = optionalAudit?.snapshotGeneration(identity.id)
+            engine.confirmFirstSync(preview.merge, identity.id).also {
+                optionalAudit?.afterAuthoritativePass(identity.id, generation)
+            }
         } finally {
             active = null
         }
@@ -86,7 +93,8 @@ internal class BoundReminderSyncSession(
         identityStore.requireBound(identity)
         active = identity
         try {
-            engine.synchronize(identity.id)
+            val generation = optionalAudit?.snapshotGeneration(identity.id)
+            engine.synchronize(identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id, generation) }
         } finally {
             active = null
         }
@@ -117,7 +125,10 @@ internal class BoundReminderSyncSession(
     suspend fun deliverConflictChoices(
         delivery: ConflictDeliveryScope,
         revisions: Set<SyncRevision>
-    ): SyncPassResult = withActive(delivery) { engine.deliver(it.id, revisions) }
+    ): SyncPassResult = withActive(delivery) {
+        val generation = optionalAudit?.snapshotGeneration(it.id)
+        engine.deliver(it.id, revisions).also { _ -> optionalAudit?.afterAuthoritativePass(it.id, generation) }
+    }
 
     private suspend fun <T> withActive(
         delivery: ConflictDeliveryScope,

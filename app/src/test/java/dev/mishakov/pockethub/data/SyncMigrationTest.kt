@@ -25,7 +25,7 @@ class SyncMigrationTest {
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
             .addMigrations(
                 ReminderDatabase.MIGRATION_3_4, ReminderDatabase.MIGRATION_4_5,
-                ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10
+                ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11
             ).build()
         val reminder = ReminderEntity("r1", "Test", "2026-12-10T09:00:00", "daily", true, null, null)
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
@@ -72,9 +72,9 @@ class SyncMigrationTest {
         }
         try {
             Room.databaseBuilder(context, ReminderDatabase::class.java, name)
-                .addMigrations(ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10)
+                .addMigrations(ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11)
                 .build().useDatabase { db ->
-                    assertEquals(10, db.openHelper.writableDatabase.version)
+                    assertEquals(11, db.openHelper.writableDatabase.version)
                     assertEquals(ReminderEntity("r1", "Test", due, "once", false, null, null,
                         lastHandledLocal = due, explicitlyActive = true), db.reminderDao().getById("r1"))
                     assertEquals(PomodoroSettingsEntity(1, 41, 6, 17, 3), db.timerDao().getPomodoroSettings())

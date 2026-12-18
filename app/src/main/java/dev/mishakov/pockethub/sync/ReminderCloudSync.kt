@@ -10,6 +10,7 @@ import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.MailReminderObjectStore
 import dev.mishakov.pockethub.sync.transport.WebDavObjectStore
 import dev.mishakov.pockethub.sync.transport.YandexDiskObjectStore
 import java.io.IOException
@@ -29,7 +30,8 @@ internal class ReminderCloudSync(
     private val database: ReminderDatabase,
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
     private val scheduleDelivery: (Context) -> Boolean = ReminderSyncJob::scheduleConflictDelivery,
-    private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
+    private val optionalAudit: OccurrenceAuditCoordinatorV1? = null,
+    private val storeFactory: ((SyncConfig) -> ImmutableObjectStore)? = null
 ) {
     private val firstSyncLock = Mutex()
     private var pendingSession: BoundReminderSyncSession? = null
@@ -48,6 +50,8 @@ internal class ReminderCloudSync(
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
                     if (dao.pending(1).isNotEmpty()) return@withTransaction false
+                    if (optionalAudit != null && dao.connection()?.spaceId == expected)
+                        optionalAudit.cancel(expected)
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()
@@ -94,13 +98,29 @@ internal class ReminderCloudSync(
     private fun session(
         config: SyncConfig,
         beforeInventory: () -> Unit = {},
-        validateCredentials: () -> Unit = {}
-    ): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit)
+        validateCredentials: () -> Unit = {},
+        preview: Boolean = false
+    ): BoundReminderSyncSession {
+        val objects = storeFactory?.invoke(config) ?: run {
+            val mail = isMailReminderConfig(config)
+            val saved = if (mail) configSource.load() else null
+            val revision = if (mail) configSource.credentialRevision(create = !preview && saved == config) else null
+            defaultReminderObjectStore(config, credentialRevision = revision.takeIf { !preview && saved == config }) {
+                if (mail) {
+                    validateCredentials()
+                    check(configSource.credentialRevision() == revision && configSource.load() == saved) {
+                        "Reminder cloud settings changed"
+                    }
+                }
+            }
+        }
+        return BoundReminderSyncSession(database, objects, beforeInventory, validateCredentials,
+            ::afterRemoteCommit, optionalAudit)
+    }
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
-        storeFactory(config)
+        if (storeFactory != null) storeFactory.invoke(config) else defaultReminderObjectStore(config)
     }
 
     private suspend fun afterRemoteCommit(batch: SyncAppliedBatch) {
@@ -120,7 +140,7 @@ internal class ReminderCloudSync(
 
     suspend fun prepareFirstSync(config: SyncConfig): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
-        val active = session(config)
+        val active = session(config, preview = true)
         val preview = active.prepareFirstSync()
         pendingSession = active
         preview
@@ -297,10 +317,16 @@ internal class ReminderCloudSync(
     }
 }
 
-private fun defaultStore(config: SyncConfig): ImmutableObjectStore =
-    when (config.provider) {
-        SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.NEXTCLOUD -> WebDavObjectStore(
-            config.provider.folderUrl(config.folder), config.username, config.password
-        )
-        SyncProvider.YANDEX -> YandexDiskObjectStore(config.folder, config.password)
-    }
+internal fun isMailReminderConfig(config: SyncConfig): Boolean =
+    config.provider == SyncProvider.MAIL || (config.provider != SyncProvider.YANDEX &&
+        MailReminderObjectStore.isMailEndpoint(config.provider.folderUrl(config.folder)))
+
+internal fun defaultReminderObjectStore(
+    config: SyncConfig, credentialRevision: String? = null, requireCurrent: () -> Unit = {}
+): ImmutableObjectStore {
+    if (config.provider == SyncProvider.YANDEX) return YandexDiskObjectStore(config.folder, config.password)
+    val url = config.provider.folderUrl(config.folder)
+    return if (isMailReminderConfig(config))
+        MailReminderObjectStore(url, config.username, config.password, requireCurrent, credentialRevision = credentialRevision)
+    else WebDavObjectStore(url, config.username, config.password)
+}

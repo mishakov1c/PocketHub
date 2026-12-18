@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired']
+    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'fix/reminder-occurrence-provenance', 'fix/reminders-mail-authoritative', 'fix/reminders-integrated-20261218']
   workflow_dispatch:
     inputs:
       publish_beta:

@@ -96,12 +96,23 @@ class ReminderOccurrenceRepository private constructor(
     private suspend fun persist(
         rows: List<ReminderOccurrenceEntity>,
         closeOnce: Pair<String, String>? = null,
-        reopenOnce: String? = null
+        reopenOnce: String? = null,
+        explicitTimingEdit: Boolean = false
     ) {
         if (rows.isEmpty() && closeOnce == null && reopenOnce == null) return
         val db = database
         val journal = journal
         val changed = ReminderDates.formatStorage(now().toLocalDateTime())
+        suspend fun auditFor(row: ReminderOccurrenceEntity): String? {
+            val previous = occurrences.getById(row.id)
+            if (explicitTimingEdit) return OccurrenceTimingAudit.append(
+                row, previous, changed, db?.syncDao()?.connection()?.spaceId
+            )
+            // Closing is not a timing edit; retain its exact known predecessor.
+            if (row.stateValue()?.isDeliverable != false || previous == null ||
+                OccurrenceTimingAudit.read(previous) == null) return null
+            return previous.localAudit?.takeIf { OccurrenceTimingAudit.read(row.copy(localAudit = it)) != null }
+        }
         if (db != null && journal != null) {
             db.withTransaction {
                 val localOnly = mutableMapOf<String, Boolean>()
@@ -113,7 +124,8 @@ class ReminderOccurrenceRepository private constructor(
                     val prepared = row.copy(
                         baseCounter = base?.counter,
                         baseDevice = base?.deviceId,
-                        changedLocal = changed
+                        changedLocal = changed,
+                        localAudit = auditFor(row)
                     )
                     // A series kept only on this device must not enqueue actions.
                     if (localOnly[row.seriesId] == true) {
@@ -129,7 +141,12 @@ class ReminderOccurrenceRepository private constructor(
                 reopenOnce?.let { reminders.reopenOnce(it) }
             }
         } else {
-            rows.forEach { occurrences.save(it) }
+            rows.forEach { row ->
+                occurrences.save(row.copy(
+                    changedLocal = changed,
+                    localAudit = auditFor(row)
+                ))
+            }
             closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
             reopenOnce?.let { reminders.reopenOnce(it) }
         }
@@ -223,7 +240,7 @@ class ReminderOccurrenceRepository private constructor(
                 )
             }
         }
-        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" }, explicitTimingEdit = true)
         OccurrenceActionResult.Applied
     }
 
@@ -259,7 +276,7 @@ class ReminderOccurrenceRepository private constructor(
                 )
             }
         }
-        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" }, explicitTimingEdit = true)
         OccurrenceActionResult.Applied
     }
 
