@@ -58,12 +58,15 @@ internal data class HomeSlot(
     fun provenance(): String? {
         // Legacy restore writes MOVED too, even when the slot never changed.
         // Don't infer a user move from that representation alone.
-        if (slot == time) return null
-        val original = slot.format(DateTimeFormatter.ofPattern(
-            if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "d MMMM, HH:mm",
+        val state = exception?.stateValue()
+        val previous = exception?.let(OccurrenceTimingAudit::read)?.edits?.lastOrNull()?.from
+            ?.let(ReminderDates::parseStorage) ?: slot
+        if (previous == time) return null
+        val original = previous.format(DateTimeFormatter.ofPattern(
+            if (previous.toLocalDate() == time.toLocalDate()) "HH:mm" else "d MMMM, HH:mm",
             Locale.forLanguageTag("ru-RU")
         ))
-        return when (exception?.stateValue()) {
+        return when (state) {
             OccurrenceState.MOVED -> "Перенесено с $original"
             OccurrenceState.SNOOZED -> "Отложено с $original"
             else -> null
@@ -243,7 +246,8 @@ internal fun HomeReminders(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
                         HomeActionLabel(
-                            item, lastKnownTime(action)?.format(DateTimeFormatter.ofPattern("HH:mm")) + " · " + label,
+                            item, lastKnownTime(action)?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                                ?.let { "$it · $label" } ?: label,
                             "home-closed-actions-${action.id}", enabled, highlighted = false
                         ) { open(HomeEntry(item, closed = action)) }
                         if (item.explicitlyActive) IconButton(enabled = enabled, onClick = { runAction {

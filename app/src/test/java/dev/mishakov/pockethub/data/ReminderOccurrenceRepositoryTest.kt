@@ -145,6 +145,10 @@ class ReminderOccurrenceRepositoryTest {
         assertFalse(audit.earlierUnknown)
         assertEquals(listOf(item.dueLocal to movedTime, movedTime to changedAgain),
             audit.edits.map { it.from to it.to })
+        val agenda = dev.mishakov.pockethub.ui.home.homeAgenda(
+            listOf(item), listOf(stored), clock.instant().atZone(ZoneOffset.UTC)
+        )
+        assertEquals("Перенесено с 12:00", agenda.today.single().provenance())
         assertTrue(database.syncDao().pending(10).all { it.payload?.contains("localAudit") == false })
         assertNull(OccurrenceTimingAudit.read(stored.copy(effectiveLocal = movedTime)))
         assertTrue(repository.skip(item.id, listOf(item.dueLocal), changedAgain).applied)
