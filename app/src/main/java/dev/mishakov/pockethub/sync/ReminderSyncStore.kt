@@ -581,8 +581,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private fun sameDeliverableAction(localPayload: String, remotePayload: String, recordId: String): Boolean {
         val local = ReminderOccurrenceCodec.decode(recordId, localPayload)
         val remote = ReminderOccurrenceCodec.decode(recordId, remotePayload)
+        // Equal delivery time cannot erase an explicit move/snooze choice.
+        // Delivery-marker preservation is handled separately when applying a row.
         return local == remote || (local.stateValue()?.isDeliverable == true &&
-            remote.stateValue()?.isDeliverable == true && local.effectiveLocal == remote.effectiveLocal)
+            local.state == remote.state && local.effectiveLocal == remote.effectiveLocal)
     }
 
     private data class JournalRevision(val counter: Long, val deviceId: String, val payload: String?)

@@ -120,6 +120,55 @@ class SyncConflictResolutionTest {
         }
     }
 
+    @Test fun sameTimeDifferentKindsRespectCausalOrderAndPreserveDeliveryMarker() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.seed(); b.seed()
+                left.synchronize(); right.synchronize()
+                val time = "2026-12-13T21:04:00"
+                val id = a.action(series, OccurrenceState.SNOOZED, time)
+                assertEquals(1, left.synchronize().uploaded)
+                assertEquals(1, right.synchronize().applied)
+                a.occurrenceDao().markDelivered(id, time)
+                assertEquals(id, b.action(series, OccurrenceState.MOVED, time))
+                assertEquals(1, right.synchronize().uploaded)
+                assertEquals(1, left.synchronize().applied)
+                val selected = requireNotNull(a.occurrenceDao().getById(id))
+                assertEquals(OccurrenceState.MOVED, selected.stateValue())
+                assertEquals(time, selected.deliveredLocal)
+                assertTrue(a.conflictViews().isEmpty())
+            }
+        }
+    }
+
+    @Test fun sameTimeConcurrentMoveAndSnoozeKeepBothChoicesUntilExplicitResolution() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.seed(); b.seed()
+                left.synchronize(); right.synchronize()
+                val time = "2026-12-13T21:04:00"
+                val id = a.action(series, OccurrenceState.SNOOZED, time)
+                b.action(series, OccurrenceState.MOVED, time)
+                assertEquals(1, left.synchronize().uploaded)
+                val pass = right.synchronize()
+                assertEquals(1, pass.conflicts)
+                assertEquals(0, pass.uploaded)
+                assertEquals(OccurrenceState.MOVED, b.occurrenceDao().getById(id)?.stateValue())
+                val expectation = requireNotNull(b.conflictViews().single().snapshot).expectation
+                assertEquals(ConflictOutcome.RESOLVED, right.resolveConflict(id, false, expectation).outcome)
+                assertEquals(OccurrenceState.SNOOZED, b.occurrenceDao().getById(id)?.stateValue())
+                assertTrue(b.conflictViews().isEmpty())
+                assertTrue(b.syncDao().pending(10).isEmpty())
+            }
+        }
+    }
+
     @Test fun keepLocalUploadsChosenActionAndOtherDeviceAppliesIt() = runBlocking {
         database().useDatabase { a ->
             database().useDatabase { b ->
