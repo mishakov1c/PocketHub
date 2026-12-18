@@ -159,6 +159,26 @@ class CloudTransportTest {
         assertEquals(encoded, stored)
     }
 
+    @Test fun legacyReminderInventoryIgnoresPhysicalAuditChild() = runBlocking {
+        val dir = "/PocketHub/"
+        val child = """<d:response><d:href>${dir}occurrence-audit-v1/</d:href><d:propstat>
+            <d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"""
+        val http = FakeHttp { request ->
+            when (request.method) {
+                "PROPFIND" -> SyncHttpResponse(207, multistatus(dir, name)
+                    .replace("</d:multistatus>", child + "</d:multistatus>"))
+                "GET" -> {
+                    assertEquals(dir + name, request.url.encodedPath)
+                    SyncHttpResponse(200, encoded)
+                }
+                else -> error("Legacy reminder reader should not touch the audit namespace")
+            }
+        }
+        val transport = ImmutableObjectTransport(WebDavObjectStore("https://dav.example.test$dir", "a", "b", http))
+        assertEquals(listOf(envelope), transport.readAll())
+    }
+
     @Test fun davFailedOrIncompleteListingIsNotEmptyCloud() = runBlocking {
         val dir = "/PocketHub/"
         val http = FakeHttp { SyncHttpResponse(207, multistatus("/other/", name)) }
