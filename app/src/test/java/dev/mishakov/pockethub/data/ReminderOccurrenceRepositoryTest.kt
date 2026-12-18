@@ -103,6 +103,28 @@ class ReminderOccurrenceRepositoryTest {
         assertEquals(0, dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now.plusDays(1)).done)
     }
 
+    @Test fun todayDistinguishesMovedAndNextPlannedAndSkipsOnlyTheSelectedSlot() = runBlocking {
+        val item = series()
+        seed(item)
+        val movedTime = LocalDateTime.parse("2026-12-12T11:00:00")
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal, movedTime).applied)
+        clock.value = Instant.parse("2026-12-12T08:00:00Z")
+        val now = clock.instant().atZone(ZoneOffset.UTC)
+        fun agenda(actions: List<ReminderOccurrenceEntity>) =
+            dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now).today
+        val visible = agenda(repository.pending(item.id))
+        assertEquals(2, visible.size)
+        val (planned, moved) = visible
+        assertEquals(item.id, planned.item.id)
+        assertEquals(item.id, moved.item.id)
+        assertNull(planned.provenance())
+        assertEquals("Перенесено с 11 декабря, 09:00", moved.provenance())
+        assertEquals(item.dueLocal, moved.slots.single())
+        assertTrue(repository.skip(item.id, moved.slots, moved.expected).applied)
+        assertEquals(listOf(planned), agenda(repository.pending(item.id)))
+        assertEquals(item, database.reminderDao().getById(item.id))
+    }
+
     @Test fun skippedIsNotCompletedAndCompletedOnceCannotRing() = runBlocking {
         val one = series(repeat = "once")
         val two = one.copy(id = "s2")

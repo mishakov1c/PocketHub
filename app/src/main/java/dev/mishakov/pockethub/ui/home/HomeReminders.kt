@@ -36,19 +36,33 @@ import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal data class HomeSlot(val item: ReminderEntity, val slot: LocalDateTime, val time: LocalDateTime) {
+internal data class HomeSlot(
+    val item: ReminderEntity,
+    val slot: LocalDateTime,
+    val time: LocalDateTime,
+    val exception: ReminderOccurrenceEntity? = null
+) {
     val slots get() = listOf(ReminderDates.formatStorage(slot))
     val expected get() = ReminderDates.formatStorage(time)
     fun isDue(now: ZonedDateTime) = time.toLocalDate() == now.toLocalDate() && !time.atZone(now.zone).isAfter(now)
 
-    fun label(isToday: Boolean): String {
-        val shown = time.format(DateTimeFormatter.ofPattern(if (isToday) "HH:mm" else "dd.MM.yyyy · HH:mm"))
-        if (time == slot) return shown
-        val original = if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "dd.MM HH:mm"
-        return shown + " · было " + slot.format(DateTimeFormatter.ofPattern(original))
+    fun label(isToday: Boolean): String =
+        time.format(DateTimeFormatter.ofPattern(if (isToday) "HH:mm" else "dd.MM.yyyy · HH:mm"))
+
+    fun provenance(): String? {
+        val original = slot.format(DateTimeFormatter.ofPattern(
+            if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "d MMMM, HH:mm",
+            Locale.forLanguageTag("ru-RU")
+        ))
+        return when (exception?.stateValue()) {
+            OccurrenceState.MOVED -> "Перенесено с $original"
+            OccurrenceState.SNOOZED -> "Отложено с $original"
+            else -> null
+        }
     }
 }
 
@@ -63,8 +77,9 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
     for (item in rows) {
         if (!item.explicitlyActive) continue
         val exceptions = bySeries[item.id].orEmpty()
+        val byId = exceptions.associateBy { it.id }
         val slots = item.remainingToday(now, exceptions, includeDelivered = true)
-            .map { HomeSlot(item, it.originalSlot, it.effectiveLocal) }.toMutableList()
+            .map { HomeSlot(item, it.originalSlot, it.effectiveLocal, byId[it.occurrenceId]) }.toMutableList()
         // Delivery alone is not completion. Keep the latest delivered slot
         // actionable until it is explicitly closed, moved or snoozed.
         val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
@@ -75,7 +90,7 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
         today += slots
         if (item.favorite) {
             val first = slots.minWithOrNull(order) ?: item.nextManageableTarget(now, exceptions)?.let {
-                HomeSlot(item, it.slot, it.effectiveLocal)
+                HomeSlot(item, it.slot, it.effectiveLocal, exceptions.firstOrNull { row -> row.originalDateTime() == it.slot })
             }
             if (first != null) favorites += first
         }
@@ -188,7 +203,7 @@ internal fun HomeReminders(
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     HomeActionLabel(
                         entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
-                        enabled, highlighted = row != null
+                        enabled, highlighted = row != null, provenance = row?.provenance()
                     ) { open(entry) }
                     if (row != null && isToday) {
                         if (row.isDue(now)) {
@@ -234,7 +249,7 @@ internal fun HomeReminders(
 
 @Composable
 private fun RowScope.HomeActionLabel(
-    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, onClick: () -> Unit
+    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, provenance: String? = null, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -245,6 +260,9 @@ private fun RowScope.HomeActionLabel(
     ) {
         Column(Modifier.weight(1f)) {
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (provenance != null) Text(
+                provenance, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+            )
             ReminderTimeLine(subtitle, item.repeatLabel(), if (highlighted) colors.primary else colors.onSurfaceVariant,
                 onHome = true)
         }
@@ -301,6 +319,10 @@ private fun HomeReminderMenu(
         ) else null,
         intervals = if (row.isDue(now)) SnoozeIntervalStore.get(LocalContext.current).intervals() else emptyList(),
         seriesActions = seriesActions,
+        details = dev.mishakov.pockethub.ui.ReminderOccurrenceDetails(
+            type = item.scheduleSummary(), original = row.slot, current = row.time,
+            lastChange = row.provenance(), changedLocal = row.exception?.changedLocal
+        ),
         onFinished = onDismiss
     )
 }
