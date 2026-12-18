@@ -54,6 +54,9 @@ internal data class HomeSlot(
         time.format(DateTimeFormatter.ofPattern(if (isToday) "HH:mm" else "dd.MM.yyyy · HH:mm"))
 
     fun provenance(): String? {
+        // Legacy restore writes MOVED too, even when the slot never changed.
+        // Don't infer a user move from that representation alone.
+        if (slot == time) return null
         val original = slot.format(DateTimeFormatter.ofPattern(
             if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "d MMMM, HH:mm",
             Locale.forLanguageTag("ru-RU")

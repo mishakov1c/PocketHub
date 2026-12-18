@@ -120,8 +120,14 @@ class ReminderOccurrenceRepositoryTest {
         assertNull(planned.provenance())
         assertEquals("Перенесено с 11 декабря, 09:00", moved.provenance())
         assertEquals(item.dueLocal, moved.slots.single())
+        val sameDayTime = LocalDateTime.parse("2026-12-12T10:00:00")
+        assertTrue(repository.move(item.id, planned.slots, planned.expected, sameDayTime).applied)
+        val bothMoved = agenda(repository.pending(item.id))
+        assertEquals(listOf(sameDayTime, movedTime), bothMoved.map { it.time })
+        assertEquals("Перенесено с 09:00", bothMoved.first().provenance())
+        assertEquals(moved.slot, bothMoved.last().slot)
         assertTrue(repository.skip(item.id, moved.slots, moved.expected).applied)
-        assertEquals(listOf(planned), agenda(repository.pending(item.id)))
+        assertEquals(listOf(bothMoved.first()), agenda(repository.pending(item.id)))
         assertEquals(item, database.reminderDao().getById(item.id))
     }
 
