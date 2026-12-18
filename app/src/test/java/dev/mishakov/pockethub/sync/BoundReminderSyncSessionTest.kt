@@ -73,6 +73,35 @@ class BoundReminderSyncSessionTest {
         } finally { db.close() }
     }
 
+    @Test fun optionalHistoryStartsOnlyAfterAuthoritativeSuccessAndCannotChangeResult() = runBlocking {
+        val db = database()
+        try {
+            ReminderRepository(db).save(local)
+            val folder = Folder()
+            var captures = 0
+            val observer = OccurrenceAuditCoordinatorV1(db, this) {
+                captures++
+                throw IOException("Optional history adapter unavailable")
+            }
+            val session = BoundReminderSyncSession(db, folder, optionalAudit = observer)
+            val preview = session.prepareFirstSync()
+            assertEquals(0, captures)
+            folder.loseReceipt = true
+            try {
+                session.confirmFirstSync(preview)
+                fail("Expected upload receipt failure")
+            } catch (_: IOException) {}
+            assertEquals(0, captures)
+            assertEquals(1, db.syncDao().pending(1).size)
+
+            folder.loseReceipt = false
+            assertEquals(1, session.synchronize().uploaded)
+            assertEquals(1, captures)
+            assertTrue(db.syncDao().pending(1).isEmpty())
+            assertEquals(listOf(local), db.reminderDao().getAllForBackup())
+        } finally { db.close() }
+    }
+
     @Test fun staleLocalPreviewNeverCommitsBindingOrUploadsReminders() = runBlocking {
         val db = database()
         try {

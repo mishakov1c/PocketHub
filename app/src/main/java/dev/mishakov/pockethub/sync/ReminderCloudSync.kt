@@ -49,8 +49,8 @@ internal class ReminderCloudSync(
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
                     if (dao.pending(1).isNotEmpty()) return@withTransaction false
-                    check(dao.connection()?.spaceId == expected)
-                    optionalAudit?.cancel(expected)
+                    if (optionalAudit != null && dao.connection()?.spaceId == expected)
+                        optionalAudit.cancel(expected)
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()

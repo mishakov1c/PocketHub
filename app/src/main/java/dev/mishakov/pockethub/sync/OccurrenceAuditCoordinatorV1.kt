@@ -69,7 +69,7 @@ internal class OccurrenceAuditCoordinatorV1(
         return worker
     }
 
-    fun cancel(spaceId: String) = synchronized(monitor) {
+    fun cancel(spaceId: String): Unit = synchronized(monitor) {
         if (owner?.first == spaceId) {
             active?.cancel()
             active = null
