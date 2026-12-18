@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'fix/reminder-occurrence-provenance', 'fix/reminders-mail-authoritative']
+    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'fix/reminder-occurrence-provenance', 'fix/reminders-mail-authoritative', 'test/reminders-mail-cross-client']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -74,7 +74,16 @@ jobs:
           echo '6b4c63da3bfb0037ecc273fc966de3bdf82227c60ee6a0f0aaa1e8e34cba300e  app/src/main/res/raw/tabata_dmitri_rest.wav' | sha256sum -c
 
       - name: Run unit tests and build debug APK
+        env:
+          POCKETHUB_MAIL_PAIR_OUTPUT: ${{ github.ref_name == 'test/reminders-mail-cross-client' && format('{0}/build/mail-reminder-pair/android-to-windows.json', github.workspace) || '' }}
         run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.ref_name == 'test/reminders-mail-cross-client'
+        with:
+          name: PocketHub-Mail-Reminder-Pair-${{ github.sha }}
+          path: build/mail-reminder-pair/android-to-windows.json
+          if-no-files-found: error
 
       - name: Require both scoped release unit suites
         run: |
