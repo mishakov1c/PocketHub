@@ -37,9 +37,9 @@ internal interface SyncDao {
         "AND accepted.schemaVersion = 1 AND accepted.payload IS NOT NULL " +
         "AND occurrence.state IN ('moved', 'snoozed') " +
         "AND NOT EXISTS (SELECT 1 FROM sync_outbox AS pending WHERE pending.deviceId = accepted.deviceId AND pending.counter = accepted.counter) " +
-        "AND NOT EXISTS (SELECT 1 FROM sync_records AS conflict WHERE " +
-        "(conflict.collection = 'local_conflict' AND conflict.recordId = occurrence.id) OR " +
-        "(conflict.collection = 'local_series_conflict' AND conflict.recordId = occurrence.seriesId)) " +
+        "AND NOT EXISTS (SELECT 1 FROM sync_records AS unresolved WHERE " +
+        "(unresolved.collection = 'local_conflict' AND unresolved.recordId = occurrence.id) OR " +
+        "(unresolved.collection = 'local_series_conflict' AND unresolved.recordId = occurrence.seriesId)) " +
         "ORDER BY accepted.recordId LIMIT :limit")
     suspend fun acceptedAuditPage(afterId: String, limit: Int): List<SyncRecordEntity>
 
