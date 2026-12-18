@@ -73,7 +73,7 @@ class OccurrenceAuditCoordinatorV1Test {
                     throw IOException("Deliberate transport failure")
                 }
             }
-            val coordinator = OccurrenceAuditCoordinatorV1(db, worker) {
+            val coordinator = OccurrenceAuditCoordinatorV1(db, worker, { 1L }) {
                 OccurrenceAuditLeaseV1(space, 1, directory) {}
             }
             withTimeout(5_000) { requireNotNull(coordinator.afterAuthoritativePass(space)).join() }
@@ -100,7 +100,7 @@ class OccurrenceAuditCoordinatorV1Test {
                     try { awaitCancellation() } finally { stopped.complete(Unit) }
                 }
             }
-            val coordinator = OccurrenceAuditCoordinatorV1(db, worker) {
+            val coordinator = OccurrenceAuditCoordinatorV1(db, worker, { 1L }) {
                 OccurrenceAuditLeaseV1(space, 1, directory) {}
             }
             val pass = requireNotNull(coordinator.afterAuthoritativePass(space))
@@ -127,13 +127,32 @@ class OccurrenceAuditCoordinatorV1Test {
                     return document(binding)
                 }
             }
-            val coordinator = OccurrenceAuditCoordinatorV1(db, worker) {
+            val coordinator = OccurrenceAuditCoordinatorV1(db, worker, { generation.get() }) {
                 val expected = generation.get()
                 OccurrenceAuditLeaseV1(space, expected, directory) { check(generation.get() == expected) }
             }
             withTimeout(5_000) { requireNotNull(coordinator.afterAuthoritativePass(space)).join() }
             assertEquals(1, calls.get())
             assertNull(db.occurrenceDao().getById(binding.occurrence.id)?.localAudit)
+        } finally { worker.cancel(); db.close() }
+    }
+
+    @Test fun oldPassCannotOpenCapabilityOfANewerGenerationWithSameSpaceId() = runBlocking {
+        val db = database()
+        val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val actualGeneration = AtomicLong(1)
+            val captures = AtomicInteger()
+            val coordinator = OccurrenceAuditCoordinatorV1(db, worker, { actualGeneration.get() }) {
+                captures.incrementAndGet()
+                error("The older pass may not construct this newer provider")
+            }
+            val atAuthoritativeStart = coordinator.snapshotGeneration(space)
+            actualGeneration.incrementAndGet()
+            withTimeout(5_000) {
+                requireNotNull(coordinator.afterAuthoritativePass(space, atAuthoritativeStart)).join()
+            }
+            assertEquals(0, captures.get())
         } finally { worker.cancel(); db.close() }
     }
 

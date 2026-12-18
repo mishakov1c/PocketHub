@@ -75,7 +75,10 @@ internal class BoundReminderSyncSession(
         try {
             // The local binding commits with the merge, before any upload.
             // Lost upload receipts can be retried against the same space.
-            engine.confirmFirstSync(preview.merge, identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id) }
+            val generation = optionalAudit?.snapshotGeneration(identity.id)
+            engine.confirmFirstSync(preview.merge, identity.id).also {
+                optionalAudit?.afterAuthoritativePass(identity.id, generation)
+            }
         } finally {
             active = null
         }
@@ -87,7 +90,8 @@ internal class BoundReminderSyncSession(
         identityStore.requireBound(identity)
         active = identity
         try {
-            engine.synchronize(identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id) }
+            val generation = optionalAudit?.snapshotGeneration(identity.id)
+            engine.synchronize(identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id, generation) }
         } finally {
             active = null
         }
@@ -119,7 +123,8 @@ internal class BoundReminderSyncSession(
         delivery: ConflictDeliveryScope,
         revisions: Set<SyncRevision>
     ): SyncPassResult = withActive(delivery) {
-        engine.deliver(it.id, revisions).also { _ -> optionalAudit?.afterAuthoritativePass(it.id) }
+        val generation = optionalAudit?.snapshotGeneration(it.id)
+        engine.deliver(it.id, revisions).also { _ -> optionalAudit?.afterAuthoritativePass(it.id, generation) }
     }
 
     private suspend fun <T> withActive(
