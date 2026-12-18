@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 internal data class ReminderOccurrenceDetails(
     val type: String,
     val original: LocalDateTime,
-    val current: LocalDateTime,
+    val current: LocalDateTime?,
     val lastChange: String?,
     val changedLocal: String?,
     val audit: OccurrenceTimingAudit? = null
@@ -160,31 +160,7 @@ internal fun ReminderOccurrenceDialogs(
             onDismissRequest = { stage = current.menu },
             title = { Text("Сведения о напоминании") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(details.type)
-                    Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
-                    Text("Текущее: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.current)))
-                    val audit = details.audit
-                    if (audit != null) {
-                        Text("История изменений", style = MaterialTheme.typography.titleSmall)
-                        if (audit.earlierUnknown) Text("Более ранние изменения неизвестны.")
-                        for (edit in audit.edits) {
-                            val action = if (edit.state == OccurrenceState.MOVED) "Перенос" else "Откладывание"
-                            Text(action + ": " + ReminderDates.formatDisplay(edit.from) +
-                                " → " + ReminderDates.formatDisplay(edit.to))
-                            Text("Изменено: " + ReminderDates.formatDisplay(edit.at),
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    } else if (details.lastChange != null) {
-                        Text("Последнее известное изменение", style = MaterialTheme.typography.titleSmall)
-                        Text(details.lastChange)
-                        details.changedLocal?.let { Text("Изменено: " + ReminderDates.formatDisplay(it)) }
-                        Text("Более ранние изменения не сохранены.", style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Text("Нет сохранённых сведений о переносах и откладываниях.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+                ReminderOccurrenceDetailsContent(details)
             },
             confirmButton = { TextButton(onClick = { stage = current.menu }) { Text("Назад") } }
         )
@@ -360,5 +336,36 @@ internal fun ReminderOccurrenceDialogs(
             text = { Text(current.text) },
             confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } }
         )
+    }
+}
+
+@Composable
+internal fun ReminderOccurrenceDetailsContent(details: ReminderOccurrenceDetails) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(details.type)
+        Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
+        Text("Текущее: " + (details.current?.let {
+            ReminderDates.formatDisplay(ReminderDates.formatStorage(it))
+        } ?: "срабатывание пропущено"))
+        val audit = details.audit
+        if (audit != null) {
+            Text("История изменений", style = MaterialTheme.typography.titleSmall)
+            if (audit.earlierUnknown) Text("Более ранние изменения неизвестны.")
+            for (edit in audit.edits) {
+                val action = if (edit.state == OccurrenceState.MOVED) "Перенос" else "Откладывание"
+                Text(action + ": " + ReminderDates.formatDisplay(edit.from) +
+                    " → " + ReminderDates.formatDisplay(edit.to))
+                Text("Изменено: " + ReminderDates.formatDisplay(edit.at),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (details.lastChange != null) {
+            Text("Последнее известное изменение", style = MaterialTheme.typography.titleSmall)
+            Text(details.lastChange)
+            details.changedLocal?.let { Text("Изменено: " + ReminderDates.formatDisplay(it)) }
+            Text("Более ранние изменения не сохранены.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text("Нет сохранённых сведений о переносах и откладываниях.",
+                style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

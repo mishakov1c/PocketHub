@@ -147,6 +147,11 @@ class ReminderOccurrenceRepositoryTest {
             audit.edits.map { it.from to it.to })
         assertTrue(database.syncDao().pending(10).all { it.payload?.contains("localAudit") == false })
         assertNull(OccurrenceTimingAudit.read(stored.copy(effectiveLocal = movedTime)))
+        assertTrue(repository.skip(item.id, listOf(item.dueLocal), changedAgain).applied)
+        val skipped = requireNotNull(row(item, item.dueLocal))
+        assertEquals(OccurrenceState.SKIPPED, skipped.stateValue())
+        assertNull(skipped.effectiveLocal)
+        assertEquals(audit, OccurrenceTimingAudit.read(skipped))
     }
 
     @Test fun existingLegacyMoveStartsKnownHistoryWithAnExplicitGap() = runBlocking {

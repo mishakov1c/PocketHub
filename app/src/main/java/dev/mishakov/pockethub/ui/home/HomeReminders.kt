@@ -26,6 +26,8 @@ import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDialogs
+import dev.mishakov.pockethub.ui.ReminderOccurrenceDetails
+import dev.mishakov.pockethub.ui.ReminderOccurrenceDetailsContent
 import dev.mishakov.pockethub.ui.ReminderSeriesActions
 import dev.mishakov.pockethub.ui.ReminderTimeLine
 import dev.mishakov.pockethub.ui.repeatLabel
@@ -102,7 +104,10 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
     return HomeAgenda(today.sortedWith(order), favorites.sortedWith(order), done)
 }
 
-private data class HomeEntry(val item: ReminderEntity, val occurrence: HomeSlot? = null)
+private data class HomeEntry(
+    val item: ReminderEntity, val occurrence: HomeSlot? = null,
+    val closed: ReminderOccurrenceEntity? = null
+)
 
 @Composable
 internal fun HomeReminders(
@@ -127,17 +132,21 @@ internal fun HomeReminders(
         onDispose { context.unregisterReceiver(receiver) }
     }
     val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
+    fun lastKnownTime(action: ReminderOccurrenceEntity) =
+        action.effectiveDateTime() ?: OccurrenceTimingAudit.read(action)?.edits?.lastOrNull()
+            ?.to?.let(ReminderDates::parseStorage) ?: action.originalDateTime()
+
     val closed = remember(rows, actions, now) {
         val byId = rows.associateBy { it.id }
         actions.mapNotNull { action ->
             val item = byId[action.seriesId] ?: return@mapNotNull null
-            val due = action.effectiveDateTime() ?: action.originalDateTime()
+            val due = lastKnownTime(action)
             if (action.stateValue()?.isDeliverable != false || due?.toLocalDate() != now.toLocalDate())
                 return@mapNotNull null
             item to action
         }.sortedWith(compareBy<Pair<ReminderEntity, ReminderOccurrenceEntity>>(
             { (_, action) -> action.stateValue() == OccurrenceState.COMPLETED },
-            { (_, action) -> action.effectiveLocal ?: action.originalSlot },
+            { (_, action) -> lastKnownTime(action) },
             { (item, _) -> item.id }, { (_, action) -> action.id }
         ))
     }
@@ -234,9 +243,9 @@ internal fun HomeReminders(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
                         HomeActionLabel(
-                            item, (action.effectiveLocal ?: action.originalSlot).substring(11, 16) + " · " + label,
+                            item, lastKnownTime(action)?.format(DateTimeFormatter.ofPattern("HH:mm")) + " · " + label,
                             "home-closed-actions-${action.id}", enabled, highlighted = false
-                        ) { open(HomeEntry(item)) }
+                        ) { open(HomeEntry(item, closed = action)) }
                         if (item.explicitlyActive) IconButton(enabled = enabled, onClick = { runAction {
                             message = controller.restore(action).message
                         } }, modifier = Modifier.testTag("home-restore-${action.id}")) {
@@ -296,6 +305,21 @@ private fun HomeReminderMenu(
         ) { Text(if (repeating) "Удалить серию" else "Удалить напоминание", color = MaterialTheme.colorScheme.error) }
     }
     if (row == null) {
+        var showDetails by remember(entry) { mutableStateOf(false) }
+        val closed = entry.closed
+        val details = closed?.originalDateTime()?.let { slot ->
+            ReminderOccurrenceDetails(item.scheduleSummary(), slot, closed.effectiveDateTime(),
+                null, null, OccurrenceTimingAudit.read(closed))
+        }
+        if (showDetails && details != null) {
+            AlertDialog(
+                onDismissRequest = { showDetails = false },
+                title = { Text("Сведения о напоминании") },
+                text = { ReminderOccurrenceDetailsContent(details) },
+                confirmButton = { TextButton(onClick = { showDetails = false }) { Text("Назад") } }
+            )
+            return
+        }
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text("Напоминание") },
@@ -303,6 +327,10 @@ private fun HomeReminderMenu(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall)
                     Text(item.scheduleSummary(), style = MaterialTheme.typography.bodyMedium)
+                    if (details != null) TextButton(
+                        onClick = { showDetails = true },
+                        modifier = Modifier.fillMaxWidth().testTag("occurrence-details")
+                    ) { Text("Сведения о напоминании") }
                     seriesActions()
                 }
             },
@@ -322,7 +350,7 @@ private fun HomeReminderMenu(
         ) else null,
         intervals = if (row.isDue(now)) SnoozeIntervalStore.get(LocalContext.current).intervals() else emptyList(),
         seriesActions = seriesActions,
-        details = dev.mishakov.pockethub.ui.ReminderOccurrenceDetails(
+        details = ReminderOccurrenceDetails(
             type = item.scheduleSummary(), original = row.slot, current = row.time,
             lastChange = row.provenance(), changedLocal = row.exception?.changedLocal,
             audit = row.exception?.let(OccurrenceTimingAudit::read)
