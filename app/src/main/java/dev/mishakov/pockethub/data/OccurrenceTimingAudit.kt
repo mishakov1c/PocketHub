@@ -28,8 +28,16 @@ internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>,
                     val at = entry.getString("at").takeIf { ReminderDates.parseStorage(it) != null } ?: return null
                     OccurrenceTimingEdit(state, from, to, at)
                 }
-                if (edits.last().state.key != row.state || edits.last().to != row.effectiveLocal ||
-                    edits.zipWithNext().any { (prior, next) -> prior.to != next.from } ||
+                val last = edits.last()
+                val attached = when (row.stateValue()) {
+                    OccurrenceState.MOVED, OccurrenceState.SNOOZED ->
+                        last.state.key == row.state && last.to == row.effectiveLocal &&
+                            (row.changedLocal == null || last.at == row.changedLocal)
+                    OccurrenceState.COMPLETED -> last.to == row.effectiveLocal
+                    OccurrenceState.SKIPPED -> row.effectiveLocal == null
+                    null -> false
+                }
+                if (!attached || edits.zipWithNext().any { (prior, next) -> prior.to != next.from } ||
                     (!gap && edits.first().from != row.originalSlot)) return null
                 OccurrenceTimingAudit(edits, gap)
             } catch (_: org.json.JSONException) {

@@ -103,6 +103,14 @@ class ReminderOccurrenceRepository private constructor(
         val db = database
         val journal = journal
         val changed = ReminderDates.formatStorage(now().toLocalDateTime())
+        suspend fun auditFor(row: ReminderOccurrenceEntity): String? {
+            val previous = occurrences.getById(row.id)
+            if (explicitTimingEdit) return OccurrenceTimingAudit.append(row, previous, changed)
+            // Closing is not a timing edit; retain its exact known predecessor.
+            if (row.stateValue()?.isDeliverable != false || previous == null ||
+                OccurrenceTimingAudit.read(previous) == null) return null
+            return previous.localAudit?.takeIf { OccurrenceTimingAudit.read(row.copy(localAudit = it)) != null }
+        }
         if (db != null && journal != null) {
             db.withTransaction {
                 val localOnly = mutableMapOf<String, Boolean>()
@@ -115,9 +123,7 @@ class ReminderOccurrenceRepository private constructor(
                         baseCounter = base?.counter,
                         baseDevice = base?.deviceId,
                         changedLocal = changed,
-                        localAudit = if (explicitTimingEdit) {
-                            OccurrenceTimingAudit.append(row, occurrences.getById(row.id), changed)
-                        } else null
+                        localAudit = auditFor(row)
                     )
                     // A series kept only on this device must not enqueue actions.
                     if (localOnly[row.seriesId] == true) {
@@ -135,9 +141,8 @@ class ReminderOccurrenceRepository private constructor(
         } else {
             rows.forEach { row ->
                 occurrences.save(row.copy(
-                    localAudit = if (explicitTimingEdit) OccurrenceTimingAudit.append(
-                        row, occurrences.getById(row.id), changed
-                    ) else null
+                    changedLocal = changed,
+                    localAudit = auditFor(row)
                 ))
             }
             closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
