@@ -114,23 +114,20 @@ class SyncLabExactReminderNotificationTest {
                     }.firstOrNull()
                     appHeaderSeen = appHeaderSeen || labHeader
                     labelSeen = labelSeen || title != null
-                    // Same exact permission and package, with the platform's
-                    // Switch semantic role instead of a private resource id.
+                    // The read-only Android 35 audit found a single
+                    // checkable android.view.View directly owning this label.
+                    // Match that exact node and fail closed on any UI drift.
                     if (labHeader && title != null) {
-                        val preference = generateSequence(title) { it.parent }.take(4)
-                            .map { node ->
-                                node to descendants(node, 5).filter {
-                                    it.isVisibleToUser && it.isEnabled && it.isCheckable &&
-                                        it.className?.toString() == "android.widget.Switch"
-                                }.toList()
-                            }
-                            .firstOrNull { it.second.size == 1 }
-                        val switch = preference?.second?.singleOrNull()
-                        switchSeen = switchSeen || switch != null
-                        if (switch != null && !switch.isChecked) {
-                            exactClicked = if (switch.isClickable) switch.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            else preference.first.isClickable && preference.first.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        }
+                        val exactParent = title.parent
+                        val uniqueSetting = descendants(page, 14).filter {
+                            it.isVisibleToUser && it.isEnabled && it.isCheckable
+                        }.toList().singleOrNull()
+                        val verified = exactParent != null && exactParent == uniqueSetting &&
+                            exactParent.className?.toString() == "android.view.View" &&
+                            exactParent.isClickable && !exactParent.isChecked &&
+                            exactParent.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+                        switchSeen = switchSeen || verified
+                        if (verified) exactClicked = exactParent!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     }
                 }
                 if (!exactClicked) delay(250)
