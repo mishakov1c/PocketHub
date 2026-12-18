@@ -98,13 +98,14 @@ internal class ReminderCloudSync(
     private fun session(
         config: SyncConfig,
         beforeInventory: () -> Unit = {},
-        validateCredentials: () -> Unit = {}
+        validateCredentials: () -> Unit = {},
+        preview: Boolean = false
     ): BoundReminderSyncSession {
         val objects = storeFactory?.invoke(config) ?: run {
             val mail = isMailReminderConfig(config)
             val saved = if (mail) configSource.load() else null
-            val revision = if (mail) configSource.credentialRevision() else null
-            defaultReminderObjectStore(config) {
+            val revision = if (mail) configSource.credentialRevision(create = !preview && saved == config) else null
+            defaultReminderObjectStore(config, credentialRevision = revision.takeIf { !preview && saved == config }) {
                 if (mail) {
                     validateCredentials()
                     check(configSource.credentialRevision() == revision && configSource.load() == saved) {
@@ -139,7 +140,7 @@ internal class ReminderCloudSync(
 
     suspend fun prepareFirstSync(config: SyncConfig): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
-        val active = session(config)
+        val active = session(config, preview = true)
         val preview = active.prepareFirstSync()
         pendingSession = active
         preview
@@ -321,11 +322,11 @@ internal fun isMailReminderConfig(config: SyncConfig): Boolean =
         MailReminderObjectStore.isMailEndpoint(config.provider.folderUrl(config.folder)))
 
 internal fun defaultReminderObjectStore(
-    config: SyncConfig, requireCurrent: () -> Unit = {}
+    config: SyncConfig, credentialRevision: String? = null, requireCurrent: () -> Unit = {}
 ): ImmutableObjectStore {
     if (config.provider == SyncProvider.YANDEX) return YandexDiskObjectStore(config.folder, config.password)
     val url = config.provider.folderUrl(config.folder)
     return if (isMailReminderConfig(config))
-        MailReminderObjectStore(url, config.username, config.password, requireCurrent)
+        MailReminderObjectStore(url, config.username, config.password, requireCurrent, credentialRevision = credentialRevision)
     else WebDavObjectStore(url, config.username, config.password)
 }

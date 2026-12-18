@@ -16,7 +16,8 @@ internal class MailReminderObjectStore(
     username: String,
     password: String,
     private val requireCurrent: () -> Unit,
-    private val http: SyncHttp = OkHttpSyncHttp(strictUtf8 = true)
+    private val http: SyncHttp = OkHttpSyncHttp(strictUtf8 = true),
+    private val credentialRevision: String? = null
 ) : ImmutableObjectStore {
     private val root = canonicalRoot(folderUrl)
     private val auth = Credentials.basic(username, password, Charsets.UTF_8)
@@ -43,7 +44,9 @@ internal class MailReminderObjectStore(
         if (bound != null) requireBound(bound)
         // An existing target is never touched. The v1 caller verifies its contents.
         if (readPresent(target) != null) return@withLock
-        qualify()
+        val proofKey = if (bound != null && credentialRevision != null)
+            ProofKey(root.toString(), credentialRevision, bound.id) else null
+        if (proofKey == null) qualify() else proofCache.requireQualified(proofKey) { qualify() }
         // Only exact current bytes can recover a lost MOVE response.
         // An ordinary 412 still goes through existing v1 caller readback.
         try {
@@ -52,9 +55,15 @@ internal class MailReminderObjectStore(
             }
             if (bound != null) requireBound(bound)
         } catch (failure: IOException) {
+            qualified = false
+            if (proofKey != null) proofCache.invalidate(proofKey)
             requireCurrent()
             if (bound != null) requireBound(bound)
             if (readPresent(target) != content) throw failure
+        } catch (failure: Exception) {
+            qualified = false
+            if (proofKey != null) proofCache.invalidate(proofKey)
+            throw failure
         }
         requireCurrent()
     }
@@ -110,8 +119,11 @@ internal class MailReminderObjectStore(
 
     private fun at(folder: HttpUrl, name: String) = folder.newBuilder().addPathSegment(name).build()
 
+    private data class ProofKey(val root: String, val credentialRevision: String, val space: String)
+
     companion object {
         private const val MAIL_HOST = "webdav.cloud.mail.ru"
+        private val proofCache = MailReminderProofCache<ProofKey>()
 
         /** Recognize Mail even if saved under the old generic WebDAV option. */
         internal fun isMailEndpoint(value: String): Boolean =
@@ -136,5 +148,36 @@ internal class MailReminderObjectStore(
             return if (parsed.encodedPath.endsWith("/")) parsed
             else parsed.newBuilder().addPathSegment("").build()
         }
+    }
+}
+
+/** Process-local, bounded, monotonic proof cache. A cached failure never enables writes. */
+internal class MailReminderProofCache<K>(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val lock = Mutex()
+    private data class Entry(val expires: Long, val qualified: Boolean)
+    private val entries = LinkedHashMap<K, Entry>()
+
+    suspend fun requireQualified(key: K, prove: suspend () -> Unit) = lock.withLock {
+        val before = nowMs()
+        entries.entries.removeAll { it.value.expires <= before }
+        val existing = entries[key]
+        if (existing != null) {
+            check(existing.qualified) { "Mail reminder protection proof must be renewed later" }
+            return@withLock
+        }
+        // Do not evict a live entry and let repeated switches generate unbounded probes.
+        check(entries.size < 16) { "Too many recent Mail reminder bindings" }
+        entries[key] = Entry(before + RETRY_MS, false)
+        prove()
+        entries[key] = Entry(nowMs() + SUCCESS_MS, true)
+    }
+
+    suspend fun invalidate(key: K) = lock.withLock {
+        if (key in entries) entries[key] = Entry(nowMs() + RETRY_MS, false)
+    }
+
+    companion object {
+        internal const val SUCCESS_MS = 6L * 60 * 60 * 1000
+        internal const val RETRY_MS = 15L * 60 * 1000
     }
 }

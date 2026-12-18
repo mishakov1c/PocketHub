@@ -5,7 +5,7 @@ import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
 import dev.mishakov.pockethub.sync.defaultReminderObjectStore
 import java.io.IOException
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
@@ -57,7 +57,7 @@ class MailReminderObjectStoreTest {
         }
     }
 
-    @Test fun firstMarkerAndEventNeverUsePutAtDestination() = runTest {
+    @Test fun firstMarkerAndEventNeverUsePutAtDestination(): Unit = runBlocking {
         val dav = Dav()
         val store = MailReminderObjectStore(root, "fixture", "secret", {}, dav)
         assertTrue(dav.requests.isEmpty())
@@ -73,7 +73,7 @@ class MailReminderObjectStoreTest {
         })
     }
 
-    @Test fun brokenMoveOrChangedSpaceCannotTouchExistingEvent() = runTest {
+    @Test fun brokenMoveOrChangedSpaceCannotTouchExistingEvent(): Unit = runBlocking {
         val dav = Dav()
         val store = MailReminderObjectStore(root, "fixture", "secret", {}, dav)
         store.bindForWrite(marker)
@@ -86,7 +86,7 @@ class MailReminderObjectStoreTest {
         assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
         assertFalse(eventPath in dav.files)
     }
-    @Test fun legacyWebDavRoutingCannotDowngradeMailProtection() = runTest {
+    @Test fun legacyWebDavRoutingCannotDowngradeMailProtection(): Unit = runBlocking {
         // A rehydrated pre-MAIL settings record uses an absolute WebDAV URL.
         val config = SyncConfig(SyncProvider.WEBDAV, root.removeSuffix("/"), "old-account", "secret")
         val legacy = defaultReminderObjectStore(config) { error("Saved account or host changed") }
@@ -109,7 +109,7 @@ class MailReminderObjectStoreTest {
             is WebDavObjectStore)
     }
 
-    @Test fun ambiguousStageAndChangedGenerationNeverDelete() = runTest {
+    @Test fun ambiguousStageAndChangedGenerationNeverDelete(): Unit = runBlocking {
         for (mode in listOf("no-op", "foreign", "switch")) {
             val dav = Dav()
             var current = true
@@ -123,5 +123,27 @@ class MailReminderObjectStoreTest {
             assertFalse(dav.requests.any { it.first == "DELETE" || it.first == "MOVE" })
             assertFalse(markerPath in dav.files)
         }
+    }
+
+    @Test fun qualificationCacheExpiresAndNeverReusesOnBindingChange(): Unit = runBlocking {
+        var now = 0L
+        var probes = 0
+        val cache = MailReminderProofCache<String> { now }
+        suspend fun pass(key: String) = cache.requireQualified(key) { probes++ }
+        pass("rootA:revA:spaceA")
+        repeat(20) { pass("rootA:revA:spaceA") }
+        assertEquals(1, probes)
+        pass("rootA:revB:spaceA")
+        pass("rootB:revB:spaceA")
+        pass("rootB:revB:spaceB")
+        assertEquals(4, probes)
+        cache.invalidate("rootA:revA:spaceA")
+        assertTrue(runCatching { pass("rootA:revA:spaceA") }.isFailure)
+        now += MailReminderProofCache.RETRY_MS
+        pass("rootA:revA:spaceA")
+        assertEquals(5, probes)
+        now += MailReminderProofCache.SUCCESS_MS
+        pass("rootA:revA:spaceA")
+        assertEquals(6, probes)
     }
 }
