@@ -29,6 +29,7 @@ internal class ReminderCloudSync(
     private val database: ReminderDatabase,
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
     private val scheduleDelivery: (Context) -> Boolean = ReminderSyncJob::scheduleConflictDelivery,
+    private val optionalAudit: OccurrenceAuditCoordinatorV1? = null,
     private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
 ) {
     private val firstSyncLock = Mutex()
@@ -48,6 +49,8 @@ internal class ReminderCloudSync(
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
                     if (dao.pending(1).isNotEmpty()) return@withTransaction false
+                    check(dao.connection()?.spaceId == expected)
+                    optionalAudit?.cancel(expected)
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()
@@ -96,7 +99,8 @@ internal class ReminderCloudSync(
         beforeInventory: () -> Unit = {},
         validateCredentials: () -> Unit = {}
     ): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit)
+        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials,
+            ::afterRemoteCommit, optionalAudit)
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {

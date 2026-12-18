@@ -31,6 +31,18 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection = :collection AND recordId = :recordId")
     suspend fun record(collection: String, recordId: String): SyncRecordEntity?
 
+    @Query("SELECT accepted.* FROM sync_records AS accepted " +
+        "INNER JOIN reminder_occurrences AS occurrence ON occurrence.id = accepted.recordId " +
+        "WHERE accepted.collection = 'reminder_occurrences' AND accepted.recordId > :afterId " +
+        "AND accepted.schemaVersion = 1 AND accepted.payload IS NOT NULL " +
+        "AND occurrence.state IN ('moved', 'snoozed') " +
+        "AND NOT EXISTS (SELECT 1 FROM sync_outbox AS pending WHERE pending.deviceId = accepted.deviceId AND pending.counter = accepted.counter) " +
+        "AND NOT EXISTS (SELECT 1 FROM sync_records AS conflict WHERE " +
+        "(conflict.collection = 'local_conflict' AND conflict.recordId = occurrence.id) OR " +
+        "(conflict.collection = 'local_series_conflict' AND conflict.recordId = occurrence.seriesId)) " +
+        "ORDER BY accepted.recordId LIMIT :limit")
+    suspend fun acceptedAuditPage(afterId: String, limit: Int): List<SyncRecordEntity>
+
     @Query("SELECT * FROM sync_records WHERE collection NOT IN ('local_occurrence_base', 'local_conflict', 'local_series_conflict') ORDER BY collection, recordId")
     suspend fun records(): List<SyncRecordEntity>
 

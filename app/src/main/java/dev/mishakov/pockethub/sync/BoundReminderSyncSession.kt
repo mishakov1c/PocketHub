@@ -14,7 +14,8 @@ internal class BoundReminderSyncSession(
     objects: ImmutableObjectStore,
     private val beforeInventory: () -> Unit = {},
     private val validateCredentials: () -> Unit = {},
-    onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
+    onCommitted: suspend (SyncAppliedBatch) -> Unit = {},
+    private val optionalAudit: OccurrenceAuditCoordinatorV1? = null
 ) {
     private val identityStore = SyncSpaceIdentityStore(objects)
     private val transport = ImmutableObjectTransport(objects)
@@ -74,7 +75,7 @@ internal class BoundReminderSyncSession(
         try {
             // The local binding commits with the merge, before any upload.
             // Lost upload receipts can be retried against the same space.
-            engine.confirmFirstSync(preview.merge, identity.id)
+            engine.confirmFirstSync(preview.merge, identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id) }
         } finally {
             active = null
         }
@@ -86,7 +87,7 @@ internal class BoundReminderSyncSession(
         identityStore.requireBound(identity)
         active = identity
         try {
-            engine.synchronize(identity.id)
+            engine.synchronize(identity.id).also { optionalAudit?.afterAuthoritativePass(identity.id) }
         } finally {
             active = null
         }
@@ -117,7 +118,9 @@ internal class BoundReminderSyncSession(
     suspend fun deliverConflictChoices(
         delivery: ConflictDeliveryScope,
         revisions: Set<SyncRevision>
-    ): SyncPassResult = withActive(delivery) { engine.deliver(it.id, revisions) }
+    ): SyncPassResult = withActive(delivery) {
+        engine.deliver(it.id, revisions).also { _ -> optionalAudit?.afterAuthoritativePass(it.id) }
+    }
 
     private suspend fun <T> withActive(
         delivery: ConflictDeliveryScope,
