@@ -233,8 +233,17 @@ class ShoppingDirectoryTest {
             assertTrue(runCatching { d.upload(name, "TEST") }.isFailure)
             assertEquals(0, http.uploads)
             assertEquals(SHOPPING_V2_PROBE_ATTEMPT, http.docs[SHOPPING_V2_PROBE])
-            val retry = runCatching { d.list() }.exceptionOrNull() as ShoppingCreateOnlyUnverified
-            assertEquals(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH, retry.reason)
+            if (provider == SyncProvider.MAIL) {
+                // The exact old sentinel is readable, but never sufficient to open writes.
+                assertEquals(emptyList<String>(), d.list())
+                val retry = runCatching { d.proveCreateOnly(false) }.exceptionOrNull() as ShoppingCreateOnlyUnverified
+                assertEquals(ShoppingCreateOnlyFailure.CONFLICT_ACCEPTED, retry.reason)
+                assertTrue(runCatching { d.upload(name, "STILL BLOCKED") }.isFailure)
+                assertEquals(0, http.uploads)
+            } else {
+                val retry = runCatching { d.list() }.exceptionOrNull() as ShoppingCreateOnlyUnverified
+                assertEquals(ShoppingCreateOnlyFailure.INITIAL_READBACK_MISMATCH, retry.reason)
+            }
         }
     }
 }
