@@ -3,7 +3,6 @@ package dev.mishakov.pockethub.sync.transport
 import java.io.IOException
 import java.net.URI
 import java.util.UUID
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Credentials
@@ -41,6 +40,9 @@ internal class MailReminderObjectStore(
         require(content.toByteArray(Charsets.UTF_8).size <= 8 * 1024 * 1024)
         val bound = activeSpace
         if (name != SyncSpaceIdentity.OBJECT_NAME) checkNotNull(bound)
+        if (bound != null) requireBound(bound)
+        // An existing target is never touched. The v1 caller verifies its contents.
+        if (readPresent(target) != null) return@withLock
         qualify()
         // Only exact current bytes can recover a lost MOVE response.
         // An ordinary 412 still goes through existing v1 caller readback.
@@ -64,18 +66,12 @@ internal class MailReminderObjectStore(
         val probe = at(root, "reminder-probe-" + UUID.randomUUID() + ".dat")
         val a = "probe-" + UUID.randomUUID()
         val b = "probe-" + UUID.randomUUID()
-        var ownsProbe = false
-        try {
-            check(move(a, probe)) { "Mail reminder create-only proof failed" }
-            ownsProbe = true
-            check(readPresent(probe) == a) { "Mail reminder proof readback failed" }
-            check(!move(b, probe)) { "Mail permits overwriting reminder objects" }
-            check(readPresent(probe) == a) { "Mail changed a protected reminder object" }
-            requireCurrent()
-            qualified = true
-        } finally {
-            if (ownsProbe) cleanup(probe)
-        }
+        check(move(a, probe)) { "Mail reminder create-only proof failed" }
+        check(readPresent(probe) == a) { "Mail reminder proof readback failed" }
+        check(!move(b, probe)) { "Mail permits overwriting reminder objects" }
+        check(readPresent(probe) == a) { "Mail changed a protected reminder object" }
+        requireCurrent()
+        qualified = true
     }
 
     private suspend fun requireBound(expected: SyncSpaceIdentity) {
@@ -86,26 +82,12 @@ internal class MailReminderObjectStore(
     private suspend fun move(content: String, target: HttpUrl, beforeCommit: suspend () -> Unit = {}): Boolean {
         val source = at(stage, "stage-" + UUID.randomUUID() + ".dat")
         request("PUT", source, mapOf("If-None-Match" to "*"), content).expect(201)
-        var moved = false
-        try {
-            check(readPresent(source) == content) { "Mail reminder staging readback failed" }
-            beforeCommit()
-            moved = request("MOVE", source, mapOf("Destination" to target.toString(), "Overwrite" to "F"))
-                .expect(201, 412).status == 201
-            return moved
-        } finally {
-            if (!moved) cleanup(source)
-        }
-    }
-
-    private suspend fun cleanup(owned: HttpUrl) {
-        try {
-            request("DELETE", owned).expect(200, 204, 404)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Never clean up when the binding changed, or remove committed targets.
-        }
+        check(readPresent(source) == content) { "Mail reminder staging readback failed" }
+        beforeCommit()
+        // No DELETE: even a matching GET cannot prove ownership at delete time.
+        // A failed/ambiguous request can leave an isolated random staging object.
+        return request("MOVE", source, mapOf("Destination" to target.toString(), "Overwrite" to "F"))
+            .expect(201, 412).status == 201
     }
 
     private suspend fun readPresent(url: HttpUrl): String? {

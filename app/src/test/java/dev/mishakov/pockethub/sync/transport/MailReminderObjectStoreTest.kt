@@ -23,6 +23,9 @@ class MailReminderObjectStoreTest {
         val requests = mutableListOf<Pair<String, String>>()
         var breakMove = false
         var loseReply = false
+        var noOpPut = false
+        var foreignPut = false
+        var afterPut: () -> Unit = {}
 
         override suspend fun request(
             method: String, url: HttpUrl, authorization: String?, headers: Map<String, String>,
@@ -33,7 +36,11 @@ class MailReminderObjectStoreTest {
             fun response(status: Int, value: String = "") = SyncHttpResponse(status, value)
             return when (method) {
                 // This fake intentionally ignores conditional PUT.
-                "PUT" -> { files[path] = requireNotNull(body); response(201) }
+                "PUT" -> {
+                    if (!noOpPut) files[path] = if (foreignPut) "foreign" else requireNotNull(body)
+                    afterPut()
+                    response(201)
+                }
                 "MKCOL" -> response(201)
                 "GET" -> files[path]?.let { response(200, it) } ?: response(404)
                 "DELETE" -> { files.remove(path); response(204) }
@@ -71,14 +78,13 @@ class MailReminderObjectStoreTest {
         val store = MailReminderObjectStore(root, "fixture", "secret", {}, dav)
         store.bindForWrite(marker)
         dav.files[markerPath] = marker.encode()
-        dav.files[eventPath] = "old"
         dav.breakMove = true
         assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
-        assertEquals("old", dav.files[eventPath])
+        assertFalse(eventPath in dav.files)
         dav.breakMove = false
         dav.files[markerPath] = marker.encode().replace("12345678", "87654321")
         assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
-        assertEquals("old", dav.files[eventPath])
+        assertFalse(eventPath in dav.files)
     }
     @Test fun legacyWebDavRoutingCannotDowngradeMailProtection() = runTest {
         // A rehydrated pre-MAIL settings record uses an absolute WebDAV URL.
@@ -101,5 +107,21 @@ class MailReminderObjectStoreTest {
             runCatching { defaultReminderObjectStore(config.copy(folder = url)) }.isFailure)
         assertTrue(defaultReminderObjectStore(config.copy(folder = "https://dav.example.test/other/"))
             is WebDavObjectStore)
+    }
+
+    @Test fun ambiguousStageAndChangedGenerationNeverDelete() = runTest {
+        for (mode in listOf("no-op", "foreign", "switch")) {
+            val dav = Dav()
+            var current = true
+            dav.noOpPut = mode == "no-op"
+            dav.foreignPut = mode == "foreign"
+            if (mode == "switch") dav.afterPut = { current = false }
+            val store = MailReminderObjectStore(root, "fixture", "secret", { check(current) }, dav)
+            assertTrue(runCatching {
+                store.createIfAbsent(SyncSpaceIdentity.OBJECT_NAME, marker.encode())
+            }.isFailure)
+            assertFalse(dav.requests.any { it.first == "DELETE" || it.first == "MOVE" })
+            assertFalse(markerPath in dav.files)
+        }
     }
 }
