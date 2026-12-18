@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.sync
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectTransport
+import dev.mishakov.pockethub.sync.transport.MailReminderObjectStore
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity
 import dev.mishakov.pockethub.sync.transport.SyncSpaceIdentityStore
 import kotlinx.coroutines.sync.Mutex
@@ -42,6 +43,7 @@ internal class BoundReminderSyncSession(
             validateCredentials()
             identityStore.requireBound(identity)
             validateCredentials()
+            (objects as? MailReminderObjectStore)?.bindForWrite(identity)
             transport.putImmutable(envelope)
         }
     }

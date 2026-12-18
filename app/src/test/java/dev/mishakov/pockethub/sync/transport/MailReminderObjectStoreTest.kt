@@ -1,0 +1,80 @@
+package dev.mishakov.pockethub.sync.transport
+
+import dev.mishakov.pockethub.sync.SyncRevision
+import java.io.IOException
+import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.*
+import org.junit.Test
+
+class MailReminderObjectStoreTest {
+    private val root = "https://webdav.cloud.mail.ru/isolated/"
+    private val marker = SyncSpaceIdentity("12345678-1234-4123-8123-123456789abc")
+    private val name = SyncWire.name(SyncRevision(1, "test"))
+    private val markerPath = "/isolated/" + SyncSpaceIdentity.OBJECT_NAME
+    private val eventPath = "/isolated/" + name
+
+    private class Dav : SyncHttp {
+        val files = mutableMapOf<String, String>()
+        val requests = mutableListOf<Pair<String, String>>()
+        var breakMove = false
+        var loseReply = false
+
+        override suspend fun request(
+            method: String, url: HttpUrl, authorization: String?, headers: Map<String, String>,
+            body: String?, contentType: String
+        ): SyncHttpResponse {
+            val path = url.encodedPath
+            requests += method to path
+            fun response(status: Int, value: String = "") = SyncHttpResponse(status, value)
+            return when (method) {
+                // This fake intentionally ignores conditional PUT.
+                "PUT" -> { files[path] = requireNotNull(body); response(201) }
+                "MKCOL" -> response(201)
+                "GET" -> files[path]?.let { response(200, it) } ?: response(404)
+                "DELETE" -> { files.remove(path); response(204) }
+                "MOVE" -> {
+                    assertEquals("F", headers["Overwrite"])
+                    val target = requireNotNull(headers["Destination"]).toHttpUrl().encodedPath
+                    if (!breakMove && target in files) return response(412)
+                    files[target] = requireNotNull(files.remove(path))
+                    if (loseReply && target.endsWith(".json")) throw IOException("Synthetic lost reply")
+                    response(201)
+                }
+                else -> error(method)
+            }
+        }
+    }
+
+    @Test fun firstMarkerAndEventNeverUsePutAtDestination() = runTest {
+        val dav = Dav()
+        val store = MailReminderObjectStore(root, "fixture", "secret", {}, dav)
+        assertTrue(dav.requests.isEmpty())
+        store.createIfAbsent(SyncSpaceIdentity.OBJECT_NAME, marker.encode())
+        assertEquals(marker.encode(), dav.files[markerPath])
+        store.bindForWrite(marker)
+        dav.loseReply = true
+        store.createIfAbsent(name, "old immutable body")
+        store.createIfAbsent(name, "different payload")
+        assertEquals("old immutable body", store.read(name))
+        assertFalse(dav.requests.any { (method, path) ->
+            method in listOf("PUT", "DELETE") && path in listOf(eventPath, markerPath)
+        })
+    }
+
+    @Test fun brokenMoveOrChangedSpaceCannotTouchExistingEvent() = runTest {
+        val dav = Dav()
+        val store = MailReminderObjectStore(root, "fixture", "secret", {}, dav)
+        store.bindForWrite(marker)
+        dav.files[markerPath] = marker.encode()
+        dav.files[eventPath] = "old"
+        dav.breakMove = true
+        assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
+        assertEquals("old", dav.files[eventPath])
+        dav.breakMove = false
+        dav.files[markerPath] = marker.encode().replace("12345678", "87654321")
+        assertTrue(runCatching { store.createIfAbsent(name, "bad") }.isFailure)
+        assertEquals("old", dav.files[eventPath])
+    }
+}
