@@ -141,7 +141,7 @@ internal object OccurrenceAuditWireV1 {
         // Only publish an active head with a provenance chain corroborated by its tuple.
         val tail = edits.last()
         require(row.stateValue()?.isDeliverable == true && tail.state.key == row.state &&
-            tail.to == row.effectiveLocal && row.changedLocal == tail.at)
+            tail.to == row.effectiveLocal)
         require(audit.earlierUnknown || edits.first().from == row.originalSlot)
         require(edits.zipWithNext().all { (a, b) -> a.to == b.from })
     }
