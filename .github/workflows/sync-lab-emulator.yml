@@ -1,7 +1,7 @@
 name: PocketHub Sync Lab default and alternate endpoint policy
 on:
   push:
-    branches: [test/pockethub-sync-lab-windows-loopback]
+    branches: [test/pockethub-sync-lab-windows-loopback, test/pockethub-sync-lab-lists-pair]
 permissions:
   contents: read
 jobs:

@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('android-send','android-return')][string]$Phase,
     [Parameter(Mandatory=$true)][ValidatePattern('\Aemulator-[0-9]+\z')][string]$Serial,
     [Parameter(Mandatory=$true)][string]$Adb,
+    [ValidateSet('Reminders','Lists')][string]$Scenario = 'Reminders',
     [string]$Aapt2, [string]$LabApk, [string]$TestApk,
     [string]$LabSha256, [string]$TestSha256,
     [ValidatePattern('\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z')][string]$Space
@@ -40,13 +41,19 @@ if ($Phase -eq 'android-send') {
 }
 $extra = @()
 if ($Phase -eq 'android-return') { $extra = @('-e','syncLabPairSpace',$Space) }
+$testClass = if ($Scenario -eq 'Lists') {
+    'dev.mishakov.pockethub.sync.SyncLabPairedShoppingTest'
+} else {
+    'dev.mishakov.pockethub.sync.SyncLabPairedReminderTest'
+}
 $instrumentArgs = @('shell','am','instrument','-w','-e','class',
-    'dev.mishakov.pockethub.sync.SyncLabPairedReminderTest','-e','syncLabPairPhase',$Phase) +
+    $testClass,'-e','syncLabPairPhase',$Phase) +
     $extra + @("$test/androidx.test.runner.AndroidJUnitRunner")
 $out = Invoke-Adb -ArgsForAdb $instrumentArgs
 $out | Out-Host
 if (!(($out | Out-String) -match 'OK \(1 test\)')) { throw 'Paired Android instrumentation failed.' }
 $boundary = if ($Phase -eq 'android-send') {'SENT'} else {'RETURNED'}
-$marker = $out | Select-String -Pattern "SYNC_LAB_ANDROID_$boundary space=([0-9a-f-]{36})"
+$prefix = if ($Scenario -eq 'Lists') {'SYNC_LAB_ANDROID_LISTS_'} else {'SYNC_LAB_ANDROID_'}
+$marker = $out | Select-String -Pattern "$prefix$boundary space=([0-9a-f-]{36})"
 if (!$marker) { throw 'No verified paired Android boundary.' }
 $marker.Matches[0].Groups[1].Value
