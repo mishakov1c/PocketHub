@@ -1,7 +1,7 @@
-name: PocketHub Sync Lab emulator isolation
+name: PocketHub Sync Lab default and alternate endpoint policy
 on:
   push:
-    branches: [test/pockethub-sync-lab-emulator]
+    branches: [test/pockethub-sync-lab-windows-loopback]
 permissions:
   contents: read
 jobs:
@@ -32,6 +32,8 @@ jobs:
       - name: Build isolated APK and endpoint policy tests
         run: gradle -PsyncLabEmulatorTests=true :app:testSyncLabUnitTest --tests '*.SyncLabPolicyTest'
              :app:assembleSyncLab :app:assembleSyncLabAndroidTest :app:assembleDebug --no-daemon
+      - name: Ensure alternate flag does not enable the normal APK policy
+        run: gradle -PsyncLabWindowsLoopback=true :app:testDebugUnitTest --tests '*.SyncLabPolicyTest' --no-daemon
       - name: Allow KVM on the disposable runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.sync.transport
 
+import dev.mishakov.pockethub.BuildConfig
 import dev.mishakov.pockethub.sync.SyncConfig
 import dev.mishakov.pockethub.sync.SyncProvider
 import okhttp3.Credentials
@@ -8,14 +9,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Synthetic fixture only. Android TLS validation still applies to this exact emulator origin. */
-internal object SyncLabPolicy {
-    const val ROOT = "https://10.0.2.2:8443/sync-lab/"
-    private const val USER = "sync-lab"
-    private const val PASSWORD = "synthetic-fixture-only"
-    private val root = ROOT.toHttpUrl()
+internal class SyncLabEndpoint(windowsLoopback: Boolean) {
+    val rootAddress = if (windowsLoopback) "https://127.0.0.1:8443/sync-lab/" else "https://10.0.2.2:8443/sync-lab/"
+    private val USER = "sync-lab"
+    private val PASSWORD = "synthetic-fixture-only"
+    private val root = rootAddress.toHttpUrl()
 
     fun requireConfig(config: SyncConfig) {
-        require(config.provider == SyncProvider.WEBDAV && config.folder == ROOT &&
+        require(config.provider == SyncProvider.WEBDAV && config.folder == rootAddress &&
             config.username == USER && config.password == PASSWORD) { "Use the isolated Sync Lab fixture" }
     }
 
@@ -40,4 +41,14 @@ internal object SyncLabPolicy {
             }
         }
     }
+}
+
+internal object SyncLabPolicy {
+    private val endpoint = SyncLabEndpoint(BuildConfig.SYNC_LAB && BuildConfig.SYNC_LAB_WINDOWS_LOOPBACK)
+    val ROOT: String get() = endpoint.rootAddress
+
+    fun requireConfig(config: SyncConfig) = endpoint.requireConfig(config)
+
+    fun requireRequest(url: HttpUrl, authorization: String?, headers: Map<String, String>) =
+        endpoint.requireRequest(url, authorization, headers)
 }

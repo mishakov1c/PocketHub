@@ -1,8 +1,15 @@
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+// Released builds inherit false regardless of this disposable lab property.
+val syncLabWindowsLoopback = providers.gradleProperty("syncLabWindowsLoopback").orNull == "true" &&
+    System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
 android {
     namespace = "dev.mishakov.pockethub"
@@ -16,6 +23,7 @@ android {
         versionName = "0.50.0-beta.27"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SYNC_LAB", "false")
+        buildConfigField("boolean", "SYNC_LAB_WINDOWS_LOOPBACK", "false")
     }
 
     compileOptions {
@@ -41,6 +49,7 @@ android {
         versionNameSuffix = "-sync-lab"
         matchingFallbacks += "debug"
         buildConfigField("boolean", "SYNC_LAB", "true")
+        buildConfigField("boolean", "SYNC_LAB_WINDOWS_LOOPBACK", syncLabWindowsLoopback.toString())
     }
     testBuildType = if (providers.gradleProperty("syncLabEmulatorTests").orNull == "true") "syncLab" else "debug"
 
@@ -48,6 +57,44 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
+}
+
+if (syncLabWindowsLoopback) {
+    val resources = layout.projectDirectory.dir("src/syncLab/res")
+    val networkXml = resources.file("xml/sync_lab_network.xml")
+    val caDer = resources.file("raw/sync_lab_ca.der")
+    val verifyWindowsLabTrust = tasks.register("verifyWindowsLabTrust") {
+        doLast {
+            val expectedXml = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <network-security-config>
+                    <base-config cleartextTrafficPermitted="false">
+                        <trust-anchors><certificates src="system"/></trust-anchors>
+                    </base-config>
+                    <domain-config cleartextTrafficPermitted="false">
+                        <domain includeSubdomains="false">127.0.0.1</domain>
+                        <trust-anchors><certificates src="@raw/sync_lab_ca"/></trust-anchors>
+                    </domain-config>
+                </network-security-config>
+            """.trimIndent()
+            val configured = networkXml.asFile.takeIf { it.isFile }?.readText()
+                ?.replace("\r\n", "\n")?.trim()
+            check(configured == expectedXml) { "Stage only the exact Windows Sync Lab trust XML before this build." }
+            val file = caDer.asFile
+            check(file.isFile && file.length() in 1L..16_384L) { "Stage the fresh public lab CA DER only." }
+            val factory = CertificateFactory.getInstance("X.509")
+            val cert = file.inputStream().use { factory.generateCertificate(it) } as X509Certificate
+            cert.checkValidity()
+            cert.verify(cert.publicKey)
+            check(cert.basicConstraints >= 0 &&
+                cert.notAfter.time - cert.notBefore.time in 1L..172_800_000L) { "A short-lived fixture-only CA is required." }
+        }
+    }
+    tasks.configureEach {
+        if (name in setOf("preSyncLabBuild", "preSyncLabAndroidTestBuild", "preSyncLabUnitTestBuild")) {
+            dependsOn(verifyWindowsLabTrust)
         }
     }
 }
