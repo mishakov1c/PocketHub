@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Use only on the disposable Sync Lab CI runner, from repository root.
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_NAME:-}" == test/pockethub-sync-lab-notification ]]
+[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF_NAME:-}" == test/pockethub-sync-lab-exact-notification ]]
 [[ $# == 1 && -f "$1" ]]
 test "$(grep -c '^-----BEGIN CERTIFICATE-----$' "$1")" = 1
 if grep -q 'PRIVATE KEY' "$1"; then exit 1; fi
