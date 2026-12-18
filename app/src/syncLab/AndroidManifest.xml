@@ -2,7 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
     <application android:allowBackup="false" android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/sync_lab_no_transfer"
+        android:dataExtractionRules="@xml/sync_lab_no_transfer" android:networkSecurityConfig="@xml/sync_lab_network"
         android:usesCleartextTraffic="false" android:label="PocketHub Sync Lab"
         tools:replace="android:label" />
 </manifest>

@@ -44,10 +44,47 @@ class SyncLabIsolationTest {
         assertEquals(app.uid, alarm.creatorUid)
         alarm.cancel()
 
+        val restore = kotlinx.coroutines.runBlocking {
+            runCatching {
+                val db = dev.mishakov.pockethub.data.ReminderDatabase.getInstance(context)
+                val backup = dev.mishakov.pockethub.data.BackupContents(emptyList(), emptyList(), null, emptyMap())
+                dev.mishakov.pockethub.data.PocketHubBackup(context, db).restore(backup)
+            }
+        }
+        assertEquals("Backup import is disabled in Sync Lab", restore.exceptionOrNull()?.message)
+        var releaseFeedCalled = false
+        val feed = kotlinx.coroutines.runBlocking {
+            dev.mishakov.pockethub.update.UpdateClient { releaseFeedCalled = true; error("Unexpected release feed") }
+                .check(context, force = true)
+        }
+        assertTrue(feed.releases.isEmpty())
+        assertFalse(releaseFeedCalled)
+
+        val scheduler = context.getSystemService(android.app.job.JobScheduler::class.java)
+        try {
+            ReminderSyncJob.schedulePeriodic(context)
+            assertEquals(pkg, scheduler.getPendingJob(ReminderSyncJob.PERIODIC)?.service?.packageName)
+        } finally {
+            scheduler.cancel(ReminderSyncJob.PERIODIC)
+        }
+
         // Lab storage is UID-private; never inspect or launch the production app.
         context.getSharedPreferences("sync_lab_isolation_probe", Context.MODE_PRIVATE).edit()
             .putBoolean("lab-only", true).apply()
         assertTrue(context.getSharedPreferences("sync_lab_isolation_probe", Context.MODE_PRIVATE)
             .getBoolean("lab-only", false))
     }
+
+    @Test fun realWebDavFixtureIsCreateOnlyOverScopedTls() = kotlinx.coroutines.runBlocking {
+        val root = dev.mishakov.pockethub.sync.transport.SyncLabPolicy.ROOT
+        val sync = dev.mishakov.pockethub.sync.transport.WebDavObjectStore(root, "sync-lab", "synthetic-fixture-only")
+        val name = dev.mishakov.pockethub.sync.transport.SyncSpaceIdentity.OBJECT_NAME
+        val payload = """{"fixture":"PocketHub-emulator-only"}"""
+        assertTrue(sync.listNames().isEmpty())
+        assertTrue(sync.putNew(name, payload))
+        assertFalse(sync.putNew(name, """{"fixture":"must not replace"}"""))
+        assertEquals(listOf(name), sync.listNames())
+        assertEquals(payload, sync.read(name))
+    }
+
 }

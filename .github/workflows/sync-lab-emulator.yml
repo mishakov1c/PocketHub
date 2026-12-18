@@ -21,6 +21,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '9.6.1'
+      - name: Generate disposable Sync Lab fixture certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ca_dir="$RUNNER_TEMP/pockethub-sync-lab-ca"
+          umask 077
+          python3 -B tools/sync_lab/issue_lab_tls.py "$ca_dir" --openssl openssl
+          bash tools/prepare_sync_lab_ci_ca.sh "$ca_dir/lab-ca.pem"
       - name: Build isolated APK and endpoint policy tests
         run: gradle -PsyncLabEmulatorTests=true :app:testSyncLabUnitTest --tests '*.SyncLabPolicyTest'
              :app:assembleSyncLab :app:assembleSyncLabAndroidTest :app:assembleDebug --no-daemon
@@ -43,3 +51,4 @@ jobs:
           path: |
             app/build/outputs/apk/syncLab/*.apk
             build/sync-lab-evidence.txt
+            build/sync-lab-ca-checksum.txt
