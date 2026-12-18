@@ -74,6 +74,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def send_bytes(self, status, body=b"", media="application/octet-stream", extra=None):
+        # Disposable CI evidence: HTTP methods/status only, no host, credential, path or data.
+        if self.server.fixture_auth:
+            print("Synthetic DAV " + (self.command if self.command in
+                ("GET", "HEAD", "OPTIONS", "PROPFIND", "MKCOL", "PUT", "MOVE") else "OTHER") +
+                " " + str(status), flush=True)
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(body)))

@@ -66,7 +66,15 @@ internal class OkHttpSyncHttp(
                 continuation.resumeWithException(if (e is java.net.SocketTimeoutException)
                     java.net.SocketTimeoutException("Cloud request timed out")
                 else if (dev.mishakov.pockethub.BuildConfig.SYNC_LAB)
-                    IOException("Sync Lab request failed: " + e.javaClass.simpleName)
+                    IOException("Sync Lab request failed: " + method + "/" + e.javaClass.simpleName +
+                        "/" + when {
+                            e.message?.contains("unexpected end of stream", ignoreCase = true) == true -> "end-of-stream"
+                            e.message?.contains("hostname", ignoreCase = true) == true -> "hostname"
+                            e.message?.contains("trust anchor", ignoreCase = true) == true -> "trust-anchor"
+                            e.message?.contains("canceled", ignoreCase = true) == true -> "cancelled"
+                            e.message?.contains("protocol", ignoreCase = true) == true -> "protocol"
+                            else -> "unknown"
+                        } + "/" + (e.cause?.javaClass?.simpleName ?: "no-cause"))
                 else IOException("Cloud request failed"))
             }
 
