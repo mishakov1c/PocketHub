@@ -105,7 +105,9 @@ class ReminderOccurrenceRepository private constructor(
         val changed = ReminderDates.formatStorage(now().toLocalDateTime())
         suspend fun auditFor(row: ReminderOccurrenceEntity): String? {
             val previous = occurrences.getById(row.id)
-            if (explicitTimingEdit) return OccurrenceTimingAudit.append(row, previous, changed)
+            if (explicitTimingEdit) return OccurrenceTimingAudit.append(
+                row, previous, changed, db?.syncDao()?.connection()?.spaceId
+            )
             // Closing is not a timing edit; retain its exact known predecessor.
             if (row.stateValue()?.isDeliverable != false || previous == null ||
                 OccurrenceTimingAudit.read(previous) == null) return null

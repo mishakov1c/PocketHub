@@ -48,8 +48,8 @@ internal class OccurrenceAuditExchangeV1(
         var document = directory.readExact(binding.name, OccurrenceAuditWireV1.MAX_BYTES)
         if (document == null) {
             val local = OccurrenceTimingAudit.read(snapshot.row)
-            if (!snapshot.ownedRevision || local == null) return OccurrenceAuditExchangeResult.MISSING
-            val serialized = OccurrenceAuditWireV1.encode(binding, local)
+            if (!snapshot.ownedRevision || local?.boundSpaceId != spaceId) return OccurrenceAuditExchangeResult.MISSING
+            val serialized = OccurrenceAuditWireV1.encode(binding, requireNotNull(local))
             directory.requireProvenCreateOnly(spaceId)
             if (db.withTransaction { current(spaceId, occurrenceId)?.binding } != binding)
                 return OccurrenceAuditExchangeResult.STALE
@@ -59,6 +59,7 @@ internal class OccurrenceAuditExchangeV1(
             require(document == serialized)
         }
         val remote = OccurrenceAuditWireV1.decode(binding, binding.name, requireNotNull(document))
+            .copy(boundSpaceId = spaceId)
         directory.requireLiveBinding(spaceId)
         return db.withTransaction {
             val latest = current(spaceId, occurrenceId) ?: return@withTransaction OccurrenceAuditExchangeResult.STALE

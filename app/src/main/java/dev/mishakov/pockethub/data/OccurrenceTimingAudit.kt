@@ -8,14 +8,18 @@ import org.json.JSONObject
 /** Local-only facts captured at the explicit timing-edit boundary. */
 internal data class OccurrenceTimingEdit(val state: OccurrenceState, val from: String, val to: String, val at: String)
 
-internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>, val earlierUnknown: Boolean) {
+internal data class OccurrenceTimingAudit(
+    val edits: List<OccurrenceTimingEdit>, val earlierUnknown: Boolean,
+    /** Local scope only; history from an old binding stays viewable but is not republished. */
+    val boundSpaceId: String? = null
+) {
     fun encodeLocal(): String = JSONObject().put("earlierUnknown", earlierUnknown)
         .put("edits", JSONArray().apply {
             edits.forEach { edit ->
                 put(JSONObject().put("state", edit.state.key).put("from", edit.from)
                     .put("to", edit.to).put("at", edit.at))
             }
-        }).toString()
+        }).put("boundSpaceId", boundSpaceId).toString()
 
     companion object {
         private const val LIMIT = 32
@@ -46,20 +50,27 @@ internal data class OccurrenceTimingAudit(val edits: List<OccurrenceTimingEdit>,
                 }
                 if (!attached || edits.zipWithNext().any { (prior, next) -> prior.to != next.from } ||
                     (!gap && edits.first().from != row.originalSlot)) return null
-                OccurrenceTimingAudit(edits, gap)
+                val space = if (json.has("boundSpaceId")) json.getString("boundSpaceId")
+                    .also { require(it.isNotBlank() && it.length <= 128) } else null
+                OccurrenceTimingAudit(edits, gap, space)
             } catch (_: org.json.JSONException) {
+                null
+            } catch (_: IllegalArgumentException) {
                 null
             }
         }
 
-        fun append(row: ReminderOccurrenceEntity, previous: ReminderOccurrenceEntity?, at: String): String? {
+        fun append(
+            row: ReminderOccurrenceEntity, previous: ReminderOccurrenceEntity?, at: String, spaceId: String?
+        ): String? {
             val state = row.stateValue()?.takeIf { it.isDeliverable } ?: return null
             val next = row.effectiveLocal ?: return null
-            val old = previous?.let(::read)
+            val old = previous?.let(::read)?.takeIf { it.boundSpaceId == spaceId }
             val from = previous?.effectiveLocal ?: row.originalSlot
             val edits = old?.edits.orEmpty() + OccurrenceTimingEdit(state, from, next, at)
             return OccurrenceTimingAudit(edits.takeLast(LIMIT),
-                old?.earlierUnknown == true || (previous != null && old == null) || edits.size > LIMIT).encodeLocal()
+                old?.earlierUnknown == true || (previous != null && old == null) || edits.size > LIMIT,
+                spaceId).encodeLocal()
         }
     }
 }

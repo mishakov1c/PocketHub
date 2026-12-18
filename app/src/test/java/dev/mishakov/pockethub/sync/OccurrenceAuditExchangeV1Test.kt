@@ -69,6 +69,14 @@ class OccurrenceAuditExchangeV1Test {
             publisher.syncDao().acknowledge(pending.deviceId, pending.counter)
             assertEquals(OccurrenceAuditExchangeResult.UNAVAILABLE, outgoing.exchange(space, row.id))
             assertEquals(0, directory.writes)
+            // The same accepted payload can exist after rebinding, but private
+            // history retained from an old space must not be uploaded there.
+            val originalAudit = requireNotNull(OccurrenceTimingAudit.read(row))
+            val otherAudit = originalAudit.copy(boundSpaceId = "87654321-4321-4432-8321-abcdef012345")
+            publisher.occurrenceDao().save(row.copy(localAudit = otherAudit.encodeLocal()))
+            assertEquals(OccurrenceAuditExchangeResult.MISSING, outgoing.exchange(space, row.id))
+            assertEquals(0, directory.writes)
+            publisher.occurrenceDao().save(row)
             directory.safe = true
             assertEquals(OccurrenceAuditExchangeResult.VERIFIED, outgoing.exchange(space, row.id))
             assertEquals(1, directory.writes)
