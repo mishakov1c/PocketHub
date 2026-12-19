@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,6 +78,9 @@ class SyncConflictDialogTest {
             val keep = compose.onNodeWithTag("sync-conflict-keep")
             val accept = compose.onNodeWithTag("sync-conflict-accept")
             val later = compose.onNodeWithTag("sync-conflict-later")
+            keep.assertTextEquals("Оставить · телефон\nотложено до 21:04")
+            accept.assertTextEquals("Принять · облако\nвыполнено")
+            later.assertTextEquals("Решить позже")
             for ((button, error) in listOf(keep to "Запись изменилась.", accept to "Нет связи с облаком.")) {
                 button.performScrollTo().assertIsDisplayed().performTouchInput { click() }
                 for ((step, label) in listOf(

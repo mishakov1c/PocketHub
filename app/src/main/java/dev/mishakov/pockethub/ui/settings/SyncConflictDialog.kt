@@ -85,8 +85,13 @@ internal fun SyncConflictDialog(
                     }
                     Text(conflict.title, style = MaterialTheme.typography.titleSmall)
                     Text(conflict.original)
-                    Text("На этом устройстве: ${conflict.local} · изменено ${conflict.localChanged}")
-                    Text("В облаке: ${conflict.remote} · изменено ${conflict.remoteChanged}")
+                    if (deletion) {
+                        Text("На этом устройстве: ${conflict.local}")
+                        Text("В облаке: ${conflict.remote}")
+                    } else if (conflict.kind == ConflictKind.OCCURRENCE) {
+                        Text("Изменено на телефоне · ${conflict.localChanged}", style = MaterialTheme.typography.bodySmall)
+                        Text("Изменено в облаке · ${conflict.remoteChanged}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("Другое устройство: ${conflict.device}")
                     Text("Обнаружено: ${conflict.detected}", style = MaterialTheme.typography.bodySmall)
                     Text(conflict.consequence, style = MaterialTheme.typography.bodySmall)
@@ -95,14 +100,14 @@ internal fun SyncConflictDialog(
                         modifier = Modifier.fillMaxWidth().testTag("sync-conflict-keep"),
                         onClick = { onResolve(true) }
                     ) {
-                        Text(if (deletion) "Оставить здесь" else "Оставить мой вариант", textAlign = TextAlign.Center)
+                        Text(if (deletion) "Оставить здесь" else "Оставить · телефон\n${conflict.local}", textAlign = TextAlign.Center)
                     }
                     OutlinedButton(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().testTag("sync-conflict-accept"),
                         onClick = { onResolve(false) }
                     ) {
-                        Text(if (deletion) "Принять удаление" else "Принять облачный вариант", textAlign = TextAlign.Center)
+                        Text(if (deletion) "Принять удаление" else "Принять · облако\n${conflict.remote}", textAlign = TextAlign.Center)
                     }
                     TextButton(
                         enabled = !busy,

@@ -6,6 +6,15 @@ import org.junit.Test
 class ReleaseVersionTest {
     private fun v(s: String) = requireNotNull(ReleaseVersion.parse(s))
     private fun release(s: String) = UpdateRelease(v(s), s, "", "", 1, "")
+    @Test fun secondMajorBetaIsOnlyOfferedInBetaChannel() {
+        val previous = release("v1.0.0-beta.1")
+        val candidate = release("v1.0.0-beta.2")
+        val catalog = listOf(previous, candidate)
+        assertEquals(candidate, selectUpdate(previous.version, catalog, true))
+        assertNull(selectUpdate(previous.version, catalog, false))
+        assertNull(selectUpdate(candidate.version, catalog, true))
+        assertNull(selectUpdate(v("1.0.0"), catalog, true))
+    }
     @Test fun firstMajorBetaUpgradesPreviousSeriesOnlyInBetaChannel() {
         val previous = release("v0.50.0-beta.28")
         val candidate = release("v1.0.0-beta.1")
