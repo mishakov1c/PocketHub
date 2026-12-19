@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired']
+    branches: ['codex/pockethub-list-stress', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -81,7 +81,7 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          required = {"DeliveryJournalTest": 6, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
+          required = {"ShoppingRecoveryTest": 5, "DeliveryJournalTest": 6, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
                       "WorkoutStoreTest": 10, "WorkoutCloudTest": 20}
           cases = [case for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
                    for case in ET.parse(p).iter("testcase")]
