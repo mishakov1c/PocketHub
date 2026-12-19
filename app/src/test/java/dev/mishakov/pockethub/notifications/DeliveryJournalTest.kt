@@ -146,6 +146,26 @@ class DeliveryJournalTest {
         assertTrue(SyncPassResult(0, 0, false).complete)
     }
 
+    @Test fun androidStopReasonSurvivesCancellationOnlyForThatJobAndRun() = runBlocking<Unit> {
+        val origin = DeliverySource.PERIODIC
+        val reason = DeliveryStop.from(android.app.job.JobParameters.STOP_REASON_QUOTA)
+        assertEquals(DeliveryStop.QUOTA, reason)
+        assertEquals(DeliveryStop.UNAVAILABLE, DeliveryStop.from(null))
+        assertEquals(DeliveryStop.UNKNOWN, DeliveryStop.from(Int.MAX_VALUE))
+        DeliveryJournal.record(app, origin, DeliveryStep.STOP, trace = 11L, stop = reason)
+        DeliveryJournal.record(app, DeliverySource.PENDING, DeliveryStep.CANCEL, trace = 11L)
+        DeliveryJournal.record(app, origin, DeliveryStep.CANCEL, trace = 12L)
+        DeliveryJournal.record(app, origin, DeliveryStep.CANCEL, trace = 11L, stage = DeliveryStage.DOWNLOAD)
+        val rows = DeliveryJournal.read(app).entries
+        assertEquals(listOf(reason, null, null, reason), rows.map { it.stop })
+        assertEquals(DeliveryStep.CANCEL, rows.first().step)
+        assertEquals(DeliveryStep.STOP, rows.last().step)
+        val snapshot = deliveryReport(app).export()
+        assertTrue(snapshot.summary.contains(reason.title))
+        assertTrue(snapshot.fullText.contains("ID 0000000b"))
+        assertNull(DeliveryEntry.parse("1|PERIODIC|STOP|false|null|null|null|11|private text"))
+    }
+
     @Test fun diagnosticWriteFailureIsIsolated() {
         val broken = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this

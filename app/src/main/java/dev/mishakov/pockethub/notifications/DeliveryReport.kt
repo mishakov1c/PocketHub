@@ -128,7 +128,7 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
             DeliveryStep.START, DeliveryStep.EXCHANGE, DeliveryStep.STAGE -> " · завершение не подтверждено"
             else -> ""
         }
-        return "${event.step.title}${event.stage?.let { " · ${it.title}" }.orEmpty()}$note · ${deliveryTime(event.time)}$id"
+        return "${event.result}${event.stage?.let { " · ${it.title}" }.orEmpty()}$note · ${deliveryTime(event.time)}$id"
     }
     val sections = buildList<Pair<String, String>> {
         add("Личные списки" to listOf(

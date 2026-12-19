@@ -9,6 +9,7 @@ import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryTrace
 import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStop
 import android.content.Context
 import android.os.Build
 import dev.mishakov.pockethub.data.ReminderDatabase
@@ -62,12 +63,13 @@ class ReminderSyncJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else null
         DeliveryJournal.record(this, DeliverySource.reminderJob(params.jobId), DeliveryStep.STOP,
+            stop = DeliveryStop.from(reason),
             trace = traces.remove(params.jobId) ?: DeliveryTrace.fresh())
         running.remove(params.jobId)?.cancel()
-        val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
         val retry = mayRun(applicationContext, params.jobId)
-        ReminderDiagnostics.recordState(this, "SYNC_JOB_STOP id=${params.jobId} reason=$reason retry=$retry")
+        ReminderDiagnostics.recordState(this, "SYNC_JOB_STOP id=${params.jobId} reason=${reason ?: -1} retry=$retry")
         return retry
     }
 

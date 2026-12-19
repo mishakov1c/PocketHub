@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.notifications
 
+import android.app.job.JobParameters
 import android.content.Context
 import android.os.PowerManager
 import dev.mishakov.pockethub.shopping.ShoppingAccountChanged
@@ -77,6 +78,41 @@ internal enum class DeliveryStep(val title: String) {
     }
 }
 
+/** Only Android's explicit reason, never an inference from Doze or network state. */
+internal enum class DeliveryStop(val title: String) {
+    UNAVAILABLE("причина недоступна на этой версии Android"),
+    UNKNOWN("причина не определена"), QUOTA("исчерпана квота Android"),
+    NETWORK("изменились условия сети"), BACKGROUND("ограничена работа в фоне"),
+    STANDBY("ограничение режима ожидания"), DEVICE("ограничение состояния устройства"),
+    TIMEOUT("истекло время выполнения"), USER("остановлено пользователем"),
+    APP("отменено приложением"), PRIORITY("уступила место более приоритетной задаче"),
+    BATTERY("низкий заряд"), CHARGING("нет зарядки"), IDLE("устройство вышло из простоя"),
+    STORAGE("мало свободного места"), SYSTEM("системная обработка"),
+    LAUNCH("изменилось ожидаемое время запуска приложения");
+
+    companion object {
+        fun from(reason: Int?) = when (reason) {
+            null -> UNAVAILABLE
+            JobParameters.STOP_REASON_QUOTA -> QUOTA
+            JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY -> NETWORK
+            JobParameters.STOP_REASON_BACKGROUND_RESTRICTION -> BACKGROUND
+            JobParameters.STOP_REASON_APP_STANDBY -> STANDBY
+            JobParameters.STOP_REASON_DEVICE_STATE -> DEVICE
+            JobParameters.STOP_REASON_TIMEOUT, JobParameters.STOP_REASON_TIMEOUT_ABANDONED -> TIMEOUT
+            JobParameters.STOP_REASON_USER -> USER
+            JobParameters.STOP_REASON_CANCELLED_BY_APP -> APP
+            JobParameters.STOP_REASON_PREEMPT -> PRIORITY
+            JobParameters.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> BATTERY
+            JobParameters.STOP_REASON_CONSTRAINT_CHARGING -> CHARGING
+            JobParameters.STOP_REASON_CONSTRAINT_DEVICE_IDLE -> IDLE
+            JobParameters.STOP_REASON_CONSTRAINT_STORAGE_NOT_LOW -> STORAGE
+            JobParameters.STOP_REASON_SYSTEM_PROCESSING -> SYSTEM
+            JobParameters.STOP_REASON_ESTIMATED_APP_LAUNCH_TIME_CHANGED -> LAUNCH
+            else -> UNKNOWN
+        }
+    }
+}
+
 internal enum class DeliveryStage(val title: String) {
     CONNECTION("подключение"), DOWNLOAD("чтение облака"), MERGE("применение"),
     QUEUE("очередь отправки"), UPLOAD("запись в облако"), VERIFY("проверка записи"), NOTIFICATION("уведомление")
@@ -93,12 +129,15 @@ internal data class DeliveryEntry(
     val due: Long? = null,
     val count: Int? = null,
     val stage: DeliveryStage? = null,
-    val trace: Long? = null
+    val trace: Long? = null,
+    val stop: DeliveryStop? = null
 ) {
-    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace).joinToString("|")
+    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace, stop?.name).joinToString("|")
+
+    val result: String get() = step.title + stop?.let { " · ${it.title}" }.orEmpty()
 
     fun describe() = buildString {
-        append("${deliveryTime(time)} · ${source.title}\n${step.title}")
+        append("${deliveryTime(time)} · ${source.title}\n$result")
         trace?.let { append(" · ID ${it.toString(16).padStart(8, '0')}") }
         stage?.let { append(" · ${it.title}") }
         count?.let { append(" · изменений $it") }
@@ -112,13 +151,14 @@ internal data class DeliveryEntry(
     companion object {
         fun parse(line: String): DeliveryEntry? = try {
             val fields = line.split('|')
-            require(fields.size in 7..8)
+            require(fields.size in 7..9)
             val id = fields.getOrNull(7)?.takeUnless { it == "null" }?.let {
                 it.toLong().also { number -> require(number in 1L..0xffffffffL) }
             }
             DeliveryEntry(fields[0].toLong(), DeliverySource.valueOf(fields[1]), DeliveryStep.valueOf(fields[2]),
                 fields[3].toBooleanStrictOrNull(), fields[4].toLongOrNull(), fields[5].toIntOrNull(),
-                fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) }, id)
+                fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) }, id,
+                fields.getOrNull(8)?.takeUnless { it == "null" }?.let { DeliveryStop.valueOf(it) })
         } catch (_: IllegalArgumentException) { null }
     }
 }
@@ -140,13 +180,22 @@ internal object DeliveryJournal {
     @Synchronized
     fun record(context: Context, source: DeliverySource, step: DeliveryStep,
                due: Long? = null, count: Int? = null, stage: DeliveryStage? = null,
-               trace: Long = DeliveryTrace.current()) {
+               trace: Long = DeliveryTrace.current(), stop: DeliveryStop? = null) {
         try {
             val idle = try { context.getSystemService(PowerManager::class.java).isDeviceIdleMode }
                 catch (_: Exception) { null }
-            val entry = DeliveryEntry(System.currentTimeMillis(), source, step, idle, due, count, stage, trace)
+            val now = System.currentTimeMillis()
             val store = prefs(context)
-            val rows = recent(store.getString("events", "").orEmpty(), entry.time - RETENTION_MS).take(LIMIT - 1)
+            val rows = recent(store.getString("events", "").orEmpty(), now - RETENTION_MS).take(LIMIT - 1)
+            // onStopJob precedes coroutine cancellation. Preserve the cause on the newer entry too.
+            val cause = when (step) {
+                DeliveryStep.STOP -> stop
+                DeliveryStep.CANCEL -> rows.mapNotNull { DeliveryEntry.parse(it) }.firstOrNull {
+                    it.source == source && it.trace == trace && it.step == DeliveryStep.STOP
+                }?.stop
+                else -> null
+            }
+            val entry = DeliveryEntry(now, source, step, idle, due, count, stage, trace, cause)
             val update = store.edit().putString("events", (sequenceOf(entry.encode()) + rows).joinToString("\n"))
             if (step == DeliveryStep.START || step == DeliveryStep.OK)
                 update.putLong("${source.name}_${step.name}", entry.time)
