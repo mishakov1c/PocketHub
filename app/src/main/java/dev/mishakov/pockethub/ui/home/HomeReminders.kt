@@ -243,12 +243,14 @@ internal fun HomeReminders(
                 if (showClosed) closed.forEach { (item, action) ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
+                        val due = action.knownDueTime()
+                        val subtitle = due?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                            ?.let { "$it · $label" } ?: "$label · время неизвестно"
                         HomeActionLabel(
-                            item, lastKnownTime(action)?.format(DateTimeFormatter.ofPattern("HH:mm"))
-                                ?.let { "$it · $label" } ?: label,
+                            item, subtitle,
                             "home-closed-actions-${action.id}", enabled, highlighted = false
                         ) { open(HomeEntry(item, closed = action)) }
-                        if (item.explicitlyActive && action.knownDueTime() != null) IconButton(enabled = enabled, onClick = { runAction {
+                        if (item.explicitlyActive && due != null) IconButton(enabled = enabled, onClick = { runAction {
                             message = controller.restore(action).message
                         } }, modifier = Modifier.testTag("home-restore-${action.id}")) {
                             OutlineIcon(HubIcon.RESET, "Вернуть в дела: ${item.title}")
@@ -310,8 +312,11 @@ private fun HomeReminderMenu(
         var showDetails by remember(entry) { mutableStateOf(false) }
         val closed = entry.closed
         val details = closed?.originalDateTime()?.let { slot ->
-            ReminderOccurrenceDetails(item.scheduleSummary(), slot, closed.effectiveDateTime(),
-                null, null, OccurrenceTimingAudit.read(closed))
+            ReminderOccurrenceDetails(
+                type = item.scheduleSummary(), original = slot, current = closed.knownDueTime(),
+                lastChange = null, changedLocal = null, audit = OccurrenceTimingAudit.read(closed),
+                closedState = closed.stateValue()
+            )
         }
         if (showDetails && details != null) {
             AlertDialog(

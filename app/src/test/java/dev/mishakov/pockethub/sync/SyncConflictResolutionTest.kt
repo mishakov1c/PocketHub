@@ -4,11 +4,16 @@ import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
+import dev.mishakov.pockethub.data.OccurrenceTimingAudit
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import java.io.IOException
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -165,6 +170,43 @@ class SyncConflictResolutionTest {
                 assertEquals(OccurrenceState.SNOOZED, b.occurrenceDao().getById(id)?.stateValue())
                 assertTrue(b.conflictViews().isEmpty())
                 assertTrue(b.syncDao().pending(10).isEmpty())
+            }
+        }
+    }
+
+    @Test fun conflictKeepsOnlyVerifiedLocalEditsAndDoesNotInventRemoteHistoryOnReplay() = runBlocking {
+        database().useDatabase { a ->
+            database().useDatabase { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.seed(); b.seed()
+                left.synchronize(); right.synchronize()
+                val id = a.action(series, OccurrenceState.SKIPPED, null)
+                val clock = Clock.fixed(Instant.parse("2026-12-12T00:00:00Z"), ZoneOffset.UTC)
+                val repository = ReminderOccurrenceRepository(b, clock)
+                val slots = listOf(series.dueLocal)
+                val first = "2026-12-13T18:00:00"
+                val second = "2026-12-14T08:00:00"
+                assertTrue(repository.move(series.id, slots, series.dueLocal, LocalDateTime.parse(first)).applied)
+                assertTrue(repository.move(series.id, slots, first, LocalDateTime.parse(second)).applied)
+                val history = requireNotNull(b.occurrenceDao().getById(id)?.localAudit)
+                assertEquals(1, left.synchronize().uploaded)
+                assertEquals(1, right.synchronize().conflicts)
+                val expected = requireNotNull(b.conflictViews().single().snapshot).expectation
+                assertEquals(ConflictOutcome.RESOLVED, right.resolveConflict(id, true, expected).outcome)
+                assertEquals(1, left.synchronize().applied)
+                repeat(2) {
+                    assertEquals(SyncPassResult(0, 0, false), left.synchronize())
+                    assertEquals(SyncPassResult(0, 0, false), right.synchronize())
+                }
+                val kept = b.occurrenceDao().getAll().single()
+                assertEquals(history, kept.localAudit)
+                assertEquals(listOf(first, second), requireNotNull(OccurrenceTimingAudit.read(kept)).edits.map { it.to })
+                val received = a.occurrenceDao().getAll().single()
+                assertEquals(second, received.effectiveLocal)
+                assertNull(received.localAudit)
+                assertEquals(series.dueLocal, a.reminderDao().getById(series.id)?.dueLocal)
             }
         }
     }

@@ -68,6 +68,7 @@ import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
+import dev.mishakov.pockethub.data.knownDueTime
 import dev.mishakov.pockethub.data.reminderListEntries
 import dev.mishakov.pockethub.data.ReminderListEntry
 import dev.mishakov.pockethub.model.OccurrenceState
@@ -389,7 +390,7 @@ private fun ReminderRow(
     val shownTime = entry.shownTime
     val skippedToday = exceptions.count {
         it.stateValue() == OccurrenceState.SKIPPED &&
-            it.originalDateTime()?.toLocalDate() == now.toLocalDate()
+            (it.knownDueTime() ?: it.originalDateTime())?.toLocalDate() == now.toLocalDate()
     }
     val overdue = item.active && shownTime != null && !shownTime.atZone(now.zone).isAfter(now)
     val delivered = rule == RepeatRule.ONCE && item.lastHandledLocal != null

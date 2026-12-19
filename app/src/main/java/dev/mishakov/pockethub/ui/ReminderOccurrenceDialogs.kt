@@ -37,7 +37,8 @@ internal data class ReminderOccurrenceDetails(
     val current: LocalDateTime?,
     val lastChange: String?,
     val changedLocal: String?,
-    val audit: OccurrenceTimingAudit? = null
+    val audit: OccurrenceTimingAudit? = null,
+    val closedState: OccurrenceState? = null
 )
 
 private sealed interface OccurrenceStage {
@@ -344,9 +345,18 @@ internal fun ReminderOccurrenceDetailsContent(details: ReminderOccurrenceDetails
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(details.type)
         Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
-        Text("Текущее: " + (details.current?.let {
-            ReminderDates.formatDisplay(ReminderDates.formatStorage(it))
-        } ?: "срабатывание пропущено"))
+        val time = details.current?.let { ReminderDates.formatDisplay(ReminderDates.formatStorage(it)) }
+        when (details.closedState) {
+            OccurrenceState.SKIPPED -> {
+                Text("Пропущено")
+                Text(time?.let { "Время до пропуска: $it" } ?: "Время до пропуска неизвестно.")
+            }
+            OccurrenceState.COMPLETED -> {
+                Text("Выполнено")
+                time?.let { Text("Время срабатывания: $it") }
+            }
+            else -> time?.let { Text("Текущее: $it") }
+        }
         val audit = details.audit
         if (audit != null && audit.edits.isNotEmpty()) {
             Text("История изменений", style = MaterialTheme.typography.titleSmall)
