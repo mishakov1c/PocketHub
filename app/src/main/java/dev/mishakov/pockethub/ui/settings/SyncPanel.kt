@@ -160,10 +160,13 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                                 activateBoundSync()
                                 existing = config
                                 password = ""
-                                success = result.conflicts == 0
-                                message = if (!success) "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
-                                    else "Синхронизировано. Получено: ${result.applied}, отправлено: ${result.uploaded}."
-                                if (result.morePending) message = (message ?: "") + " Остались неотправленные изменения."
+                                success = result.complete
+                                val counts = "Получено: ${result.applied}, отправлено: ${result.uploaded}."
+                                message = when {
+                                    result.conflicts > 0 -> "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
+                                    result.morePending -> "Обмен не завершён. $counts Остались неотправленные изменения."
+                                    else -> "Синхронизировано. $counts"
+                                }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
@@ -429,8 +432,8 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                                 password = ""
                                 activateBoundSync()
                                 val followUp = cloud.synchronize(config)
-                                success = followUp.conflicts == 0
-                                message = if (!success) "Облако подключено. Конфликт действий: ${followUp.conflicts}. Местные изменения сохранены."
+                                success = followUp.complete
+                                message = if (followUp.conflicts > 0) "Облако подключено. Конфликт действий: ${followUp.conflicts}. Местные изменения сохранены."
                                     else "Облако подключено. Получено: ${initial.applied + followUp.applied}, отправлено: ${initial.uploaded + followUp.uploaded}." +
                                     if (followUp.morePending) " Остались неотправленные изменения." else ""
                             } catch (cancelled: CancellationException) {

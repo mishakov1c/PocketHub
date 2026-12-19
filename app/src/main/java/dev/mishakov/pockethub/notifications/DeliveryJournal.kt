@@ -12,6 +12,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asContextElement
+import java.util.concurrent.ThreadLocalRandom
+
+/** Random local correlation only. Never derived from a reminder, account or device. */
+internal object DeliveryTrace {
+    const val EXTRA = "delivery_trace"
+    private val active = ThreadLocal<Long>()
+    fun fresh() = ThreadLocalRandom.current().nextLong(1L, 0x100000000L)
+    fun current() = active.get() ?: fresh()
+    fun context(id: Long) = active.asContextElement(id)
+}
 
 internal enum class DeliverySource(val title: String) {
     PERIODIC("Напоминания · 8410"), PENDING("Отправка · 8411"), FOLLOW_UP("После выхода · 8412"),
@@ -39,7 +50,7 @@ internal enum class DeliverySource(val title: String) {
 }
 
 internal enum class DeliveryStep(val title: String) {
-    START("Задача запущена"), EXCHANGE("Начат обмен"), OK("Успешно"),
+    START("Задача запущена"), EXCHANGE("Начат обмен"), STAGE("Начат этап"), OK("Успешно"),
     APPLIED("Изменения применены"), PARTIAL("Остались изменения"), CONFLICT("Есть конфликт"),
     UNBOUND("Нет активного подключения"), CONFIG("Проверьте настройки доступа"),
     JOINED("Использован параллельный обмен"), FRESH("Пропуск после недавнего обмена"),
@@ -81,12 +92,14 @@ internal data class DeliveryEntry(
     val idle: Boolean?,
     val due: Long? = null,
     val count: Int? = null,
-    val stage: DeliveryStage? = null
+    val stage: DeliveryStage? = null,
+    val trace: Long? = null
 ) {
-    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name).joinToString("|")
+    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace).joinToString("|")
 
     fun describe() = buildString {
         append("${deliveryTime(time)} · ${source.title}\n${step.title}")
+        trace?.let { append(" · ID ${it.toString(16).padStart(8, '0')}") }
         stage?.let { append(" · ${it.title}") }
         count?.let { append(" · изменений $it") }
         due?.let {
@@ -99,10 +112,13 @@ internal data class DeliveryEntry(
     companion object {
         fun parse(line: String): DeliveryEntry? = try {
             val fields = line.split('|')
-            require(fields.size == 7)
+            require(fields.size in 7..8)
+            val id = fields.getOrNull(7)?.takeUnless { it == "null" }?.let {
+                it.toLong().also { number -> require(number in 1L..0xffffffffL) }
+            }
             DeliveryEntry(fields[0].toLong(), DeliverySource.valueOf(fields[1]), DeliveryStep.valueOf(fields[2]),
                 fields[3].toBooleanStrictOrNull(), fields[4].toLongOrNull(), fields[5].toIntOrNull(),
-                fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) })
+                fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) }, id)
         } catch (_: IllegalArgumentException) { null }
     }
 }
@@ -110,19 +126,27 @@ internal data class DeliveryEntry(
 /** Only typed, bounded fields cross this boundary. Never import the older free-text trace. */
 internal object DeliveryJournal {
     const val LIMIT = 160
+    const val DAYS = 7
+    const val RETENTION_MS = DAYS * 86_400_000L
+
+    // Expire on access, without adding a background job. Keep a future alarm independently.
+    private fun recent(raw: String, cutoff: Long) = raw.lineSequence().take(LIMIT).filter {
+        val time = it.substringBefore('|').toLongOrNull()
+        time != null && time >= cutoff
+    }
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("delivery_journal_v1", Context.MODE_PRIVATE)
 
     @Synchronized
     fun record(context: Context, source: DeliverySource, step: DeliveryStep,
-               due: Long? = null, count: Int? = null, stage: DeliveryStage? = null) {
+               due: Long? = null, count: Int? = null, stage: DeliveryStage? = null,
+               trace: Long = DeliveryTrace.current()) {
         try {
             val idle = try { context.getSystemService(PowerManager::class.java).isDeviceIdleMode }
                 catch (_: Exception) { null }
-            val entry = DeliveryEntry(System.currentTimeMillis(), source, step, idle, due, count, stage)
+            val entry = DeliveryEntry(System.currentTimeMillis(), source, step, idle, due, count, stage, trace)
             val store = prefs(context)
-            val rows = store.getString("events", "").orEmpty().lineSequence()
-                .filter { it.isNotEmpty() }.take(LIMIT - 1)
+            val rows = recent(store.getString("events", "").orEmpty(), entry.time - RETENTION_MS).take(LIMIT - 1)
             val update = store.edit().putString("events", (sequenceOf(entry.encode()) + rows).joinToString("\n"))
             if (step == DeliveryStep.START || step == DeliveryStep.OK)
                 update.putLong("${source.name}_${step.name}", entry.time)
@@ -145,12 +169,24 @@ internal object DeliveryJournal {
 
     @Synchronized
     fun read(context: Context): History {
-        val values = prefs(context).all
-        return History((values["events"] as? String).orEmpty().lineSequence()
-            .take(LIMIT).mapNotNull { DeliveryEntry.parse(it) }.toList(),
-            (values["alarm"] as? Long)?.takeIf { it > 0 },
-            (values["posted"] as? String)?.let { DeliveryEntry.parse(it) },
-            values.mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap())
+        val store = prefs(context)
+        val values = store.all
+        val cutoff = System.currentTimeMillis() - RETENTION_MS
+        val raw = (values["events"] as? String).orEmpty()
+        val rows = recent(raw, cutoff).mapNotNull { DeliveryEntry.parse(it) }.toList()
+        val posted = (values["posted"] as? String)?.let { DeliveryEntry.parse(it) }?.takeIf { it.time >= cutoff }
+        val next = (values["alarm"] as? Long)?.takeIf { it > System.currentTimeMillis() }
+        val times = values.mapNotNull { (k, v) ->
+            if (v is Long && k != "alarm" && v >= cutoff) k to v else null
+        }.toMap()
+        val update = store.edit()
+        val compact = rows.joinToString("\n") { it.encode() }
+        if (compact != raw) update.putString("events", compact)
+        if (posted == null && "posted" in values) update.remove("posted")
+        if (next == null && "alarm" in values) update.remove("alarm")
+        for ((key, value) in values) if (value is Long && key != "alarm" && key !in times) update.remove(key)
+        update.apply()
+        return History(rows, next, posted, times)
     }
 
     @Synchronized

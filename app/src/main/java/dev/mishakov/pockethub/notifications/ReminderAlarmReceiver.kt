@@ -30,13 +30,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         if (intent.action !in validActions) return
 
         val receivedAt = SystemClock.elapsedRealtime()
+        val trace = intent.getLongExtra(DeliveryTrace.EXTRA, 0L).takeIf { it > 0 } ?: DeliveryTrace.fresh()
         if (intent.action == ReminderScheduler.ACTION_ALARM)
-            DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.RECEIVE)
+            DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.RECEIVE, trace = trace)
         ReminderDiagnostics.record(context, "RECEIVER_ENTER action=${intent.action}")
         ReminderDiagnostics.recordState(context, "RECEIVER_STATE")
         val pending = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch(DeliveryTrace.context(trace)) {
             try {
                 ReminderDiagnostics.record(appContext, "RECEIVER_IO_START action=${intent.action}")
                 if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {

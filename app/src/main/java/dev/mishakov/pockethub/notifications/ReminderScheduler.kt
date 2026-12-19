@@ -156,9 +156,11 @@ class ReminderScheduler(
                         // Query again: once-only reminders may have become inactive above.
                         val remainingRows = dao.getActive()
                         val planningNow = clock.instant().atZone(ZoneId.systemDefault())
+                        var blocked = false
                         next = remainingRows.mapNotNull { item ->
                             val exceptions = occurrenceDao?.getForSeries(item.id).orEmpty()
                             val pending = item.deliveryGroups(planningNow, exceptions).isNotEmpty()
+                            if (!canPost && pending) blocked = true
                             val scheduled = item.nextScheduledUnseen(planningNow, exceptions)
                                 ?.atZone(planningNow.zone)?.toInstant()
                             val moved = exceptions.asSequence()
@@ -177,6 +179,8 @@ class ReminderScheduler(
                                 listOfNotNull(future, retry).minOrNull()
                             } else future
                         }.minOrNull()
+                        if (blocked) DeliveryJournal.record(context, DeliverySource.delivery(source),
+                            DeliveryStep.BLOCKED, stage = DeliveryStage.NOTIFICATION)
                     } finally {
                         withContext(NonCancellable) { scheduleNext(next) }
                     }
@@ -194,10 +198,11 @@ class ReminderScheduler(
     }
 
     private fun scheduleNext(next: Instant?) {
+        val trace = DeliveryTrace.fresh()
         val pending = PendingIntent.getBroadcast(
             context,
             1,
-            Intent(context, ReminderAlarmReceiver::class.java).setAction(ACTION_ALARM),
+            Intent(context, ReminderAlarmReceiver::class.java).setAction(ACTION_ALARM).putExtra(DeliveryTrace.EXTRA, trace),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         manager.cancel(pending)
@@ -227,12 +232,12 @@ class ReminderScheduler(
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
                     manager.setAlarmClock(AlarmManager.AlarmClockInfo(timeMillis, showIntent), pending)
-                    DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.SET, timeMillis)
+                    DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.SET, timeMillis, trace = trace)
                     ReminderDiagnostics.record(context, "ALARM_SET mode=alarmClock epochMs=$timeMillis")
                     return
                 }
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pending)
-                DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.SET, timeMillis)
+                DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.SET, timeMillis, trace = trace)
                 ReminderDiagnostics.record(context, "ALARM_SET mode=exact epochMs=$timeMillis")
                 return
             } catch (error: SecurityException) {
@@ -241,7 +246,7 @@ class ReminderScheduler(
             }
         }
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pending)
-        DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.INEXACT, timeMillis)
+        DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.INEXACT, timeMillis, trace = trace)
         ReminderDiagnostics.record(context, "ALARM_SET mode=inexact epochMs=$timeMillis")
     }
 }

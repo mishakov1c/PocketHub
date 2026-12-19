@@ -110,6 +110,7 @@ private fun systemState(context: Context) = buildList {
 
 /** Reads local state only. Opening the report must not request a sync, alarm or job. */
 internal suspend fun deliveryReport(context: Context): DeliveryReport {
+    inspect { ReminderDiagnostics.expireExports(context) }
     val history = inspect { DeliveryJournal.read(context) }
     val dao = inspect { ReminderDatabase.getInstance(context).syncDao() }
     val connected = inspect { requireNotNull(dao).connection() != null }
@@ -122,7 +123,12 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
     fun latest(vararg sources: DeliverySource): String {
         if (history == null) return UNKNOWN
         val event = history.entries.firstOrNull { it.source in sources } ?: return "нет записи"
-        return "${event.step.title}${event.stage?.let { " · ${it.title}" }.orEmpty()} · ${deliveryTime(event.time)}"
+        val id = event.trace?.let { " · ID ${it.toString(16).padStart(8, '0')}" }.orEmpty()
+        val note = when (event.step) {
+            DeliveryStep.START, DeliveryStep.EXCHANGE, DeliveryStep.STAGE -> " · завершение не подтверждено"
+            else -> ""
+        }
+        return "${event.step.title}${event.stage?.let { " · ${it.title}" }.orEmpty()}$note · ${deliveryTime(event.time)}$id"
     }
     val sections = buildList<Pair<String, String>> {
         add("Личные списки" to listOf(
@@ -144,10 +150,16 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
             "В очереди · ${pending ?: UNKNOWN}",
             "Задача №8410 · ${job(context, ReminderSyncJob.PERIODIC)}",
             "Последнее событие в фоне · ${latest(*periodic)}",
+            "Последнее событие в приложении · ${latest(DeliverySource.MANUAL, DeliverySource.FOREGROUND)}",
             "Последний фоновый запуск · ${last(DeliveryStep.START, *periodic)}",
             "Успех в фоне · ${last(DeliveryStep.OK, *periodic)}",
             "Успех в приложении · ${last(DeliveryStep.OK, DeliverySource.FOREGROUND, DeliverySource.MANUAL)}",
             "Ближайший назначенный сигнал · ${history?.next?.takeIf { it > System.currentTimeMillis() }?.let(::deliveryTime) ?: "нет записи"}",
+            "Последний результат уведомления · " + (history?.entries?.firstOrNull {
+                it.source != DeliverySource.TEST && (it.step == DeliveryStep.BLOCKED ||
+                    it.step == DeliveryStep.POST || it.step == DeliveryStep.VISIBLE ||
+                    it.step == DeliveryStep.ERROR && it.stage == DeliveryStage.NOTIFICATION)
+            }?.let { "${it.step.title} · ${deliveryTime(it.time)}" } ?: "нет записи"),
             "Последняя отправка в Android\n${history?.posted?.describe() ?: "нет записи"}",
             "Фактический показ на экране зависит от Android."
         ).joinToString("\n"))

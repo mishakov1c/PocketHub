@@ -131,7 +131,14 @@ object ReminderDiagnostics {
         .filter { it.isFile && it.name.startsWith("pockethub-diagnostics-") && it.extension == "txt" }
 
     @Synchronized
+    internal fun expireExports(context: Context) {
+        val cutoff = System.currentTimeMillis() - DeliveryJournal.RETENTION_MS
+        exports(context).filter { it.lastModified() < cutoff }.forEach { it.delete() }
+    }
+
+    @Synchronized
     internal fun exportFile(context: Context, snapshot: Snapshot): File {
+        expireExports(context)
         val directory = File(context.cacheDir, "diagnostics")
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create diagnostics export directory" }
         val file = File.createTempFile("pockethub-diagnostics-", ".txt", directory)

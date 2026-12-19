@@ -94,7 +94,7 @@ fun ReminderDiagnosticsDialog(scheduler: ReminderScheduler, onDismiss: () -> Uni
                     val snapshot = remember(current) { current.export() }
                     LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
-                            Text("До ${DeliveryJournal.LIMIT} событий на этом устройстве, сначала новые. " +
+                            Text("До ${DeliveryJournal.LIMIT} событий за ${DeliveryJournal.DAYS} дней, сначала новые. Один ID связывает этапы одной операции. " +
                                 "Отчёт включает время и состояние Android без названий, адресов и данных входа.")
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = {

@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryTrace
 import dev.mishakov.pockethub.notifications.DeliveryStep
 import android.content.Context
 import android.os.Build
@@ -18,17 +19,19 @@ import kotlinx.coroutines.*
 class ReminderSyncJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val running = mutableMapOf<Int, Job>()
+    private val traces = mutableMapOf<Int, Long>()
 
     override fun onStartJob(params: JobParameters): Boolean {
         val context = applicationContext
         val id = params.jobId
-        DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.START)
+        val trace = DeliveryTrace.fresh()
+        DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.START, trace = trace)
         if (!mayRun(context, id)) {
-            DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.UNBOUND)
+            DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.UNBOUND, trace = trace)
             return false
         }
         val signal = conflictSignal()
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val job = scope.launch(DeliveryTrace.context(trace), start = CoroutineStart.LAZY) {
             var retry = false
             try {
                 retry = withContext(Dispatchers.IO) {
@@ -38,6 +41,7 @@ class ReminderSyncJob : JobService() {
             } catch (cancelled: CancellationException) {
                 if (running[id] === coroutineContext[Job]) {
                     running.remove(id)
+                    traces.remove(id)
                     // onStopJob removes its own entry and returns the retry decision.
                     finishPass(context, id, signal, true) { jobFinished(params, it) }
                 }
@@ -47,16 +51,19 @@ class ReminderSyncJob : JobService() {
             }
             if (running[id] === coroutineContext[Job]) {
                 running.remove(id)
+                traces.remove(id)
                 finishPass(context, id, signal, retry) { jobFinished(params, it) }
             }
         }
+        traces[id] = trace
         running.put(id, job)?.cancel()
         job.start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        DeliveryJournal.record(this, DeliverySource.reminderJob(params.jobId), DeliveryStep.STOP)
+        DeliveryJournal.record(this, DeliverySource.reminderJob(params.jobId), DeliveryStep.STOP,
+            trace = traces.remove(params.jobId) ?: DeliveryTrace.fresh())
         running.remove(params.jobId)?.cancel()
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
         val retry = mayRun(applicationContext, params.jobId)

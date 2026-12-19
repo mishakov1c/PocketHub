@@ -15,7 +15,9 @@ internal data class SyncPassResult(
     val uploaded: Int,
     val morePending: Boolean,
     val conflicts: Int = 0
-)
+) {
+    val complete: Boolean get() = !morePending && conflicts == 0
+}
 
 internal data class ConflictResolutionResult(
     val outcome: ConflictOutcome,

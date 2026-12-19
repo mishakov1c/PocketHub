@@ -18,24 +18,27 @@ internal object DiagnosticAlarm {
         ReminderNotifications.createChannel(context)
         check(ReminderNotifications.isAllowed(context))
         val due = System.currentTimeMillis() + 60_000L
-        val intent = Intent(context, ReminderAlarmReceiver::class.java).setAction(ACTION).putExtra(DUE, due)
+        val trace = DeliveryTrace.fresh()
+        val intent = Intent(context, ReminderAlarmReceiver::class.java).setAction(ACTION)
+            .putExtra(DUE, due).putExtra(DeliveryTrace.EXTRA, trace)
         val operation = PendingIntent.getBroadcast(context, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val alarms = context.getSystemService(AlarmManager::class.java)
         val exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
         if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, operation)
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, due, operation)
-        DeliveryJournal.record(context, DeliverySource.TEST, if (exact) DeliveryStep.SET else DeliveryStep.INEXACT, due)
+        DeliveryJournal.record(context, DeliverySource.TEST, if (exact) DeliveryStep.SET else DeliveryStep.INEXACT, due, trace = trace)
         return due
     }
 
     fun receive(context: Context, intent: Intent) {
         val due = intent.getLongExtra(DUE, 0L)
         if (due <= 0) return
-        DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.RECEIVE, due)
+        val trace = intent.getLongExtra(DeliveryTrace.EXTRA, 0L).takeIf { it > 0 } ?: DeliveryTrace.fresh()
+        DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.RECEIVE, due, trace = trace)
         try {
             if (!ReminderNotifications.isAllowed(context)) {
-                DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.BLOCKED, due)
+                DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.BLOCKED, due, trace = trace)
                 return
             }
             val notification = Notification.Builder(context, ReminderNotifications.CHANNEL_ID)
@@ -44,9 +47,9 @@ internal object DiagnosticAlarm {
                 .setContentText("Локальный сигнал получен. Обмен с облаком проверяется отдельно.")
                 .setAutoCancel(true).build()
             context.getSystemService(NotificationManager::class.java).notify("delivery-test", 0, notification)
-            DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.POST, due)
+            DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.POST, due, trace = trace)
         } catch (_: RuntimeException) {
-            DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.ERROR, due, stage = DeliveryStage.NOTIFICATION)
+            DeliveryJournal.record(context, DeliverySource.TEST, DeliveryStep.ERROR, due, stage = DeliveryStage.NOTIFICATION, trace = trace)
         }
     }
 }

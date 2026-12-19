@@ -59,6 +59,8 @@ class DeliveryJournalTest {
         assertEquals(DeliveryStep.POST, events.entries.first().step)
         assertEquals(due, events.entries.first().due)
         assertNull(events.posted)
+        assertNotNull(events.entries.first().trace)
+        assertEquals(1, events.entries.map { it.trace }.distinct().size)
         assertTrue(events.entries.all { it.source == DeliverySource.TEST })
         assertTrue(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == "delivery-test" })
     }
@@ -102,6 +104,46 @@ class DeliveryJournalTest {
         ReminderDiagnostics.clear(app)
         assertTrue(copies.none { it.exists() })
         assertEquals("keep", other.readText())
+    }
+
+    @Test fun sevenDayLimitAlsoExpiresSummaryAndOldExportsButPreservesScheduledAlarm() = runBlocking<Unit> {
+        val now = System.currentTimeMillis()
+        val expired = now - DeliveryJournal.RETENTION_MS - 60_000
+        val stale = "$expired|ALARM|POST|true|null|null|null"
+        val legacy = "$now|PERIODIC|START|false|null|null|null"
+        val future = now + 600_000L
+        val prefs = app.getSharedPreferences("delivery_journal_v1", Context.MODE_PRIVATE)
+        prefs.edit().putString("events", "$legacy\n$stale")
+            .putString("posted", stale).putLong("PERIODIC_OK", expired).putLong("alarm", future).apply()
+        val copy = ReminderDiagnostics.exportFile(app, DeliveryReport(emptyList(), listOf("old")).export())
+        assertTrue(copy.setLastModified(expired))
+        val report = deliveryReport(app).export()
+        assertTrue(report.summary.contains("завершение не подтверждено"))
+        assertFalse(copy.exists())
+        val history = DeliveryJournal.read(app)
+        assertEquals(DeliveryStep.START, history.entries.single().step)
+        assertNull(history.entries.single().trace)
+        assertNull(history.posted)
+        assertEquals(future, history.next)
+        assertFalse(prefs.contains("PERIODIC_OK"))
+        assertFalse(prefs.contains("posted"))
+        assertFalse(prefs.getString("events", "")!!.contains(stale))
+        assertNull(DeliveryEntry.parse("$legacy|private text"))
+    }
+
+    @Test fun partialAndConflictingExchangesNeverProduceASuccess() = runBlocking<Unit> {
+        for (result in listOf(SyncPassResult(1, 1, true), SyncPassResult(1, 0, false, 1))) {
+            assertFalse(result.complete)
+            SyncHealth.exchange(app, "manual") { result }
+            val history = DeliveryJournal.read(app)
+            assertEquals("нет записи", history.last(DeliveryStep.OK, DeliverySource.MANUAL))
+            assertFalse(SyncHealth.prefs(app).contains(SyncHealth.LAST))
+            assertEquals(if (result.morePending) DeliveryStep.PARTIAL else DeliveryStep.CONFLICT,
+                history.entries.first().step)
+            assertNotNull(history.entries.first().trace)
+            assertEquals(history.entries.first().trace, history.entries[1].trace)
+        }
+        assertTrue(SyncPassResult(0, 0, false).complete)
     }
 
     @Test fun diagnosticWriteFailureIsIsolated() {

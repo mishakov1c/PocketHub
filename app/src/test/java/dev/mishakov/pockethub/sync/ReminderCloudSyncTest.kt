@@ -94,6 +94,11 @@ class ReminderCloudSyncTest {
             assertEquals(DeliverySource.PERIODIC, failure.source)
             assertEquals(DeliveryStep.NETWORK, failure.step)
             assertEquals(DeliveryStage.DOWNLOAD, failure.stage)
+            assertTrue(failure.trace != null)
+            val attempt = DeliveryJournal.read(context).entries.filter { it.trace == failure.trace }
+            assertEquals(DeliveryStep.EXCHANGE, attempt.last().step)
+            assertTrue(attempt.any { it.step == DeliveryStep.STAGE && it.stage == DeliveryStage.DOWNLOAD })
+            assertTrue(attempt.none { it.step == DeliveryStep.OK })
             client.synchronizeAutomatically(8410)
             assertEquals(0L, db.syncDao().outboxSize())
             assertEquals(DeliveryStep.OK, DeliveryJournal.read(context).entries.first().step)
