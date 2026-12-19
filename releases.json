@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.0.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Выбор варианта напоминания\n\n- Если напоминание изменили и на телефоне, и на другом устройстве, обе кнопки показывают, что именно вы выбираете. На них видны действие или расписание каждого варианта.\n- При удалении по-прежнему доступны «Оставить здесь» и «Принять удаление». Выбор можно отложить кнопкой «Решить позже».\n\nУстанавливайте поверх предыдущей беты без удаления приложения. Формат данных и правила обмена не изменились.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.2/PocketHub-1.0.0-beta.2.apk",
+          "size": 15321243,
+          "digest": "sha256:c2606d8310ce9c5bab0067168c6d3fbcf2c6dd5fd757652420a93e410c4e779c"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.0.0-beta.1",
       "draft": false,
       "prerelease": true,
