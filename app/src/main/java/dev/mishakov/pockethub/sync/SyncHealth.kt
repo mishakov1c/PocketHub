@@ -1,5 +1,8 @@
 package dev.mishakov.pockethub.sync
 
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
 import android.content.Context
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
@@ -71,6 +74,11 @@ internal object SyncHealth {
                 else -> "SYNC_JOB_$name id=$jobId"
             }
             ReminderDiagnostics.record(context, event)
+            val source = jobId?.let { DeliverySource.reminderJob(it) } ?: DeliverySource.FOREGROUND
+            when (name) {
+                "JOINED" -> DeliveryJournal.record(context, source, DeliveryStep.JOINED)
+                "WINDOW_FRESH" -> DeliveryJournal.record(context, source, DeliveryStep.FRESH)
+            }
         }
         val dao = database.syncDao()
         return gate.automatic(
@@ -99,6 +107,12 @@ internal object SyncHealth {
 
     private suspend fun track(context: Context, source: String, block: suspend () -> SyncPassResult): SyncPassResult {
         val prefs = prefs(context)
+        val origin = when (source) {
+            "foreground" -> DeliverySource.FOREGROUND
+            "manual", "first" -> DeliverySource.MANUAL
+            else -> DeliverySource.reminderJob(source.removePrefix("job-").toIntOrNull() ?: -1)
+        }
+        DeliveryJournal.record(context, origin, DeliveryStep.EXCHANGE)
         running = true
         try {
             prefs.edit().putString(STATUS, "Обмен…").apply()
@@ -114,13 +128,21 @@ internal object SyncHealth {
                 if (source.startsWith("job-")) update.putLong(BACKGROUND_OK, completedAt)
             }
             update.apply()
+            val outcome = when {
+                result.conflicts > 0 -> DeliveryStep.CONFLICT
+                result.morePending -> DeliveryStep.PARTIAL
+                else -> DeliveryStep.OK
+            }
+            DeliveryJournal.record(context, origin, outcome, count = result.applied)
             ReminderDiagnostics.record(context, "SYNC_OK source=$source applied=${result.applied} uploaded=${result.uploaded} pending=${result.morePending}")
             return result
         } catch (cancelled: CancellationException) {
+            DeliveryJournal.record(context, origin, DeliveryStep.CANCEL)
             prefs.edit().putString(STATUS, "Обмен прерван").apply()
             ReminderDiagnostics.record(context, "SYNC_CANCEL source=$source")
             throw cancelled
         } catch (error: Exception) {
+            DeliveryJournal.record(context, origin, DeliveryStep.failure(error))
             failed(context, error)
             throw error
         } finally { running = false }

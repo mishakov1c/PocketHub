@@ -17,7 +17,7 @@ import java.time.LocalDateTime
 import java.util.Locale
 
 object ReminderNotifications {
-    private const val CHANNEL_ID = "pockethub_reminders_v1"
+    internal const val CHANNEL_ID = "pockethub_reminders_v1"
     private const val EXTRA_OCCURRENCE = "dev.mishakov.pockethub.OCCURRENCE"
     const val EXTRA_SERIES_ID = "dev.mishakov.pockethub.SERIES_ID"
     const val EXTRA_OCCURRENCE_SLOTS = "dev.mishakov.pockethub.OCCURRENCE_SLOTS"
@@ -67,6 +67,7 @@ object ReminderNotifications {
                     it.notification.extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS) == originalSlots
             }
         ) {
+            DeliveryJournal.record(context, DeliverySource.delivery(delivery.source), DeliveryStep.VISIBLE)
             ReminderDiagnostics.record(context, "NOTIFY_ALREADY_VISIBLE id=${item.id} slot=$slot")
             return
         }
@@ -128,6 +129,8 @@ object ReminderNotifications {
         val notification = builder.build()
         ReminderDiagnostics.record(context, "NOTIFY_REQUEST id=${item.id} slot=$slot channel=$CHANNEL_ID")
         manager.notify(tag, 0, notification)
+        DeliveryJournal.record(context, DeliverySource.delivery(delivery.source), DeliveryStep.POST,
+            delivery.effectiveLocal.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
         ReminderDiagnostics.record(context, "NOTIFY_RETURNED id=${item.id} slot=$slot")
     }
 

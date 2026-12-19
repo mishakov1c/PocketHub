@@ -5,6 +5,9 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
 import android.content.Context
 import android.os.Build
 import dev.mishakov.pockethub.data.ReminderDatabase
@@ -19,7 +22,11 @@ class ReminderSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val context = applicationContext
         val id = params.jobId
-        if (!mayRun(context, id)) return false
+        DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.START)
+        if (!mayRun(context, id)) {
+            DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.UNBOUND)
+            return false
+        }
         val signal = conflictSignal()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var retry = false
@@ -49,6 +56,7 @@ class ReminderSyncJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        DeliveryJournal.record(this, DeliverySource.reminderJob(params.jobId), DeliveryStep.STOP)
         running.remove(params.jobId)?.cancel()
         val reason = if (Build.VERSION.SDK_INT >= 31) params.stopReason else -1
         val retry = mayRun(applicationContext, params.jobId)
@@ -103,10 +111,12 @@ class ReminderSyncJob : JobService() {
             ReminderDiagnostics.recordState(context, "SYNC_JOB_START id=$id window=$opportunity")
             SyncJobDiagnostics.record(context, id)
             if (!cloud.connected()) {
+                DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.UNBOUND)
                 ReminderDiagnostics.record(context, "SYNC_JOB_UNBOUND id=$id")
                 return false
             }
             if (!cloud.configured()) {
+                DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.CONFIG)
                 ReminderDiagnostics.record(context, "SYNC_JOB_CONFIG_UNAVAILABLE id=$id")
                 return SyncHealth.enabled(context)
             }
@@ -193,6 +203,7 @@ class ReminderSyncJob : JobService() {
                 ReminderDiagnostics.record(context, "SYNC_JOB_SCHEDULED id=$id")
                 true
             } catch (error: Exception) {
+                DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.REJECTED)
                 ReminderDiagnostics.record(context, "SYNC_JOB_REJECTED id=$id type=${error.javaClass.simpleName}")
                 SyncHealth.failed(context, error)
                 false

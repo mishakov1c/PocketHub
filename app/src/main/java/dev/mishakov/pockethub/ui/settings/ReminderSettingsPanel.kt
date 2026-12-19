@@ -63,7 +63,7 @@ internal fun ReminderSettingsPanel(scheduler: ReminderScheduler, permissionRevis
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { diagnostics = true }, modifier = Modifier.testTag("settings-notification-diagnostics")) {
-                Text("Диагностика уведомлений")
+                Text("Диагностика уведомлений и списков")
             }
         }
     }

@@ -60,7 +60,9 @@ internal object SyncPanelTestHooks {
 }
 
 @Composable
-internal fun SyncPanel() {
+internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderScheduler) {
+    var showDelivery by remember { mutableStateOf(false) }
+    if (showDelivery) dev.mishakov.pockethub.ui.ReminderDiagnosticsDialog(scheduler) { showDelivery = false }
     val context = LocalContext.current
     val database = remember(context) { ReminderDatabase.getInstance(context) }
     val source = remember(context) { AndroidSyncConfigSource(context) }
@@ -314,6 +316,9 @@ internal fun SyncPanel() {
             val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
             Text("Запуск задания Android: $background\nУспешный обмен заданием: $backgroundOk",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sync-background-times"))
+            TextButton(onClick = { showDelivery = true }, modifier = Modifier.testTag("sync-delivery-report")) {
+                Text("Напоминания и списки · журнал")
+            }
             if (errors.isNotBlank()) {
                 Text("Последние ошибки", style = MaterialTheme.typography.titleSmall)
                 Text(errors, style = MaterialTheme.typography.bodySmall)

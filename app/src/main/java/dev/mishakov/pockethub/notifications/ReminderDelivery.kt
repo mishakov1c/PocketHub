@@ -13,5 +13,6 @@ data class ReminderDelivery(
     val plannedSlot: LocalDateTime?,
     val exceptionIds: List<String>,
     val skipHasChoice: Boolean,
-    val snoozeIntervals: List<Int> = emptyList()
+    val snoozeIntervals: List<Int> = emptyList(),
+    val source: String = "unspecified"
 )

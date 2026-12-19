@@ -58,6 +58,9 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncOutboxEntity>
 
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    suspend fun outboxSize(): Long
+
     @Query("SELECT * FROM sync_outbox WHERE deviceId = :device AND counter > :after ORDER BY counter")
     suspend fun pendingAfter(device: String, after: Long): List<SyncOutboxEntity>
 

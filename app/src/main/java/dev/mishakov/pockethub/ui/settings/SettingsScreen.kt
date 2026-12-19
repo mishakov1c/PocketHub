@@ -108,7 +108,7 @@ internal fun SettingsScreen(
                     when (section) {
                         null -> SettingsMenu { section = it }
                         SettingsSection.REMINDERS -> ReminderSettingsPanel(scheduler, permissionRevision)
-                        SettingsSection.SYNC -> SyncPanel()
+                        SettingsSection.SYNC -> SyncPanel(scheduler)
                         SettingsSection.TIMERS -> TimerSettings(timersEnabled, activeTimerCount, onTimersEnabledChange)
                         SettingsSection.WORKOUT -> WorkoutSettings()
                         SettingsSection.WALLET -> WalletSettings()

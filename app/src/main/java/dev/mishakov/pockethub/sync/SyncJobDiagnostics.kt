@@ -72,7 +72,7 @@ internal object SyncJobDiagnostics {
     private fun labels(values: IntArray) =
         values.joinToString(",", limit = 6, transform = ::label).ifEmpty { "none" }
 
-    private fun label(reason: Int) = when (reason) {
+    internal fun label(reason: Int) = when (reason) {
         JobScheduler.PENDING_JOB_REASON_APP -> "app"
         JobScheduler.PENDING_JOB_REASON_APP_STANDBY -> "standby"
         JobScheduler.PENDING_JOB_REASON_BACKGROUND_RESTRICTION -> "background-restricted"

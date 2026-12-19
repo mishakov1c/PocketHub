@@ -15,6 +15,10 @@ import kotlinx.coroutines.launch
 
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == DiagnosticAlarm.ACTION) {
+            DiagnosticAlarm.receive(context, intent)
+            return
+        }
         val validActions = setOf(
             ReminderScheduler.ACTION_ALARM,
             Intent.ACTION_BOOT_COMPLETED,
@@ -26,6 +30,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         if (intent.action !in validActions) return
 
         val receivedAt = SystemClock.elapsedRealtime()
+        if (intent.action == ReminderScheduler.ACTION_ALARM)
+            DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.RECEIVE)
         ReminderDiagnostics.record(context, "RECEIVER_ENTER action=${intent.action}")
         ReminderDiagnostics.recordState(context, "RECEIVER_STATE")
         val pending = goAsync()
