@@ -1,6 +1,6 @@
 package dev.mishakov.pockethub.shopping
 
-import dev.mishakov.pockethub.notifications.DeliveryJournal
+import kotlinx.coroutines.currentCoroutineContext
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryStep
 import dev.mishakov.pockethub.notifications.DeliveryStage
@@ -116,19 +116,30 @@ internal class ShoppingCloud(
         disk.disableCloud()
     }
 
-    private class Attempt(var stage: DeliveryStage = DeliveryStage.CONNECTION)
+    private fun install(
+        before: ShoppingLocalState, result: ShoppingLocalState, pass: ShoppingPass
+    ): ShoppingLocalState {
+        val saved = disk.compareAndSet(before, result)
+        // merge() takes the union with all prior records, including our unacknowledged outbox.
+        // A read-back of our own upload confirms a record but does not add one.
+        val added = saved.history?.records.orEmpty().size - before.history?.records.orEmpty().size
+        if (added > 0) pass.event(DeliveryStep.APPLIED, DeliveryStage.MERGE, added)
+        return saved
+    }
 
-    // The stage belongs to one call, including when several callers wait for the same gate.
-    private suspend fun observed(block: suspend (Attempt) -> ShoppingLocalState): ShoppingLocalState = locked {
-        val attempt = Attempt()
-        diagnostics?.let { DeliveryJournal.record(it, origin, DeliveryStep.EXCHANGE) }
+    private suspend fun observed(block: suspend (ShoppingPass) -> ShoppingLocalState): ShoppingLocalState {
+        val job = currentCoroutineContext()[ShoppingPass]?.takeIf { it.source == origin }
+        val pass = job ?: ShoppingPass(diagnostics, origin)
+        // Background services own their final status, including failures outside this call.
         try {
-            val result = block(attempt)
-            val status = if (result.history?.active == true) DeliveryStep.OK else DeliveryStep.UNBOUND
-            diagnostics?.let { DeliveryJournal.record(it, origin, status) }
-            result
+            val result = locked {
+                pass.event(DeliveryStep.EXCHANGE, DeliveryStage.CONNECTION)
+                block(pass)
+            }
+            if (job == null) pass.finish(result, null)
+            return result
         } catch (error: Exception) {
-            diagnostics?.let { DeliveryJournal.record(it, origin, DeliveryStep.failure(error), stage = attempt.stage) }
+            if (job == null) pass.finish(null, error)
             throw error
         }
     }
@@ -151,17 +162,12 @@ internal class ShoppingCloud(
         val history = before.history
         if (history?.active != true) return@observed before
         val ep = connection(before)
-        attempt.stage = DeliveryStage.DOWNLOAD
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.DOWNLOAD)
         val (_, incoming) = inventory(ep, history)
-        attempt.stage = DeliveryStage.MERGE
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.MERGE)
         val result = merge(before, history, incoming)
         if (!ep.current()) throw ShoppingAccountChanged()
-        disk.compareAndSet(before, result).also {
-            val added = incoming.count { it.id !in history.confirmed }
-            if (added > 0) diagnostics?.let { app ->
-                DeliveryJournal.record(app, origin, DeliveryStep.APPLIED, count = added)
-            }
-        }
+        install(before, result, attempt)
     }
 
     suspend fun choose(entity: ShoppingEntity, heads: List<String>, field: ShoppingField, choice: String?, delete: Boolean? = null): ShoppingLocalState = observed { attempt ->
@@ -175,31 +181,31 @@ internal class ShoppingCloud(
         exchange(connection(saved), attempt)
     }
 
-    private suspend fun exchange(ep: ShoppingEndpoint, attempt: Attempt): ShoppingLocalState {
+    private suspend fun exchange(ep: ShoppingEndpoint, attempt: ShoppingPass): ShoppingLocalState {
         val before = disk.read()
         val h = requireNotNull(before.history)
         check(h.active && h.account == ep.account && h.spaceId == ep.space)
-        attempt.stage = DeliveryStage.DOWNLOAD
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.DOWNLOAD)
         val (_, incoming) = inventory(ep, h)
-        attempt.stage = DeliveryStage.MERGE
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.MERGE)
         val ready = merge(before, h, incoming)
         val journal = requireNotNull(ready.history)
         val pending = journal.records.filter { it.id !in journal.confirmed }
         if (!ep.current()) throw ShoppingAccountChanged()
-        disk.compareAndSet(before, ready)
+        install(before, ready, attempt)
         if (pending.isEmpty()) return ready
-        attempt.stage = DeliveryStage.UPLOAD
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.UPLOAD)
         ep.remote.prove(create = false)
         for (event in pending) {
             if (!ep.current()) throw ShoppingAccountChanged()
             ep.remote.upload(event.filename, event.json())
         }
-        attempt.stage = DeliveryStage.VERIFY
+        attempt.event(DeliveryStep.STAGE, DeliveryStage.VERIFY)
         val (_, after) = inventory(ep, journal)
         val result = merge(ready, journal, after)
         check(requireNotNull(result.history).confirmed.containsAll(pending.map { it.id }))
         if (!ep.current()) throw ShoppingAccountChanged()
-        return disk.compareAndSet(ready, result)
+        return install(ready, result, attempt)
     }
 }
 

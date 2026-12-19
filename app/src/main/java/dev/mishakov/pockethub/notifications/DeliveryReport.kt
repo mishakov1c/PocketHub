@@ -97,6 +97,8 @@ private fun systemState(context: Context) = buildList {
     add("Фоновая работа ограничена · ${restricted.answer()}")
     add("Энергосбережение · ${inspect { requireNotNull(power).isPowerSaveMode }.answer()}")
     add("Режим Doze · ${inspect { requireNotNull(power).isDeviceIdleMode }.answer()}")
+    add("Тепловые ограничения сейчас · ${DeliveryThermal.sample(context).title}")
+    add("Тепловой статус сам по себе не указывает причину остановки задачи.")
     add("Исключение из оптимизации батареи · ${exempt.answer()}")
     add("Использование приложения · ${bucket ?: UNKNOWN}")
     add("Есть активная сеть · ${inspect { context.getSystemService(ConnectivityManager::class.java).activeNetwork != null }.answer()}")
@@ -104,7 +106,7 @@ private fun systemState(context: Context) = buildList {
         add("Разрешите уведомления приложения и канала напоминаний.")
     if (exact == false) add("Без точных будильников сигнал может опоздать. Это разрешение не ускоряет загрузку данных.")
     if (restricted == true || exempt == false)
-        add("При задержках проверьте настройки батареи. На HyperOS проверьте режим «Без ограничений» и автозапуск.")
+        add("При задержках проверьте настройки батареи и автозапуск, если он доступен.")
     add("Ограничения производителя могут быть недоступны для проверки.")
 }.joinToString("\n")
 
@@ -125,7 +127,7 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
         val event = history.entries.firstOrNull { it.source in sources } ?: return "нет записи"
         val id = event.trace?.let { " · ID ${it.toString(16).padStart(8, '0')}" }.orEmpty()
         val note = when (event.step) {
-            DeliveryStep.START, DeliveryStep.EXCHANGE, DeliveryStep.STAGE -> " · завершение не подтверждено"
+            DeliveryStep.START, DeliveryStep.EXCHANGE, DeliveryStep.STAGE, DeliveryStep.APPLIED -> " · завершение не подтверждено"
             else -> ""
         }
         return "${event.result}${event.stage?.let { " · ${it.title}" }.orEmpty()}$note · ${deliveryTime(event.time)}$id"

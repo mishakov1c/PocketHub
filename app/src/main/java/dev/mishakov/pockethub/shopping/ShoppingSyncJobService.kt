@@ -8,6 +8,8 @@ import android.content.ComponentName
 import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStop
+import dev.mishakov.pockethub.notifications.DeliveryTrace
 import android.content.Context
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.sync.transport.SyncHttpStatusException
@@ -15,12 +17,10 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.io.IOException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 internal fun retryShoppingSync(error: Exception): Boolean = when (error) {
     is ShoppingConcurrentEdit -> true
@@ -33,6 +33,10 @@ internal fun retryShoppingSync(error: Exception): Boolean = when (error) {
 
 /** One persisted, network-constrained slot; job arguments never contain account data. */
 internal object ShoppingSyncScheduler {
+    private fun rejected(app: Context) {
+        DeliveryJournal.record(app, DeliverySource.LIST_SYNC, DeliveryStep.REJECTED, trace = DeliveryTrace.fresh())
+    }
+
     const val ID = 8521
     private var running = false
     private var dirty = false
@@ -48,10 +52,11 @@ internal object ShoppingSyncScheduler {
         val app = context.applicationContext
         if (!active(app, pendingOnly)) return
         if (running) { dirty = true; return }
-        val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
         try {
+            val scheduler = app.getSystemService(JobScheduler::class.java) ?: return rejected(app)
             if (scheduler.getPendingJob(ID) == null) schedule(app, scheduler)
         } catch (_: RuntimeException) {
+            rejected(app)
             // The durable outbox is not discarded if the OS rejects scheduling.
         }
     }
@@ -63,7 +68,7 @@ internal object ShoppingSyncScheduler {
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .build()
         if (scheduler.schedule(info) != JobScheduler.RESULT_SUCCESS)
-            DeliveryJournal.record(app, DeliverySource.LIST_SYNC, DeliveryStep.REJECTED)
+            rejected(app)
     }
 
     @Synchronized fun started() { running = true; dirty = false }
@@ -77,8 +82,10 @@ internal object ShoppingSyncScheduler {
         dirty = false
         finishPlatform(retry)
         if (again && !retry && active(context, pendingOnly = false)) {
-            try { context.getSystemService(JobScheduler::class.java)?.let { schedule(context, it) } }
-            catch (_: RuntimeException) { /* retain the outbox */ }
+            try {
+                val scheduler = context.getSystemService(JobScheduler::class.java) ?: return rejected(context)
+                schedule(context, scheduler)
+            } catch (_: RuntimeException) { rejected(context) }
         }
     }
 
@@ -91,29 +98,29 @@ internal object ShoppingSyncScheduler {
 
 class ShoppingSyncJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var worker: Job? = null
+    private val runner by lazy { ShoppingJobRunner(applicationContext, DeliverySource.LIST_SYNC, scope) }
+
     override fun onStartJob(params: JobParameters): Boolean {
-        DeliveryJournal.record(this, DeliverySource.LIST_SYNC, DeliveryStep.START)
-        worker?.cancel()
         ShoppingSyncScheduler.started()
-        worker = scope.launch {
-            val retry = try {
-                val disk = ShoppingLocal(applicationContext)
-                shoppingCloud(applicationContext, disk, DeliverySource.LIST_SYNC).sync()
-                false
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { retryShoppingSync(error) }
+        runner.start(work = {
+            val app = applicationContext
+            shoppingCloud(app, ShoppingLocal(app), DeliverySource.LIST_SYNC).sync()
+        }) { error ->
+            val retry = error != null && retryShoppingSync(error)
             ShoppingSyncScheduler.finished(applicationContext, retry) { jobFinished(params, it) }
-            worker = null
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        DeliveryJournal.record(this, DeliverySource.LIST_SYNC, DeliveryStep.STOP)
-        worker?.cancel()
-        worker = null
+        runner.cancel(DeliveryStop.read(params))
         ShoppingSyncScheduler.stopped()
         return PocketHubModule.isEnabled(applicationContext, PocketHubModule.SHOPPING)
+    }
+
+    override fun onDestroy() {
+        if (runner.cancel()) ShoppingSyncScheduler.stopped()
+        scope.cancel()
+        super.onDestroy()
     }
 }

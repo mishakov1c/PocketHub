@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.PowerManager
 import android.content.Intent
 import android.content.SharedPreferences
 import dev.mishakov.pockethub.sync.SyncHealth
@@ -164,6 +165,43 @@ class DeliveryJournalTest {
         assertTrue(snapshot.summary.contains(reason.title))
         assertTrue(snapshot.fullText.contains("ID 0000000b"))
         assertNull(DeliveryEntry.parse("1|PERIODIC|STOP|false|null|null|null|11|private text"))
+    }
+
+    @Test fun thermalStatusIsSampledIndependentlyFromTheAndroidStopReason() = runBlocking<Unit> {
+        val power = shadowOf(requireNotNull(app.getSystemService(PowerManager::class.java)))
+        power.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE)
+        val reason = DeliveryStop.from(android.app.job.JobParameters.STOP_REASON_DEVICE_STATE)
+        DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.STOP, trace = 78L, stop = reason)
+        power.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_NONE)
+        DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.CANCEL, trace = 78L)
+        val entries = DeliveryJournal.read(app).entries
+        assertEquals(listOf(DeliveryThermal.NONE, DeliveryThermal.SEVERE), entries.map { it.thermal })
+        assertTrue(entries.all { it.stop == DeliveryStop.DEVICE })
+        val report = deliveryReport(app).export()
+        assertTrue(report.summary.contains("Тепловые ограничения сейчас · нет"))
+        assertTrue(report.fullText.contains("Тепловые ограничения при событии: сильные"))
+        assertTrue(report.summary.contains(DeliveryStop.DEVICE.title))
+        assertFalse(report.fullText.contains("перегрев", ignoreCase = true))
+        assertFalse(report.fullText.contains("HyperOS", ignoreCase = true))
+    }
+
+    @Test fun thermalStatusIsTypedAndOldRecordsNeverAcquireANewMeasurement() {
+        assertEquals(DeliveryThermal.UNAVAILABLE, DeliveryThermal.read(28) { fail("old API"); 0 })
+        assertEquals(DeliveryThermal.UNKNOWN, DeliveryThermal.read(29) { null })
+        assertEquals(DeliveryThermal.UNKNOWN, DeliveryThermal.read(33) { Int.MAX_VALUE })
+        assertEquals(DeliveryThermal.UNKNOWN, DeliveryThermal.read(35) { throw SecurityException("private") })
+        assertEquals(DeliveryThermal.UNKNOWN, DeliveryThermal.read(35) { throw NoSuchMethodError() })
+        val levels = listOf(DeliveryThermal.NONE, DeliveryThermal.LIGHT, DeliveryThermal.MODERATE,
+            DeliveryThermal.SEVERE, DeliveryThermal.CRITICAL, DeliveryThermal.EMERGENCY, DeliveryThermal.SHUTDOWN)
+        levels.forEachIndexed { code, level -> assertEquals(level, DeliveryThermal.read(29) { code }) }
+        val raw = "1|LIST_SYNC|STOP|false|null|null|null"
+        for (line in listOf(raw, "$raw|11", "$raw|11|QUOTA")) {
+            val old = requireNotNull(DeliveryEntry.parse(line))
+            assertNull(old.thermal)
+            assertTrue(old.describe().contains("нет замера"))
+            assertEquals(old, DeliveryEntry.parse(old.encode()))
+        }
+        assertNull(DeliveryEntry.parse("$raw|11|QUOTA|private text"))
     }
 
     @Test fun diagnosticWriteFailureIsIsolated() {

@@ -8,17 +8,22 @@ import android.content.ComponentName
 import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStop
+import dev.mishakov.pockethub.notifications.DeliveryTrace
 import android.content.Context
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal object ShoppingPullScheduler {
+    private fun rejected(app: Context) {
+        DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.REJECTED, trace = DeliveryTrace.fresh())
+    }
+
     const val ID = 8522
 
     internal fun canKeep(context: Context): Boolean =
@@ -47,8 +52,8 @@ internal object ShoppingPullScheduler {
     @Synchronized fun ensure(context: Context) {
         val app = context.applicationContext
         if (!ShoppingSyncScheduler.active(app, pendingOnly = false)) return
-        val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
         try {
+            val scheduler = app.getSystemService(JobScheduler::class.java) ?: return rejected(app)
             if (scheduler.getPendingJob(ID) != null) return
             val result = scheduler.schedule(JobInfo.Builder(ID, ComponentName(app, ShoppingPullJobService::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -56,9 +61,9 @@ internal object ShoppingPullScheduler {
                 .setPeriodic(15 * 60_000L)
                 .build())
             if (result != JobScheduler.RESULT_SUCCESS)
-                DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.REJECTED)
+                rejected(app)
         } catch (_: RuntimeException) {
-            DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.REJECTED)
+            rejected(app)
             // Foreground sync and the separate outgoing job remain available.
         }
     }
@@ -72,40 +77,32 @@ internal object ShoppingPullScheduler {
 /** Separate service and job ID: neither scheduler cancels the other's running work. */
 class ShoppingPullJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var worker: Job? = null
+    private val runner by lazy { ShoppingJobRunner(applicationContext, DeliverySource.LIST_PULL, scope) }
 
     override fun onStartJob(params: JobParameters): Boolean {
-        DeliveryJournal.record(this, DeliverySource.LIST_PULL, DeliveryStep.START)
-        worker?.cancel()
-        worker = scope.launch {
-            val cancel = withContext(Dispatchers.IO) {
-                val app = applicationContext
-                if (!ShoppingPullScheduler.canKeep(app)) {
-                    DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.UNBOUND)
-                    true
-                } else try {
-                    shoppingCloud(app, ShoppingLocal(app), DeliverySource.LIST_PULL).pull()
-                    false
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: ShoppingAccountChanged) {
-                    true
-                } catch (_: Exception) {
-                    // Do not turn a periodic wake into an aggressive retry loop.
-                    false
-                }
+        val app = applicationContext
+        var disconnected = false
+        runner.start(work = {
+            withContext(Dispatchers.IO) {
+                disconnected = !ShoppingPullScheduler.canKeep(app)
+                if (disconnected) null else shoppingCloud(app, ShoppingLocal(app), DeliverySource.LIST_PULL).pull()
             }
+        }) { error ->
+            // Do not turn a periodic wake into an aggressive retry loop.
             jobFinished(params, false)
-            if (cancel) ShoppingPullScheduler.cancel(applicationContext)
-            worker = null
+            if (disconnected || error is ShoppingAccountChanged) ShoppingPullScheduler.cancel(app)
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        DeliveryJournal.record(this, DeliverySource.LIST_PULL, DeliveryStep.STOP)
-        worker?.cancel()
-        worker = null
+        runner.cancel(DeliveryStop.read(params))
         return false
+    }
+
+    override fun onDestroy() {
+        runner.cancel()
+        scope.cancel()
+        super.onDestroy()
     }
 }

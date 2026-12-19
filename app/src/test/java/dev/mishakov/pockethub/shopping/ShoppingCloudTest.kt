@@ -4,6 +4,12 @@ import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryStep
 import dev.mishakov.pockethub.notifications.DeliveryStage
+import dev.mishakov.pockethub.notifications.DeliveryStop
+import dev.mishakov.pockethub.notifications.DeliveryTrace
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyFailure
 import kotlinx.coroutines.runBlocking
@@ -69,6 +75,10 @@ class ShoppingCloudTest {
         assertTrue(runCatching { pull.pull() }.isFailure)
         val failure = DeliveryJournal.read(app)
         assertEquals(DeliveryStage.DOWNLOAD, failure.entries.first().stage)
+        val failedTrace = failure.entries.filter { it.source == DeliverySource.LIST_PULL }
+        assertEquals(1, failedTrace.map { it.trace }.distinct().size)
+        assertEquals(DeliveryStep.EXCHANGE, failedTrace.last().step)
+        assertEquals(DeliveryStep.ERROR, failedTrace.first().step)
         assertEquals("нет записи", failure.last(DeliveryStep.OK, DeliverySource.LIST_PULL))
         assertNotEquals("нет записи", failure.last(DeliveryStep.OK, DeliverySource.LIST_UI))
         remote.offline = false
@@ -78,6 +88,96 @@ class ShoppingCloudTest {
         assertNotEquals("нет записи", after.last(DeliveryStep.OK, DeliverySource.LIST_PULL))
         assertEquals("нет записи", after.last(DeliveryStep.OK, DeliverySource.LIST_SYNC))
         assertFalse(after.entries.any { it.describe().contains("NEW_TITLE") || it.encode().contains(space) })
+    }
+
+    @Test fun pullAndSyncHaveDistinctTracesAndOnlyCountNewlyInstalledRecords() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        val remote = Remote()
+        val ep = ShoppingEndpoint(space, "a".repeat(64), remote)
+        // Two synthetic peers author one independent list each.
+        suspend fun authored(title: String): Map<String, String> {
+            val peer = local()
+            peer.mutate { it.copy(lists = listOf(ShoppingLocalList(title = title))) }
+            val cloud = ShoppingCloud(peer) { ep }
+            cloud.enable(cloud.preview())
+            return remote.docs.toMap().also { remote.docs.clear() }
+        }
+        val incoming = authored("private remote A")
+        val duringUpload = authored("private remote B")
+        val disk = local()
+        disk.mutate { it.copy(lists = listOf(ShoppingLocalList(title = "private local"))) }
+        val ui = ShoppingCloud(disk, diagnostics = app) { ep }
+        remote.failAfterUpload = true
+        assertTrue(runCatching { ui.enable(ui.preview()) }.isFailure)
+        assertEquals(1, disk.read().history!!.pending)
+        remote.failAfterUpload = false
+        remote.docs.putAll(incoming)
+        DeliveryJournal.clear(app)
+
+        suspend fun execute(source: DeliverySource) {
+            val runner = ShoppingJobRunner(app, source, this@runBlocking)
+            val cloud = ShoppingCloud(disk, diagnostics = app, origin = source) { ep }
+            val done = CompletableDeferred<Exception?>()
+            runner.start({
+                if (source == DeliverySource.LIST_PULL) cloud.pull() else cloud.sync()
+            }) { done.complete(it) }
+            assertNull(done.await())
+        }
+        execute(DeliverySource.LIST_PULL)
+        assertEquals(0, disk.read().history!!.pending)
+        disk.mutate { it.copy(lists = it.lists + ShoppingLocalList(title = "private pending")) }
+        remote.afterUpload = { remote.docs.putAll(duringUpload) }
+        execute(DeliverySource.LIST_SYNC)
+        val rows = DeliveryJournal.read(app).entries.reversed()
+        assertEquals(2, rows.map { it.trace }.distinct().size)
+        for (source in listOf(DeliverySource.LIST_PULL, DeliverySource.LIST_SYNC)) {
+            val events = rows.filter { it.source == source }
+            assertNotNull(events.first().trace)
+            assertEquals(1, events.map { it.trace }.distinct().size)
+            assertEquals(DeliveryStep.START, events.first().step)
+            assertTrue(events.any { it.step == DeliveryStep.EXCHANGE })
+            assertEquals(1, events.single { it.step == DeliveryStep.APPLIED }.count)
+            assertEquals(DeliveryStep.OK, events.last().step)
+            assertTrue(events.none { "private" in it.describe() || space in it.encode() })
+        }
+        assertEquals(4, disk.read().lists.size)
+        assertEquals(0, disk.read().history!!.pending)
+    }
+
+    @Test fun stoppingOneJobAndReplacingTheOtherCannotFinishALaterRun() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        DeliveryJournal.clear(app)
+        val pull = ShoppingJobRunner(app, DeliverySource.LIST_PULL, this)
+        val sync = ShoppingJobRunner(app, DeliverySource.LIST_SYNC, this)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        pull.start({
+            val pass = requireNotNull(kotlin.coroutines.coroutineContext[ShoppingPass])
+            assertEquals(pass.trace, DeliveryTrace.current())
+            pass.event(DeliveryStep.STAGE, DeliveryStage.DOWNLOAD)
+            entered.complete(Unit)
+            withContext(NonCancellable) { release.await() }
+            pass.event(DeliveryStep.APPLIED, count = 99)
+            null
+        }) { fail("stopped worker finished") }
+        entered.await()
+        sync.start({ error("must not start") }) { fail("replaced worker finished") }
+        assertTrue(pull.cancel(DeliveryStop.QUOTA))
+        val done = CompletableDeferred<Exception?>()
+        sync.start({ throw java.io.IOException("private remote URL") }) { done.complete(it) }
+        release.complete(Unit)
+        assertTrue(done.await() is java.io.IOException)
+        yield()
+        val rows = DeliveryJournal.read(app).entries.reversed()
+        val groups = rows.groupBy { it.trace }.values.toList()
+        assertEquals(3, groups.size)
+        assertEquals(listOf(DeliveryStep.START, DeliveryStep.STAGE, DeliveryStep.STOP, DeliveryStep.CANCEL),
+            groups[0].map { it.step })
+        assertTrue(groups[0].takeLast(2).all { it.stop == DeliveryStop.QUOTA && it.stage == DeliveryStage.DOWNLOAD })
+        assertEquals(listOf(DeliveryStep.START, DeliveryStep.CANCEL), groups[1].map { it.step })
+        assertEquals(listOf(DeliveryStep.START, DeliveryStep.NETWORK), groups[2].map { it.step })
+        assertTrue(rows.filter { it.source == DeliverySource.LIST_SYNC }.all { it.stop == null })
+        assertTrue(rows.none { "private" in it.describe() })
     }
 
     @Test fun enrollmentNeverWritesBeforeConsentOrWithUnsafeProvider() = runBlocking {

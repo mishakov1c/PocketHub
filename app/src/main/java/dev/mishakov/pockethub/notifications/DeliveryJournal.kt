@@ -2,7 +2,9 @@ package dev.mishakov.pockethub.notifications
 
 import android.app.job.JobParameters
 import android.content.Context
+import android.os.Build
 import android.os.PowerManager
+import java.util.concurrent.atomic.AtomicLong
 import dev.mishakov.pockethub.shopping.ShoppingAccountChanged
 import dev.mishakov.pockethub.shopping.ShoppingConcurrentEdit
 import dev.mishakov.pockethub.shopping.ShoppingNotConnected
@@ -20,7 +22,9 @@ import java.util.concurrent.ThreadLocalRandom
 internal object DeliveryTrace {
     const val EXTRA = "delivery_trace"
     private val active = ThreadLocal<Long>()
-    fun fresh() = ThreadLocalRandom.current().nextLong(1L, 0x100000000L)
+    // A random starting point per process and a non-repeating sequence within the 32-bit log format.
+    private val sequence = AtomicLong(ThreadLocalRandom.current().nextLong(1L, 0x100000000L))
+    fun fresh(): Long = sequence.getAndUpdate { if (it >= 0xffffffffL) 1L else it + 1L }
     fun current() = active.get() ?: fresh()
     fun context(id: Long) = active.asContextElement(id)
 }
@@ -91,6 +95,13 @@ internal enum class DeliveryStop(val title: String) {
     LAUNCH("изменилось ожидаемое время запуска приложения");
 
     companion object {
+        fun read(params: JobParameters): DeliveryStop {
+            if (Build.VERSION.SDK_INT < 31) return UNAVAILABLE
+            return try { from(params.stopReason) }
+            catch (_: RuntimeException) { UNKNOWN }
+            catch (_: LinkageError) { UNKNOWN }
+        }
+
         fun from(reason: Int?) = when (reason) {
             null -> UNAVAILABLE
             JobParameters.STOP_REASON_QUOTA -> QUOTA
@@ -113,6 +124,37 @@ internal enum class DeliveryStop(val title: String) {
     }
 }
 
+/** A contemporaneous observation, independent of the reason supplied by JobScheduler. */
+internal enum class DeliveryThermal(val title: String) {
+    UNAVAILABLE("недоступно до Android 10"), UNKNOWN("неизвестно"),
+    NONE("нет"), LIGHT("лёгкие"), MODERATE("умеренные"), SEVERE("сильные"),
+    CRITICAL("критические"), EMERGENCY("аварийный режим"), SHUTDOWN("порог отключения");
+
+    companion object {
+        fun sample(context: Context): DeliveryThermal = read(Build.VERSION.SDK_INT) {
+            val power = context.getSystemService(PowerManager::class.java)
+            if (Build.VERSION.SDK_INT >= 29) power?.currentThermalStatus else null
+        }
+
+        internal fun read(sdk: Int, status: () -> Int?): DeliveryThermal {
+            if (sdk < 29) return UNAVAILABLE
+            return try {
+                when (status()) {
+                    PowerManager.THERMAL_STATUS_NONE -> NONE
+                    PowerManager.THERMAL_STATUS_LIGHT -> LIGHT
+                    PowerManager.THERMAL_STATUS_MODERATE -> MODERATE
+                    PowerManager.THERMAL_STATUS_SEVERE -> SEVERE
+                    PowerManager.THERMAL_STATUS_CRITICAL -> CRITICAL
+                    PowerManager.THERMAL_STATUS_EMERGENCY -> EMERGENCY
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> SHUTDOWN
+                    else -> UNKNOWN
+                }
+            } catch (_: RuntimeException) { UNKNOWN }
+              catch (_: LinkageError) { UNKNOWN }
+        }
+    }
+}
+
 internal enum class DeliveryStage(val title: String) {
     CONNECTION("подключение"), DOWNLOAD("чтение облака"), MERGE("применение"),
     QUEUE("очередь отправки"), UPLOAD("запись в облако"), VERIFY("проверка записи"), NOTIFICATION("уведомление")
@@ -130,9 +172,10 @@ internal data class DeliveryEntry(
     val count: Int? = null,
     val stage: DeliveryStage? = null,
     val trace: Long? = null,
-    val stop: DeliveryStop? = null
+    val stop: DeliveryStop? = null,
+    val thermal: DeliveryThermal? = null
 ) {
-    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace, stop?.name).joinToString("|")
+    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace, stop?.name, thermal?.name).joinToString("|")
 
     val result: String get() = step.title + stop?.let { " · ${it.title}" }.orEmpty()
 
@@ -145,20 +188,22 @@ internal data class DeliveryEntry(
             append(" · срок ${deliveryTime(it)}")
             if (step == DeliveryStep.POST || step == DeliveryStep.RECEIVE) append(" · отклонение ${time - it} мс")
         }
+        append(" · Тепловые ограничения при событии: ${thermal?.title ?: "нет замера"}")
         append(" · Doze ${when (idle) { true -> "вкл."; false -> "выкл."; null -> "неизвестно" }}")
     }
 
     companion object {
         fun parse(line: String): DeliveryEntry? = try {
             val fields = line.split('|')
-            require(fields.size in 7..9)
+            require(fields.size in 7..10)
             val id = fields.getOrNull(7)?.takeUnless { it == "null" }?.let {
                 it.toLong().also { number -> require(number in 1L..0xffffffffL) }
             }
             DeliveryEntry(fields[0].toLong(), DeliverySource.valueOf(fields[1]), DeliveryStep.valueOf(fields[2]),
                 fields[3].toBooleanStrictOrNull(), fields[4].toLongOrNull(), fields[5].toIntOrNull(),
                 fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) }, id,
-                fields.getOrNull(8)?.takeUnless { it == "null" }?.let { DeliveryStop.valueOf(it) })
+                fields.getOrNull(8)?.takeUnless { it == "null" }?.let { DeliveryStop.valueOf(it) },
+                fields.getOrNull(9)?.takeUnless { it == "null" }?.let { DeliveryThermal.valueOf(it) })
         } catch (_: IllegalArgumentException) { null }
     }
 }
@@ -195,7 +240,7 @@ internal object DeliveryJournal {
                 }?.stop
                 else -> null
             }
-            val entry = DeliveryEntry(now, source, step, idle, due, count, stage, trace, cause)
+            val entry = DeliveryEntry(now, source, step, idle, due, count, stage, trace, cause, DeliveryThermal.sample(context))
             val update = store.edit().putString("events", (sequenceOf(entry.encode()) + rows).joinToString("\n"))
             if (step == DeliveryStep.START || step == DeliveryStep.OK)
                 update.putLong("${source.name}_${step.name}", entry.time)
