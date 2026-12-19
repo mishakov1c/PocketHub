@@ -15,7 +15,10 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.job.JobScheduler
 import android.content.Intent
+import android.os.BatteryManager
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -170,14 +173,47 @@ class SyncLabExactReminderNotificationTest {
         fun evidence(value: String) {
             instrumentation.sendStatus(2, Bundle().apply { putString("stream", "\n$value\n") })
         }
+        val profile = InstrumentationRegistry.getArguments().getString("powerProfile")
+        require(profile == "saver" || profile == "control")
+        val saver = profile == "saver"
+        val power = context.getSystemService(PowerManager::class.java)
+        val battery = context.getSystemService(BatteryManager::class.java)
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)
+        ).bufferedReader().use { it.readText().trim() }
+        assertEquals("1", shell("getprop ro.kernel.qemu"))
+        assertEquals(35, android.os.Build.VERSION.SDK_INT)
+        assertFalse(power.isPowerSaveMode)
+        fun matches() = !battery.isCharging && !power.isInteractive && power.isPowerSaveMode == saver
+        fun sample(phase: String) {
+            val valid = matches()
+            if (!valid || phase != "waiting") {
+                evidence("SYNC_LAB_POWER profile=$profile phase=$phase elapsed_ms=" + SystemClock.elapsedRealtime() +
+                    " charging=" + battery.isCharging + " interactive=" + power.isInteractive +
+                    " saver=" + power.isPowerSaveMode + " idle=" + power.isDeviceIdleMode +
+                    " exempt=" + power.isIgnoringBatteryOptimizations(context.packageName))
+            }
+            assertTrue("Requested power profile not observed at $phase", valid)
+        }
         try {
+            shell("dumpsys battery unplug")
+            shell("dumpsys battery set level 60")
+            shell("cmd power set-mode " + if (saver) "1" else "0")
+            shell("input keyevent KEYCODE_SLEEP")
+            val settle = SystemClock.elapsedRealtime() + 15_000L
+            while (!matches() && SystemClock.elapsedRealtime() < settle) delay(250)
+            sample("before_enqueue")
             // Real enqueue only, not onStartJob(), runPass(), dispatch,
-            // cmd jobscheduler run, foreground sync, or device overrides.
+            // cmd jobscheduler run, foreground sync, or scheduler overrides.
             ReminderSyncJob.schedulePending(context)
             assertEquals(context.packageName, scheduler.getPendingJob(id)?.service?.packageName)
             val deadline = SystemClock.elapsedRealtime() + 150_000L
             while ((prefs.getLong(SyncHealth.BACKGROUND_OK, 0L) <= baseline || events().none { stage(it) == 5 }) &&
-                SystemClock.elapsedRealtime() < deadline) delay(500)
+                SystemClock.elapsedRealtime() < deadline) {
+                delay(500)
+                sample("waiting")
+            }
+            sample("job_check")
             val trace = events()
             val found = trace.map(::stage).filter { it >= 0 }.distinct()
             val elapsed = Regex(" elapsed=([0-9]+) ")
@@ -217,7 +253,10 @@ class SyncLabExactReminderNotificationTest {
             fun current() = notifications.activeNotifications.singleOrNull {
                 it.packageName == context.packageName && it.tag == tag && it.id == 0
             }
-            while (current() == null && SystemClock.elapsedRealtime() < notifyDeadline) delay(500)
+            while (current() == null && SystemClock.elapsedRealtime() < notifyDeadline) {
+                delay(500)
+                sample("waiting")
+            }
             val published = current()
             val alarmReceived = events().any { it.contains(" RECEIVER_ENTER action=" + ReminderScheduler.ACTION_ALARM) }
             if (published == null) throw AssertionError(
@@ -229,11 +268,22 @@ class SyncLabExactReminderNotificationTest {
             fun postedTrace() = events().any { it.contains(" NOTIFY_RETURNED id=" + row.id + " slot=" + row.dueLocal) }
             while (!postedTrace() && SystemClock.elapsedRealtime() < traceDeadline) delay(100)
             assertTrue("No scoped app post receipt after actual receiver.", postedTrace())
+            // Leave a short observation window for immediate double delivery.
+            repeat(10) { delay(500); sample("waiting") }
+            sample("published")
+            assertEquals(1, database.reminderDao().getAllForBackup().size)
+            assertEquals(1, notifications.activeNotifications.count { it.tag == tag })
+            assertEquals(1, events().count { it.contains(" NOTIFY_RETURNED id=" + row.id + " slot=" + row.dueLocal) })
+            assertFalse(events().any { it.contains(" SYNC_FOREGROUND_") || it.contains(" SYNC_START source=manual") })
+            evidence("SYNC_LAB_SINGLE_POST rows=1 active=1 posts=1")
             evidence("SYNC_LAB_EXACT_NOTIFICATION_PASS job=8411 receiver=true os_active=true notification_id=0 delay_ms=" +
                 (published.postTime - epoch))
             notifications.cancel(tag, 0)
 
         } finally {
+            shell("cmd power set-mode 0")
+            shell("dumpsys battery reset")
+            shell("input keyevent KEYCODE_WAKEUP")
             scheduler.cancel(id)
             pendingAlarm()?.let { alarmManager.cancel(it); it.cancel() }
         }

@@ -1,13 +1,17 @@
 name: PocketHub Sync Lab Android exact alarm notification
 on:
   push:
-    branches: [test/pockethub-sync-lab-exact-notification]
+    branches: [test/pockethub-sync-lab-exact-notification, codex/pockethub-reminder-power]
 permissions:
   contents: read
 jobs:
   lab-isolation:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [control, saver]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -43,13 +47,12 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
-          script: bash tools/test_sync_lab_emulator.sh
+          script: bash tools/test_sync_lab_emulator.sh ${{ matrix.profile }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: pockethub-sync-lab-emulator-only
+          name: pockethub-sync-lab-${{ matrix.profile }}
           if-no-files-found: error
           path: |
-            app/build/outputs/apk/syncLab/*.apk
             build/sync-lab-evidence.txt
             build/sync-lab-ca-checksum.txt
