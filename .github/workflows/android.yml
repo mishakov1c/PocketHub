@@ -81,10 +81,15 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          required = {"ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
+          required = {"DeliveryJournalTest": 6, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
                       "WorkoutStoreTest": 10, "WorkoutCloudTest": 20}
           cases = [case for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
                    for case in ET.parse(p).iter("testcase")]
+          for name in ("diagnosticsDoNotAcknowledgePendingListEditsOrConfuseFailedReadsWithSuccess",
+                       "failedReminderReadReportsItsStageAndRetainsTheQueue"):
+              assert any(c.get("name") == name and not any(c.find(k) is not None
+                         for k in ("failure", "error", "skipped")) for c in cases), name
+              print(f"{name} passed")
           for suite, minimum in required.items():
               group = [case for case in cases if case.get("classname", "").endswith("." + suite)]
               assert len(group) >= minimum and not any(c.find(k) is not None for c in group for k in ("failure", "error", "skipped")), (suite, len(group))
@@ -242,6 +247,7 @@ jobs:
               ("WorkoutJournalUiTest", "explicitStandardAndReviewedAliasSurviveWithoutRewritingWorkouts"),
               ("WorkoutJournalUiTest", "optInRecordRecreateCopyEditDeleteAndReenableWithHistory"),
               ("WorkoutJournalUiTest", "removesMiddleSetCompactsAndCancelsWithoutSaving"),
+              ("ReminderOccurrenceUiTest", "deliveryDiagnosticsOpenAndSwitchViewsWithoutRunningATest"),
               ("PocketHubUiTest", "reminderListPlacesDeliveredUnclosedBeforeUpcoming"),
               ("PocketHubUiTest", "optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake"),
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),

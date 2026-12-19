@@ -119,15 +119,22 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
         requireNotNull(lists).history?.active == true }
     val periodic = arrayOf(DeliverySource.PERIODIC, DeliverySource.PENDING, DeliverySource.FOLLOW_UP)
     fun last(step: DeliveryStep, vararg sources: DeliverySource) = history?.last(step, *sources) ?: UNKNOWN
+    fun latest(vararg sources: DeliverySource): String {
+        if (history == null) return UNKNOWN
+        val event = history.entries.firstOrNull { it.source in sources } ?: return "нет записи"
+        return "${event.step.title}${event.stage?.let { " · ${it.title}" }.orEmpty()} · ${deliveryTime(event.time)}"
+    }
     val sections = buildList<Pair<String, String>> {
         add("Личные списки" to listOf(
             "Обмен включён · ${active.answer()}",
             "В очереди · ${if (lists == null) UNKNOWN else lists.history?.pending ?: 0}",
             "Загрузка №8522 · ${job(context, ShoppingPullScheduler.ID)}",
             "Запуск · ${last(DeliveryStep.START, DeliverySource.LIST_PULL)}",
+            "Последнее событие №8522 · ${latest(DeliverySource.LIST_PULL)}",
             "Успешная загрузка · ${last(DeliveryStep.OK, DeliverySource.LIST_PULL)}",
             "Обмен №8521 · ${job(context, ShoppingSyncScheduler.ID)}",
             "Запуск · ${last(DeliveryStep.START, DeliverySource.LIST_SYNC)}",
+            "Последнее событие №8521 · ${latest(DeliverySource.LIST_SYNC)}",
             "Успешный обмен №8521 · ${last(DeliveryStep.OK, DeliverySource.LIST_SYNC)}",
             "Последний успех в приложении · ${last(DeliveryStep.OK, DeliverySource.LIST_UI)}"
         ).joinToString("\n"))
@@ -136,6 +143,7 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
             "Автообмен · ${inspect { SyncHealth.enabled(context) }.answer()}",
             "В очереди · ${pending ?: UNKNOWN}",
             "Задача №8410 · ${job(context, ReminderSyncJob.PERIODIC)}",
+            "Последнее событие в фоне · ${latest(*periodic)}",
             "Последний фоновый запуск · ${last(DeliveryStep.START, *periodic)}",
             "Успех в фоне · ${last(DeliveryStep.OK, *periodic)}",
             "Успех в приложении · ${last(DeliveryStep.OK, DeliverySource.FOREGROUND, DeliverySource.MANUAL)}",

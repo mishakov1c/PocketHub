@@ -94,6 +94,16 @@ class DeliveryJournalTest {
         assertFalse(ReminderDiagnostics.exportFile(app, report).readText().contains("secret-title"))
     }
 
+    @Test fun exportedCacheIsBoundedAndClearingDoesNotRemoveOtherFiles() {
+        val report = DeliveryReport(emptyList(), listOf("test")).export()
+        val copies = List(6) { ReminderDiagnostics.exportFile(app, report) }
+        assertEquals(4, copies.count { it.exists() })
+        val other = java.io.File(app.cacheDir, "diagnostics/other.txt").apply { writeText("keep") }
+        ReminderDiagnostics.clear(app)
+        assertTrue(copies.none { it.exists() })
+        assertEquals("keep", other.readText())
+    }
+
     @Test fun diagnosticWriteFailureIsIsolated() {
         val broken = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this

@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.notifications.DeliveryStage
 import androidx.room.withTransaction
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -155,6 +156,7 @@ internal class ReminderSyncEngine(
         // Validate the complete inventory before mutating records. Collapse
         // historical revisions to the latest per record so replay never produces
         // side effects from intermediate schedules.
+        currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.DOWNLOAD
         val all = transport.readAll()
         val byRevision = mutableMapOf<SyncRevision, SyncEnvelope>()
         for (envelope in all) {
@@ -179,6 +181,7 @@ internal class ReminderSyncEngine(
         expectedFirstSyncState: FirstSyncState? = null,
         spaceId: String? = null
     ): SyncAppliedBatch {
+        currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.MERGE
         val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
             .values.map { changes -> changes.winningEnvelope() }
@@ -196,6 +199,7 @@ internal class ReminderSyncEngine(
         currentCoroutineContext().ensureActive()
         return withContext(NonCancellable) {
             val batch = store.applyBatch(series, occurrences, expectedFirstSyncState, inventory, spaceId)
+            currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.NOTIFICATION
             onCommitted(batch) // also re-arms after an idempotent replay
             batch
         }
@@ -208,6 +212,8 @@ internal class ReminderSyncEngine(
         authorized: Set<SyncRevision>? = null
     ): SyncPassResult {
         val applied = applyInventory(inventory, expectedFirstSyncState, spaceId)
+        val progress = currentCoroutineContext()[ExchangeProgress]
+        progress?.stage = DeliveryStage.QUEUE
         currentCoroutineContext().ensureActive()
         fun mayUpload(row: SyncOutboxEntity) =
             authorized == null || SyncRevision(row.counter, row.deviceId) in authorized
@@ -221,7 +227,9 @@ internal class ReminderSyncEngine(
         val pending = if (unfiltered) dao.pending(uploadLimit)
             else dao.pending(Int.MAX_VALUE).filter { mayUpload(it) && !blocked(it) }.take(uploadLimit)
         for (row in pending) {
+            progress?.stage = DeliveryStage.UPLOAD
             transport.putImmutable(row.toEnvelope())
+            progress?.stage = DeliveryStage.QUEUE
             database.withTransaction {
                 dao.acknowledge(row.deviceId, row.counter)
                 dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey())?.let {

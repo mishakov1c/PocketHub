@@ -68,7 +68,7 @@ internal enum class DeliveryStep(val title: String) {
 
 internal enum class DeliveryStage(val title: String) {
     CONNECTION("подключение"), DOWNLOAD("чтение облака"), MERGE("применение"),
-    UPLOAD("запись в облако"), VERIFY("проверка записи"), NOTIFICATION("уведомление")
+    QUEUE("очередь отправки"), UPLOAD("запись в облако"), VERIFY("проверка записи"), NOTIFICATION("уведомление")
 }
 
 internal fun deliveryTime(ms: Long) = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
@@ -88,7 +88,7 @@ internal data class DeliveryEntry(
     fun describe() = buildString {
         append("${deliveryTime(time)} · ${source.title}\n${step.title}")
         stage?.let { append(" · ${it.title}") }
-        count?.let { append(" · изменений: $it") }
+        count?.let { append(" · изменений $it") }
         due?.let {
             append(" · срок ${deliveryTime(it)}")
             if (step == DeliveryStep.POST || step == DeliveryStep.RECEIVE) append(" · отклонение ${time - it} мс")

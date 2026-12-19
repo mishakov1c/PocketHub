@@ -1,5 +1,9 @@
 package dev.mishakov.pockethub.sync
 
+import dev.mishakov.pockethub.notifications.DeliveryStage
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import dev.mishakov.pockethub.notifications.DeliveryJournal
 import dev.mishakov.pockethub.notifications.DeliverySource
 import dev.mishakov.pockethub.notifications.DeliveryStep
@@ -14,6 +18,12 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+// Per-pass context follows IO switches. A waiting/joined job cannot inherit another pass's stage.
+internal class ExchangeProgress : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExchangeProgress>
+    var stage = DeliveryStage.CONNECTION
+}
 
 /** Local-only telemetry. No provider text, identifiers, URLs or reminder content. */
 internal object SyncHealth {
@@ -113,11 +123,12 @@ internal object SyncHealth {
             else -> DeliverySource.reminderJob(source.removePrefix("job-").toIntOrNull() ?: -1)
         }
         DeliveryJournal.record(context, origin, DeliveryStep.EXCHANGE)
+        val progress = ExchangeProgress()
         running = true
         try {
             prefs.edit().putString(STATUS, "Обмен…").apply()
             ReminderDiagnostics.record(context, "SYNC_START source=$source")
-            val result = block()
+            val result = withContext(progress) { block() }
             currentCoroutineContext().ensureActive()
             val status = if (result.conflicts > 0) "Конфликт действий: ${result.conflicts}. Местные изменения сохранены."
                 else if (result.morePending) "Остались неотправленные изменения" else "Успешно"
@@ -142,7 +153,7 @@ internal object SyncHealth {
             ReminderDiagnostics.record(context, "SYNC_CANCEL source=$source")
             throw cancelled
         } catch (error: Exception) {
-            DeliveryJournal.record(context, origin, DeliveryStep.failure(error))
+            DeliveryJournal.record(context, origin, DeliveryStep.failure(error), stage = progress.stage)
             failed(context, error)
             throw error
         } finally { running = false }

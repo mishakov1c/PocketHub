@@ -80,7 +80,7 @@ fun ReminderDiagnosticsDialog(scheduler: ReminderScheduler, onDismiss: () -> Uni
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
                 Text("Диагностика", style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { journal = !journal }, modifier = Modifier.testTag("delivery-toggle")) {
+                    TextButton(onClick = { journal = !journal; revision++ }, modifier = Modifier.testTag("delivery-toggle")) {
                         Text(if (journal) "Сводка" else "Журнал")
                     }
                     TextButton(enabled = !busy, onClick = { revision++ }) { Text("Обновить") }
