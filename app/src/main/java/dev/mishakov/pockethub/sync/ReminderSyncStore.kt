@@ -524,8 +524,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
             // valid locally; the series conflict carries the schedule
             // decision. Only a deleted series makes the action unusable.
             if (series == null) return@commitResolution ConflictOutcome.UNSUPPORTED
+            val current = occurrences.getById(recordId)
             val entity = decoded.copy(
-                deliveredLocal = occurrences.getById(recordId)?.deliveredLocal,
+                deliveredLocal = current?.deliveredLocal,
+                localAudit = current?.takeIf { it.copy(localAudit = null, deliveredLocal = null) == decoded }?.localAudit,
                 baseCounter = stored.remoteCounter,
                 baseDevice = stored.remoteDevice,
                 changedLocal = ReminderDates.formatStorage(LocalDateTime.now())
@@ -581,8 +583,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private fun sameDeliverableAction(localPayload: String, remotePayload: String, recordId: String): Boolean {
         val local = ReminderOccurrenceCodec.decode(recordId, localPayload)
         val remote = ReminderOccurrenceCodec.decode(recordId, remotePayload)
+        // Equal delivery time cannot erase an explicit move/snooze choice.
+        // Delivery-marker preservation is handled separately when applying a row.
         return local == remote || (local.stateValue()?.isDeliverable == true &&
-            remote.stateValue()?.isDeliverable == true && local.effectiveLocal == remote.effectiveLocal)
+            local.state == remote.state && local.effectiveLocal == remote.effectiveLocal)
     }
 
     private data class JournalRevision(val counter: Long, val deviceId: String, val payload: String?)

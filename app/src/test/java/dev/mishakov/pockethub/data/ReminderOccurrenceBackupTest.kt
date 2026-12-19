@@ -63,6 +63,33 @@ class ReminderOccurrenceBackupTest {
         }
     }
 
+    @Test fun skippedTimingHistorySurvivesBackupButNeverEntersTheSyncPayload() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val source = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
+        val target = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
+        try {
+            val edited = occurrence.copy(localAudit = OccurrenceTimingAudit.append(
+                occurrence, null, requireNotNull(occurrence.changedLocal)
+            ))
+            val skipped = edited.copy(state = OccurrenceState.SKIPPED.key, effectiveLocal = null, deliveredLocal = null)
+            source.reminderDao().save(item)
+            source.occurrenceDao().save(skipped)
+            val backup = PocketHubBackup(context, source).export().inputStream().use { PocketHubBackup.read(it) }
+            PocketHubBackup(context, target).restore(backup)
+            val restored = requireNotNull(target.occurrenceDao().getById(skipped.id))
+            assertEquals(skipped, restored)
+            assertEquals(occurrence.effectiveDateTime(), restored.knownDueTime())
+            val pending = target.syncDao().pending(10).single { it.collection == ReminderSyncCollections.OCCURRENCES }
+            val payload = requireNotNull(pending.payload)
+            assertTrue("localAudit" !in payload)
+            assertEquals(skipped.copy(localAudit = null),
+                dev.mishakov.pockethub.sync.ReminderOccurrenceCodec.decode(skipped.id, payload))
+        } finally {
+            target.close()
+            source.close()
+        }
+    }
+
     @Test fun legacyBackupWithoutOccurrencesIsStillReadable() {
         val legacy = JSONObject("""
             {

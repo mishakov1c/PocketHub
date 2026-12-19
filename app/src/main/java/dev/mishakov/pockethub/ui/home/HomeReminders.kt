@@ -26,6 +26,8 @@ import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDialogs
+import dev.mishakov.pockethub.ui.ReminderOccurrenceDetails
+import dev.mishakov.pockethub.ui.ReminderOccurrenceDetailsContent
 import dev.mishakov.pockethub.ui.ReminderSeriesActions
 import dev.mishakov.pockethub.ui.ReminderTimeLine
 import dev.mishakov.pockethub.ui.repeatLabel
@@ -36,19 +38,38 @@ import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal data class HomeSlot(val item: ReminderEntity, val slot: LocalDateTime, val time: LocalDateTime) {
+internal data class HomeSlot(
+    val item: ReminderEntity,
+    val slot: LocalDateTime,
+    val time: LocalDateTime,
+    val exception: ReminderOccurrenceEntity? = null
+) {
     val slots get() = listOf(ReminderDates.formatStorage(slot))
     val expected get() = ReminderDates.formatStorage(time)
     fun isDue(now: ZonedDateTime) = time.toLocalDate() == now.toLocalDate() && !time.atZone(now.zone).isAfter(now)
 
-    fun label(isToday: Boolean): String {
-        val shown = time.format(DateTimeFormatter.ofPattern(if (isToday) "HH:mm" else "dd.MM.yyyy · HH:mm"))
-        if (time == slot) return shown
-        val original = if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "dd.MM HH:mm"
-        return shown + " · было " + slot.format(DateTimeFormatter.ofPattern(original))
+    fun label(isToday: Boolean): String =
+        time.format(DateTimeFormatter.ofPattern(if (isToday) "HH:mm" else "dd.MM.yyyy · HH:mm"))
+
+    fun provenance(): String? {
+        val audit = exception?.let(OccurrenceTimingAudit::read)
+        if (time == slot && audit?.edits.isNullOrEmpty()) return null
+        val original = slot.format(DateTimeFormatter.ofPattern(
+            if (slot.toLocalDate() == time.toLocalDate()) "HH:mm" else "d MMMM, HH:mm",
+            Locale.forLanguageTag("ru-RU")
+        ))
+        // Only a recorded single transition can be described as "from" the original slot.
+        if (audit == null || audit.earlierUnknown || audit.reopened || audit.edits.size != 1)
+            return "Исходное время: $original"
+        return when (audit.edits.single().state) {
+            OccurrenceState.MOVED -> "Перенесено с $original"
+            OccurrenceState.SNOOZED -> "Отложено с $original"
+            else -> null
+        }
     }
 }
 
@@ -63,8 +84,9 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
     for (item in rows) {
         if (!item.explicitlyActive) continue
         val exceptions = bySeries[item.id].orEmpty()
+        val byId = exceptions.associateBy { it.id }
         val slots = item.remainingToday(now, exceptions, includeDelivered = true)
-            .map { HomeSlot(item, it.originalSlot, it.effectiveLocal) }.toMutableList()
+            .map { HomeSlot(item, it.originalSlot, it.effectiveLocal, byId[it.occurrenceId]) }.toMutableList()
         // Delivery alone is not completion. Keep the latest delivered slot
         // actionable until it is explicitly closed, moved or snoozed.
         val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
@@ -75,7 +97,7 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
         today += slots
         if (item.favorite) {
             val first = slots.minWithOrNull(order) ?: item.nextManageableTarget(now, exceptions)?.let {
-                HomeSlot(item, it.slot, it.effectiveLocal)
+                HomeSlot(item, it.slot, it.effectiveLocal, exceptions.firstOrNull { row -> row.originalDateTime() == it.slot })
             }
             if (first != null) favorites += first
         }
@@ -84,7 +106,10 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
     return HomeAgenda(today.sortedWith(order), favorites.sortedWith(order), done)
 }
 
-private data class HomeEntry(val item: ReminderEntity, val occurrence: HomeSlot? = null)
+private data class HomeEntry(
+    val item: ReminderEntity, val occurrence: HomeSlot? = null,
+    val closed: ReminderOccurrenceEntity? = null
+)
 
 @Composable
 internal fun HomeReminders(
@@ -109,17 +134,20 @@ internal fun HomeReminders(
         onDispose { context.unregisterReceiver(receiver) }
     }
     val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
+    fun lastKnownTime(action: ReminderOccurrenceEntity) =
+        action.knownDueTime() ?: action.originalDateTime()
+
     val closed = remember(rows, actions, now) {
         val byId = rows.associateBy { it.id }
         actions.mapNotNull { action ->
             val item = byId[action.seriesId] ?: return@mapNotNull null
-            val due = action.effectiveDateTime() ?: action.originalDateTime()
+            val due = lastKnownTime(action)
             if (action.stateValue()?.isDeliverable != false || due?.toLocalDate() != now.toLocalDate())
                 return@mapNotNull null
             item to action
         }.sortedWith(compareBy<Pair<ReminderEntity, ReminderOccurrenceEntity>>(
             { (_, action) -> action.stateValue() == OccurrenceState.COMPLETED },
-            { (_, action) -> action.effectiveLocal ?: action.originalSlot },
+            { (_, action) -> lastKnownTime(action) },
             { (item, _) -> item.id }, { (_, action) -> action.id }
         ))
     }
@@ -188,7 +216,7 @@ internal fun HomeReminders(
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     HomeActionLabel(
                         entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
-                        enabled, highlighted = row != null
+                        enabled, highlighted = row != null, provenance = row?.provenance()
                     ) { open(entry) }
                     if (row != null && isToday) {
                         if (row.isDue(now)) {
@@ -216,10 +244,11 @@ internal fun HomeReminders(
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         val label = if (action.stateValue() == OccurrenceState.COMPLETED) "Выполнено" else "Пропущено"
                         HomeActionLabel(
-                            item, (action.effectiveLocal ?: action.originalSlot).substring(11, 16) + " · " + label,
+                            item, lastKnownTime(action)?.format(DateTimeFormatter.ofPattern("HH:mm"))
+                                ?.let { "$it · $label" } ?: label,
                             "home-closed-actions-${action.id}", enabled, highlighted = false
-                        ) { open(HomeEntry(item)) }
-                        if (item.explicitlyActive) IconButton(enabled = enabled, onClick = { runAction {
+                        ) { open(HomeEntry(item, closed = action)) }
+                        if (item.explicitlyActive && action.knownDueTime() != null) IconButton(enabled = enabled, onClick = { runAction {
                             message = controller.restore(action).message
                         } }, modifier = Modifier.testTag("home-restore-${action.id}")) {
                             OutlineIcon(HubIcon.RESET, "Вернуть в дела: ${item.title}")
@@ -234,7 +263,7 @@ internal fun HomeReminders(
 
 @Composable
 private fun RowScope.HomeActionLabel(
-    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, onClick: () -> Unit
+    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, provenance: String? = null, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -245,6 +274,9 @@ private fun RowScope.HomeActionLabel(
     ) {
         Column(Modifier.weight(1f)) {
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (provenance != null) Text(
+                provenance, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+            )
             ReminderTimeLine(subtitle, item.repeatLabel(), if (highlighted) colors.primary else colors.onSurfaceVariant,
                 onHome = true)
         }
@@ -275,6 +307,21 @@ private fun HomeReminderMenu(
         ) { Text(if (repeating) "Удалить серию" else "Удалить напоминание", color = MaterialTheme.colorScheme.error) }
     }
     if (row == null) {
+        var showDetails by remember(entry) { mutableStateOf(false) }
+        val closed = entry.closed
+        val details = closed?.originalDateTime()?.let { slot ->
+            ReminderOccurrenceDetails(item.scheduleSummary(), slot, closed.effectiveDateTime(),
+                null, null, OccurrenceTimingAudit.read(closed))
+        }
+        if (showDetails && details != null) {
+            AlertDialog(
+                onDismissRequest = { showDetails = false },
+                title = { Text("Сведения о напоминании") },
+                text = { ReminderOccurrenceDetailsContent(details) },
+                confirmButton = { TextButton(onClick = { showDetails = false }) { Text("Назад") } }
+            )
+            return
+        }
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text("Напоминание") },
@@ -282,6 +329,10 @@ private fun HomeReminderMenu(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall)
                     Text(item.scheduleSummary(), style = MaterialTheme.typography.bodyMedium)
+                    if (details != null) TextButton(
+                        onClick = { showDetails = true },
+                        modifier = Modifier.fillMaxWidth().testTag("occurrence-details")
+                    ) { Text("Сведения о напоминании") }
                     seriesActions()
                 }
             },
@@ -301,6 +352,15 @@ private fun HomeReminderMenu(
         ) else null,
         intervals = if (row.isDue(now)) SnoozeIntervalStore.get(LocalContext.current).intervals() else emptyList(),
         seriesActions = seriesActions,
+        details = ReminderOccurrenceDetails(
+            type = item.scheduleSummary(), original = row.slot, current = row.time,
+            lastChange = when (row.exception?.stateValue()) {
+                OccurrenceState.SNOOZED -> "Отложено"
+                // Legacy restore also uses MOVED. It does not prove a user move.
+                else -> null
+            }, changedLocal = row.exception?.changedLocal,
+            audit = row.exception?.let(OccurrenceTimingAudit::read)
+        ),
         onFinished = onDismiss
     )
 }
