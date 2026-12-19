@@ -1,7 +1,7 @@
 name: PocketHub Sync Lab Android exact alarm notification
 on:
   push:
-    branches: [test/pockethub-sync-lab-exact-notification, codex/pockethub-reminder-power]
+    branches: [codex/pockethub-reminder-power]
 permissions:
   contents: read
 jobs:
