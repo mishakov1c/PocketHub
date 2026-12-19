@@ -5,6 +5,9 @@ import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
 import android.content.Context
 import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
 import kotlinx.coroutines.CancellationException
@@ -47,12 +50,15 @@ internal object ShoppingPullScheduler {
         val scheduler = app.getSystemService(JobScheduler::class.java) ?: return
         try {
             if (scheduler.getPendingJob(ID) != null) return
-            scheduler.schedule(JobInfo.Builder(ID, ComponentName(app, ShoppingPullJobService::class.java))
+            val result = scheduler.schedule(JobInfo.Builder(ID, ComponentName(app, ShoppingPullJobService::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPersisted(true)
                 .setPeriodic(15 * 60_000L)
                 .build())
+            if (result != JobScheduler.RESULT_SUCCESS)
+                DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.REJECTED)
         } catch (_: RuntimeException) {
+            DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.REJECTED)
             // Foreground sync and the separate outgoing job remain available.
         }
     }
@@ -69,13 +75,16 @@ class ShoppingPullJobService : JobService() {
     private var worker: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
+        DeliveryJournal.record(this, DeliverySource.LIST_PULL, DeliveryStep.START)
         worker?.cancel()
         worker = scope.launch {
             val cancel = withContext(Dispatchers.IO) {
                 val app = applicationContext
-                if (!ShoppingPullScheduler.canKeep(app)) true
-                else try {
-                    shoppingCloud(app, ShoppingLocal(app)).pull()
+                if (!ShoppingPullScheduler.canKeep(app)) {
+                    DeliveryJournal.record(app, DeliverySource.LIST_PULL, DeliveryStep.UNBOUND)
+                    true
+                } else try {
+                    shoppingCloud(app, ShoppingLocal(app), DeliverySource.LIST_PULL).pull()
                     false
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -94,6 +103,7 @@ class ShoppingPullJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        DeliveryJournal.record(this, DeliverySource.LIST_PULL, DeliveryStep.STOP)
         worker?.cancel()
         worker = null
         return false

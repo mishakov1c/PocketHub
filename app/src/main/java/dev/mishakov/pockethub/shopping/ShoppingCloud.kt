@@ -1,5 +1,9 @@
 package dev.mishakov.pockethub.shopping
 
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStage
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -41,6 +45,8 @@ internal class ShoppingCloud(
     private val disk: ShoppingLocal,
     private val pending: () -> Unit = {},
     private val enrolled: () -> Unit = {},
+    private val diagnostics: Context? = null,
+    private val origin: DeliverySource = DeliverySource.LIST_UI,
     private val endpoint: suspend (Boolean) -> ShoppingEndpoint?
 ) {
     private companion object { val gate = Mutex() }
@@ -91,7 +97,7 @@ internal class ShoppingCloud(
         ShoppingPreview(before, ep, present, incoming, merge(before, h.copy(active = true), incoming))
     }
 
-    suspend fun enable(preview: ShoppingPreview): ShoppingLocalState = locked {
+    suspend fun enable(preview: ShoppingPreview): ShoppingLocalState = observed { attempt ->
         val before = disk.read()
         check(before == preview.before && before.history?.active != true)
         val ep = connection(before)
@@ -102,7 +108,7 @@ internal class ShoppingCloud(
         disk.compareAndSet(before, preview.staged)
         enrolled()
         pending()
-        exchange(ep)
+        exchange(ep, attempt)
     }
 
     suspend fun disable(): ShoppingLocalState = withContext(Dispatchers.IO) {
@@ -110,9 +116,26 @@ internal class ShoppingCloud(
         disk.disableCloud()
     }
 
-    suspend fun sync(): ShoppingLocalState = locked {
+    private class Attempt(var stage: DeliveryStage = DeliveryStage.CONNECTION)
+
+    // The stage belongs to one call, including when several callers wait for the same gate.
+    private suspend fun observed(block: suspend (Attempt) -> ShoppingLocalState): ShoppingLocalState = locked {
+        val attempt = Attempt()
+        diagnostics?.let { DeliveryJournal.record(it, origin, DeliveryStep.EXCHANGE) }
+        try {
+            val result = block(attempt)
+            val status = if (result.history?.active == true) DeliveryStep.OK else DeliveryStep.UNBOUND
+            diagnostics?.let { DeliveryJournal.record(it, origin, status) }
+            result
+        } catch (error: Exception) {
+            diagnostics?.let { DeliveryJournal.record(it, origin, DeliveryStep.failure(error), stage = attempt.stage) }
+            throw error
+        }
+    }
+
+    suspend fun sync(): ShoppingLocalState = observed { attempt ->
         val before = disk.read()
-        if (before.history?.active != true) before else exchange(connection(before))
+        if (before.history?.active != true) before else exchange(connection(before), attempt)
     }
 
     /** Reconcile the platform schedule without contacting any cloud endpoint. */
@@ -123,18 +146,25 @@ internal class ShoppingCloud(
     }
 
     /** An incoming wake never sends the outgoing queue or runs a provider write probe. */
-    suspend fun pull(): ShoppingLocalState = locked {
+    suspend fun pull(): ShoppingLocalState = observed { attempt ->
         val before = disk.read()
         val history = before.history
-        if (history?.active != true) return@locked before
+        if (history?.active != true) return@observed before
         val ep = connection(before)
+        attempt.stage = DeliveryStage.DOWNLOAD
         val (_, incoming) = inventory(ep, history)
+        attempt.stage = DeliveryStage.MERGE
         val result = merge(before, history, incoming)
         if (!ep.current()) throw ShoppingAccountChanged()
-        disk.compareAndSet(before, result)
+        disk.compareAndSet(before, result).also {
+            val added = incoming.count { it.id !in history.confirmed }
+            if (added > 0) diagnostics?.let { app ->
+                DeliveryJournal.record(app, origin, DeliveryStep.APPLIED, count = added)
+            }
+        }
     }
 
-    suspend fun choose(entity: ShoppingEntity, heads: List<String>, field: ShoppingField, choice: String?, delete: Boolean? = null): ShoppingLocalState = locked {
+    suspend fun choose(entity: ShoppingEntity, heads: List<String>, field: ShoppingField, choice: String?, delete: Boolean? = null): ShoppingLocalState = observed { attempt ->
         val start = disk.read()
         require(start.history?.active == true)
         // The explicit choice applies locally even if the network is unavailable.
@@ -142,25 +172,29 @@ internal class ShoppingCloud(
         val h = chooseShoppingConflict(requireNotNull(start.history), entity, heads, field, choice, delete)
         val saved = disk.compareAndSet(start, projectShopping(start, h))
         pending()
-        exchange(connection(saved))
+        exchange(connection(saved), attempt)
     }
 
-    private suspend fun exchange(ep: ShoppingEndpoint): ShoppingLocalState {
+    private suspend fun exchange(ep: ShoppingEndpoint, attempt: Attempt): ShoppingLocalState {
         val before = disk.read()
         val h = requireNotNull(before.history)
         check(h.active && h.account == ep.account && h.spaceId == ep.space)
+        attempt.stage = DeliveryStage.DOWNLOAD
         val (_, incoming) = inventory(ep, h)
+        attempt.stage = DeliveryStage.MERGE
         val ready = merge(before, h, incoming)
         val journal = requireNotNull(ready.history)
         val pending = journal.records.filter { it.id !in journal.confirmed }
         if (!ep.current()) throw ShoppingAccountChanged()
         disk.compareAndSet(before, ready)
         if (pending.isEmpty()) return ready
+        attempt.stage = DeliveryStage.UPLOAD
         ep.remote.prove(create = false)
         for (event in pending) {
             if (!ep.current()) throw ShoppingAccountChanged()
             ep.remote.upload(event.filename, event.json())
         }
+        attempt.stage = DeliveryStage.VERIFY
         val (_, after) = inventory(ep, journal)
         val result = merge(ready, journal, after)
         check(requireNotNull(result.history).confirmed.containsAll(pending.map { it.id }))
@@ -197,11 +231,15 @@ private fun shoppingAccount(space: String, device: String, config: SyncConfig, e
     return mac.doFinal().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 }
 
-internal fun shoppingCloud(context: Context, disk: ShoppingLocal): ShoppingCloud {
+internal fun shoppingCloud(
+    context: Context, disk: ShoppingLocal, origin: DeliverySource = DeliverySource.LIST_UI
+): ShoppingCloud {
     val app = context.applicationContext
     return ShoppingCloud(
         disk,
         pending = { ShoppingSyncScheduler.request(app, pendingOnly = true) },
+        diagnostics = app,
+        origin = origin,
         enrolled = { ShoppingPullScheduler.ensure(app) }
     ) resolve@{ create ->
         if (!PocketHubModule.isEnabled(app, PocketHubModule.SHOPPING)) return@resolve null

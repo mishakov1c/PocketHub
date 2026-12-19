@@ -9,6 +9,10 @@ import android.content.Intent
 import android.os.PowerManager
 import androidx.room.Room
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStage
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -69,6 +73,39 @@ class ReminderCloudSyncTest {
         override fun load(): SyncConfig? = value
         override fun save(config: SyncConfig) { value = config }
         override fun clear() { value = null }
+    }
+
+    @Test fun failedReminderReadReportsItsStageAndRetainsTheQueue() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication()
+        val db = database()
+        val store = Store()
+        val client = ReminderCloudSync(context, db, ConfigSource(config)) { store }
+        try {
+            client.confirmFirstSync(client.prepareFirstSync())
+            ReminderRepository(db).save(item.copy(dueLocal = "2039-03-01T17:00:00"))
+            val pending = db.syncDao().outboxSize()
+            assertTrue(pending > 0L)
+            // The first listing validates the saved binding. Fail inside inventory instead.
+            var reads = 0
+            store.beforeList = { if (++reads == 2) throw IOException("Offline") }
+            assertTrue(runCatching { client.synchronizeAutomatically(8410) }.exceptionOrNull() is IOException)
+            assertEquals(pending, db.syncDao().outboxSize())
+            val failure = DeliveryJournal.read(context).entries.first()
+            assertEquals(DeliverySource.PERIODIC, failure.source)
+            assertEquals(DeliveryStep.NETWORK, failure.step)
+            assertEquals(DeliveryStage.DOWNLOAD, failure.stage)
+            assertTrue(failure.trace != null)
+            val attempt = DeliveryJournal.read(context).entries.filter { it.trace == failure.trace }
+            assertEquals(DeliveryStep.EXCHANGE, attempt.last().step)
+            assertTrue(attempt.any { it.step == DeliveryStep.STAGE && it.stage == DeliveryStage.DOWNLOAD })
+            assertTrue(attempt.none { it.step == DeliveryStep.OK })
+            client.synchronizeAutomatically(8410)
+            assertEquals(0L, db.syncDao().outboxSize())
+            assertEquals(DeliveryStep.OK, DeliveryJournal.read(context).entries.first().step)
+        } finally {
+            db.close()
+            SyncHealth.prefs(context).edit().clear().commit()
+        }
     }
 
     @Test fun bootAndUpgradeNeedNoImmediateKeyAccessAndDoNotResetPendingRetries() = runBlocking<Unit> {
@@ -271,6 +308,9 @@ class ReminderCloudSyncTest {
             assertTrue(trace.contains("SYNC_FOREGROUND_REAL"))
             assertTrue(trace.contains("SYNC_JOB_WAIT id=8412"))
             assertTrue(trace.contains("SYNC_JOB_JOINED id=8412"))
+            val joined = DeliveryJournal.read(context)
+            assertEquals("нет записи", joined.last(DeliveryStep.OK, DeliverySource.FOLLOW_UP))
+            assertTrue(joined.entries.any { it.source == DeliverySource.FOLLOW_UP && it.step == DeliveryStep.JOINED })
             assertFalse(trace.contains(config.folder))
             background.synchronizeAutomatically(8412)
             assertEquals(2, sessions)

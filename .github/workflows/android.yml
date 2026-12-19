@@ -2,11 +2,11 @@ name: Android CI
 
 on:
   push:
-    branches: ['feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired']
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 0.50.0-beta.27 после всех проверок'
+        description: 'Опубликовать 0.50.0-beta.28 после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +19,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '0.50.0-beta.27'
-  BETA_VERSION_CODE: '43'
-  PREVIOUS_VERSION: '0.50.0-beta.26'
-  PREVIOUS_VERSION_CODE: '42'
-  PREVIOUS_APK_SHA256: '5f26a0c8b2e99731d1ad8aa152e2614f7dfd7a32131184754c18544539d9e4ae'
+  BETA_VERSION: '0.50.0-beta.28'
+  BETA_VERSION_CODE: '44'
+  PREVIOUS_VERSION: '0.50.0-beta.27'
+  PREVIOUS_VERSION_CODE: '43'
+  PREVIOUS_APK_SHA256: 'bd20cf5079b89c6a812266420dbd6236a8a481052c367fb65215683a43a45fa3'
 
 jobs:
   debug-build:
@@ -81,10 +81,15 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          required = {"ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
+          required = {"DeliveryJournalTest": 9, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
                       "WorkoutStoreTest": 10, "WorkoutCloudTest": 20}
           cases = [case for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
                    for case in ET.parse(p).iter("testcase")]
+          for name in ("diagnosticsDoNotAcknowledgePendingListEditsOrConfuseFailedReadsWithSuccess",
+                       "failedReminderReadReportsItsStageAndRetainsTheQueue"):
+              assert any(c.get("name") == name and not any(c.find(k) is not None
+                         for k in ("failure", "error", "skipped")) for c in cases), name
+              print(f"{name} passed")
           for suite, minimum in required.items():
               group = [case for case in cases if case.get("classname", "").endswith("." + suite)]
               assert len(group) >= minimum and not any(c.find(k) is not None for c in group for k in ("failure", "error", "skipped")), (suite, len(group))
@@ -242,6 +247,7 @@ jobs:
               ("WorkoutJournalUiTest", "explicitStandardAndReviewedAliasSurviveWithoutRewritingWorkouts"),
               ("WorkoutJournalUiTest", "optInRecordRecreateCopyEditDeleteAndReenableWithHistory"),
               ("WorkoutJournalUiTest", "removesMiddleSetCompactsAndCancelsWithoutSaving"),
+              ("ReminderOccurrenceUiTest", "deliveryDiagnosticsOpenAndSwitchViewsWithoutRunningATest"),
               ("PocketHubUiTest", "reminderListPlacesDeliveredUnclosedBeforeUpcoming"),
               ("PocketHubUiTest", "optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake"),
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
@@ -403,7 +409,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.26' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.26' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.27' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -535,7 +541,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 0.50.0-beta.26 to signed 0.50.0-beta.27 on Android 35
+      - name: Upgrade published 0.50.0-beta.27 to signed 0.50.0-beta.28 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

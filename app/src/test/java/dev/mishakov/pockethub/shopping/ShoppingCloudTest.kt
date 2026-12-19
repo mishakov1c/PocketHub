@@ -1,5 +1,9 @@
 package dev.mishakov.pockethub.shopping
 
+import dev.mishakov.pockethub.notifications.DeliveryJournal
+import dev.mishakov.pockethub.notifications.DeliverySource
+import dev.mishakov.pockethub.notifications.DeliveryStep
+import dev.mishakov.pockethub.notifications.DeliveryStage
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyUnverified
 import dev.mishakov.pockethub.sync.transport.ShoppingCreateOnlyFailure
 import kotlinx.coroutines.runBlocking
@@ -48,6 +52,32 @@ class ShoppingCloudTest {
         val context = RuntimeEnvironment.getApplication()
         File(context.noBackupFilesDir, "shopping-local-v1.json").delete()
         return ShoppingLocal(context)
+    }
+
+    @Test fun diagnosticsDoNotAcknowledgePendingListEditsOrConfuseFailedReadsWithSuccess() = runBlocking<Unit> {
+        val disk = local()
+        disk.mutate { it.copy(lists = listOf(ShoppingLocalList(title = "PRIVATE_ITEM"))) }
+        val remote = Remote()
+        val app = RuntimeEnvironment.getApplication()
+        val endpoint = ShoppingEndpoint(space, "a".repeat(64), remote)
+        val ui = ShoppingCloud(disk, diagnostics = app) { endpoint }
+        ui.enable(ui.preview())
+        disk.mutate { it.copy(lists = it.lists.map { list -> list.copy(title = "NEW_TITLE") }) }
+        val before = disk.read()
+        val pull = ShoppingCloud(disk, diagnostics = app, origin = DeliverySource.LIST_PULL) { endpoint }
+        remote.offline = true
+        assertTrue(runCatching { pull.pull() }.isFailure)
+        val failure = DeliveryJournal.read(app)
+        assertEquals(DeliveryStage.DOWNLOAD, failure.entries.first().stage)
+        assertEquals("нет записи", failure.last(DeliveryStep.OK, DeliverySource.LIST_PULL))
+        assertNotEquals("нет записи", failure.last(DeliveryStep.OK, DeliverySource.LIST_UI))
+        remote.offline = false
+        assertEquals(1, pull.pull().history!!.pending)
+        assertEquals(before.history!!.confirmed, disk.read().history!!.confirmed)
+        val after = DeliveryJournal.read(app)
+        assertNotEquals("нет записи", after.last(DeliveryStep.OK, DeliverySource.LIST_PULL))
+        assertEquals("нет записи", after.last(DeliveryStep.OK, DeliverySource.LIST_SYNC))
+        assertFalse(after.entries.any { it.describe().contains("NEW_TITLE") || it.encode().contains(space) })
     }
 
     @Test fun enrollmentNeverWritesBeforeConsentOrWithUnsafeProvider() = runBlocking {

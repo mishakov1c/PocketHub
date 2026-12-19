@@ -227,6 +227,24 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun deliveryDiagnosticsOpenAndSwitchViewsWithoutRunningATest() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        tap("settings-reminders")
+        tap("settings-notification-diagnostics")
+        awaitTag("delivery-summary")
+        compose.onNodeWithText("Личные списки").assertIsDisplayed()
+        compose.onNodeWithTag("delivery-toggle").performClick()
+        awaitTag("delivery-clear")
+        compose.onNodeWithTag("delivery-clear").performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithTag("delivery-toggle").performClick()
+        awaitTag("delivery-summary")
+        compose.onNodeWithTag("delivery-summary").performScrollToNode(hasTestTag("delivery-test"))
+        compose.onNodeWithTag("delivery-test").assertIsDisplayed()
+    }
+
+    @Test
     fun settingsEditAndRestoreSnoozeIntervals() {
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithContentDescription("Настройки").performClick()

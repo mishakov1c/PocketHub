@@ -7,6 +7,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
+import dev.mishakov.pockethub.notifications.DeliveryStage
+import kotlinx.coroutines.currentCoroutineContext
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
@@ -274,6 +276,7 @@ internal class ReminderCloudSync(
         while (true) {
             attempt++
             try {
+                currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.CONNECTION
                 return active.synchronize()
             } catch (cancelled: CancellationException) {
                 throw cancelled

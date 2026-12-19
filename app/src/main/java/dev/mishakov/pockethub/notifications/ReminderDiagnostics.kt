@@ -127,16 +127,30 @@ object ReminderDiagnostics {
         )
     }
 
+    private fun exports(context: Context) = File(context.cacheDir, "diagnostics").listFiles().orEmpty()
+        .filter { it.isFile && it.name.startsWith("pockethub-diagnostics-") && it.extension == "txt" }
+
+    @Synchronized
+    internal fun expireExports(context: Context) {
+        val cutoff = System.currentTimeMillis() - DeliveryJournal.RETENTION_MS
+        exports(context).filter { it.lastModified() < cutoff }.forEach { it.delete() }
+    }
+
+    @Synchronized
     internal fun exportFile(context: Context, snapshot: Snapshot): File {
+        expireExports(context)
         val directory = File(context.cacheDir, "diagnostics")
         check(directory.isDirectory || directory.mkdirs()) { "Cannot create diagnostics export directory" }
         val file = File.createTempFile("pockethub-diagnostics-", ".txt", directory)
         file.writeText(snapshot.fullText, Charsets.UTF_8)
+        // Leave the most recent shares available for asynchronous Android receivers.
+        exports(context).filter { it != file }.sortedByDescending { it.lastModified() }.drop(3).forEach { it.delete() }
         return file
     }
 
     @Synchronized
     fun clear(context: Context) {
+        exports(context).forEach { check(it.delete() || !it.exists()) }
         journal(context).writeText("", Charsets.UTF_8)
         lastWriteFailure = null
         record(context, "JOURNAL_CLEARED")
