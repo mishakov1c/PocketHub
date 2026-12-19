@@ -196,9 +196,29 @@ class SyncLabExactReminderNotificationTest {
             assertTrue("Requested power profile not observed at $phase", valid)
         }
         try {
-            shell("dumpsys battery unplug")
+            // The battery service can report unplugged before the power service
+            // has processed that change. Wait for both before requesting saver.
             shell("dumpsys battery set level 60")
-            shell("cmd power set-mode " + if (saver) "1" else "0")
+            shell("dumpsys battery set status 3")
+            shell("dumpsys battery unplug")
+            fun unplugged(): Boolean {
+                val state = shell("dumpsys power").lineSequence().map { it.trim() }
+                return !battery.isCharging && state.any { it == "mIsPowered=false" } &&
+                    state.none { it == "mIsPowered=true" } && state.any { it == "mBatteryLevel=60" }
+            }
+            val unplugDeadline = SystemClock.elapsedRealtime() + 20_000L
+            while (!unplugged() && SystemClock.elapsedRealtime() < unplugDeadline) delay(500)
+            assertTrue("Power service did not confirm unplugged battery at 60%", unplugged())
+            evidence("SYNC_LAB_BATTERY profile=$profile powered=false level=60 elapsed_ms=" +
+                SystemClock.elapsedRealtime())
+            val modeDeadline = SystemClock.elapsedRealtime() + 15_000L
+            while (power.isPowerSaveMode != saver && SystemClock.elapsedRealtime() < modeDeadline) {
+                shell("cmd power set-mode " + if (saver) "1" else "0")
+                delay(1000)
+            }
+            evidence("SYNC_LAB_MODE profile=$profile saver=" + power.isPowerSaveMode +
+                " elapsed_ms=" + SystemClock.elapsedRealtime())
+            assertEquals("Battery saver state before screen off", saver, power.isPowerSaveMode)
             shell("input keyevent KEYCODE_SLEEP")
             val settle = SystemClock.elapsedRealtime() + 15_000L
             while (!matches() && SystemClock.elapsedRealtime() < settle) delay(250)
