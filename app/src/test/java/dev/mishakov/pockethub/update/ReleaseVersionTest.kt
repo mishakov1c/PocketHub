@@ -6,6 +6,17 @@ import org.junit.Test
 class ReleaseVersionTest {
     private fun v(s: String) = requireNotNull(ReleaseVersion.parse(s))
     private fun release(s: String) = UpdateRelease(v(s), s, "", "", 1, "")
+    @Test fun reminderChoiceBetaIsOfferedOverStableOnlyWhenEnabled() {
+        val stable = release("v1.0.0")
+        val candidate = release("v1.0.1-beta.1")
+        val catalog = listOf(stable, candidate, release("v1.0.0-beta.5"))
+        assertEquals(candidate, selectUpdate(stable.version, catalog, true))
+        assertNull(selectUpdate(stable.version, catalog, false))
+        assertEquals(stable, selectUpdate(v("1.0.0-beta.5"), catalog, false))
+        assertNull(selectUpdate(candidate.version, catalog, true))
+        assertNull(selectUpdate(candidate.version, catalog, false))
+    }
+
     @Test fun stableOneUpdatesEveryOneBetaWithEitherChannelSetting() {
         val stable = release("v1.0.0")
         val betas = (1..5).map { release("v1.0.0-beta.$it") }
