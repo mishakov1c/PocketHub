@@ -73,10 +73,10 @@ internal class MailPairCheck(
             return result
         }
 
-        suspend fun present(name: String, value: String): Boolean {
+        suspend fun present(name: String, value: String, invalid: PairProblem = PairProblem.UNEXPECTED): Boolean {
             val result = request("GET", name)
             if (result.status == 404) return false
-            if (result.status != 200 || result.body != value) fail(PairProblem.UNEXPECTED)
+            if (result.status != 200 || result.body != value) fail(invalid)
             return true
         }
 
@@ -90,7 +90,7 @@ internal class MailPairCheck(
         suspend fun stage(value: String): String {
             val name = randomName("s")
             if (request("PUT", name, mapOf("If-None-Match" to "*"), value).status != 201 ||
-                !present(name, value)) fail(PairProblem.UNSAFE)
+                !present(name, value, PairProblem.UNSAFE)) fail(PairProblem.UNSAFE)
             return name
         }
         suspend fun move(name: String, destination: String): Int =
@@ -103,7 +103,7 @@ internal class MailPairCheck(
             val second = stage(content("probe"))
             val collision = randomName("c")
             if (move(first, collision) != 201 || move(second, collision) != 412 ||
-                !present(collision, value)) fail(PairProblem.UNSAFE)
+                !present(collision, value, PairProblem.UNSAFE)) fail(PairProblem.UNSAFE)
             if (name != marker) checkMarker()
             val status = move(collision, name)
             if ((status != 201 && status != 412) || !present(name, value)) fail(PairProblem.UNSAFE)
