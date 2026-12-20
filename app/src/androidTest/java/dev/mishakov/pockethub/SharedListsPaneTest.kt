@@ -32,6 +32,30 @@ class SharedListsPaneTest {
         }
     }
 
+    @Test fun pairCheckStartsOnlyOnRequestAndHidesRowsAfterDeniedAccess() {
+        var calls = 0
+        withContent(content = {
+            PocketHubTheme(true) {
+                PairCheckDialog(onClose = {}) {
+                    calls++
+                    throw dev.mishakov.pockethub.shopping.PairFailure(
+                        dev.mishakov.pockethub.shopping.PairProblem.ACCESS
+                    )
+                }
+            }
+        }) {
+            compose.onNodeWithTag("pair-refresh").assertIsNotEnabled()
+            compose.onNodeWithTag("pair-code").performTextInput("012345678901")
+            compose.onNodeWithText("AS-Test-012345678901").assertExists()
+            compose.onNodeWithTag("pair-start").assertIsEnabled()
+            compose.runOnIdle { assertEquals(0, calls) }
+            compose.onNodeWithTag("pair-refresh").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("pair-error")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("pair-mark-egg").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1, calls) }
+        }
+    }
+
     @Test fun unknownProviderDoesNotExposeUnverifiedRowsOrWriteActions() {
         withContent(content = {
             PocketHubTheme(true) {
@@ -41,6 +65,8 @@ class SharedListsPaneTest {
         }) {
             compose.onNodeWithTag("shopping-shared-disconnected").assertIsDisplayed()
             compose.onNodeWithTag("shopping-shared-list-stale").assertDoesNotExist()
+            compose.onNodeWithTag("pair-open").performClick()
+            compose.onNodeWithTag("pair-code").assertExists()
         }
     }
 

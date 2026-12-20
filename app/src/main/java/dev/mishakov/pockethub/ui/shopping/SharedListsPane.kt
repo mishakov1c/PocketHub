@@ -134,6 +134,7 @@ internal fun SharedListsPane(state: SharedListsUi, modifier: Modifier = Modifier
                 R.string.shopping_share_unavailable else R.string.shopping_share_disconnected),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("shopping-shared-disconnected"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.connection == SharedListsConnection.UNAVAILABLE) PairCheckButton()
             state.chooseFolder?.let { choose ->
                 Button(choose, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.shopping_share_select)) }
             }

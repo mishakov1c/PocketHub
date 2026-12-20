@@ -1,0 +1,23 @@
+<resources>
+    <string name="pair_title">Test Mail.ru sharing</string>
+    <string name="pair_help">Only sample items are used with your connected Mail.ru account. Enter a shared code or generate one.</string>
+    <string name="pair_code">12 digits</string>
+    <string name="pair_generate">Generate code</string>
+    <string name="pair_owner">The owner creates an empty folder with the name above at the root of Mail.ru Cloud and shares it by email. The owner taps Start test. The other participant taps Refresh.</string>
+    <string name="pair_start">Start test</string>
+    <string name="pair_refresh">Refresh</string>
+    <string name="pair_once">Each item can only be checked once. Leave one item for testing after access is revoked.</string>
+    <string name="pair_egg">Eggs</string>
+    <string name="pair_milk">Milk</string>
+    <string name="pair_bread">Bread</string>
+    <string name="pair_mark">Check · %1$s</string>
+    <string name="pair_checked">✓ %1$s</string>
+    <string name="pair_limits">This test does not verify participant roles. Delete the test folder and its temporary files manually after testing.</string>
+    <string name="pair_connect">Connect your personal Mail.ru folder in cloud settings first. Do not use the test folder there.</string>
+    <string name="pair_changed">Connection changed. Reopen the test.</string>
+    <string name="pair_overlap">Check the personal folder path. It must be outside the test folder.</string>
+    <string name="pair_missing">Test marker not found. Check the code, access and whether the owner started the test.</string>
+    <string name="pair_access">Mail.ru denied access. Check the connection and folder permissions.</string>
+    <string name="pair_unsafe">Could not confirm a write without overwrite and read it back. Tap Refresh.</string>
+    <string name="pair_failed">Test incomplete. Check the network, folder permissions and test files.</string>
+</resources>
