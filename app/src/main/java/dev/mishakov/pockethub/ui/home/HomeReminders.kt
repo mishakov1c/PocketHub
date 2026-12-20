@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -33,6 +34,7 @@ import dev.mishakov.pockethub.ui.repeatLabel
 import dev.mishakov.pockethub.ui.scheduleSummary
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.LocalHubDark
 import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import java.time.LocalDateTime
 import java.time.ZonedDateTime
@@ -70,6 +72,12 @@ internal data class HomeSlot(
             else -> null
         }
     }
+}
+
+internal fun HomeSlot.overdueColor(now: ZonedDateTime, dark: Boolean): Color? = when {
+    !isDue(now) -> null
+    dark -> Color(0xFFFFC77B)
+    else -> Color(0xFF865000)
 }
 
 internal data class HomeAgenda(val today: List<HomeSlot>, val favorites: List<HomeSlot>, val done: Int)
@@ -212,7 +220,8 @@ internal fun HomeReminders(
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     HomeActionLabel(
                         entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
-                        enabled, highlighted = row != null, provenance = row?.provenance()
+                        enabled, highlighted = row != null, provenance = row?.provenance(),
+                        overdueColor = row?.overdueColor(now, LocalHubDark.current)
                     ) { open(entry) }
                     if (row != null && isToday) {
                         IconButton(enabled = enabled, onClick = { runAction {
@@ -255,7 +264,8 @@ internal fun HomeReminders(
 
 @Composable
 private fun RowScope.HomeActionLabel(
-    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean, provenance: String? = null, onClick: () -> Unit
+    item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean,
+    provenance: String? = null, overdueColor: Color? = null, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -265,11 +275,13 @@ private fun RowScope.HomeActionLabel(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall, color = overdueColor ?: Color.Unspecified)
             if (provenance != null) Text(
                 provenance, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
             )
-            ReminderTimeLine(subtitle, item.repeatLabel(), if (highlighted) colors.primary else colors.onSurfaceVariant,
+            ReminderTimeLine(subtitle, item.repeatLabel(),
+                overdueColor ?: if (highlighted) colors.primary else colors.onSurfaceVariant,
                 onHome = true)
         }
         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
