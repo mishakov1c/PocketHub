@@ -6,7 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       publish_beta:
-        description: 'Опубликовать 1.0.0-beta.5 после всех проверок'
+        description: 'Опубликовать только бета-версию после всех проверок'
+        type: boolean
+        default: false
+      publish_stable:
+        description: 'Опубликовать стабильную версию после всех проверок'
         type: boolean
         default: false
       verify_signing:
@@ -19,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.0-beta.5'
-  BETA_VERSION_CODE: '49'
-  PREVIOUS_VERSION: '1.0.0-beta.4'
-  PREVIOUS_VERSION_CODE: '48'
-  PREVIOUS_APK_SHA256: 'a6ea982a02bfd9d8cb1592e23d4f02ba52ca56e0c5ba64820e2eb7023bb73fed'
+  BETA_VERSION: '1.0.0'
+  BETA_VERSION_CODE: '50'
+  PREVIOUS_VERSION: '1.0.0-beta.5'
+  PREVIOUS_VERSION_CODE: '49'
+  PREVIOUS_APK_SHA256: '79ef379d762316d4f45511708804f702eda2043b4c9d804bfee2bb35ed3b6de9'
 
 jobs:
   debug-build:
@@ -31,6 +35,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Validate the selected release channel
+        if: inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))
+        env:
+          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
+          OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$STABLE" = true ]; then
+            test "$OTHER_REQUEST" = false
+            [[ "$BETA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          else
+            [[ "$BETA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]
+          fi
+          test "$BETA_VERSION_CODE" -gt "$PREVIOUS_VERSION_CODE"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -320,7 +338,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
@@ -338,7 +356,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -417,7 +435,7 @@ jobs:
           gh release download "v$PREVIOUS_VERSION" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS_VERSION.apk"
           echo "$PREVIOUS_APK_SHA256  PocketHub-$PREVIOUS_VERSION.apk" | sha256sum --check
           (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
-          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.26' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.27' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.28' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.1' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.2' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.3' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.4' ]; then
+          if [ "$PREVIOUS_VERSION" = '0.50.0-beta.22' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.23' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.24' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.25' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.26' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.27' ] || [ "$PREVIOUS_VERSION" = '0.50.0-beta.28' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.1' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.2' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.3' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.4' ] || [ "$PREVIOUS_VERSION" = '1.0.0-beta.5' ]; then
             tools="$ANDROID_HOME/build-tools/36.0.0"
             "$tools/apksigner" verify --print-certs "PocketHub-$PREVIOUS_VERSION.apk" |
               grep -Fx 'Signer #1 certificate SHA-256 digest: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b'
@@ -473,7 +491,8 @@ jobs:
 
 
   publish-beta:
-    if: (inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
+    name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
+    if: (inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -506,7 +525,7 @@ jobs:
       - name: Install APK signing tools
         run: sdkmanager 'build-tools;36.0.0'
 
-      - name: Sign and verify the beta
+      - name: Sign and verify the release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
@@ -549,7 +568,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 1.0.0-beta.4 to signed 1.0.0-beta.5 on Android 35
+      - name: Upgrade published 1.0.0-beta.5 to signed 1.0.0 on Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -569,31 +588,37 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -writable-system
           script: bash tools/ci_run_signed_reminder_binding.sh "$PREVIOUS_APK" "$APK" "$BETA_VERSION" "$BETA_VERSION_CODE"
 
-      - name: Publish and verify GitHub Pre-release
+      - name: Publish and verify the selected GitHub release channel
         env:
           GH_TOKEN: ${{ github.token }}
+          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          prerelease=true
+          if [ "$STABLE" = true ]; then prerelease=false; fi
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease --latest=false --notes-file "docs/release-$BETA_VERSION.md"
+              --draft --prerelease="$prerelease" --latest=false --notes-file "docs/release-$BETA_VERSION.md"
           fi
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            gh release edit "$TAG" --draft=false --prerelease --latest=false
+            gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
           fi
           test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$TAG" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = "$prerelease"
+          if [ "$STABLE" = true ]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          fi
           curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL \
             --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
           cmp "$APK" "downloaded/$APK"
           {
-            echo "Pre-release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
             echo "APK bytes: $(stat -c %s "downloaded/$APK")"
             sha256sum "downloaded/$APK"
           } | tee -a "$GITHUB_STEP_SUMMARY"

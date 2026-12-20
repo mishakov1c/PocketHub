@@ -17,6 +17,15 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(feed["repository"], REPO)
         self.assertEqual(feed["releases"], [self.release])
 
+    def test_stable_release_after_beta(self):
+        stable = copy.deepcopy(self.release)
+        stable.update(tag_name="v1.0.0", prerelease=False)
+        stable["assets"][0].update(
+            name="PocketHub-1.0.0.apk",
+            browser_download_url=f"https://github.com/{REPO}/releases/download/v1.0.0/PocketHub-1.0.0.apk")
+        self.assertEqual(build_feed([self.release, stable])["releases"], [self.release, stable])
+        self.assertEqual(build_feed([dict(stable, prerelease=True)])["releases"], [])
+
     def test_invalid_release(self):
         for change in (dict(draft=True), dict(prerelease=False), dict(tag_name="invalid")):
             with self.subTest(change=change):

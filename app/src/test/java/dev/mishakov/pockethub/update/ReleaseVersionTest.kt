@@ -6,6 +6,19 @@ import org.junit.Test
 class ReleaseVersionTest {
     private fun v(s: String) = requireNotNull(ReleaseVersion.parse(s))
     private fun release(s: String) = UpdateRelease(v(s), s, "", "", 1, "")
+    @Test fun stableOneUpdatesEveryOneBetaWithEitherChannelSetting() {
+        val stable = release("v1.0.0")
+        val betas = (1..5).map { release("v1.0.0-beta.$it") }
+        val catalog = betas.reversed() + stable
+        for (includeBeta in listOf(false, true)) {
+            for (installed in betas) {
+                assertEquals(stable, selectUpdate(installed.version, catalog, includeBeta))
+            }
+            assertEquals(stable, selectUpdate(v("0.50.0-beta.28"), catalog, includeBeta))
+            assertNull(selectUpdate(stable.version, catalog, includeBeta))
+        }
+    }
+
     @Test fun homeReminderBetaUpdatesEarlierBetasOnlyWhenEnabled() {
         val earlier = (1..4).map { release("v1.0.0-beta.$it") }
         val candidate = release("v1.0.0-beta.5")
