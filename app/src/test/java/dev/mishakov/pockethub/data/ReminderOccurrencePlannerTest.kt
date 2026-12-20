@@ -72,7 +72,11 @@ class ReminderOccurrencePlannerTest {
         val delivered = snoozed.copy(deliveredLocal = "2026-12-11T09:20:00")
         val next = reminderListEntries(rows, mapOf("a" to listOf(delivered), "b" to listOf(moved)), now.plusHours(2))
         assertEquals(listOf("a", "b"), next.map { it.item.id })
-        assertTrue(next.all { it.shownTime == slot.plusDays(1) && it.exception == null })
+        assertEquals(slot.plusMinutes(20), next.first().shownTime)
+        assertEquals(delivered, next.first().exception)
+        assertEquals(slot.plusDays(1), next.last().shownTime)
+        assertNull(next.last().exception)
+        assertTrue(a.deliveryGroups(now.plusHours(2), listOf(delivered)).isEmpty())
     }
 
     @Test fun attentionOrderDoesNotChangeTargetsOrResurrectSkippedSlots() {
@@ -91,8 +95,8 @@ class ReminderOccurrencePlannerTest {
         val rows = listOf(done, upB, moved, snooze, once, upA)
         val ordered = reminderListEntries(rows, actions, now)
         assertEquals(listOf("once", "snooze", "a", "b", "moved", "done"), ordered.map { it.item.id })
-        assertEquals(slot.plusDays(1), ordered[1].shownTime)
-        assertNull(ordered[1].exception)
+        assertEquals(slot.plusHours(1), ordered[1].shownTime)
+        assertEquals(deferred, ordered[1].exception)
         val skip = occurrence(snooze, slot, OccurrenceState.SKIPPED)
         assertEquals(listOf("once", "a", "b", "moved", "snooze", "done"),
             reminderListEntries(rows.reversed(), actions + (snooze.id to listOf(skip)), now).map { it.item.id })

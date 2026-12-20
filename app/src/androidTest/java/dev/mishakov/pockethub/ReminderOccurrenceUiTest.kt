@@ -197,8 +197,13 @@ class ReminderOccurrenceUiTest {
         activity = ActivityScenario.launch(MainActivity::class.java)
         tap("home-tab-0")
         awaitTag("home-done-$id-$first")
-        awaitTag("home-snooze-$id-$second")
+        awaitTag("home-done-$id-$second")
+        compose.onNodeWithTag("home-snooze-$id-$second").assertDoesNotExist()
         tap("home-actions-$id-$second")
+        awaitTag("occurrence-move")
+        if (java.time.LocalDateTime.now().plusMinutes(31).toLocalDate() == day) {
+            awaitTag("occurrence-snooze")
+        }
         tap("occurrence-details")
         compose.onNodeWithText("Сведения о напоминании").assertIsDisplayed()
         compose.onNodeWithText("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(second)))
@@ -317,6 +322,8 @@ class ReminderOccurrenceUiTest {
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("occurrence-skip")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithTag("occurrence-snooze").assertDoesNotExist()
+        compose.onNodeWithTag("occurrence-move").assertExists()
         compose.onNodeWithTag("occurrence-skip").performClick()
 
         compose.waitUntil(5_000) {

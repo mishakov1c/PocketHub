@@ -32,8 +32,9 @@ class ReminderOccurrenceController(
     suspend fun allowedSnoozeMinutes(
         seriesId: String,
         slots: List<String>,
-        intervals: Iterable<Int>
-    ): List<Int> = repository.allowedSnoozeMinutes(seriesId, slots, intervals)
+        intervals: Iterable<Int>,
+        expectedEffective: String?
+    ): List<Int> = repository.allowedSnoozeMinutes(seriesId, slots, intervals, expectedEffective)
 
     suspend fun hasOtherRemainingToday(
         seriesId: String,

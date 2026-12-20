@@ -257,27 +257,33 @@ internal fun ReminderEntity.isScheduledSlot(slot: LocalDateTime): Boolean {
     return range.nextDue == slot
 }
 
-/**
- * Next occurrence presented by the list actions: a pending exception first,
- * otherwise the due or next scheduled slot. A delivered once-only reminder has
- * no manageable occurrence.
- */
+// Delivery suppresses another notification, but does not finish the task.
+// The home agenda and series menu must keep the same actionable slot.
+internal fun ReminderEntity.openHandledToday(
+    now: ZonedDateTime, exceptions: List<ReminderOccurrenceEntity>
+): LocalDateTime? = lastHandledLocal?.let(ReminderDates::parseStorage)?.takeIf { slot ->
+    slot.toLocalDate() == now.toLocalDate() && !slot.atZone(now.zone).isAfter(now) &&
+        exceptions.none { it.originalDateTime() == slot }
+}
+
 internal fun ReminderEntity.nextManageableTarget(
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>
 ): PlannedTarget? {
     val candidates = mutableListOf<PlannedTarget>()
+    openHandledToday(now, exceptions)?.let { candidates += PlannedTarget(it, it) }
     exceptions.forEach { row ->
-        if (row.stateValue()?.isDeliverable != true || row.deliveredLocal != null) return@forEach
+        if (row.stateValue()?.isDeliverable != true) return@forEach
         val original = row.originalDateTime() ?: return@forEach
         val effective = row.effectiveDateTime() ?: return@forEach
+        if (row.deliveredLocal != null && effective.toLocalDate() != now.toLocalDate()) return@forEach
         candidates += PlannedTarget(original, effective)
     }
     latestUnseenScheduled(now, exceptions)?.let { candidates += PlannedTarget(it, it) }
     nextScheduledUnseen(now, exceptions)?.let { candidates += PlannedTarget(it, it) }
-    return candidates.minByOrNull {
-        it.effectiveLocal.atZone(now.zone).toInstant()
-    }
+    return candidates.minWithOrNull(compareBy(
+        { it.effectiveLocal.atZone(now.zone).toInstant() }, { it.slot }
+    ))
 }
 
 /** One calculation per row, shared by sorting, labels and the list action target. */
@@ -300,7 +306,7 @@ internal fun reminderListEntries(
     val exception = target?.let { next ->
         exceptions.firstOrNull { it.originalDateTime() == next.slot }
     }
-    // Display ordering does not change the notification/manageable target.
+    // Sorting also accounts for delivered one-off reminders.
     val once = RepeatRule.fromKey(item.repeat) == RepeatRule.ONCE
     val completed = once && exceptions.any { it.stateValue() == OccurrenceState.COMPLETED }
     val attention = if (!item.explicitlyActive || completed) null else buildList {

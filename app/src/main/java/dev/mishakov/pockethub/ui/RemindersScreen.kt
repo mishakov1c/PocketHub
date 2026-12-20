@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.mishakov.pockethub.data.OccurrenceTarget
+import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
@@ -283,8 +284,12 @@ fun RemindersScreen(
                                     } catch (_: Exception) {
                                         null
                                     }
-                                    if (target != null) actionTarget = target
-                                    else snackbar.showSnackbar("Нет срабатывания для управления")
+                                    val shown = entry.shownTime?.let(ReminderDates::formatStorage)
+                                    val original = entry.exception?.originalSlot ?: shown
+                                    if (target != null && target.slots.singleOrNull() == original &&
+                                        target.expectedEffective == shown
+                                    ) actionTarget = target
+                                    else snackbar.showSnackbar("Срабатывание изменилось. Проверьте время в списке.")
                                 }
                             }
                         )

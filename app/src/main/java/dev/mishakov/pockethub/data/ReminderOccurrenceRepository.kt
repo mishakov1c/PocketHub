@@ -56,7 +56,14 @@ class ReminderOccurrenceRepository private constructor(
     private data class ResolvedTarget(
         val slot: LocalDateTime,
         val row: ReminderOccurrenceEntity?
-    )
+    ) {
+        // An explicit move can legitimately bring a future slot forward.
+        // Repeated snoozes must wait for its current time, not its original date.
+        fun isDue(now: ZonedDateTime): Boolean {
+            val time = if (row == null) slot else row.effectiveDateTime() ?: return false
+            return !time.atZone(now.zone).isAfter(now)
+        }
+    }
 
     private fun now(): ZonedDateTime = clock.instant().atZone(ZoneId.systemDefault())
 
@@ -166,13 +173,15 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun allowedSnoozeMinutes(
         seriesId: String,
         slots: List<String>,
-        intervals: Iterable<Int>
+        intervals: Iterable<Int>,
+        expectedEffective: String? = null
     ): List<Int> = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock emptyList()
-        if (!series.explicitlyActive) return@withLock emptyList()
-        val targetSlots = parsedSlots(slots) ?: return@withLock emptyList()
+        val targets = resolveTargets(series, slots, expectedEffective) ?: return@withLock emptyList()
+        val now = now()
+        if (targets.any { !it.isDue(now) }) return@withLock emptyList()
         val exceptions = occurrences.getForSeries(seriesId)
-        series.allowedSnoozeMinutes(now(), exceptions, targetSlots.toSet(), intervals)
+        series.allowedSnoozeMinutes(now, exceptions, targets.mapTo(HashSet()) { it.slot }, intervals)
     }
 
     /** True when another occurrence of this series still counts as today. */
@@ -219,6 +228,9 @@ class ReminderOccurrenceRepository private constructor(
         val targets = resolveTargets(series, slots, expectedEffective)
             ?: return@withLock OccurrenceActionResult.stale()
         val now = now()
+        if (targets.any { !it.isDue(now) }) return@withLock OccurrenceActionResult.rejected(
+            "Время срабатывания ещё не наступило. Чтобы изменить его заранее, выберите «Перенести»."
+        )
         val exceptions = occurrences.getForSeries(seriesId)
         val targetSlots = targets.mapTo(HashSet()) { it.slot }
         val next = series.snoozeTarget(now, exceptions, targetSlots, minutes)

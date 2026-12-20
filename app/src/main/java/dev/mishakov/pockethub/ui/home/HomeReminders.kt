@@ -24,7 +24,6 @@ import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
-import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDialogs
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDetails
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDetailsContent
@@ -89,9 +88,8 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
             .map { HomeSlot(item, it.originalSlot, it.effectiveLocal, byId[it.occurrenceId]) }.toMutableList()
         // Delivery alone is not completion. Keep the latest delivered slot
         // actionable until it is explicitly closed, moved or snoozed.
-        val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)
-        if (handled != null && handled.toLocalDate() == date &&
-            exceptions.none { it.originalDateTime() == handled } && slots.none { it.slot == handled }) {
+        val handled = item.openHandledToday(now, exceptions)
+        if (handled != null && slots.none { it.slot == handled }) {
             slots += HomeSlot(item, handled, handled)
         }
         today += slots
@@ -157,14 +155,12 @@ internal fun HomeReminders(
     var expanded by rememberSaveable(stars) { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<HomeEntry?>(null) }
-    var quickSnooze by remember { mutableStateOf(false) }
-    fun open(entry: HomeEntry, snooze: Boolean = false) {
+    fun open(entry: HomeEntry) {
         message = null
-        quickSnooze = snooze
         menu = entry
     }
     menu?.let { entry ->
-        HomeReminderMenu(entry, controller, series, quickSnooze, now) { menu = null }
+        HomeReminderMenu(entry, controller, series, now) { menu = null }
     }
     if (agenda.today.isEmpty() && rows.none { it.favorite } && closed.isEmpty()) return
     var busy by remember { mutableStateOf(false) }
@@ -219,12 +215,6 @@ internal fun HomeReminders(
                         enabled, highlighted = row != null, provenance = row?.provenance()
                     ) { open(entry) }
                     if (row != null && isToday) {
-                        if (row.isDue(now)) {
-                            IconButton(enabled = enabled, onClick = { open(entry, snooze = true) },
-                                modifier = Modifier.testTag("home-snooze-${row.item.id}-${row.slot}")) {
-                                OutlineIcon(HubIcon.CLOCK, "Отложить: ${row.item.title}")
-                            }
-                        }
                         IconButton(enabled = enabled, onClick = { runAction {
                             message = controller.complete(row.item.id, row.slots, row.expected).message
                         } }, modifier = Modifier.testTag("home-done-${row.item.id}-${row.slot}")) {
@@ -291,7 +281,6 @@ private fun HomeReminderMenu(
     entry: HomeEntry,
     controller: ReminderOccurrenceController,
     series: ReminderSeriesActions,
-    quickSnooze: Boolean,
     now: ZonedDateTime,
     onDismiss: () -> Unit
 ) {
@@ -350,11 +339,9 @@ private fun HomeReminderMenu(
     // or later row of the same hourly series. Never look up the "next" slot here.
     ReminderOccurrenceDialogs(
         controller = controller,
-        listTarget = if (quickSnooze) null else OccurrenceTarget(item.id, row.slots, row.expected, item.title),
+        listTarget = OccurrenceTarget(item.id, row.slots, row.expected, item.title),
         scheduleSummary = item.scheduleSummary(),
-        notificationRequest = if (quickSnooze) ReminderActionRequest(
-            ReminderActionRequest.Kind.SNOOZE, item.id, row.slots, row.expected
-        ) else null,
+        notificationRequest = null,
         intervals = if (row.isDue(now)) SnoozeIntervalStore.get(LocalContext.current).intervals() else emptyList(),
         seriesActions = seriesActions,
         details = ReminderOccurrenceDetails(

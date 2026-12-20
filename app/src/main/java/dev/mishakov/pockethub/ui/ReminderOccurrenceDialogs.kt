@@ -106,7 +106,7 @@ internal fun ReminderOccurrenceDialogs(
         val requestKind = notificationRequest?.kind
         val allowed = try {
             withContext(Dispatchers.IO) {
-                controller.allowedSnoozeMinutes(target.seriesId, target.slots, intervals)
+                controller.allowedSnoozeMinutes(target.seriesId, target.slots, intervals, target.expectedEffective)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -117,8 +117,7 @@ internal fun ReminderOccurrenceDialogs(
         if (requestKind == ReminderActionRequest.Kind.SNOOZE) {
             stage = if (allowed.isEmpty()) {
                 OccurrenceStage.Message(
-                    "Откладывание сейчас недоступно: до следующего срабатывания " +
-                        "или до конца дня осталось меньше 30 минут."
+                    "Отложить это срабатывание сейчас нельзя. Проверьте его время и состояние в напоминаниях."
                 )
             } else OccurrenceStage.Snooze(target, allowed)
             return@LaunchedEffect
