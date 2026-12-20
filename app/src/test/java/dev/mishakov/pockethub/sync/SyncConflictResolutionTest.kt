@@ -110,6 +110,9 @@ class SyncConflictResolutionTest {
                 assertTrue(view.original.contains("08:00"))
                 assertEquals("выполнено", view.local)
                 assertEquals("отложено до 13 декабря, 21:04", view.remote)
+                assertEquals(OccurrenceState.COMPLETED, view.localAction?.stateValue())
+                assertEquals(OccurrenceState.SNOOZED, view.remoteAction?.stateValue())
+                assertEquals("2026-12-13T21:04:00", view.remoteAction?.effectiveLocal)
                 assertTrue(view.device.isNotBlank())
                 assertTrue(view.detected.isNotBlank())
 

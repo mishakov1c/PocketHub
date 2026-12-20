@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.Instant
 import java.time.LocalDateTime
@@ -104,17 +105,17 @@ internal data class SyncConflictView(
     val remoteChanged: String,
     val device: String,
     val detected: String,
-    val consequence: String
+    val consequence: String,
+    val localAction: ReminderOccurrenceEntity? = null,
+    val remoteAction: ReminderOccurrenceEntity? = null
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
 private val detectedDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
 
-internal fun describeOccurrenceAction(payload: String?, recordId: String): String {
-    if (payload == null) return "действие отменено"
-    val item = runCatching { ReminderOccurrenceCodec.decode(recordId, payload) }.getOrNull()
-        ?: return "действие недоступно"
-    val due = item.effectiveLocal?.let(ReminderDates::parseStorage)
+private fun describeOccurrenceAction(item: ReminderOccurrenceEntity?): String {
+    if (item == null) return "действие недоступно"
+    val due = item.effectiveDateTime()
     return when (item.stateValue()?.key) {
         "snoozed" -> "отложено" + (due?.let { " до " + it.format(slotDisplay) } ?: "")
         "moved" -> "перенесено" + (due?.let { " на " + it.format(slotDisplay) } ?: "")
@@ -155,9 +156,11 @@ private suspend fun conflictViews(
     val occurrenceViews = actions.mapNotNull { row ->
         val snapshot = runCatching { SyncConflictCodec.decode(row.recordId, row.payload.orEmpty()) }
             .getOrNull() ?: return@mapNotNull null
-        val original = runCatching {
-            ReminderOccurrenceCodec.decode(snapshot.recordId, snapshot.localPayload)
+        fun decode(payload: String) = runCatching {
+            ReminderOccurrenceCodec.decode(snapshot.recordId, payload)
         }.getOrNull()
+        val original = decode(snapshot.localPayload)
+        val remote = snapshot.remotePayload?.let(::decode)
         SyncConflictView(
             kind = ConflictKind.OCCURRENCE,
             recordId = snapshot.recordId,
@@ -165,8 +168,10 @@ private suspend fun conflictViews(
             series = null,
             title = original?.let { reminders.getById(it.seriesId)?.title } ?: "Напоминание",
             original = original?.originalSlot?.let(ReminderDates::formatDisplay) ?: "срабатывание",
-            local = describeOccurrenceAction(snapshot.localPayload, snapshot.recordId),
-            remote = describeOccurrenceAction(snapshot.remotePayload, snapshot.recordId),
+            local = describeOccurrenceAction(original),
+            remote = if (snapshot.remotePayload == null) "действие отменено" else describeOccurrenceAction(remote),
+            localAction = original,
+            remoteAction = remote,
             localChanged = describeChanged(snapshot.localChanged),
             remoteChanged = describeChanged(snapshot.remoteChanged),
             device = shortDevice(snapshot.remoteDevice),

@@ -1,9 +1,6 @@
 package dev.mishakov.pockethub.ui.home
 
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +16,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import dev.mishakov.pockethub.data.*
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
@@ -30,6 +26,7 @@ import dev.mishakov.pockethub.ui.ReminderOccurrenceDetails
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDetailsContent
 import dev.mishakov.pockethub.ui.ReminderSeriesActions
 import dev.mishakov.pockethub.ui.ReminderTimeLine
+import dev.mishakov.pockethub.ui.rememberReminderTime
 import dev.mishakov.pockethub.ui.repeatLabel
 import dev.mishakov.pockethub.ui.scheduleSummary
 import dev.mishakov.pockethub.ui.theme.HubCard
@@ -127,18 +124,7 @@ internal fun HomeReminders(
     val context = LocalContext.current
     val flow = remember(controller) { controller.observeAll() }
     val actions by flow.collectAsState(initial = emptyList())
-    var now by remember(revision, rows, actions) { mutableStateOf(ZonedDateTime.now()) }
-    DisposableEffect(context, revision, rows, actions) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { now = ZonedDateTime.now() }
-        }
-        val filter = IntentFilter(Intent.ACTION_TIME_TICK).apply {
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
-        }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { context.unregisterReceiver(receiver) }
-    }
+    val now = rememberReminderTime(revision, rows, actions)
     val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
     fun lastKnownTime(action: ReminderOccurrenceEntity) =
         action.knownDueTime() ?: action.originalDateTime()

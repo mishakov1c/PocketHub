@@ -15,12 +15,14 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.sync.ConflictProgress
 import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.SyncConflictView
@@ -44,7 +46,9 @@ class SyncConflictDialogTest {
             original = "14 декабря, 08:00", local = "отложено до 21:04", remote = "выполнено",
             localChanged = "14 декабря, 12:00", remoteChanged = "14 декабря, 12:01",
             device = "ПК", detected = "14 декабря, 12:05",
-            consequence = "Выбранный вариант будет отправлен на другие устройства."
+            consequence = "Выбранный вариант будет отправлен на другие устройства.",
+            localAction = ReminderOccurrenceEntity("test", "work", "2026-12-14T08:00:00", "snoozed", "2099-12-14T21:04:00"),
+            remoteAction = ReminderOccurrenceEntity("test", "work", "2026-12-14T08:00:00", "completed", "2026-12-14T12:01:00")
         )
         val busy = mutableStateOf(false)
         val phase = mutableStateOf(ConflictProgress.WAITING)
@@ -78,9 +82,17 @@ class SyncConflictDialogTest {
             val keep = compose.onNodeWithTag("sync-conflict-keep")
             val accept = compose.onNodeWithTag("sync-conflict-accept")
             val later = compose.onNodeWithTag("sync-conflict-later")
-            keep.assertTextEquals("Оставить · телефон\nотложено до 21:04")
-            accept.assertTextEquals("Принять · облако\nвыполнено")
+            keep.assertTextEquals("Оставить отсрочку", "Телефон · до 14 декабря 2099, 21:04")
+            accept.assertTextEquals("Отметить выполненным", "Облако")
             later.assertTextEquals("Решить позже")
+            val metadata = compose.onNodeWithText("Изменено на телефоне · 14 декабря, 12:00")
+            metadata.assertDoesNotExist()
+            compose.onNodeWithText("Подробности").performScrollTo().performClick()
+            metadata.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(conflict.consequence).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Скрыть подробности").performScrollTo().performClick()
+            metadata.assertDoesNotExist()
+            compose.runOnIdle { assertTrue(decisions.isEmpty() && !deferred) }
             for ((button, error) in listOf(keep to "Запись изменилась.", accept to "Нет связи с облаком.")) {
                 button.performScrollTo().assertIsDisplayed().performTouchInput { click() }
                 for ((step, label) in listOf(
