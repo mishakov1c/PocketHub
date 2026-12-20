@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.0.0-beta.5",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Напоминания на главном экране\n\n- Когда наступает срок, название и время незавершённого дела в «Сегодня» подсвечиваются жёлтым, как в AppShelf. В светлой теме оттенок темнее для контраста.\n- После откладывания или переноса подсветка появится в новое время. Выполненные и пропущенные дела сохраняют обычный цвет.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.5.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.5/PocketHub-1.0.0-beta.5.apk",
+          "size": 15345819,
+          "digest": "sha256:79ef379d762316d4f45511708804f702eda2043b4c9d804bfee2bb35ed3b6de9"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.0.0-beta.4",
       "draft": false,
       "prerelease": true,
