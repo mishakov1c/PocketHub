@@ -350,4 +350,42 @@ class ReminderDeletionSafetyTest {
         assertEquals(item, db.reminderDao().getById(item.id))
         assertTrue(transport.readAll().none { it.change.isDeletion })
     }
+
+    @Test fun higherDeletionCounterCannotEraseAnAlreadyUploadedOfflineRename() = runBlocking {
+        val source = seed()
+        val phone = database()
+        connect(phone)
+        ReminderRepository(source).save(item.copy(title = "Source edit"))
+        ReminderRepository(source).deleteConfirmed(item.id)
+        val pending = source.syncDao().pending(10)
+        ReminderRepository(phone).save(item.copy(title = "Phone edit"))
+        val edited = phone.syncDao().pending(10).single()
+        assertTrue(pending.last().counter > edited.counter)
+        assertEquals(1, session(phone).synchronize().uploaded)
+        assertTrue(phone.syncDao().pending(10).isEmpty())
+        // A concurrent uploader commits its already-selected batch.
+        pending.forEach { transport.putImmutable(it.toEnvelope()) }
+        repeat(2) {
+            assertEquals(1, session(phone).synchronize().conflicts)
+            assertEquals("Phone edit", phone.reminderDao().getById(item.id)?.title)
+        }
+        assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, conflict(phone)))
+        assertEquals(0, session(phone).synchronize().conflicts)
+        val kept = requireNotNull(phone.reminderDao().getById(item.id))
+        assertTrue(kept.syncLocalOnly)
+        assertEquals("Phone edit", kept.title)
+    }
+
+    @Test fun loneCreationThenRemoteDeletionDoesNotCreateAConflict() = runBlocking {
+        val source = seed()
+        val phone = database()
+        connect(phone)
+        ReminderRepository(phone).deleteConfirmed(item.id)
+        assertEquals(1, session(phone).synchronize().uploaded)
+        repeat(2) {
+            assertEquals(0, session(source).synchronize().conflicts)
+            assertTrue(loadSyncConflictViews(source).isEmpty())
+            assertNull(source.reminderDao().getById(item.id))
+        }
+    }
 }

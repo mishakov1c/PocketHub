@@ -127,10 +127,13 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     }
                     val selection = SeriesFieldMerge.merge(changes + listOfNotNull(current))
                     val change = selection.change
-                    // The other device may have deleted the series while our
-                    // edit was in flight. An empty outbox is not proof it saw it.
-                    val concurrentEdit = current?.payload != null && current.revision.deviceId == clock.deviceId &&
-                        current.revision.counter >= change.revision.counter
+                    // An empty outbox and a higher remote clock do not prove
+                    // that the deleting peer saw our last edit. A lone initial
+                    // creation followed by a later deletion remains unambiguous.
+                    val concurrentEdit = change.isDeletion && current?.payload != null &&
+                        current.revision.deviceId == clock.deviceId &&
+                        (current.revision.counter >= change.revision.counter ||
+                            changes.any { !it.isDeletion && it.revision != current.revision })
                     val conflict = detectSeriesConflict(change, localSeries, current, id in pendingSeries || concurrentEdit)
                     if (conflict != null) {
                         // The merged payload may carry the revision of an unsent local edit.

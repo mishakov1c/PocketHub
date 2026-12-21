@@ -124,7 +124,13 @@ class ReminderSyncEngineTest {
                 assertEquals("Edited", a.reminderDao().getById(item.id)?.title)
                 ReminderRepository(a).delete(item.id)
                 left.synchronize()
-                right.synchronize()
+                // v1 has no acknowledgement proving A saw B's rename before
+                // deletion. Confirm the choice on the editing device.
+                assertEquals(1, right.synchronize().conflicts)
+                val view = loadSyncConflictViews(b).single { it.kind == ConflictKind.SERIES }
+                assertEquals("Edited", b.reminderDao().getById(item.id)?.title)
+                assertEquals(ConflictOutcome.RESOLVED,
+                    right.resolveSeriesConflict(item.id, false, view.series!!).outcome)
                 assertNull(b.reminderDao().getById(item.id))
                 assertEquals(SyncPassResult(0, 0, false), right.synchronize())
                 assertEquals(3, cloud.objects.size)
