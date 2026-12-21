@@ -393,8 +393,14 @@ class PocketHubUiTest {
         runBlocking { reminders.save(fixture) }
         activity = ActivityScenario.launch(MainActivity::class.java)
         compose.onNodeWithText("Напоминания").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        // The Cyrillic title sorts after all Latin fixtures. LazyColumn need not
+        // compose it until we scroll, especially on a compact emulator.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("reminder-list")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("reminder-tab-DISABLED").performClick().assertIsSelected()
         compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+        row(title).assertIsDisplayed()
         val card = compose.onNodeWithTag("reminder-card-${fixture.id}")
         val foreground = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
         val summary = compose.onNodeWithText("12:00 · Каждые 2 ч", useUnmergedTree = true)
