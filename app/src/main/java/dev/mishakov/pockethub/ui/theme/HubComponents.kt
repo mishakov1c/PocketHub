@@ -88,6 +88,10 @@ internal enum class HubIcon(outline: String) {
     EYE_OFF("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 4l16 16"),
     POMODORO("M12 5a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 5c-1-1.8-3-2.6-5-2 .6 2 2 3.4 4 3.8M12 5c1-1.8 3-2.6 5-2-.6 2-2 3.4-4 3.8M12 5V3.5"),
     TABATA("M7 9v6M4 10.5v3M17 9v6M20 10.5v3M7 12h10"),
+    STAR_FILLED("M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"),
+    CALENDAR_CLOCK("M9 20H3V5h17v5M7 3v4m9-4v4M3 10h9M22 17a5 5 0 1 1-10 0 5 5 0 0 1 10 0M17 14v3l2 1"),
+    ALARM("M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0M3 5l3-3m12 0 3 3M5 22l2-3m12 3-2-3M12 9v4l3 2"),
+    SEARCH("M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0M16.5 16.5L22 22"),
     SLIDERS("M4 7h9m5 0h2M4 17h4m5 0h7M15 4v6M9 14v6");
 
     val path = PathParser().parsePathString(outline).toPath()
@@ -106,7 +110,7 @@ internal fun OutlineIcon(
     Canvas(Modifier.size(size).then(semantics)) {
         scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) {
             when (icon) {
-                HubIcon.PLAY -> drawPath(icon.path, color)
+                HubIcon.PLAY, HubIcon.STAR_FILLED -> drawPath(icon.path, color)
                 HubIcon.PAUSE, HubIcon.MORE_VERTICAL -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
                 else -> drawPath(icon.path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }

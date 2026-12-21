@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.model.OccurrenceState
@@ -292,17 +293,81 @@ class CausalSeriesConflictTest {
                 engine.synchronize()
                 val snapshot = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
                 assertEquals(deletion, snapshot.remoteRevision)
-                assertEquals(ConflictOutcome.RESOLVED,
-                    engine.resolveSeriesConflict(book.id, keep, snapshot).outcome)
-                assertEquals(0, engine.synchronize().conflicts)
-                if (keep) {
-                    assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+                assertTrue(db.conflictViews().single { it.kind == ConflictKind.SERIES }.deletionBlocked)
+                if (!keep) {
+                    assertEquals(ConflictOutcome.UNSUPPORTED,
+                        engine.resolveSeriesConflict(book.id, false, snapshot).outcome)
+                    assertNotNull(db.reminderDao().getById(book.id))
                     assertNotNull(db.occurrenceDao().getById(history))
-                } else {
-                    assertNull(db.reminderDao().getById(book.id))
-                    assertNull(db.occurrenceDao().getById(history))
+                    assertEquals(1, engine.synchronize().conflicts)
                 }
+                assertEquals(ConflictOutcome.RESOLVED,
+                    engine.resolveSeriesConflict(book.id, true, snapshot).outcome)
+                assertEquals(0, engine.synchronize().conflicts)
+                assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+                assertNotNull(db.occurrenceDao().getById(history))
             }
+        }
+    }
+
+    // The old editor called repository.delete directly. Its v1 deletion includes
+    // both the series and the occurrence, even when the user had completed it.
+    @Test fun legacyDeleteWithChildTombstoneCannotEraseDownloadedCompletion() = runBlocking {
+        database().use { old ->
+            database().use { phone ->
+                val cloud = Cloud()
+                val sender = ReminderSyncEngine(old, cloud)
+                val receiver = ReminderSyncEngine(phone, cloud)
+                old.reminderDao().save(book)
+                val id = old.seriesWithHistory().first
+                sender.synchronize()
+                receiver.synchronize()
+                val completion = requireNotNull(phone.occurrenceDao().getById(id))
+                assertEquals(OccurrenceState.COMPLETED, completion.stateValue())
+
+                ReminderRepository(old).delete(book.id)
+                val pending = old.syncDao().pending(Int.MAX_VALUE)
+                assertEquals(listOf(book.id, id), pending.map { it.recordId })
+                assertTrue(pending.all { it.payload == null })
+                sender.synchronize()
+                assertTrue(receiver.synchronize().conflicts >= 1)
+                val view = phone.conflictViews().single { it.kind == ConflictKind.SERIES }
+                assertTrue(view.deletionBlocked)
+                assertEquals(ConflictOutcome.UNSUPPORTED,
+                    receiver.resolveSeriesConflict(book.id, false, view.series!!).outcome)
+                assertEquals(completion, phone.occurrenceDao().getById(id))
+                assertEquals(ConflictOutcome.RESOLVED,
+                    receiver.resolveSeriesConflict(book.id, true, view.series).outcome)
+                repeat(2) {
+                    val replay = receiver.synchronize()
+                    assertEquals(0, replay.uploaded)
+                    assertEquals(0, replay.conflicts)
+                    assertEquals(completion, phone.occurrenceDao().getById(id))
+                    assertTrue(requireNotNull(phone.reminderDao().getById(book.id)).syncLocalOnly)
+                }
+                sender.synchronize()
+                assertNull(old.reminderDao().getById(book.id))
+                assertNull(old.occurrenceDao().getById(id))
+            }
+        }
+    }
+
+    @Test fun remoteDeleteProtectsDeviceLocalDeliveryWithoutOccurrenceRows() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            db.reminderDao().save(book)
+            engine.synchronize()
+            db.reminderDao().save(book.copy(lastHandledLocal = book.dueLocal))
+            cloud.putImmutable(SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(book.id, SyncRevision(100, "pc"), null)))
+            assertEquals(1, engine.synchronize().conflicts)
+            val view = db.conflictViews().single()
+            assertTrue(view.deletionBlocked)
+            assertEquals(ConflictOutcome.UNSUPPORTED, engine.resolveSeriesConflict(book.id, false, view.series!!).outcome)
+            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.lastHandledLocal)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, view.series).outcome)
+            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
         }
     }
 

@@ -143,7 +143,7 @@ private fun SeriesChoices(conflict: SyncConflictView, busy: Boolean, onResolve: 
         Text(if (deletion) "Оставить здесь" else "Оставить · телефон\n${conflict.local}", textAlign = TextAlign.Center)
     }
     OutlinedButton(
-        enabled = !busy,
+        enabled = !busy && !conflict.deletionBlocked,
         modifier = Modifier.fillMaxWidth().testTag("sync-conflict-accept"),
         onClick = { onResolve(false) }
     ) {

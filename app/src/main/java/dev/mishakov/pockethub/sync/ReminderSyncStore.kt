@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.hasReminderHistory
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.hasSameSchedule
@@ -293,7 +294,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         if (local == null) return null
         val kind: String
         if (change.payload == null) {
-            if (occurrences.getForSeries(change.recordId).isEmpty() && !pending) return null
+            if (local.lastHandledLocal == null && occurrences.getForSeries(change.recordId).isEmpty() && !pending) return null
             kind = SeriesConflictCodec.DELETE
         } else {
             val incoming = ReminderSyncCodec.decode(change.recordId, change.payload)
@@ -374,6 +375,10 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         if (stored.localPayload != ReminderSyncCodec.encode(local)) {
             return@commitResolution ConflictOutcome.STALE
         }
+        // History may have arrived after the user opened the conflict.
+        if (!keepLocal && stored.remotePayload == null &&
+            hasReminderHistory(local, occurrences.getForSeries(recordId))
+        ) return@commitResolution ConflictOutcome.UNSUPPORTED
         val journal = SyncJournal(database)
         dao.deleteOutbox(ReminderSyncCollections.REMINDERS, recordId)
         dao.deleteRecord(ReminderSyncCollections.REMINDERS, recordId)

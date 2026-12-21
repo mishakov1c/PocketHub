@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleaseVersionTest {
+    @Test fun reminderListBetaUpdatesThePreviousBetaOnlyOnTheBetaChannel() {
+        val previous = release("v1.0.1-beta.1")
+        val next = release("v1.0.1-beta.2")
+        val catalog = listOf(previous, release("v1.0.0"), next)
+        assertEquals(next, selectUpdate(previous.version, catalog, true))
+        assertNull(selectUpdate(previous.version, catalog, false))
+        assertNull(selectUpdate(next.version, catalog, true))
+    }
+
     private fun v(s: String) = requireNotNull(ReleaseVersion.parse(s))
     private fun release(s: String) = UpdateRelease(v(s), s, "", "", 1, "")
     @Test fun reminderChoiceBetaIsOfferedOverStableOnlyWhenEnabled() {

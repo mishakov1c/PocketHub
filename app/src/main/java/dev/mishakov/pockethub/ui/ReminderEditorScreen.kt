@@ -45,6 +45,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.COMPLETED_PROTECTION
+import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.data.ScheduleIssue
 import dev.mishakov.pockethub.data.scheduleIssue
 import dev.mishakov.pockethub.model.ReminderDates
@@ -75,6 +77,7 @@ internal fun quietHourLabel(hour: Int) = "${hour.toString().padStart(2, '0')}:00
 @Composable
 internal fun ReminderEditorScreen(
     initial: ReminderEntity?,
+    completed: Boolean = false,
     onClose: () -> Unit,
     onSave: suspend (ReminderEntity, Boolean) -> Unit
 ) {
@@ -168,6 +171,8 @@ internal fun ReminderEditorScreen(
                 onSave(item, active != initialActive)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (blocked: ReminderChangeBlocked) {
+                error = blocked.reason
             } catch (_: Exception) {
                 error = "Не удалось сохранить. Попробуйте ещё раз."
             } finally {
@@ -315,9 +320,12 @@ internal fun ReminderEditorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Активно", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        HubSwitch(active, { active = it }, Modifier.semantics { contentDescription = "Активно" }, enabled = !saving)
+                        HubSwitch(active && !completed, { active = it }, Modifier.semantics { contentDescription = "Активно" }, enabled = !saving && !completed)
                     }
-                    if (repeat == RepeatRule.ONCE && initial?.lastHandledLocal != null &&
+                    if (completed) {
+                        Text(COMPLETED_PROTECTION, Modifier.padding(horizontal = HubSpacing.card, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    } else if (repeat == RepeatRule.ONCE && initial?.lastHandledLocal != null &&
                         initial.repeat == repeat.key && dueLocal == initial.dueLocal
                     ) {
                         Text(

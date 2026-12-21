@@ -3,6 +3,11 @@ package dev.mishakov.pockethub
 import android.Manifest
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
+import dev.mishakov.pockethub.data.HISTORY_PROTECTION
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -55,6 +60,7 @@ class ReminderOccurrenceUiTest {
 
     @Before
     fun prepare() {
+        context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().clear().commit()
         originalStars = homePrefs.getBoolean("stars", false)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
@@ -167,13 +173,11 @@ class ReminderOccurrenceUiTest {
         assertNotNull(runBlocking { database.reminderDao().getById(id) })
         tap("home-actions-$id-series")
         tap("home-delete")
-        compose.onNodeWithText("Удалить").performClick()
-        compose.waitUntil(5_000) {
-            !ReminderRepository.mutationLock.isLocked &&
-                compose.onAllNodes(hasText("Удалить напоминание?")).fetchSemanticsNodes().isEmpty()
-        }
-        assertNull(runBlocking { database.reminderDao().getById(id) })
-        assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(HISTORY_PROTECTION)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Удалить").assertIsNotEnabled()
+        compose.onNodeWithText("Отмена").performClick()
+        assertNotNull(runBlocking { database.reminderDao().getById(id) })
+        assertEquals(exception, runBlocking { database.occurrenceDao().getForSeries(id).single() })
     }
 
     @Test
@@ -274,7 +278,7 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
-    fun moveActionFromTheListKeepsTheSeriesSchedule() {
+    fun moveActionFromTodayKeepsTheSeriesSchedule() {
         val due = LocalDate.now().atTime(12, 0)
         seed(
             ReminderEntity(
@@ -282,8 +286,9 @@ class ReminderOccurrenceUiTest {
                 "daily", true, null, null
             )
         )
-        openReminders("UI перенос")
-        compose.onNodeWithTag("occurrence-actions-ui-occ-move", useUnmergedTree = true).performClick()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-0")
+        tap("home-actions-ui-occ-move-$due")
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("occurrence-move")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -314,11 +319,12 @@ class ReminderOccurrenceUiTest {
         seed(
             ReminderEntity(
                 "ui-occ-skip", "UI пропуск", ReminderDates.formatStorage(due),
-                "once", true, null, null
+                "once", true, null, null, favorite = true
             )
         )
-        openReminders("UI пропуск")
-        compose.onNodeWithTag("occurrence-actions-ui-occ-skip", useUnmergedTree = true).performClick()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-1")
+        tap("home-actions-ui-occ-skip-$due")
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("occurrence-skip")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -332,6 +338,89 @@ class ReminderOccurrenceUiTest {
         val stored = runBlocking { database.occurrenceDao().getForSeries("ui-occ-skip").single() }
         assertEquals(OccurrenceState.SKIPPED.key, stored.state)
         assertFalse(runBlocking { database.reminderDao().getById("ui-occ-skip")!!.active })
+    }
+
+    @Test
+    fun listSearchAndFiltersCombineAndMenuKeepsDisabledSeriesAccessible() {
+        val due = ReminderDates.formatStorage(LocalDate.now().plusDays(2).atTime(12, 0))
+        val enabled = ReminderEntity("ui-occ-move", "Утренний звонок", due, "daily", true, null, null)
+        val disabled = ReminderEntity("ui-occ-skip", "Вечерний звонок", due, "once", false, null, null, favorite = true)
+        seed(enabled)
+        seed(disabled)
+        openReminders(enabled.title)
+        fun tab(name: String) = compose.onNodeWithTag("reminder-tab-$name").performClick()
+        compose.onNodeWithText("Все 2").assertIsDisplayed()
+        compose.onNodeWithTag("reminder-disabled-group").performClick()
+        compose.onNodeWithText(disabled.title).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Поиск").performClick()
+        val search = compose.onNodeWithTag("reminder-search")
+        search.performTextInput("ЗВОН")
+        search.performImeAction()
+        compose.onNodeWithText(enabled.title).assertIsDisplayed()
+        compose.onNodeWithText(disabled.title).assertIsDisplayed()
+        tab("FAVORITES")
+        compose.onNodeWithText(disabled.title).assertIsDisplayed()
+        compose.onNodeWithText(enabled.title).assertDoesNotExist()
+        tab("DISABLED")
+        compose.onNodeWithText(disabled.title).assertIsDisplayed().performClick()
+        compose.onNodeWithTag("reminder-title").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        search.assertIsDisplayed()
+        compose.onNodeWithText(enabled.title).assertDoesNotExist()
+        search.performTextClearance()
+        search.performTextInput("утрен")
+        search.performImeAction()
+        compose.onNodeWithText("Ничего не найдено").assertIsDisplayed()
+        compose.onNodeWithText("Все 2").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Очистить поиск").performClick()
+        compose.onNodeWithText(disabled.title).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Закрыть поиск").performClick()
+        search.assertDoesNotExist()
+        compose.onNodeWithTag("reminder-menu-${disabled.id}", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Редактировать").assertIsDisplayed()
+        compose.onNodeWithText("Удалить").assertIsDisplayed()
+        compose.onNodeWithText("Срабатывание…").assertDoesNotExist()
+        compose.onNodeWithText("Сведения о напоминании").assertDoesNotExist()
+        compose.onNodeWithText("Включить").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Нет выключенных напоминаний")).fetchSemanticsNodes().isNotEmpty() }
+        tab("ALL")
+        compose.onNodeWithText(enabled.title).assertIsDisplayed()
+        compose.onNodeWithText(disabled.title).assertIsDisplayed().performTouchInput { longClick() }
+        compose.onNodeWithText("Выключить").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Выключенные 1")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(disabled.title).assertDoesNotExist()
+        assertTrue(runBlocking { database.reminderDao().getById(disabled.id)!!.favorite })
+        tab("DISABLED")
+        compose.onNodeWithContentDescription("Поиск").performClick()
+        search.performTextInput("звон")
+        search.performImeAction()
+        compose.onNodeWithContentDescription("Закрыть поиск").performClick()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+        compose.onNodeWithTag("reminder-tab-DISABLED").assertIsSelected()
+        search.assertDoesNotExist()
+        tab("ALL")
+        compose.onNodeWithText(disabled.title).assertDoesNotExist()
+        compose.onNodeWithTag("reminder-disabled-group").performClick()
+        compose.onNodeWithText(disabled.title).assertIsDisplayed()
+    }
+
+    @Test
+    fun listKeepsOpenMenuWhenTheSameReminderChangesWhileVisible() {
+        val due = ReminderDates.formatStorage(LocalDate.now().plusDays(2).atTime(12, 0))
+        val item = ReminderEntity("ui-occ-move", "Открытое меню", due, "daily", true, null, null)
+        seed(item)
+        openReminders(item.title)
+        compose.onNodeWithTag("reminder-menu-${item.id}").performClick()
+        compose.onNodeWithText("Выключить").assertIsDisplayed()
+        runBlocking { reminders.setActive(item.id, false) }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Включить")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Редактировать").performClick()
+        compose.onNodeWithTag("reminder-title").assertIsDisplayed()
+        runBlocking { reminders.setFavorite(item.id, true) }
+        compose.onNodeWithTag("reminder-title").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithText("Избранные 1").assertIsDisplayed()
     }
 
     private fun seed(item: ReminderEntity) = runBlocking { reminders.save(item) }

@@ -16,7 +16,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,17 +111,21 @@ internal class ReminderSeriesActions(
     }
 
     @Composable
-    fun Editor(rows: List<ReminderEntity>?) {
+    fun Editor(rows: List<ReminderEntity>?, completedIds: Set<String> = emptySet()) {
         val id = editingId
         val initial = rows?.firstOrNull { it.id == id }
         if (id == null || initial != null) {
             ReminderEditorScreen(
                 initial = initial,
+                completed = id in completedIds,
                 onClose = { editorOpen = false },
                 onSave = { item, activityChanged ->
                     val scheduleChanged = initial == null || !initial.hasSameSchedule(item)
-                    if (scheduleChanged) ReminderNotifications.cancelSeries(context, item.id)
-                    val scheduled = changeAndReschedule { repository.save(item, activeChanged = activityChanged) }
+                    val scheduled = changeAndReschedule {
+                        if (id == null) repository.save(item, activeChanged = activityChanged)
+                        else repository.saveEdit(item, activityChanged)
+                        if (scheduleChanged) ReminderNotifications.cancelSeries(context, item.id)
+                    }
                     editorOpen = false
                     warnIfNotScheduled(scheduled)
                 }
@@ -140,32 +146,51 @@ internal class ReminderSeriesActions(
         val item = deleting ?: return
         var deleteInProgress by remember(item.id) { mutableStateOf(false) }
         var deleteError by remember(item.id) { mutableStateOf<String?>(null) }
+        var checking by remember(item.id) { mutableStateOf(true) }
+        var reason by remember(item.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(item.id) {
+            reason = try {
+                withContext(Dispatchers.IO) { repository.deletionBlockReason(item.id) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Невозможно проверить историю. Попробуйте ещё раз."
+            }
+            checking = false
+        }
         AlertDialog(
             onDismissRequest = { if (!deleteInProgress) deleting = null },
             title = { Text("Удалить напоминание?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("«" + item.title + "» будет удалено с этого устройства.")
-                    if (!item.syncLocalOnly) {
-                        Text("При синхронизации оно удалится и на других устройствах.",
-                            style = MaterialTheme.typography.bodySmall)
+                    Text("«${item.title}»")
+                    when {
+                        checking -> Text("Проверяем историю…")
+                        reason != null -> Text(reason.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        else -> {
+                            Text(if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
+                                else "Напоминание будет удалено со всех синхронизируемых устройств.")
+                            Text("Истории срабатываний на этом устройстве нет.", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(enabled = !deleteInProgress, onClick = {
+                TextButton(enabled = !deleteInProgress && !checking && reason == null, onClick = {
                     if (deleteInProgress) return@TextButton
                     deleteInProgress = true
                     deleteError = null
                     scope.launch {
                         try {
-                            val scheduled = changeAndReschedule { repository.delete(item.id) }
+                            val scheduled = changeAndReschedule { repository.deleteConfirmed(item.id) }
                             ReminderNotifications.cancelSeries(context, item.id)
                             deleting = null
                             warnIfNotScheduled(scheduled)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
+                        } catch (blocked: ReminderChangeBlocked) {
+                            reason = blocked.reason
                         } catch (_: Exception) {
                             deleteError = "Не удалось удалить напоминание. Попробуйте ещё раз."
                         } finally {

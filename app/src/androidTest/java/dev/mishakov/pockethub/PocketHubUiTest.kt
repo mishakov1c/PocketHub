@@ -48,6 +48,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -143,10 +144,11 @@ class PocketHubUiTest {
     private lateinit var activity: ActivityScenario<MainActivity>
     private lateinit var initialTabataSettings: TabataSettings
     private var timersInitiallyEnabled = false
-    private val reminderTitles = (1..10).map { "UI тест · $it" }
+    private val reminderTitles = (1..10).map { "UI тест · ${it.toString().padStart(2, '0')}" }
 
     @Before
     fun prepare() {
+        context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().clear().commit()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -306,9 +308,9 @@ class PocketHubUiTest {
             assertTrue(list.fetchSemanticsNode().size.width <= compactWidth)
             list.performScrollToNode(hasText(daily.title))
             val cardTag = "reminder-card-${daily.id}"
-            checkMarker(cardTag, "Повтор: Ежедневно")
+            marker(cardTag).assertDoesNotExist()
             val inside = hasAnyAncestor(hasTestTag(cardTag))
-            val day = due.format(DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru-RU")))
+            val day = due.format(DateTimeFormatter.ofPattern("dd.MM.uuuu, HH:mm", Locale.ROOT))
             val dateNode = compose.onNode(hasText(day, substring = true) and inside, useUnmergedTree = true)
                 .fetchSemanticsNode()
             val layouts = mutableListOf<TextLayoutResult>()
@@ -317,62 +319,70 @@ class PocketHubUiTest {
             val dateLayout = layouts.single()
             assertTrue(!dateLayout.hasVisualOverflow)
             assertEquals(0, dateLayout.getLineForOffset(day.lastIndex))
-            val clock = compose.onNode(hasText("10:30") and inside, useUnmergedTree = true)
-                .fetchSemanticsNode().boundsInRoot
-            val icon = marker(cardTag).fetchSemanticsNode().boundsInRoot
-            assertTrue(dateNode.boundsInRoot.bottom <= clock.top + 1f)
-            assertTrue(icon.right <= clock.left)
-            assertEquals(icon.top, clock.top, 1f)
+            compose.onNodeWithText("$day · Ежедневно", useUnmergedTree = true).assertIsDisplayed()
             capture("repeat-list-320")
             list.performScrollToNode(hasText(once.title))
             compose.onNodeWithTag("reminder-card-${once.id}").assertIsDisplayed()
             marker("reminder-card-${once.id}").assertDoesNotExist()
-            compose.onNodeWithTag("occurrence-actions-${once.id}", useUnmergedTree = true)
-                .performScrollTo().performClick()
-            checkMenu("Без повтора")
+            compose.onNodeWithTag("occurrence-actions-${once.id}", useUnmergedTree = true).assertDoesNotExist()
             list.performScrollToNode(hasText(disabled.title))
-            checkMarker("reminder-card-${disabled.id}", "Повтор: Пн, Ср, Пт")
+            marker("reminder-card-${disabled.id}").assertDoesNotExist()
+            compose.onNodeWithText("10:30 · Пн, Ср, Пт", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText(disabled.title).performClick()
+            compose.onNodeWithTag("reminder-title").assertIsDisplayed()
         } finally {
             preferences.edit().putBoolean("stars", original).commit()
         }
     }
 
     @Test
-    fun swipeRevealsOneRowAndDeleteRequiresConfirmation() {
+    fun horizontalDragsDoNotExposeActionsAndMenuDeleteRequiresConfirmation() {
         seedReminders()
         openReminders()
         val first = reminderTitles[0]
         val second = reminderTitles[1]
+        fun assertNoHiddenActions() {
+            compose.onNodeWithTag("reminder-swipe-delete", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("reminder-swipe-edit", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+            compose.onNodeWithText("Удалить").assertDoesNotExist()
+            row(first).assertIsDisplayed()
+            row(second).assertIsDisplayed()
+        }
 
-        row(first).performTouchInput { swipeLeft() }
-        compose.onAllNodesWithContentDescription("Изменить").assertCountEquals(1)
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(1)
-        capture("reminders-swipe")
-        row(first).performTouchInput { swipeRight(startX = left + 10f, endX = centerX) }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
-
-        row(first).performTouchInput { swipeLeft() }
-        row(second).performTouchInput { swipeLeft() }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(1)
-        compose.onNodeWithContentDescription("Удалить").performClick()
+        row(first).performTouchInput { swipeLeft(startX = width * .75f, endX = width * .25f) }
+        assertNoHiddenActions()
+        row(second).performTouchInput { swipeRight(startX = width * .25f, endX = width * .75f) }
+        assertNoHiddenActions()
+        row(second).performTouchInput { longClick() }
+        compose.onNodeWithText("Редактировать").assertIsDisplayed()
+        compose.onNodeWithText("Включить").assertIsDisplayed()
+        compose.onNodeWithText("Удалить").performClick()
         compose.onNodeWithText("Удалить напоминание?").assertIsDisplayed()
-        compose.onNodeWithText("«$second» будет удалено с этого устройства.").assertIsDisplayed()
+        compose.onNodeWithText("«$second»").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("со всех синхронизируемых устройств", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Отмена").performClick()
-        row(second).assertIsDisplayed()
-
-        row(first).performTouchInput { swipeLeft() }
+        assertNoHiddenActions()
         row(second).performTouchInput { click(Offset(centerX / 2, centerY)) }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
+        compose.onNodeWithTag("reminder-title").assertTextEquals(second).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        assertNoHiddenActions()
 
-        row(first).performTouchInput { swipeLeft() }
-        compose.onNodeWithContentDescription("Удалить").performClick()
+        compose.onNodeWithTag("reminder-menu-ui-fixture-0").performClick()
+        compose.onNodeWithText("Удалить").performClick()
+        compose.onNodeWithText("«$first»").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("со всех синхронизируемых устройств", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Удалить").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(first)).fetchSemanticsNodes().isEmpty() }
         row(second).assertIsDisplayed()
     }
 
     @Test
-    fun swipeKeepsReminderGeometryWithLongTitleAndQuietHours() {
+    fun hourlyRowKeepsGeometryAndHidesQuietHoursOutsideEditor() {
         val title = "Длинное напоминание для проверки неизменной высоты карточки"
         val fixture = ReminderEntity(
             id = "ui-fixture-0", title = title, dueLocal = "2099-12-01T12:00:00",
@@ -387,14 +397,15 @@ class PocketHubUiTest {
         compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
         val card = compose.onNodeWithTag("reminder-card-${fixture.id}")
         val foreground = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
-        val quiet = compose.onNodeWithText("Тихие часы 22:00–09:00", substring = true, useUnmergedTree = true)
+        val summary = compose.onNodeWithText("12:00 · Каждые 2 ч", useUnmergedTree = true)
+        compose.onNodeWithText("Тихие часы", substring = true, useUnmergedTree = true).assertDoesNotExist()
         val originalCard = card.fetchSemanticsNode().boundsInRoot
         val originalSize = foreground.fetchSemanticsNode().size
-        val originalQuiet = quiet.fetchSemanticsNode().size
+        val originalSummary = summary.fetchSemanticsNode().boundsInRoot
         fun assertUnchanged() {
             assertEquals(originalCard, card.fetchSemanticsNode().boundsInRoot)
             assertEquals(originalSize, foreground.fetchSemanticsNode().size)
-            assertEquals(originalQuiet, quiet.fetchSemanticsNode().size)
+            assertEquals(originalSummary, summary.fetchSemanticsNode().boundsInRoot)
         }
 
         card.performTouchInput {
@@ -407,14 +418,17 @@ class PocketHubUiTest {
         } finally {
             card.performTouchInput { up() }
         }
-        card.performTouchInput { swipeLeft() }
-        compose.onNodeWithContentDescription("Удалить").assertIsDisplayed()
+        card.performTouchInput { swipeLeft(startX = width * .75f, endX = width * .25f) }
+        compose.onNodeWithTag("reminder-swipe-delete", useUnmergedTree = true).assertDoesNotExist()
         assertUnchanged()
-        val action = compose.onNodeWithTag("reminder-swipe-delete").fetchSemanticsNode().boundsInRoot
-        assertEquals(originalCard.height, action.height, 1f)
-        card.performTouchInput { swipeRight(startX = left + 10f, endX = centerX) }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
+        card.performTouchInput { swipeRight(startX = width * .25f, endX = width * .75f) }
+        compose.onNodeWithTag("reminder-swipe-edit", useUnmergedTree = true).assertDoesNotExist()
         assertUnchanged()
+        row(title).performClick()
+        compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+        compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Конец тихих часов") and hasText("09:00")).performScrollTo().assertIsDisplayed()
+        assertEquals(fixture, runBlocking { remindersDaoRow(title) })
     }
 
     @Test
@@ -1612,7 +1626,13 @@ class PocketHubUiTest {
             val saved = runBlocking { remindersDaoRow(hourly) }
             assertEquals(22, saved?.quietStartHour)
             assertEquals(7, saved?.quietEndHour)
-            compose.onNodeWithText("Тихие часы 22:00–07:00", substring = true).assertExists()
+            compose.onNodeWithText("Тихие часы 22:00–07:00", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Каждые 2 ч", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            edit(hourly)
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+            compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Конец тихих часов") and hasText("07:00")).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Назад").performClick()
         } finally {
             runBlocking {
                 for (title in listOf(weekly, hourly)) remindersDaoRow(title)?.let { reminders.delete(it.id) }
@@ -1635,7 +1655,8 @@ class PocketHubUiTest {
             android.util.Log.i("OccurrenceUiTrace", "opened reminders")
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(reminder.title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(reminder.title))
-            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertIsOn()
+            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertDoesNotExist()
+            compose.onNodeWithTag("reminder-disabled-group").assertDoesNotExist()
             val card = compose.onNode(hasText(reminder.title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
             val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
             compose.runOnIdle { assertTrue(edit.action()) }
@@ -1650,7 +1671,9 @@ class PocketHubUiTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag("reminder-card-${reminder.id}")).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertIsOff()
+            compose.onNodeWithTag("reminder-disabled-group").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-menu-${reminder.id}").performClick()
+            compose.onNodeWithText("Включить").assertIsDisplayed()
             android.util.Log.i("OccurrenceUiTrace", "editor closed and switch disabled")
             assertEquals(reminder.copy(explicitlyActive = false), runBlocking(kotlinx.coroutines.Dispatchers.IO) {
                 kotlinx.coroutines.withTimeout(5_000) { database.reminderDao().getById(reminder.id) }
@@ -1711,8 +1734,9 @@ class PocketHubUiTest {
             compose.waitUntil(10_000) { row(titles.first()).isDisplayed() }
             val card = titles[3]
             compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(card))
-            row(card).performTouchInput { swipeLeft() }
-            compose.onNodeWithContentDescription("Удалить").assertIsDisplayed()
+            row(card).performTouchInput { longClick() }
+            compose.onNodeWithText("Редактировать").assertIsDisplayed()
+            compose.onNodeWithText("Удалить").assertIsDisplayed()
             capture("04-reminders")
         } finally {
             TimerService.stopAll(context)

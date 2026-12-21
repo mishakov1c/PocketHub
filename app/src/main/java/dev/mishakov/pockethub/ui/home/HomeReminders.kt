@@ -73,8 +73,8 @@ internal data class HomeSlot(
 
 internal fun HomeSlot.overdueColor(now: ZonedDateTime, dark: Boolean): Color? = when {
     !isDue(now) -> null
-    dark -> Color(0xFFFFC77B)
-    else -> Color(0xFF865000)
+    dark -> Color(0xFFFF7580)
+    else -> Color(0xFFB32737)
 }
 
 internal data class HomeAgenda(val today: List<HomeSlot>, val favorites: List<HomeSlot>, val done: Int)
@@ -262,13 +262,13 @@ private fun RowScope.HomeActionLabel(
     ) {
         Column(Modifier.weight(1f)) {
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall, color = overdueColor ?: Color.Unspecified)
+                style = MaterialTheme.typography.titleSmall, color = Color.Unspecified)
             if (provenance != null) Text(
                 provenance, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
             )
             ReminderTimeLine(subtitle, item.repeatLabel(),
-                overdueColor ?: if (highlighted) colors.primary else colors.onSurfaceVariant,
-                onHome = true)
+                if (highlighted) colors.primary else colors.onSurfaceVariant,
+                onHome = true, timeColor = overdueColor)
         }
         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
     }

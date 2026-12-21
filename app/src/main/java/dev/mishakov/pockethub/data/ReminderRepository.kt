@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.data
 
+import dev.mishakov.pockethub.sync.SyncDao
 import dev.mishakov.pockethub.sync.SyncJournal
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
@@ -9,11 +10,12 @@ import kotlinx.coroutines.sync.withLock
 class ReminderRepository private constructor(
     val dao: ReminderDao,
     private val journal: SyncJournal?,
-    private val occurrences: ReminderOccurrenceDao?
+    private val occurrences: ReminderOccurrenceDao?,
+    private val syncDao: SyncDao? = null
 ) {
     constructor(dao: ReminderDao) : this(dao, null, null)
     constructor(database: ReminderDatabase) : this(
-        database.reminderDao(), SyncJournal(database), database.occurrenceDao()
+        database.reminderDao(), SyncJournal(database), database.occurrenceDao(), database.syncDao()
     )
 
     private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
@@ -67,7 +69,21 @@ class ReminderRepository private constructor(
 
     val reminders = dao.observeAll()
 
-    suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) = mutationLock.withLock {
+    suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) =
+        mutationLock.withLock { saveLocked(item, activeChanged) }
+
+    internal suspend fun saveEdit(item: ReminderEntity, activeChanged: Boolean) = mutationLock.withLock {
+        val current = dao.getById(item.id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
+        if (activeChanged || !current.hasSameSchedule(item)) {
+            if (current.hasCompletedSlot(occurrences?.getForSeries(item.id).orEmpty())) {
+                throw ReminderChangeBlocked(COMPLETED_PROTECTION)
+            }
+            if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+        }
+        saveLocked(item, activeChanged)
+    }
+
+    private suspend fun saveLocked(item: ReminderEntity, activeChanged: Boolean) {
         require(item.scheduleIssue() == null) { "Invalid reminder schedule" }
         val current = dao.getById(item.id)
         val saved = if (current == null) item else {
@@ -103,15 +119,37 @@ class ReminderRepository private constructor(
     }
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {
-        val hasPendingOccurrence = occurrences?.getForSeries(id)
-            ?.any { it.stateValue()?.isDeliverable == true } == true
+        val rows = occurrences?.getForSeries(id).orEmpty()
+        if (active && dao.getById(id)?.hasCompletedSlot(rows) == true) {
+            throw ReminderChangeBlocked(COMPLETED_PROTECTION)
+        }
+        if (active && syncDao?.hasReminderConflict(id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+        val hasPendingOccurrence = rows.any { it.stateValue()?.isDeliverable == true }
         mutate(id) {
             dao.setActive(id, active)
             if (active && hasPendingOccurrence) dao.reopenOnce(id)
         }
     }
 
-    suspend fun delete(id: String) = mutationLock.withLock {
+    // The preview is advisory. Repeat these checks under the same lock used by
+    // sync, occurrence actions and the scheduler when committing the deletion.
+    internal suspend fun deletionBlockReason(id: String): String? {
+        val current = dao.getById(id) ?: return "Напоминание уже удалено."
+        if (syncDao?.hasReminderConflict(id) == true) return CONFLICT_PROTECTION
+        if (hasReminderHistory(current, occurrences?.getForSeries(id).orEmpty())) {
+            return HISTORY_PROTECTION
+        }
+        return null
+    }
+
+    internal suspend fun deleteConfirmed(id: String) = mutationLock.withLock {
+        deletionBlockReason(id)?.let { throw ReminderChangeBlocked(it) }
+        deleteLocked(id)
+    }
+
+    suspend fun delete(id: String) = mutationLock.withLock { deleteLocked(id) }
+
+    private suspend fun deleteLocked(id: String) {
         mutate(id) {
             deleteOccurrenceRows(id)
             dao.delete(id)

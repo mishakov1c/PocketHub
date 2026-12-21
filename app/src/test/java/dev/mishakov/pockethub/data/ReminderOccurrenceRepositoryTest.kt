@@ -215,6 +215,29 @@ class ReminderOccurrenceRepositoryTest {
         assertEquals(previous to next, audit.edits.single().let { it.from to it.to })
     }
 
+    @Test fun confirmedDeleteRechecksHistoryAndCompletedEditsProtectTheOriginalSlot() = runBlocking {
+        val one = series(repeat = "once")
+        seed(one)
+        assertEquals(null, reminders.deletionBlockReason(one.id))
+        assertTrue(repository.complete(one.id, listOf(one.dueLocal), one.dueLocal).applied)
+        val history = repository.pending(one.id)
+        assertEquals(HISTORY_PROTECTION, reminders.deletionBlockReason(one.id))
+        assertTrue(runCatching { reminders.deleteConfirmed(one.id) }.exceptionOrNull() is ReminderChangeBlocked)
+        assertTrue(runCatching { reminders.setActive(one.id, true) }.exceptionOrNull() is ReminderChangeBlocked)
+        assertTrue(runCatching {
+            reminders.saveEdit(one.copy(dueLocal = "2027-02-02T09:00:00"), false)
+        }.exceptionOrNull() is ReminderChangeBlocked)
+        reminders.saveEdit(one.copy(title = "Новое название"), false)
+        val saved = database.reminderDao().getById(one.id)!!
+        assertEquals("Новое название", saved.title)
+        assertEquals(one.dueLocal, saved.dueLocal)
+        assertEquals(history, repository.pending(one.id))
+        val fresh = series(id = "fresh", repeat = "once")
+        seed(fresh)
+        reminders.deleteConfirmed(fresh.id)
+        assertEquals(null, database.reminderDao().getById(fresh.id))
+    }
+
     @Test fun skippedIsNotCompletedAndCompletedOnceCannotRing() = runBlocking {
         val one = series(repeat = "once")
         val two = one.copy(id = "s2")

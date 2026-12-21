@@ -17,15 +17,15 @@ class HomeReminderColorTest {
     @Test fun highlightsAtDueTimeAndKeepsContrastInBothThemes() {
         val row = HomeSlot(item, due, due)
         assertNull(row.overdueColor(now.minusSeconds(1), dark = true))
-        assertEquals(Color(0xFFFFC77B), row.overdueColor(now, dark = true))
-        assertEquals(Color(0xFF865000), row.overdueColor(now.plusMinutes(5), dark = false))
+        assertEquals(Color(0xFFFF7580), row.overdueColor(now, dark = true))
+        assertEquals(Color(0xFFB32737), row.overdueColor(now.plusMinutes(5), dark = false))
     }
 
     @Test fun usesEffectiveTimeForDeferredAndMovedSlots() {
         val deferred = HomeSlot(item, due, due.plusMinutes(10))
         assertNull(deferred.overdueColor(now, dark = true))
-        assertEquals(Color(0xFFFFC77B), deferred.overdueColor(now.plusMinutes(10), dark = true))
+        assertEquals(Color(0xFFFF7580), deferred.overdueColor(now.plusMinutes(10), dark = true))
         assertNull(HomeSlot(item, due, due.plusDays(1)).overdueColor(now, dark = false))
-        assertEquals(Color(0xFFFFC77B), HomeSlot(item, due.minusDays(1), due).overdueColor(now, dark = true))
+        assertEquals(Color(0xFFFF7580), HomeSlot(item, due.minusDays(1), due).overdueColor(now, dark = true))
     }
 }

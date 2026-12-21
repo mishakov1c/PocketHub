@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.hasReminderHistory
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.Instant
@@ -107,7 +108,8 @@ internal data class SyncConflictView(
     val detected: String,
     val consequence: String,
     val localAction: ReminderOccurrenceEntity? = null,
-    val remoteAction: ReminderOccurrenceEntity? = null
+    val remoteAction: ReminderOccurrenceEntity? = null,
+    val deletionBlocked: Boolean = false
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
@@ -192,6 +194,7 @@ private suspend fun conflictViews(
         val open = rows.count { it.stateValue()?.isDeliverable == true }
         val closed = rows.size - open
         val deletion = snapshot.kind == SeriesConflictCodec.DELETE
+        val deletionBlocked = deletion && hasReminderHistory(reminders.getById(row.recordId), rows)
         val localText = if (deletion)
             "напоминание${historySuffix(open, closed)}"
         else
@@ -209,8 +212,11 @@ private suspend fun conflictViews(
             remoteChanged = describeChanged(null),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            consequence = if (deletion)
-                "Принять удаление: напоминание и его история будут удалены на всех устройствах. " +
+            deletionBlocked = deletionBlocked,
+            consequence = if (deletionBlocked)
+                "Принять удаление нельзя, чтобы не потерять историю срабатываний. Можно оставить напоминание только на этом устройстве без синхронизации."
+            else if (deletion)
+                "При принятии удаления напоминание будет удалено на всех устройствах. " +
                     "Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться."
             else
                 "Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, " +

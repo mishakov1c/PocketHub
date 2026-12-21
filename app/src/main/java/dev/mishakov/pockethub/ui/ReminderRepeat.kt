@@ -12,6 +12,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.ui.theme.HubIcon
@@ -43,10 +46,10 @@ internal fun ReminderEntity.repeatLabel(): ReminderRepeat? {
 internal fun ReminderEntity.scheduleSummary() = repeatLabel()?.description ?: RepeatRule.ONCE.title
 
 @Composable
-internal fun ReminderTimeLine(time: String, repeat: ReminderRepeat?, color: Color, onHome: Boolean = false) {
+internal fun ReminderTimeLine(time: String, repeat: ReminderRepeat?, color: Color, onHome: Boolean = false, timeColor: Color? = null) {
     val style = if (onHome) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     if (repeat == null) {
-        Text(time, style = style, color = color)
+        Text(time, style = style, color = timeColor ?: color)
         return
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -55,6 +58,9 @@ internal fun ReminderTimeLine(time: String, repeat: ReminderRepeat?, color: Colo
         Box(Modifier.testTag("reminder-repeat").semantics { stateDescription = repeat.description }) {
             OutlineIcon(HubIcon.REPEAT, size = 16.dp, color = MaterialTheme.colorScheme.primary)
         }
-        Text(if (onHome) "$time · ${repeat.short}" else time, style = style, color = color)
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(color = timeColor ?: color)) { append(time) }
+            if (onHome) append(" · ${repeat.short}")
+        }, style = style, color = color)
     }
 }

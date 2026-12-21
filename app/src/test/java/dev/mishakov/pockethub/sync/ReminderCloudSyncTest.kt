@@ -253,6 +253,8 @@ class ReminderCloudSyncTest {
             receive()
             assertNull(phone.reminderDao().getById(first.id))
             assertTrue(alarms.scheduledAlarms.isEmpty())
+            assertTrue(notifications.activeNotifications.isEmpty())
+            assertTrue(loadSyncConflictViews(phone).isEmpty())
             val late = first.copy(id = "late", dueLocal = ReminderDates.formatStorage(due.minusDays(3)))
             repo.save(late)
             receive()
@@ -266,7 +268,17 @@ class ReminderCloudSyncTest {
             assertTrue(log.contains("RECONCILE_REQUEST source=cloud-sync"))
             repo.delete(late.id)
             receive()
-            assertTrue(notifications.activeNotifications.isEmpty())
+            // Unlike the undelivered series above, this device has a local delivery.
+            // Keep its notification and history while the deletion is unresolved.
+            val conflict = loadSyncConflictViews(phone).single()
+            assertTrue(conflict.deletionBlocked)
+            assertEquals(SeriesConflictCodec.DELETE, conflict.series?.kind)
+            assertEquals(late.dueLocal, phone.reminderDao().getById(late.id)?.lastHandledLocal)
+            assertEquals(1, notifications.activeNotifications.size)
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+            receive()
+            assertEquals(1, notifications.activeNotifications.size)
+            assertEquals(1, ReminderDiagnostics.read(app).lines().count { it.contains("DELIVERY_CALL id=late ") })
             assertTrue(alarms.scheduledAlarms.isEmpty())
         } finally {
             phone.close()
