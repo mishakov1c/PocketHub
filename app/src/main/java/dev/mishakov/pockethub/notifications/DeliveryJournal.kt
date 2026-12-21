@@ -163,6 +163,40 @@ internal enum class DeliveryStage(val title: String) {
 internal fun deliveryTime(ms: Long) = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
     .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(ms))
 
+internal enum class ExchangeReason(val title: String) {
+    FIRST("подключение"), MANUAL("вручную"), LOCAL("локальное изменение"),
+    RESUME("возврат в приложение"), POLL("проверка в приложении"), NETWORK("появление сети"),
+    BACKGROUND("задание Android"), WINDOW("сигнал Android"), CHOICE("решение конфликта")
+}
+
+/** Bounded typed extension of the existing local log. Never persist raw network strings. */
+internal data class ExchangeSummary(
+    val reason: ExchangeReason, val started: Long, val duration: Long,
+    val found: Int, val downloaded: Int, val cached: Int, val applied: Int, val sent: Int,
+    val pending: Long?, val conflicts: Int?, val requests: Int, val retries: Int, val http: Int?
+) {
+    fun encode() = listOf(reason.name, started, duration, found, downloaded, cached, applied, sent,
+        pending, conflicts, requests, retries, http).joinToString(",")
+
+    fun describe() = buildString {
+        append("\n${deliveryTime(started)} · ${reason.title} · $duration мс · повторов $retries")
+        append("\nВ облаке $found · скачано $downloaded · из кеша $cached · запросов $requests")
+        append("\nПрименено $applied · отправлено $sent · очередь ${pending ?: "?"} · конфликтов ${conflicts ?: "?"}")
+        http?.let { append(" · HTTP $it") }
+    }
+
+    companion object {
+        fun parse(raw: String): ExchangeSummary {
+            val p = raw.split(',')
+            require(p.size == 13)
+            return ExchangeSummary(ExchangeReason.valueOf(p[0]), p[1].toLong().also { require(it in 1..253402300799999L) },
+                p[2].toLong(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toInt(),
+                p[8].toLongOrNull(), p[9].toIntOrNull(), p[10].toInt(), p[11].toInt(),
+                p[12].toIntOrNull()?.takeIf { it in 100..599 })
+        }
+    }
+}
+
 internal data class DeliveryEntry(
     val time: Long,
     val source: DeliverySource,
@@ -173,9 +207,11 @@ internal data class DeliveryEntry(
     val stage: DeliveryStage? = null,
     val trace: Long? = null,
     val stop: DeliveryStop? = null,
-    val thermal: DeliveryThermal? = null
+    val thermal: DeliveryThermal? = null,
+    val exchange: ExchangeSummary? = null
 ) {
-    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace, stop?.name, thermal?.name).joinToString("|")
+    fun encode() = listOf(time, source.name, step.name, idle, due, count, stage?.name, trace, stop?.name, thermal?.name).joinToString("|") +
+        exchange?.let { "|" + it.encode() }.orEmpty()
 
     val result: String get() = step.title + stop?.let { " · ${it.title}" }.orEmpty()
 
@@ -183,7 +219,7 @@ internal data class DeliveryEntry(
         append("${deliveryTime(time)} · ${source.title}\n$result")
         trace?.let { append(" · ID ${it.toString(16).padStart(8, '0')}") }
         stage?.let { append(" · ${it.title}") }
-        count?.let { append(" · изменений $it") }
+        exchange?.let { append(it.describe()) } ?: count?.let { append(" · изменений $it") }
         due?.let {
             append(" · срок ${deliveryTime(it)}")
             if (step == DeliveryStep.POST || step == DeliveryStep.RECEIVE) append(" · отклонение ${time - it} мс")
@@ -195,7 +231,7 @@ internal data class DeliveryEntry(
     companion object {
         fun parse(line: String): DeliveryEntry? = try {
             val fields = line.split('|')
-            require(fields.size in 7..10)
+            require(fields.size in 7..11)
             val id = fields.getOrNull(7)?.takeUnless { it == "null" }?.let {
                 it.toLong().also { number -> require(number in 1L..0xffffffffL) }
             }
@@ -203,7 +239,8 @@ internal data class DeliveryEntry(
                 fields[3].toBooleanStrictOrNull(), fields[4].toLongOrNull(), fields[5].toIntOrNull(),
                 fields[6].takeUnless { it == "null" }?.let { DeliveryStage.valueOf(it) }, id,
                 fields.getOrNull(8)?.takeUnless { it == "null" }?.let { DeliveryStop.valueOf(it) },
-                fields.getOrNull(9)?.takeUnless { it == "null" }?.let { DeliveryThermal.valueOf(it) })
+                fields.getOrNull(9)?.takeUnless { it == "null" }?.let { DeliveryThermal.valueOf(it) },
+                fields.getOrNull(10)?.let(ExchangeSummary::parse))
         } catch (_: IllegalArgumentException) { null }
     }
 }
@@ -225,11 +262,11 @@ internal object DeliveryJournal {
     @Synchronized
     fun record(context: Context, source: DeliverySource, step: DeliveryStep,
                due: Long? = null, count: Int? = null, stage: DeliveryStage? = null,
-               trace: Long = DeliveryTrace.current(), stop: DeliveryStop? = null) {
+               trace: Long = DeliveryTrace.current(), stop: DeliveryStop? = null,
+               exchange: ExchangeSummary? = null, now: Long = System.currentTimeMillis()) {
         try {
             val idle = try { context.getSystemService(PowerManager::class.java).isDeviceIdleMode }
                 catch (_: Exception) { null }
-            val now = System.currentTimeMillis()
             val store = prefs(context)
             val rows = recent(store.getString("events", "").orEmpty(), now - RETENTION_MS).take(LIMIT - 1)
             // onStopJob precedes coroutine cancellation. Preserve the cause on the newer entry too.
@@ -240,7 +277,7 @@ internal object DeliveryJournal {
                 }?.stop
                 else -> null
             }
-            val entry = DeliveryEntry(now, source, step, idle, due, count, stage, trace, cause, DeliveryThermal.sample(context))
+            val entry = DeliveryEntry(now, source, step, idle, due, count, stage, trace, cause, DeliveryThermal.sample(context), exchange)
             val update = store.edit().putString("events", (sequenceOf(entry.encode()) + rows).joinToString("\n"))
             if (step == DeliveryStep.START || step == DeliveryStep.OK)
                 update.putLong("${source.name}_${step.name}", entry.time)

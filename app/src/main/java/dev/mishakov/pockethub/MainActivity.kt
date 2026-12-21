@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
         cloudPoll = lifecycleScope.launch {
             while (true) {
                 delay(60_000)
-                cloudSync.synchronizeQuietly()
+                cloudSync.synchronizeQuietly(dev.mishakov.pockethub.notifications.ExchangeReason.POLL)
             }
         }
         cloudPending?.cancel()
@@ -151,7 +151,9 @@ class MainActivity : ComponentActivity() {
                         ReminderSyncJob.schedulePending(applicationContext)
                         delay(5_000)
                         if (cloudSend?.isActive != true)
-                            cloudSend = lifecycleScope.launch { cloudSync.synchronizeQuietly() }
+                            cloudSend = lifecycleScope.launch {
+                                cloudSync.synchronizeQuietly(dev.mishakov.pockethub.notifications.ExchangeReason.LOCAL)
+                            }
                     }
                 }
             }

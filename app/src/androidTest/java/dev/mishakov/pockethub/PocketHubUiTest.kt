@@ -2113,6 +2113,15 @@ class PocketHubUiTest {
         val fake = FakeSyncStore()
         SyncPanelTestHooks.storeFactory = { fake }
         resetSyncState()
+        val stats = SyncHealth.prefs(context)
+        val wasAutomatic = SyncHealth.enabled(context)
+        stats.edit().clear().putBoolean(SyncHealth.AUTO, true).commit()
+        // Force a real upload after binding, independent of whether the
+        // current device already contains reminders to bootstrap.
+        runBlocking {
+            reminders.save(ReminderEntity("ui-fixture-1", "Проверка обмена", "2099-12-01T12:00:00",
+                "once", false, null, null))
+        }
         try {
             openSyncPanel()
             configureWebDav()
@@ -2131,6 +2140,14 @@ class PocketHubUiTest {
             assertTrue(fake.markerCreated)
             compose.onNodeWithTag("sync-now").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("sync-times").assertExists()
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+            assertTrue(runBlocking { database.syncDao().outboxSize() } > 0L)
+            capture("01-sync-error")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-exchange-details").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-save").performScrollTo().assertIsDisplayed()
+            capture("05-sync-error-details")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("sync-auto").assertExists()
             compose.onNodeWithTag("sync-folder").assertDoesNotExist()
             compose.onNodeWithTag("sync-background-times").assertDoesNotExist()
@@ -2145,12 +2162,49 @@ class PocketHubUiTest {
             compose.onNodeWithTag("sync-now").performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(
-                    hasText("Синхронизировано", substring = true)
+                    hasText("Обмен с облаком завершён", substring = true)
                 ).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(1, syncConnectionCount())
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+            compose.onAllNodes(hasText("Облако подключено, обмен не завершён", substring = true))
+                .assertCountEquals(0)
+            assertEquals(0L, runBlocking { database.syncDao().outboxSize() })
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Последний успешный обмен с облаком (полный)", substring = true)
+                .performScrollTo().assertIsDisplayed()
+            capture("02-sync-complete")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-exchange-details").performScrollTo().assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("sync-operation")).fetchSemanticsNodes().size >= 2 }
+            val entries = compose.onAllNodes(hasTestTag("sync-operation"))
+            entries[0].performScrollTo().performClick()
+            entries[1].performScrollTo().performClick()
+            compose.onAllNodes(hasTestTag("sync-operation-details"), useUnmergedTree = true).assertCountEquals(2)
+            entries[0].performScrollTo().performClick()
+            compose.onAllNodes(hasTestTag("sync-operation-details"), useUnmergedTree = true).assertCountEquals(1)
+            compose.onNodeWithTag("sync-save").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-copy").assertIsDisplayed()
+            capture("03-sync-details")
+            val snapshot = runBlocking(Dispatchers.IO) {
+                dev.mishakov.pockethub.notifications.deliveryReport(context).export()
+            }
+            val file = File.createTempFile("sync", ".txt", context.cacheDir)
+            try {
+                dev.mishakov.pockethub.ui.settings.saveSyncReport(context, android.net.Uri.fromFile(file), snapshot)
+                assertEquals(snapshot.fullText, file.readText())
+                assertTrue("cloud.example.test" !in snapshot.fullText && "secret" !in snapshot.fullText)
+            } finally { file.delete() }
+            compose.onNodeWithTag("sync-delivery-report").performScrollTo().performClick()
+            compose.onNodeWithTag("delivery-toggle").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("из кеша", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            capture("04-sync-journal")
         } finally {
             SyncPanelTestHooks.storeFactory = null
+            stats.edit().clear().putBoolean(SyncHealth.AUTO, wasAutomatic).commit()
             resetSyncState()
         }
     }

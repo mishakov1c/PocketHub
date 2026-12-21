@@ -18,7 +18,16 @@ internal class YandexDiskObjectStore(
     private val wallet: WalletArea? = null,
     private val aliases: Boolean = false,
     private val shopping: ShoppingObjectPolicy? = null
-) : WalletConditionalDirectory {
+) : WalletConditionalDirectory, ValidatedInventoryStore {
+    private val history = !journal && wallet == null && !aliases && shopping == null
+    private val versions = hashMapOf<String, String>()
+    override val cacheScope: String get() = folder
+    override fun validator(name: String) = versions[name]
+    override suspend fun readHistory(name: String): String {
+        val data = read(name)
+        validator(name)?.let { require(it == historyDigest(data)) { "Cloud object checksum mismatch" } }
+        return data
+    }
     private val auth = "OAuth $token"
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
@@ -38,10 +47,11 @@ internal class YandexDiskObjectStore(
     override suspend fun createFolder() {
         require(journal || wallet != null || aliases || shopping != null)
         val url = base.newBuilder().addQueryParameter("path", folder).build()
-        http.request("PUT", url, auth, body = "").expect(201, 409)
+        http.trackedRequest("PUT", url, auth, body = "").expect(201, 409)
     }
 
     private suspend fun inventory(allowMissing: Boolean): List<String>? {
+        if (history) versions.clear()
         var offset = 0
         val names = linkedSetOf<String>()
         val seen = hashSetOf<String>()
@@ -51,7 +61,7 @@ internal class YandexDiskObjectStore(
                 .addQueryParameter("limit", "100")
                 .addQueryParameter("offset", offset.toString())
                 .addQueryParameter("sort", "name").build()
-            val response = http.request("GET", url, auth)
+            val response = http.trackedRequest("GET", url, auth)
             if (allowMissing && offset == 0 && response.status == 404) return null
             val root = JSONObject(response.expect(200).body)
             require(root.getString("type") == "dir")
@@ -60,16 +70,20 @@ internal class YandexDiskObjectStore(
             val items = embedded.getJSONArray("items")
             val total = embedded.getInt("total")
             require(total >= 0 && items.length() <= 100)
-            if (journal || wallet != null || aliases || shopping != null) {
+            require(items.length() <= total - offset && (firstTotal == null || firstTotal == total))
+            firstTotal = total
+            if (!history) {
                 val limit = wallet?.let { it.limit + 1 } ?: shopping?.limit ?: if (aliases) dev.mishakov.pockethub.workout.MAX_ALIAS_FILES else dev.mishakov.pockethub.workout.EVENT_LIMIT
-                require(total <= limit && offset + items.length() <= total)
-                require(firstTotal == null || firstTotal == total)
-                firstTotal = total
+                require(total <= limit)
             }
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.getString("name")
-                if (journal || wallet != null || aliases || shopping != null) require(seen.add(name))
+                require(seen.add(name))
+                if (history) {
+                    val hash = item.optString("sha256").lowercase()
+                    if (hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }) versions[name] = hash
+                }
                 if (wallet != null) require(wallet.allowsFile(name))
                 if (shopping != null) require(shopping.accepts(name))
                 if (wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
@@ -88,7 +102,7 @@ internal class YandexDiskObjectStore(
         val url = link("download", name, "GET")
         // The signed download URL is already authorized; do not send the
         // OAuth token to a second host.
-        return http.request("GET", url).expect(200).body
+        return http.trackedRequest("GET", url).expect(200).body
     }
 
     override suspend fun createIfAbsent(name: String, content: String) {
@@ -98,16 +112,16 @@ internal class YandexDiskObjectStore(
     override suspend fun putNew(name: String, content: String): Boolean {
         val url = linkRequest("upload", name).newBuilder()
             .addQueryParameter("overwrite", "false").build()
-        val response = http.request("GET", url, auth).expect(200, 409)
+        val response = http.trackedRequest("GET", url, auth).expect(200, 409)
         if (response.status == 409) return false // Common transport verifies exact content.
         val upload = parseLink(response.body, "PUT")
         // 202 is not durable yet. Read-back in ImmutableObjectTransport must
         // confirm the file; if not visible yet, the outbox remains pending.
-        return http.request("PUT", upload, body = content).expect(201, 202, 409).status != 409
+        return http.trackedRequest("PUT", upload, body = content).expect(201, 202, 409).status != 409
     }
 
     private suspend fun link(operation: String, name: String, method: String): HttpUrl =
-        parseLink(http.request("GET", linkRequest(operation, name), auth).expect(200).body, method)
+        parseLink(http.trackedRequest("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
         require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))

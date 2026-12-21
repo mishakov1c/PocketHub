@@ -11,6 +11,7 @@ import dev.mishakov.pockethub.notifications.DeliveryTrace
 import dev.mishakov.pockethub.notifications.DeliveryStep
 import dev.mishakov.pockethub.notifications.DeliveryStop
 import android.content.Context
+import dev.mishakov.pockethub.notifications.ExchangeReason
 import android.os.Build
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
@@ -37,7 +38,8 @@ class ReminderSyncJob : JobService() {
             try {
                 retry = withContext(Dispatchers.IO) {
                     runPass(context, id, ReminderCloudSync(context, ReminderDatabase.getInstance(context)),
-                        params.extras.getBoolean(OPPORTUNITY))
+                        params.extras.getBoolean(OPPORTUNITY),
+                        ExchangeReason.entries.firstOrNull { it.name == params.extras.getString(REASON) })
                 }
             } catch (cancelled: CancellationException) {
                 if (running[id] === coroutineContext[Job]) {
@@ -108,11 +110,13 @@ class ReminderSyncJob : JobService() {
             scheduler(context).cancel(CONFLICT_DELIVERY)
         }
         private const val PERIOD_MS = 15 * 60_000L
+        private const val REASON = "sync_reason"
         private const val OPPORTUNITY = "window_requested_at"
 
         /** Return Android's retry decision. No activity, foreground poll or implicit first sync. */
         internal suspend fun runPass(
-            context: Context, id: Int, cloud: ReminderCloudSync, opportunity: Boolean = false
+            context: Context, id: Int, cloud: ReminderCloudSync, opportunity: Boolean = false,
+            reason: ExchangeReason? = null
         ): Boolean {
             if (id == CONFLICT_DELIVERY) return cloud.deliverConflictChoices()
             if (!SyncHealth.enabled(context)) return false
@@ -126,11 +130,12 @@ class ReminderSyncJob : JobService() {
             }
             if (!cloud.configured()) {
                 DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.CONFIG)
+                SyncHealth.failed(context, IllegalArgumentException("Cloud configuration unavailable"))
                 ReminderDiagnostics.record(context, "SYNC_JOB_CONFIG_UNAVAILABLE id=$id")
                 return SyncHealth.enabled(context)
             }
             return SyncHealth.enabled(context) &&
-                cloud.synchronizeAutomatically(id, opportunity).morePending
+                cloud.synchronizeAutomatically(id, opportunity, reason).morePending
         }
 
         /** Do not depend on an immediate Keystore unlock during process startup or boot. */
@@ -139,8 +144,12 @@ class ReminderSyncJob : JobService() {
                 restore(context)
         }
 
-        internal fun recentlySynced(context: Context, now: Long = System.currentTimeMillis()): Boolean =
-            recent(now, SyncHealth.prefs(context).getLong(SyncHealth.LAST, 0L))
+        internal fun recentlySynced(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+            val health = SyncHealth.prefs(context)
+            // A past complete pass cannot make a later error or partial pass fresh.
+            val result = health.getString(SyncHealth.LAST_RESULT, null)
+            return (result == null || result == DeliveryStep.OK.name) && recent(now, health.getLong(SyncHealth.LAST, 0L))
+        }
 
         private fun recent(now: Long, last: Long) = last > 0 && now - last in 0 until PERIOD_MS
 
@@ -182,15 +191,18 @@ class ReminderSyncJob : JobService() {
 
         internal fun restore(context: Context) {
             schedulePeriodic(context)
-            schedulePending(context)
+            schedulePending(context, ExchangeReason.BACKGROUND)
         }
 
         internal fun schedulePeriodic(context: Context) { enqueue(context, PERIODIC) }
-        internal fun schedulePending(context: Context) { enqueue(context, PENDING) }
+        internal fun schedulePending(context: Context, reason: ExchangeReason = ExchangeReason.LOCAL) {
+            enqueue(context, PENDING, reason = reason)
+        }
         // One catch-up after the user leaves the app, not an endless polling loop.
         internal fun scheduleFollowUp(context: Context) { enqueue(context, FOLLOW_UP) }
 
-        @Synchronized private fun enqueue(context: Context, id: Int, opportunity: Boolean = false): Boolean {
+        @Synchronized private fun enqueue(context: Context, id: Int, opportunity: Boolean = false,
+            reason: ExchangeReason? = null): Boolean {
             if (!mayRun(context, id)) return false
             return try {
                 val scheduler = scheduler(context)
@@ -200,6 +212,7 @@ class ReminderSyncJob : JobService() {
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
                     .setBackoffCriteria(60_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                if (reason != null) builder.setExtras(android.os.PersistableBundle().apply { putString(REASON, reason.name) })
                 when (id) {
                     PERIODIC -> builder.setPeriodic(PERIOD_MS)
                     FOLLOW_UP -> builder.setMinimumLatency(5 * 60_000L)
@@ -214,7 +227,7 @@ class ReminderSyncJob : JobService() {
             } catch (error: Exception) {
                 DeliveryJournal.record(context, DeliverySource.reminderJob(id), DeliveryStep.REJECTED)
                 ReminderDiagnostics.record(context, "SYNC_JOB_REJECTED id=$id type=${error.javaClass.simpleName}")
-                SyncHealth.failed(context, error)
+                // Scheduling did not contact the cloud. Preserve the last exchange time and result.
                 false
             }
         }

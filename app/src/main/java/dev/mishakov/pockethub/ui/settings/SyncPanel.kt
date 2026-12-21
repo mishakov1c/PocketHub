@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import dev.mishakov.pockethub.sync.SyncHealth
 import dev.mishakov.pockethub.sync.ReminderSyncJob
 import androidx.compose.runtime.Composable
@@ -85,6 +86,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
     var folder by rememberSaveable { mutableStateOf(existing?.folder.orEmpty()) }
     var username by rememberSaveable { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
+    var messageAttempt by rememberSaveable { mutableStateOf<Long?>(null) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var success by rememberSaveable { mutableStateOf(false) }
     val health = remember(context) { SyncHealth.prefs(context) }
@@ -132,56 +134,50 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
         Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
             Text("Синхронизация напоминаний", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (connected) "Облако подключено. Ручной обмен доступен всегда."
-                else "Перед первым объединением будет показан предварительный просмотр без изменения данных.",
+            if (!connected) Text(
+                "Перед первым объединением будет показан предварительный просмотр без изменения данных.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (connected) {
-                val last = SyncHealth.time(healthData[SyncHealth.LAST] as? Long ?: 0L)
-                val status = (healthData[SyncHealth.STATUS] as? String).orEmpty().let {
-                    if (it == "Обмен…" && !SyncHealth.running) "Обмен прерван" else it
-                }
-                Text("Последний успешный обмен: $last", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("sync-times"))
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                val pending by remember(database) { database.syncDao().observeOutboxSize() }.collectAsState(0L)
+                val conflicts by remember(database) { database.syncDao().observeConflicts() }.collectAsState(emptyList())
+                SyncStatus(healthData, pending, conflicts.size)
                 Button(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().testTag("sync-now"),
                     onClick = {
                         val config = configOrNull() ?: return@Button
                         busy = true
-                        success = false; message = null
+                        success = false; message = null; messageAttempt = null
                         scope.launch {
                             try {
                                 val result = cloud.synchronize(config, rememberBinding = true)
                                 activateBoundSync()
                                 existing = config
                                 password = ""
-                                success = result.complete
-                                val counts = "Получено: ${result.applied}, отправлено: ${result.uploaded}."
-                                message = when {
-                                    result.conflicts > 0 -> "Конфликт действий: ${result.conflicts}. Изменения на телефоне сохранены, но не отправлены."
-                                    result.morePending -> "Обмен не завершён. $counts Остались неотправленные изменения."
-                                    else -> "Синхронизировано. $counts"
-                                }
+                                if (result.morePending) ReminderSyncJob.schedulePending(context)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                message = "Синхронизация не выполнена: ${dev.mishakov.pockethub.sync.syncErrorMessage(error)}"
+                                // Exchange errors are already reflected above the button.
+                                if (health.getString(SyncHealth.LAST_RESULT, "") != "error")
+                                    message = dev.mishakov.pockethub.sync.syncErrorMessage(error)
                             } finally {
                                 busy = false
                             }
                         }
                     }
                 ) { Text("Синхронизировать сейчас") }
-                SyncFeedback(busy, message, success)
+                if (messageAttempt == null || messageAttempt == (healthData[SyncHealth.ATTEMPT] ?: 0L)) {
+                    SyncFeedback(busy, message, success)
+                }
             }
 
             SyncConflictEntry(database, cloud, busyState, onResult = { ok, text ->
                 success = ok
+                messageAttempt = health.getLong(SyncHealth.ATTEMPT, 0L)
                 message = text
             }) { count, open ->
                 Text(
@@ -286,7 +282,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                 onClick = {
                     val config = configOrNull() ?: return@Button
                     busy = true
-                    success = false; message = null
+                    success = false; message = null; messageAttempt = null
                     scope.launch {
                         try {
                             val prepared = cloud.prepareFirstSync(config)
@@ -312,9 +308,11 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
         val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
         SyncDetailsCard(
             title = "Диагностика",
-            subtitle = if (errors.isBlank()) "Фоновый обмен" else "Фоновый обмен и последние ошибки",
+            subtitle = if (healthData[SyncHealth.ERROR_AT] == null) "Журнал операций" else
+                "Последняя ошибка · " + SyncHealth.time(healthData[SyncHealth.ERROR_AT] as? Long ?: 0L),
             tag = "sync-diagnostics-toggle"
         ) {
+            SyncOperations(healthData, showDelivery)
             val background = SyncHealth.time(healthData[SyncHealth.BACKGROUND] as? Long ?: 0L)
             val backgroundOk = SyncHealth.time(healthData[SyncHealth.BACKGROUND_OK] as? Long ?: 0L)
             Text("Запуск задания Android: $background\nУспешный обмен заданием: $backgroundOk",
@@ -323,7 +321,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                 Text("Напоминания и списки · журнал")
             }
             if (errors.isNotBlank()) {
-                Text("Последние ошибки", style = MaterialTheme.typography.titleSmall)
+                Text("История ошибок", style = MaterialTheme.typography.titleSmall)
                 Text(errors, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -421,7 +419,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                     onClick = {
                         preview = null
                         busy = true
-                        success = false; message = null
+                        success = false; message = null; messageAttempt = null
                         scope.launch {
                             try {
                                 val initial = cloud.confirmFirstSync(prepared)
@@ -434,11 +432,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                                 existing = config
                                 password = ""
                                 activateBoundSync()
-                                val followUp = cloud.synchronize(config)
-                                success = followUp.complete
-                                message = if (followUp.conflicts > 0) "Облако подключено. Конфликт действий: ${followUp.conflicts}. Местные изменения сохранены."
-                                    else "Облако подключено. Получено: ${initial.applied + followUp.applied}, отправлено: ${initial.uploaded + followUp.uploaded}." +
-                                    if (followUp.morePending) " Остались неотправленные изменения." else ""
+                                if (initial.morePending) ReminderSyncJob.schedulePending(context)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
@@ -456,6 +450,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                                     }
                                 }
                                 val reason = dev.mishakov.pockethub.sync.syncErrorMessage(error)
+                                messageAttempt = if (connected) health.getLong(SyncHealth.ATTEMPT, 0L) else null
                                 message = if (connected) "Облако подключено, обмен не завершён: $reason"
                                     else "Объединение не выполнено: $reason"
                             } finally {

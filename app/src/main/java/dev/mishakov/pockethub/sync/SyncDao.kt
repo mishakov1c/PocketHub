@@ -64,6 +64,9 @@ internal interface SyncDao {
     @Query("SELECT COUNT(*) FROM sync_outbox")
     suspend fun outboxSize(): Long
 
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun observeOutboxSize(): kotlinx.coroutines.flow.Flow<Long>
+
     @Query("SELECT * FROM sync_outbox WHERE deviceId = :device AND counter > :after ORDER BY counter")
     suspend fun pendingAfter(device: String, after: Long): List<SyncOutboxEntity>
 

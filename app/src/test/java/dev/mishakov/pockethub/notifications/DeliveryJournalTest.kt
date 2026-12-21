@@ -13,6 +13,7 @@ import dev.mishakov.pockethub.sync.SyncHealth
 import dev.mishakov.pockethub.sync.SyncPassResult
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +78,65 @@ class DeliveryJournalTest {
         assertEquals(due, history.next)
         assertEquals("нет записи", history.last(DeliveryStep.START, DeliverySource.PERIODIC))
         assertFalse(SyncHealth.enabled(app))
+    }
+
+    @Test fun cancelledManualExchangeKeepsTraceAndMetricsAcrossDispatchers() = runBlocking<Unit> {
+        val caller = Thread.currentThread()
+        val context = app
+        val started = kotlinx.coroutines.CompletableDeferred<Long>()
+        val job = launch {
+            SyncHealth.exchange(context, "manual") {
+                assertNotSame(caller, Thread.currentThread())
+                val progress = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[
+                    dev.mishakov.pockethub.sync.ExchangeProgress])
+                progress.stage = DeliveryStage.DOWNLOAD
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    assertEquals(progress.trace, DeliveryTrace.current())
+                    dev.mishakov.pockethub.sync.transport.transferCount("requests")
+                    started.complete(progress.trace)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }
+        }
+        val id = kotlinx.coroutines.withTimeout(15_000L) { started.await() }
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse(SyncHealth.running)
+        val entry = DeliveryJournal.read(context).entries.first()
+        assertEquals(id, entry.trace)
+        assertEquals(DeliveryStep.CANCEL, entry.step)
+        assertEquals(DeliveryStage.DOWNLOAD, entry.stage)
+        assertEquals(1, entry.exchange?.requests)
+        assertFalse(SyncHealth.prefs(context).contains(SyncHealth.LAST))
+    }
+
+    @Test fun partialCloudExchangePreservesLastFullAndExportsOperationTotals() = runBlocking<Unit> {
+        val prefs = SyncHealth.prefs(app)
+        prefs.edit().clear().putLong(SyncHealth.LAST, 1L).commit()
+        SyncHealth.exchange(app, "manual") {
+            val ctx = kotlinx.coroutines.currentCoroutineContext()
+            val progress = requireNotNull(ctx[dev.mishakov.pockethub.sync.ExchangeProgress])
+            progress.retries++
+            val observer = requireNotNull(ctx[dev.mishakov.pockethub.sync.transport.ReminderTransferObserver])
+            observer.count("requests", 7)
+            observer.count("found", 9)
+            observer.count("cached", 6)
+            observer.count("downloaded", 3)
+            SyncPassResult(2, 1, true)
+        }
+        assertEquals(1L, prefs.getLong(SyncHealth.LAST, 0L))
+        assertTrue(prefs.getLong(SyncHealth.CLOUD, 0L) > 1L)
+        assertEquals(prefs.getLong(SyncHealth.CLOUD, 0L), prefs.getLong(SyncHealth.ATTEMPT, Long.MAX_VALUE))
+        assertEquals("partial", prefs.getString(SyncHealth.CLOUD_KIND, null))
+        assertTrue(SyncHealth.cloudDetails(prefs.all).contains("частичный"))
+        val result = DeliveryJournal.read(app).entries.first()
+        val row = requireNotNull(result.exchange)
+        assertEquals(DeliveryStep.PARTIAL, result.step)
+        assertEquals(listOf(7, 9, 6, 3, 2, 1, 1),
+            listOf(row.requests, row.found, row.cached, row.downloaded, row.applied, row.sent, row.retries))
+        assertTrue(row.duration >= 0)
+        assertTrue(deliveryReport(app).export().fullText.contains("из кеша 6"))
     }
 
     @Test fun manualSuccessAndFailedExchangeAreNotBackgroundSuccessAndExportIsTyped() = runBlocking<Unit> {

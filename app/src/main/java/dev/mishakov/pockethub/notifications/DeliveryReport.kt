@@ -148,7 +148,11 @@ internal suspend fun deliveryReport(context: Context): DeliveryReport {
         ).joinToString("\n"))
         add("Напоминания" to listOf(
             "Облако подключено · ${connected.answer()}",
-            "Автообмен · ${inspect { SyncHealth.enabled(context) }.answer()}",
+            "Автосинхронизация · ${inspect { SyncHealth.enabled(context) }.answer()}",
+            inspect {
+                val prefs = SyncHealth.prefs(context)
+                SyncHealth.cloudDetails(prefs.all) + "\n" + SyncHealth.timeDetails(prefs.all)
+            } ?: UNKNOWN,
             "В очереди · ${pending ?: UNKNOWN}",
             "Задача №8410 · ${job(context, ReminderSyncJob.PERIODIC)}",
             "Последнее событие в фоне · ${latest(*periodic)}",

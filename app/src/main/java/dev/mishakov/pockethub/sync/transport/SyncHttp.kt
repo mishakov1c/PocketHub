@@ -16,7 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 internal class SyncHttpStatusException(val status: Int) : IOException("Cloud request failed: HTTP $status")
 
-internal class SyncHttpResponse(val status: Int, val body: String) {
+internal class SyncHttpResponse(val status: Int, val body: String, val etag: String? = null) {
     fun expect(vararg accepted: Int): SyncHttpResponse {
         if (status !in accepted) throw SyncHttpStatusException(status)
         return this
@@ -32,6 +32,15 @@ internal interface SyncHttp {
         body: String? = null,
         contentType: String = "application/json"
     ): SyncHttpResponse
+}
+
+internal suspend fun SyncHttp.trackedRequest(
+    method: String, url: HttpUrl, authorization: String? = null,
+    headers: Map<String, String> = emptyMap(), body: String? = null,
+    contentType: String = "application/json"
+): SyncHttpResponse {
+    transferCount("requests")
+    return request(method, url, authorization, headers, body, contentType)
 }
 
 /** Never follow redirects or send authentication outside the explicit request URL. */
@@ -75,7 +84,7 @@ internal class OkHttpSyncHttp(
                         if (source.request(max + 1)) throw IOException("Cloud response exceeds limit")
                         SyncHttpResponse(it.code, if (strictUtf8) {
                             source.readByteArray().decodeToString(throwOnInvalidSequence = true)
-                        } else source.readUtf8())
+                        } else source.readUtf8(), it.header("ETag"))
                     }
                     continuation.resume(result)
                 } catch (e: IOException) {

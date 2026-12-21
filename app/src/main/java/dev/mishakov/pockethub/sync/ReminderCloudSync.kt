@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.sync
 
 import android.content.Context
+import dev.mishakov.pockethub.notifications.ExchangeReason
 import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderRepository
 import kotlinx.coroutines.NonCancellable
@@ -98,7 +99,8 @@ internal class ReminderCloudSync(
         beforeInventory: () -> Unit = {},
         validateCredentials: () -> Unit = {}
     ): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials, ::afterRemoteCommit)
+        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials,
+            java.io.File(context.noBackupFilesDir, "reminder-cache-v1"), ::afterRemoteCommit)
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
@@ -123,7 +125,7 @@ internal class ReminderCloudSync(
     suspend fun prepareFirstSync(config: SyncConfig): BoundReminderSyncSession.Preview = firstSyncLock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
         val active = session(config)
-        val preview = active.prepareFirstSync()
+        val preview = withContext(kotlinx.coroutines.Dispatchers.Default) { active.prepareFirstSync() }
         pendingSession = active
         preview
     }
@@ -132,7 +134,7 @@ internal class ReminderCloudSync(
         firstSyncLock.withLock {
             val active = requireNotNull(pendingSession) { "Prepare the first sync first" }
             try {
-                SyncHealth.exchange(context, "first") {
+                SyncHealth.exchange(context, "first", database) {
                     protectActions()
                     active.confirmFirstSync(preview)
                 }
@@ -144,14 +146,15 @@ internal class ReminderCloudSync(
     suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
 
     suspend fun synchronize(config: SyncConfig, retries: Int = 3, rememberBinding: Boolean = false): SyncPassResult =
-        SyncHealth.exchange(context, "manual") {
+        SyncHealth.exchange(context, "manual", database) {
             val result = exchange(config, retries)
             if (rememberBinding) configSource.save(config)
             result
         }
 
-    suspend fun synchronizeAutomatically(jobId: Int? = null, opportunity: Boolean = false): SyncPassResult =
-        SyncHealth.automatic(context, database, configSource, jobId, opportunity) { current, beforeInventory ->
+    suspend fun synchronizeAutomatically(jobId: Int? = null, opportunity: Boolean = false,
+        reason: ExchangeReason? = null): SyncPassResult =
+        SyncHealth.automatic(context, database, configSource, jobId, opportunity, reason) { current, beforeInventory ->
             exchange(current, if (jobId == null) 3 else 1, beforeInventory)
         }
 
@@ -251,7 +254,9 @@ internal class ReminderCloudSync(
             val config = configSource.load() ?: throw IOException("Cloud configuration unavailable")
             verifyCredentials(scope)
             val active = session(config, validateCredentials = { verifyCredentials(scope) })
-            val result = active.deliverConflictChoices(scope, accepted.mapTo(hashSetOf()) { it.deliveryRevision })
+            val result = SyncHealth.track(context, "job-8413", database, ExchangeReason.CHOICE) {
+                active.deliverConflictChoices(scope, accepted.mapTo(hashSetOf()) { it.deliveryRevision })
+            }
             // A newly conflicting item is never retried in a loop; its chosen
             // version remains local and the resolver is available again.
             refreshRemaining(if (result.morePending) null else ConflictDeliveryState.MANUAL)
@@ -283,18 +288,19 @@ internal class ReminderCloudSync(
             } catch (error: IOException) {
                 if (attempt >= retries || !SyncHealth.retryable(error)) throw error
                 // Visible only through the caller's status; never log credentials.
+                currentCoroutineContext()[ExchangeProgress]?.let { it.retries++ }
                 delay(2_000L * attempt)
             }
         }
     }
 
     /** Startup/resume best effort: offline use must remain completely local. */
-    suspend fun synchronizeQuietly() {
+    suspend fun synchronizeQuietly(reason: ExchangeReason = ExchangeReason.RESUME) {
         if (!SyncHealth.enabled(context)) return
         try {
             if (!configured() || database.syncDao().connection() == null) return
             ReminderSyncJob.schedulePeriodic(context)
-            if (synchronizeAutomatically().morePending) ReminderSyncJob.schedulePending(context)
+            if (synchronizeAutomatically(reason = reason).morePending) ReminderSyncJob.schedulePending(context)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Offline or unavailable: next scheduled pass retries. */ }
     }

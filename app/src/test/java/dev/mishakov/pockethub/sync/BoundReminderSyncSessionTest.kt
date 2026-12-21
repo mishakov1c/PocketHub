@@ -73,6 +73,48 @@ class BoundReminderSyncSessionTest {
         } finally { db.close() }
     }
 
+    @Test fun boundPreviewConfirmationAndRestartReuseOnlyVerifiedHistory() = runBlocking<Unit> {
+        val first = database()
+        val next = database()
+        val folder = Folder()
+        val cache = java.nio.file.Files.createTempDirectory("ph").toFile()
+        val validated = object : dev.mishakov.pockethub.sync.transport.ValidatedInventoryStore {
+            override suspend fun read(name: String) = folder.read(name)
+            override suspend fun listNames() = folder.listNames()
+            override suspend fun createIfAbsent(name: String, content: String) = folder.createIfAbsent(name, content)
+            override val cacheScope = "test"
+            var reads = 0
+            override fun validator(name: String) = folder.objects[name]?.let {
+                dev.mishakov.pockethub.sync.transport.historyDigest(it)
+            }
+            override suspend fun readHistory(name: String): String {
+                reads++
+                return folder.read(name)
+            }
+        }
+        try {
+            ReminderRepository(first).save(local)
+            val writer = BoundReminderSyncSession(first, folder)
+            writer.confirmFirstSync(writer.prepareFirstSync())
+            fun fresh() = BoundReminderSyncSession(next, validated, cacheDirectory = cache)
+            val reader = fresh()
+            val preview = reader.prepareFirstSync()
+            assertEquals(1, validated.reads)
+            assertEquals(1, reader.confirmFirstSync(preview).applied)
+            assertEquals(0, fresh().synchronize().applied)
+            assertEquals(1, validated.reads)
+            folder.objects[SyncSpaceIdentity.OBJECT_NAME] = SyncSpaceIdentity(java.util.UUID.randomUUID().toString()).encode()
+            assertTrue(runCatching { fresh().synchronize() }.isFailure)
+            assertEquals(1, validated.reads)
+            assertEquals(local, next.reminderDao().getById(local.id))
+        } finally {
+            first.close()
+            next.close()
+            cache.listFiles()?.forEach { it.delete() }
+            cache.delete()
+        }
+    }
+
     @Test fun staleLocalPreviewNeverCommitsBindingOrUploadsReminders() = runBlocking {
         val db = database()
         try {

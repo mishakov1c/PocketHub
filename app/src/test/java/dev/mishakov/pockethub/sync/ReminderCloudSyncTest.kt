@@ -75,6 +75,91 @@ class ReminderCloudSyncTest {
         override fun clear() { value = null }
     }
 
+    @Test fun statusShowsLiveQueueConflictPauseAndPartialCloudIndependently() {
+        val complete = mapOf(SyncHealth.LAST_RESULT to DeliveryStep.OK.name, SyncHealth.CLOUD to 1L)
+        assertEquals("Обмен с облаком завершён", SyncHealth.currentStatus(complete, 0, 0))
+        assertTrue(SyncHealth.currentStatus(complete, 1, 0).startsWith("Ожидается отправка"))
+        assertTrue(SyncHealth.currentStatus(complete, 2, 1).startsWith("Обнаружены конфликты"))
+        assertTrue(SyncHealth.currentStatus(complete + (SyncHealth.AUTO to false), 0, 0).contains("приостановлена"))
+        val partial = complete + mapOf(SyncHealth.LAST_RESULT to DeliveryStep.PARTIAL.name, SyncHealth.CLOUD_KIND to "partial")
+        assertTrue(SyncHealth.currentStatus(partial, 1, 0).startsWith("Обмен завершён частично"))
+        assertTrue(SyncHealth.cloudDetails(complete).startsWith("Последний успешный обмен с облаком (полный)\n"))
+        assertTrue(SyncHealth.cloudDetails(partial + (SyncHealth.LAST_RESULT to "error"))
+            .startsWith("Последний успешный обмен с облаком (частичный)\n"))
+    }
+
+    @Test fun unavailableQueueCountDoesNotConfirmFullOrScheduleBlindRetry() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = SyncHealth.prefs(context)
+        prefs.edit().clear().putLong(SyncHealth.LAST, 1L).commit()
+        val db = database()
+        try {
+            db.syncDao().outboxSize()
+            db.close()
+            val result = SyncHealth.exchange(context, "manual", db) { SyncPassResult(0, 0, false) }
+            val entry = DeliveryJournal.read(context).entries.first()
+            assertFalse(result.morePending)
+            assertEquals(DeliveryStep.PARTIAL, entry.step)
+            assertNull(entry.exchange?.pending)
+            assertEquals(1L, prefs.getLong(SyncHealth.LAST, 0L))
+            assertEquals(entry.time, prefs.getLong(SyncHealth.CLOUD, 0L))
+            assertEquals(entry.time, prefs.getLong(SyncHealth.ATTEMPT, 0L))
+        } finally { db.close(); prefs.edit().clear().commit() }
+    }
+
+    @Test fun automaticAfterManualSkipsOnlyFreshEmptyQueueAndReportsLatestFailure() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = SyncHealth.prefs(app)
+        prefs.edit().clear().commit()
+        val db = database()
+        val store = Store()
+        var sessions = 0
+        val cloud = ReminderCloudSync(app, db, ConfigSource(config)) { sessions++; store }
+        try {
+            cloud.confirmFirstSync(cloud.prepareFirstSync())
+            cloud.synchronize(retries = 1)
+            val full = prefs.getLong(SyncHealth.LAST, 0L)
+            assertTrue(full > 0L)
+            sessions = 0
+            cloud.synchronizeAutomatically(ReminderSyncJob.PENDING)
+            assertEquals(0, sessions)
+            ReminderRepository(db).save(item)
+            store.beforeList = { throw java.net.SocketTimeoutException("https://private.invalid/?token=secret") }
+            assertTrue(runCatching { cloud.synchronizeAutomatically(ReminderSyncJob.PENDING) }.isFailure)
+            assertEquals(1, sessions)
+            assertEquals("error", prefs.getString(SyncHealth.LAST_RESULT, ""))
+            assertFalse(ReminderSyncJob.recentlySynced(app))
+            assertTrue(SyncHealth.currentStatus(prefs.all, 1, 0).startsWith("Ошибка синхронизации"))
+            assertEquals(full, prefs.getLong(SyncHealth.CLOUD, 0))
+            assertEquals(prefs.getLong(SyncHealth.ATTEMPT, 0), prefs.getLong(SyncHealth.ERROR_AT, -1))
+            assertEquals("full", prefs.getString(SyncHealth.CLOUD_KIND, null))
+            val failed = DeliveryJournal.read(app).entries.first()
+            assertEquals(DeliveryStep.TIMEOUT, failed.step)
+            assertEquals(failed.time, prefs.getLong(SyncHealth.ERROR_AT, 0L))
+            assertEquals(1L, failed.exchange?.pending)
+            assertFalse(failed.describe().contains("secret"))
+            val backoff = prefs.getLong(SyncHealth.RETRY_AT, 0L)
+            assertTrue(backoff > prefs.getLong(SyncHealth.ERROR_AT, 0L))
+            cloud.synchronizeAutomatically()
+            assertEquals(1, sessions)
+            assertTrue(runCatching { cloud.synchronizeAutomatically(ReminderSyncJob.PENDING) }.isFailure)
+            assertTrue(prefs.getLong(SyncHealth.RETRY_AT, 0L) > backoff)
+            store.beforeList = {}
+            cloud.synchronizeAutomatically(ReminderSyncJob.PENDING,
+                reason = dev.mishakov.pockethub.notifications.ExchangeReason.NETWORK)
+            val success = DeliveryJournal.read(app).entries.first()
+            assertEquals(DeliveryStep.OK, success.step)
+            assertEquals(success.time, prefs.getLong(SyncHealth.CLOUD, 0L))
+            assertEquals(success.time, prefs.getLong(SyncHealth.LAST, 0L))
+            assertEquals(success.time, prefs.getLong(SyncHealth.ATTEMPT, 0L))
+            assertEquals(1, success.exchange?.sent)
+            assertEquals(0L, success.exchange?.pending)
+            assertTrue(prefs.contains(SyncHealth.LAST_ERROR))
+            assertFalse(prefs.contains(SyncHealth.RETRY_AT))
+            assertEquals(DeliveryStep.OK.name, prefs.getString(SyncHealth.LAST_RESULT, ""))
+        } finally { db.close(); prefs.edit().clear().commit() }
+    }
+
     @Test fun failedReminderReadReportsItsStageAndRetainsTheQueue() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
         val db = database()

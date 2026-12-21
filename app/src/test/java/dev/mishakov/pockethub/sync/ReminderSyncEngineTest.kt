@@ -570,6 +570,92 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun deletionDuringReconciliationWaitsForFreshCloudReview() = runBlocking {
+        database().useDatabase { db ->
+            val cloud = Cloud()
+            val repo = ReminderRepository(db)
+            val future = item.copy(dueLocal = "2099-12-10T09:00:00")
+            repo.save(future)
+            assertEquals(1, ReminderSyncEngine(db, cloud).synchronize().uploaded)
+            val engine = ReminderSyncEngine(db, cloud, onCommitted = { repo.deleteConfirmed(item.id) })
+            assertEquals(SyncPassResult(0, 0, true), engine.synchronize())
+            val queued = db.syncDao().pending(2).single()
+            assertNull(queued.payload)
+            assertEquals(1, cloud.objects.size)
+            val other = SyncRevision(10, "pc")
+            cloud.objects[other] = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(item.id, other, ReminderSyncCodec.encode(future.copy(title = "Changed"))))
+            val next = ReminderSyncEngine(db, cloud).synchronize()
+            assertEquals(1, next.conflicts)
+            assertEquals(0, next.uploaded)
+            assertEquals(listOf(queued), db.syncDao().pending(2))
+        }
+    }
+
+    @Test fun offlineActionsReopen() = runBlocking<Unit> {
+        val app = RuntimeEnvironment.getApplication()
+        val name = "offline.db" // Private Robolectric sandbox. Keep the SQLite path short on Windows.
+        fun open() = Room.databaseBuilder(app, ReminderDatabase::class.java, name).build()
+        val cloud = Cloud()
+        val zone = java.time.ZoneId.systemDefault()
+        val clock = java.time.Clock.fixed(java.time.LocalDateTime.parse("2026-12-10T09:15").atZone(zone).toInstant(), zone)
+        val queued = mutableListOf<SyncOutboxEntity>()
+        try {
+            open().useDatabase { db ->
+                val repo = ReminderRepository(db)
+                val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(db, clock)
+                val slots = listOf(item.dueLocal)
+                val temp = item.copy(id = "later", dueLocal = "2099-01-01T10:00:00")
+                repo.save(temp)
+                repo.save(item)
+                val engine = ReminderSyncEngine(db, cloud)
+                assertEquals(2, engine.synchronize().uploaded)
+                cloud.failRead = true
+                suspend fun change(op: suspend () -> Unit) {
+                    op()
+                    val rows = db.syncDao().pending(100)
+                    assertEquals(queued.size + 1, rows.size)
+                    queued.add(rows.last())
+                    assertTrue(runCatching { engine.synchronize() }.exceptionOrNull() is IOException)
+                    assertEquals(queued, db.syncDao().pending(100))
+                }
+                change { assertTrue(actions.snooze(item.id, slots, item.dueLocal, 10).applied) }
+                change { assertTrue(actions.move(item.id, slots, "2026-12-10T09:25:00",
+                    java.time.LocalDateTime.parse("2026-12-11T10:00")).applied) }
+                val another = item.copy(id = "skip")
+                change { repo.save(another) }
+                change { assertTrue(actions.skip(another.id, slots, another.dueLocal).applied) }
+                change { assertTrue(actions.restore(db.occurrenceDao().getForSeries(another.id).single()).applied) }
+                change { repo.setActive(another.id, false) }
+                change { repo.setActive(another.id, true) }
+                change { repo.save(another.copy(title = "New title")) }
+                change { repo.setFavorite(another.id, true) }
+                change { repo.deleteConfirmed(temp.id) }
+                val tomorrow = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(
+                    db, java.time.Clock.offset(clock, java.time.Duration.ofDays(1)))
+                change { assertTrue(tomorrow.complete(item.id, slots, "2026-12-11T10:00:00").applied) }
+            }
+            open().useDatabase { db ->
+                assertEquals(queued, db.syncDao().pending(100))
+                cloud.failRead = false
+                val sender = ReminderSyncEngine(db, cloud)
+                assertEquals(queued.size, sender.synchronize().uploaded)
+                assertTrue(db.syncDao().pending(1).isEmpty())
+                assertEquals(0, sender.synchronize().uploaded)
+                database().useDatabase { other ->
+                    val peer = ReminderSyncEngine(other, cloud)
+                    peer.synchronize()
+                    assertEquals(0, peer.synchronize().applied)
+                    assertNull(other.reminderDao().getById("later"))
+                    val reminder = requireNotNull(other.reminderDao().getById("skip"))
+                    assertTrue(reminder.favorite && reminder.explicitlyActive && reminder.title == "New title")
+                    assertEquals(OccurrenceState.COMPLETED, other.occurrenceDao().getForSeries(item.id).single().stateValue())
+                    assertEquals(OccurrenceState.MOVED, other.occurrenceDao().getForSeries("skip").single().stateValue())
+                }
+            }
+        } finally { app.deleteDatabase(name) }
+    }
+
     @Test fun stopAtCommitFinishesLocalAlarmWorkButDoesNotUpload() = runBlocking<Unit> {
         database().useDatabase { db ->
             val cloud = Cloud()

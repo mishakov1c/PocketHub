@@ -85,7 +85,8 @@ class HubApplication : Application() {
                     if (dao.connection() == null) return@launch
                     // Android also announces the current default network on registration.
                     // Do not create another automatic pass on every cold job start.
-                    if (!initial || dao.pending(1).isNotEmpty()) ReminderSyncJob.schedulePending(this@HubApplication)
+                    if (!initial || dao.pending(1).isNotEmpty()) ReminderSyncJob.schedulePending(this@HubApplication,
+                        dev.mishakov.pockethub.notifications.ExchangeReason.NETWORK)
                     else ReminderSyncJob.requestCatchUp(this@HubApplication, SyncWindow.Signal.NETWORK)
                 }
             }

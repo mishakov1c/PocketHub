@@ -14,10 +14,12 @@ internal class BoundReminderSyncSession(
     objects: ImmutableObjectStore,
     private val beforeInventory: () -> Unit = {},
     private val validateCredentials: () -> Unit = {},
+    cacheDirectory: java.io.File? = null,
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
     private val identityStore = SyncSpaceIdentityStore(objects)
-    private val transport = ImmutableObjectTransport(objects)
+    private val transport = ImmutableObjectTransport(objects, cacheDirectory)
+    private val reusableListing = objects is dev.mishakov.pockethub.sync.transport.ValidatedInventoryStore
     private val lock = Mutex()
     private var active: SyncSpaceIdentity? = null
     private var useVerifiedListing = false
@@ -29,7 +31,7 @@ internal class BoundReminderSyncSession(
             if (useVerifiedListing) {
                 beforeInventory()
                 val listing = identityStore.listBound(requireNotNull(identity))
-                return transport.readListed(listing).also { validateCredentials() }
+                return transport.readListed(listing, identity.id).also { validateCredentials() }
             }
             identity?.let { identityStore.requireBound(it) }
             beforeInventory()
@@ -60,7 +62,16 @@ internal class BoundReminderSyncSession(
     suspend fun prepareFirstSync(): Preview = lock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
         val before = identityStore.inspect()
-        val merge = engine.prepareFirstSync()
+        // A preview can reuse validated history only when the real marker
+        // already exists. Never invent an identity for an empty space.
+        val merge = if (before == null || !reusableListing) engine.prepareFirstSync() else {
+            active = before
+            useVerifiedListing = true
+            try { engine.prepareFirstSync() } finally {
+                active = null
+                useVerifiedListing = false
+            }
+        }
         require(identityStore.inspect() == before) { "Cloud space changed; preview again" }
         Preview(this, before, merge)
     }
@@ -71,11 +82,13 @@ internal class BoundReminderSyncSession(
         val identity = identityStore.confirm(preview.observedSpace)
         preview.confirmed(identity)
         active = identity
+        useVerifiedListing = reusableListing
         try {
             // The local binding commits with the merge, before any upload.
             // Lost upload receipts can be retried against the same space.
             engine.confirmFirstSync(preview.merge, identity.id)
         } finally {
+            useVerifiedListing = false
             active = null
         }
     }
@@ -83,11 +96,13 @@ internal class BoundReminderSyncSession(
     suspend fun synchronize(): SyncPassResult = lock.withLock {
         val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
         val identity = SyncSpaceIdentity(connection.spaceId)
-        identityStore.requireBound(identity)
+        if (!reusableListing) identityStore.requireBound(identity)
         active = identity
+        useVerifiedListing = reusableListing
         try {
             engine.synchronize(identity.id)
         } finally {
+            useVerifiedListing = false
             active = null
         }
     }

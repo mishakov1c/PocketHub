@@ -154,7 +154,7 @@ internal class ReminderSyncEngine(
         exchange(readInventory(), spaceId = spaceId, authorized = revisions)
     }
 
-    private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> {
+    private suspend fun readInventory(): Map<SyncRevision, SyncEnvelope> = withContext(kotlinx.coroutines.Dispatchers.Default) {
         // Validate the complete inventory before mutating records. Collapse
         // historical revisions to the latest per record so replay never produces
         // side effects from intermediate schedules.
@@ -175,14 +175,14 @@ internal class ReminderSyncEngine(
             val previous = byRevision.put(envelope.revision, envelope)
             require(previous == null || previous == envelope) { "Conflicting immutable change" }
         }
-        return byRevision
+        byRevision
     }
 
     private suspend fun applyInventory(
         inventory: Map<SyncRevision, SyncEnvelope>,
         expectedFirstSyncState: FirstSyncState? = null,
         spaceId: String? = null
-    ): SyncAppliedBatch {
+    ): ReviewedBatch {
         currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.MERGE
         val latest = inventory.values
             .groupBy { it.collection to it.change.recordId }
@@ -201,8 +201,12 @@ internal class ReminderSyncEngine(
         currentCoroutineContext().ensureActive()
         return withContext(NonCancellable) {
             val batch = store.applyBatch(series, occurrences, expectedFirstSyncState, inventory, spaceId)
-            currentCoroutineContext()[ExchangeProgress]?.stage = DeliveryStage.NOTIFICATION
-            onCommitted(batch) // also re-arms after an idempotent replay
+            currentCoroutineContext()[ExchangeProgress]?.apply {
+                applied += batch.applied.count
+                conflicts = batch.applied.conflicts.size
+                stage = DeliveryStage.NOTIFICATION
+            }
+            onCommitted(batch.applied) // also re-arms after an idempotent replay
             batch
         }
     }
@@ -213,7 +217,7 @@ internal class ReminderSyncEngine(
         spaceId: String? = null,
         authorized: Set<SyncRevision>? = null
     ): SyncPassResult {
-        val applied = applyInventory(inventory, expectedFirstSyncState, spaceId)
+        val (applied, throughCounter) = applyInventory(inventory, expectedFirstSyncState, spaceId)
         val progress = currentCoroutineContext()[ExchangeProgress]
         progress?.stage = DeliveryStage.QUEUE
         currentCoroutineContext().ensureActive()
@@ -228,14 +232,17 @@ internal class ReminderSyncEngine(
             return ReminderOccurrenceCodec.decode(row.recordId, row.payload).seriesId in applied.conflicts
         }
         val unfiltered = authorized == null && applied.conflicts.isEmpty()
-        val pending = if (unfiltered) dao.pending(uploadLimit)
-            else dao.pending(Int.MAX_VALUE).filter { mayUpload(it) && !blocked(it) }.take(uploadLimit)
+        // A local edit (including a deletion) may have committed during alarm
+        // reconciliation. Leave it for a fresh inventory and deletion review.
+        val pending = if (unfiltered) dao.pending(uploadLimit).takeWhile { it.counter <= throughCounter }
+            else dao.pending(Int.MAX_VALUE).asSequence().takeWhile { it.counter <= throughCounter }
+                .filter { mayUpload(it) && !blocked(it) }.take(uploadLimit).toList()
         for (row in pending) {
             progress?.stage = DeliveryStage.UPLOAD
             val envelope = row.toEnvelope()
             // An earlier attempt may have persisted the exact immutable change
             // but lost its reply. Never rewrite a verified deletion on retry.
-            if (row.payload != null || inventory[envelope.revision] != envelope) {
+            if (inventory[envelope.revision] != envelope) {
                 transport.putImmutable(envelope)
             }
             progress?.stage = DeliveryStage.QUEUE
@@ -248,6 +255,7 @@ internal class ReminderSyncEngine(
                     dao.setDeliveryState(it, ConflictDeliveryState.SENT)
                 }
             }
+            progress?.let { it.sent++ }
         }
         val more = if (unfiltered) dao.pending(1).isNotEmpty()
             else dao.pending(Int.MAX_VALUE).any { mayUpload(it) && !blocked(it) }

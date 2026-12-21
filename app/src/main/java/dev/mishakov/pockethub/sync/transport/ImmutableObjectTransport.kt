@@ -6,6 +6,9 @@ import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncTransport
 import dev.mishakov.pockethub.sync.validateWireFields
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -66,29 +69,48 @@ internal object SyncWire {
 }
 
 /** A successful upload requires exact read-back, even after an existing-object response. */
-internal class ImmutableObjectTransport(private val store: ImmutableObjectStore) : SyncTransport {
+internal class ImmutableObjectTransport(private val store: ImmutableObjectStore, private val cacheDirectory: java.io.File? = null) : SyncTransport {
     override suspend fun readAll(): List<SyncEnvelope> = readListed(store.listNames())
 
     /** [listing] must be a freshly fetched, complete inventory from this store. */
-    suspend fun readListed(listing: List<String>): List<SyncEnvelope> = coroutineScope {
-        val names = listing.distinct().filter { it.startsWith("ph1-") }
+    suspend fun readListed(listing: List<String>, spaceId: String? = null): List<SyncEnvelope> = coroutineScope {
+        val names = listing.filter { it.startsWith("ph1-") }
+        require(names.toSet().size == names.size) { "Duplicate immutable object name" }
+        transferCount("found", names.size)
         require(names.all(SyncWire::isChangeName)) { "Invalid sync object name" }
 
         // Bound active requests, not just the thread count. Overlap independent
         // reads in a short execution window without skipping history, trusting
         // stale data or opening a coroutine per item in an unbounded inventory.
+        val cache = if (store is ValidatedInventoryStore && cacheDirectory != null && spaceId != null)
+            withContext(Dispatchers.IO) { ReminderHistoryCache(cacheDirectory, spaceId, store) } else null
+        cache?.checkInventory(names.toSet())
         val result = ArrayList<SyncEnvelope>(names.size)
-        for (batch in names.chunked(3)) {
-            result += batch.map { name ->
-                async { SyncWire.decode(name, store.read(name)) }
-            }.awaitAll()
+        try {
+            for (batch in names.chunked(3)) {
+                // Wait for cancelled siblings before saving any verified partial progress.
+                result += coroutineScope {
+                    batch.map { name ->
+                        async {
+                            cache?.read(name) ?: run {
+                                val body = store.read(name)
+                                transferCount("downloaded")
+                                SyncWire.decode(name, body)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            result
+        } finally {
+            if (cache != null) withContext(NonCancellable + Dispatchers.IO) { cache.flush() }
         }
-        result
     }
 
     override suspend fun putImmutable(envelope: SyncEnvelope) {
         val name = SyncWire.name(envelope.revision)
         store.createIfAbsent(name, SyncWire.encode(envelope))
+        transferCount("verify", 0)
         require(SyncWire.decode(name, store.read(name)) == envelope) {
             "Conflicting immutable object"
         }

@@ -20,6 +20,9 @@ internal data class SyncAppliedBatch(
     val heldChildren: Set<String> = emptySet()
 )
 
+// Only changes visible before the merge transaction commits are eligible for this pass.
+internal data class ReviewedBatch(val applied: SyncAppliedBatch, val throughCounter: Long)
+
 internal class ReminderSyncStore(private val database: ReminderDatabase) {
     private val journal = SyncJournal(database)
     private val reminders = database.reminderDao()
@@ -74,7 +77,7 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
         expectedFirstSyncState: FirstSyncState? = null,
         inventory: Map<SyncRevision, SyncEnvelope>? = null,
         spaceId: String? = null
-    ): SyncAppliedBatch =
+    ): ReviewedBatch =
         ReminderRepository.mutationLock.withLock {
             database.withTransaction {
                 val dao = database.syncDao()
@@ -205,7 +208,8 @@ internal class ReminderSyncStore(private val database: ReminderDatabase) {
                     }
                 }
                 val heldChildren = review.parents.filterValues { it in conflicts }.keys
-                SyncAppliedBatch(applied, affected.toSet(), unknown, conflicts, heldChildren)
+                ReviewedBatch(SyncAppliedBatch(applied, affected.toSet(), unknown, conflicts, heldChildren),
+                    requireNotNull(dao.clock()).counter)
             }
         }
 
