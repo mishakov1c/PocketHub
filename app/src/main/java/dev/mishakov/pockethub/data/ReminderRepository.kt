@@ -78,6 +78,9 @@ class ReminderRepository private constructor(
             if (current.hasCompletedSlot(occurrences?.getForSeries(item.id).orEmpty())) {
                 throw ReminderChangeBlocked(COMPLETED_PROTECTION)
             }
+            if (!current.hasSameSchedule(item) && (current.lastHandledLocal != null ||
+                occurrences?.getForSeries(item.id)?.any { it.deliveredLocal != null } == true)
+            ) throw ReminderChangeBlocked("Чтобы сохранить отметку доставки, создайте напоминание с новым расписанием.")
             if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
         }
         saveLocked(item, activeChanged)

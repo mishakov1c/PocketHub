@@ -16,7 +16,7 @@ internal interface SyncDao {
     @Query("DELETE FROM sync_connection WHERE id = 1 AND spaceId = :spaceId")
     suspend fun unbind(spaceId: String): Int
 
-    @Query("DELETE FROM sync_records")
+    @Query("DELETE FROM sync_records WHERE collection != 'local_restore_hold'")
     suspend fun forgetRecords()
 
     @Query("DELETE FROM sync_clock")
@@ -31,7 +31,7 @@ internal interface SyncDao {
     @Query("SELECT * FROM sync_records WHERE collection = :collection AND recordId = :recordId")
     suspend fun record(collection: String, recordId: String): SyncRecordEntity?
 
-    @Query("SELECT * FROM sync_records WHERE collection NOT IN ('local_occurrence_base', 'local_conflict', 'local_series_conflict') ORDER BY collection, recordId")
+    @Query("SELECT * FROM sync_records WHERE collection NOT IN ('local_occurrence_base', 'local_conflict', 'local_series_conflict', 'local_delete_origin', 'local_restore_hold') ORDER BY collection, recordId")
     suspend fun records(): List<SyncRecordEntity>
 
     @Query("SELECT * FROM sync_records WHERE collection IN ('local_conflict', 'local_series_conflict') ORDER BY collection, recordId")
@@ -57,6 +57,9 @@ internal interface SyncDao {
 
     @Query("SELECT * FROM sync_outbox ORDER BY counter, deviceId LIMIT :limit")
     suspend fun pending(limit: Int): List<SyncOutboxEntity>
+
+    @Query("SELECT recordId FROM sync_records WHERE collection = 'local_restore_hold'")
+    suspend fun unverifiedRestores(): List<String>
 
     @Query("SELECT COUNT(*) FROM sync_outbox")
     suspend fun outboxSize(): Long

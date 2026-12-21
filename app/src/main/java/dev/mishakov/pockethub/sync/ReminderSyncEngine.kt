@@ -222,18 +222,28 @@ internal class ReminderSyncEngine(
 
         // Upload a bounded batch; acknowledge individually only after the
         // provider confirms persistence. Cancellation leaves unconfirmed rows.
-        fun blocked(row: SyncOutboxEntity) = row.recordId in applied.conflicts &&
-            (row.collection == ReminderSyncCollections.OCCURRENCES ||
-                row.collection == ReminderSyncCollections.REMINDERS)
+        fun blocked(row: SyncOutboxEntity): Boolean {
+            if (row.recordId in applied.conflicts || row.recordId in applied.heldChildren) return true
+            if (row.collection != ReminderSyncCollections.OCCURRENCES || row.payload == null) return false
+            return ReminderOccurrenceCodec.decode(row.recordId, row.payload).seriesId in applied.conflicts
+        }
         val unfiltered = authorized == null && applied.conflicts.isEmpty()
         val pending = if (unfiltered) dao.pending(uploadLimit)
             else dao.pending(Int.MAX_VALUE).filter { mayUpload(it) && !blocked(it) }.take(uploadLimit)
         for (row in pending) {
             progress?.stage = DeliveryStage.UPLOAD
-            transport.putImmutable(row.toEnvelope())
+            val envelope = row.toEnvelope()
+            // An earlier attempt may have persisted the exact immutable change
+            // but lost its reply. Never rewrite a verified deletion on retry.
+            if (row.payload != null || inventory[envelope.revision] != envelope) {
+                transport.putImmutable(envelope)
+            }
             progress?.stage = DeliveryStage.QUEUE
             database.withTransaction {
                 dao.acknowledge(row.deviceId, row.counter)
+                if (row.payload == null) {
+                    dao.deleteRecord(ReminderSyncCollections.LOCAL_DELETE_ORIGIN, row.deletionOrigin().recordId)
+                }
                 dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey())?.let {
                     dao.setDeliveryState(it, ConflictDeliveryState.SENT)
                 }

@@ -402,6 +402,9 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                     Text("Будет добавлено на этом устройстве: ${prepared.merge.remindersToDownload}")
                     Text("Будет отправлено в облако: ${prepared.merge.remindersToUpload}")
                     Text("Конфликтов: ${prepared.merge.conflicts.size}")
+                    if (prepared.merge.heldDeletionCount > 0) {
+                        Text("Приостановлено удалений: ${prepared.merge.heldDeletionCount}. Они останутся на телефоне для проверки.")
+                    }
                     if (prepared.merge.conflicts.isNotEmpty()) {
                         Text("Объединение заблокировано. Разрешите конфликты вручную.")
                     }

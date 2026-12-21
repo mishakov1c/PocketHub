@@ -14,7 +14,11 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY id")
     suspend fun getAllForBackup(): List<ReminderEntity>
 
-    @Query("SELECT * FROM reminders WHERE active = 1")
+    @Query("""
+        SELECT * FROM reminders WHERE active = 1 AND NOT EXISTS (
+            SELECT 1 FROM sync_records WHERE collection = 'local_restore_hold' AND recordId = reminders.id
+        )
+    """)
     suspend fun getActive(): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE id = :id")

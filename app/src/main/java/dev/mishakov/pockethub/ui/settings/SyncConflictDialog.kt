@@ -126,16 +126,17 @@ private fun LaterButton(busy: Boolean, onDismiss: () -> Unit, modifier: Modifier
 @Composable
 private fun SeriesChoices(conflict: SyncConflictView, busy: Boolean, onResolve: (Boolean) -> Unit) {
     val deletion = conflict.series?.kind == SeriesConflictCodec.DELETE
+    val queuedDeletion = conflict.series?.kind == SeriesConflictCodec.QUEUED_DELETE
     Text(conflict.title, style = MaterialTheme.typography.titleSmall)
     Text(conflict.original)
-    if (deletion) {
+    if (deletion || queuedDeletion) {
         Text("На этом устройстве: ${conflict.local}")
         Text("В облаке: ${conflict.remote}")
     }
     Text("Другое устройство: ${conflict.device}")
     Text("Обнаружено: ${conflict.detected}", style = MaterialTheme.typography.bodySmall)
     Text(conflict.consequence, style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(
+    if (!queuedDeletion) OutlinedButton(
         enabled = !busy,
         modifier = Modifier.fillMaxWidth().testTag("sync-conflict-keep"),
         onClick = { onResolve(true) }
@@ -147,7 +148,8 @@ private fun SeriesChoices(conflict: SyncConflictView, busy: Boolean, onResolve: 
         modifier = Modifier.fillMaxWidth().testTag("sync-conflict-accept"),
         onClick = { onResolve(false) }
     ) {
-        Text(if (deletion) "Принять удаление" else "Принять · облако\n${conflict.remote}", textAlign = TextAlign.Center)
+        Text(if (queuedDeletion) "Отменить удаление и восстановить из облака"
+            else if (deletion) "Принять удаление" else "Принять · облако\n${conflict.remote}", textAlign = TextAlign.Center)
     }
 }
 

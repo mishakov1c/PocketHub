@@ -71,7 +71,9 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         // tombstones). Never lower the clock they already advanced.
         val latestClock = dao.clock() ?: clock
         dao.saveClock(latestClock.copy(counter = maxOf(latestClock.counter, revision.counter)))
-        dao.enqueue(SyncOutboxEntity(revision.deviceId, revision.counter, collection, recordId, change.payload, change.schemaVersion))
+        val row = SyncOutboxEntity(revision.deviceId, revision.counter, collection, recordId, change.payload, change.schemaVersion)
+        dao.enqueue(row)
+        if (row.payload == null) dao.saveRecord(row.deletionOrigin())
         change
     }
 }

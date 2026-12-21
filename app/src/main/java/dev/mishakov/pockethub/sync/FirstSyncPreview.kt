@@ -8,7 +8,8 @@ internal data class FirstSyncState(
     val occurrences: Map<String, String>,
     val records: List<SyncRecordEntity>,
     val pending: List<SyncOutboxEntity>,
-    val localOnlySeries: Set<String> = emptySet()
+    val localOnlySeries: Set<String> = emptySet(),
+    val unverifiedDeletes: DeletionReview = DeletionReview()
 )
 
 /**
@@ -26,6 +27,8 @@ internal class FirstSyncPreview private constructor(
     val occurrencesToUpload: Int,
     val conflicts: Set<Pair<String, String>>
 ) {
+    val heldDeletionCount: Int get() = local.unverifiedDeletes.series.size + local.unverifiedDeletes.actions.size
+
     companion object {
         internal fun create(
             owner: Any,
@@ -52,13 +55,17 @@ internal class FirstSyncPreview private constructor(
             // A retained series and its slots are isolated on this device. Match
             // bootstrap/applyBatch, but keep the full inventory for history checks
             // and for detecting changes between preview and confirmation.
-            if (local.localOnlySeries.isNotEmpty()) {
-                val excluded = local.localOnlySeries.mapTo(mutableSetOf()) {
+            // Old queued deletions are isolated for explicit review after
+            // binding. Confirming a preview cannot authorize those writes.
+            val isolated = local.localOnlySeries + local.unverifiedDeletes.series
+            if (isolated.isNotEmpty() || local.unverifiedDeletes.actions.isNotEmpty()) {
+                val excluded = isolated.mapTo(mutableSetOf()) {
                     ReminderSyncCollections.REMINDERS to it
                 }
+                local.unverifiedDeletes.actions.mapTo(excluded) { ReminderSyncCollections.OCCURRENCES to it }
                 for ((key, payload) in localPayloads.asSequence() + remote.asSequence()) {
                     if (key.first == ReminderSyncCollections.OCCURRENCES && payload != null &&
-                        ReminderOccurrenceCodec.decode(key.second, payload).seriesId in local.localOnlySeries
+                        ReminderOccurrenceCodec.decode(key.second, payload).seriesId in isolated
                     ) excluded.add(key)
                 }
                 localPayloads.keys.removeAll(excluded)
@@ -89,6 +96,9 @@ internal class FirstSyncPreview private constructor(
                 val occurrence = ReminderOccurrenceCodec.decode(key.second, payload)
                 val parent = merged[ReminderSyncCollections.REMINDERS to occurrence.seriesId]
                     ?.let { ReminderSyncCodec.decode(occurrence.seriesId, it) }
+                if (occurrence.stateValue()?.isDeliverable == false &&
+                    merged.containsKey(ReminderSyncCollections.REMINDERS to occurrence.seriesId)
+                ) continue
                 if (parent == null || !parent.isScheduledSlot(requireNotNull(
                         occurrence.originalDateTime()))) {
                     conflicts.add(key)

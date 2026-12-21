@@ -9,6 +9,7 @@ import dev.mishakov.pockethub.data.timer.TabataPresetEntity
 import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.sync.SyncJournal
+import dev.mishakov.pockethub.sync.holdRestoredReminder
 import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
@@ -72,6 +73,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                         if (existing == null) {
                             // A stale manual backup must not resurrect a synchronized deletion.
                             if (database.syncDao().record(ReminderSyncCollections.REMINDERS, it.id) != null) throw BackupConflict()
+                            database.syncDao().holdRestoredReminder(it.id)
                             if (it.syncLocalOnly) {
                                 reminderDao.save(it)
                             } else {
@@ -91,7 +93,12 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                             }
                             val series = reminderDao.getById(it.seriesId) ?: throw BackupConflict()
                             val original = it.originalDateTime() ?: throw BackupConflict()
-                            if (!series.isScheduledSlot(original)) throw BackupConflict()
+                            // Closed facts can refer to a previous schedule. Only
+                            // an open delivery needs a slot on the current one.
+                            if (!series.isScheduledSlot(original) && it.stateValue()?.isDeliverable != false) {
+                                throw BackupConflict()
+                            }
+                            database.syncDao().holdRestoredReminder(it.seriesId)
                             if (series.syncLocalOnly) {
                                 occurrenceDao.save(it)
                             } else {

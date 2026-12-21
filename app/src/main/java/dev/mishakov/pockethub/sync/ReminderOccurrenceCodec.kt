@@ -13,6 +13,8 @@ internal object ReminderSyncCollections {
     const val OCCURRENCES = "reminder_occurrences"
     /** Local metadata collections stored in the journal, never uploaded. */
     const val LOCAL_OCCURRENCE_BASE = "local_occurrence_base"
+    const val LOCAL_DELETE_ORIGIN = "local_delete_origin"
+    const val LOCAL_RESTORE_HOLD = "local_restore_hold"
     const val LOCAL_CONFLICT = "local_conflict"
     const val LOCAL_SERIES_CONFLICT = "local_series_conflict"
 }

@@ -607,7 +607,39 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
+            if [ "$TAG" = v1.0.1-beta.2 ]; then
+              test "$prerelease" = true
+              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+              sha256sum "$APK"
+            else
+              gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
+            fi
+          elif [ "$TAG" = v1.0.1-beta.2 ]; then
+            echo 'Expected an unpublished coordinated draft' >&2
+            exit 1
+          fi
+
+      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.6
+        if: env.TAG == 'v1.0.1-beta.2'
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The release coordinator publishes both verified drafts together.
+          while [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; do
+            sleep 20
+          done
+
+      - name: Verify published tag, channel and public download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          prerelease=true
+          if [ "$STABLE" = true ]; then
+            prerelease=false
           fi
           test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$TAG" --jq .object.sha)" = "$GITHUB_SHA"
           test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = "$prerelease"

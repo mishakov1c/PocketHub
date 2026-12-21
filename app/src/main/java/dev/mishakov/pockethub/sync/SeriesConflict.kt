@@ -24,6 +24,7 @@ internal data class SeriesConflictSnapshot(
 internal object SeriesConflictCodec {
     const val SCHEDULE = "schedule"
     const val DELETE = "delete"
+    const val QUEUED_DELETE = "queued_delete"
 
     fun encode(value: SeriesConflictSnapshot): String = JSONObject()
         .put("kind", value.kind)
@@ -40,7 +41,7 @@ internal object SeriesConflictCodec {
         val json = JSONObject(payload)
         require(json.length() == 8) { "Unexpected series conflict record" }
         val kind = json.get("kind") as String
-        require(kind == SCHEDULE || kind == DELETE) { "Invalid series conflict kind" }
+        require(kind == SCHEDULE || kind == DELETE || kind == QUEUED_DELETE) { "Invalid series conflict kind" }
         val localCounter = (json.get("localCounter") as? Number)?.toLong()
         val localDevice = json.get("localDevice").takeUnless { it == JSONObject.NULL } as String?
         require((localCounter == null) == (localDevice == null)) { "Incomplete local revision" }

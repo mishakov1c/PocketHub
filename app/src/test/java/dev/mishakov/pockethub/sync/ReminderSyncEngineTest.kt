@@ -250,7 +250,19 @@ class ReminderSyncEngineTest {
                         assertEquals(ConflictOutcome.RESOLVED,
                             right.resolveSeriesConflict(item.id, false, view.series!!).outcome)
                     } else {
-                        right.synchronize(); left.synchronize()
+                        right.synchronize()
+                        val queued = a.syncDao().pending(10).single()
+                        val held = left.synchronize()
+                        assertEquals(0, held.uploaded)
+                        assertTrue(held.conflicts > 0)
+                        assertEquals("Higher counter edit", b.reminderDao().getById(item.id)?.title)
+                        // A legacy or in-flight concurrent delete still wins on
+                        // the wire, but the receiving device protects its edit.
+                        cloud.putImmutable(queued.toEnvelope())
+                        assertTrue(right.synchronize().conflicts > 0)
+                        val view = loadSyncConflictViews(b).single { it.kind == ConflictKind.SERIES }
+                        assertEquals(ConflictOutcome.RESOLVED,
+                            right.resolveSeriesConflict(item.id, false, view.series!!).outcome)
                     }
                     left.synchronize()
                     right.synchronize()
@@ -313,6 +325,43 @@ class ReminderSyncEngineTest {
         }
     }
 
+    @Test fun skippedOccurrenceFromAnOlderScheduleIsHistoryAndNeverTombstoned() = runBlocking {
+        val cloud = Cloud()
+        val original = requireNotNull(ReminderDates.parseStorage(item.dueLocal))
+        val skipped = ReminderOccurrenceEntity(
+            id = ReminderOccurrenceIdentity.id(item.id, original), seriesId = item.id,
+            originalSlot = item.dueLocal, state = OccurrenceState.SKIPPED.key, effectiveLocal = null
+        )
+        fun remote(collection: String, id: String, counter: Long, payload: String) {
+            val change = SyncEnvelope(collection, SyncChange(id, SyncRevision(counter, "remote"), payload))
+            cloud.objects[change.revision] = change
+        }
+        database().useDatabase { db ->
+            val engine = ReminderSyncEngine(db, cloud)
+            remote(ReminderSyncCollections.REMINDERS, item.id, 1, ReminderSyncCodec.encode(item))
+            remote(ReminderSyncCollections.OCCURRENCES, skipped.id, 3, ReminderOccurrenceCodec.encode(skipped))
+            val changed = item.copy(dueLocal = "2026-12-10T10:00:00")
+            remote(ReminderSyncCollections.REMINDERS, item.id, 2, ReminderSyncCodec.encode(changed))
+            assertEquals(SyncPassResult(2, 0, false), engine.synchronize())
+            assertEquals(skipped, db.occurrenceDao().getById(skipped.id))
+            assertEquals(changed, db.reminderDao().getById(item.id))
+            val record = requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES, skipped.id))
+            assertEquals(ReminderOccurrenceCodec.encode(skipped), record.payload)
+            assertEquals(3L, record.counter)
+            remote(ReminderSyncCollections.REMINDERS, item.id, 10, ReminderSyncCodec.encode(item))
+            assertEquals(0, engine.synchronize().uploaded)
+            assertEquals(skipped, db.occurrenceDao().getById(skipped.id))
+            assertTrue(db.syncDao().pending(1).isEmpty())
+        }
+        database().useDatabase { recovered ->
+            val engine = ReminderSyncEngine(recovered, cloud)
+            assertEquals(0, engine.synchronize().uploaded)
+            assertEquals(skipped, recovered.occurrenceDao().getById(skipped.id))
+            assertEquals(SyncPassResult(0, 0, false), engine.synchronize())
+            assertTrue(cloud.objects.values.none { it.change.isDeletion })
+        }
+    }
+
     @Test fun invalidConcurrentOccurrenceIsRetiredAndCannotReturnWithRestoredSchedule() = runBlocking {
         database().useDatabase { db ->
             val cloud = Cloud()
@@ -320,7 +369,7 @@ class ReminderSyncEngineTest {
             val row = ReminderOccurrenceEntity(
                 id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal))),
                 seriesId = item.id, originalSlot = item.dueLocal,
-                state = OccurrenceState.SKIPPED.key, effectiveLocal = null
+                state = OccurrenceState.MOVED.key, effectiveLocal = "2026-12-10T11:00:00"
             )
             fun remote(collection: String, id: String, counter: Long, payload: String?) {
                 val change = SyncEnvelope(collection, SyncChange(id, SyncRevision(counter, "remote"), payload))

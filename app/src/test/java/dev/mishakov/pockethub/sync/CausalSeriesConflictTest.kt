@@ -259,7 +259,11 @@ class CausalSeriesConflictTest {
                     b.reminderDao().delete(book.id)
                     null
                 }
-                right.synchronize()
+                // This sender has not seen the completion. Simulate the old
+                // client or an upload that already passed its inventory check.
+                val deletion = b.syncDao().pending(10).single()
+                assertEquals(0, right.synchronize().uploaded)
+                cloud.putImmutable(deletion.toEnvelope())
                 assertTrue("deletion conflict", left.synchronize().conflicts >= 1)
                 val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
                 assertNotNull("deletion series view", view)
@@ -329,7 +333,10 @@ class CausalSeriesConflictTest {
                 val pending = old.syncDao().pending(Int.MAX_VALUE)
                 assertEquals(listOf(book.id, id), pending.map { it.recordId })
                 assertTrue(pending.all { it.payload == null })
-                sender.synchronize()
+                assertEquals(0, sender.synchronize().uploaded)
+                assertEquals(pending, old.syncDao().pending(Int.MAX_VALUE))
+                // The legacy sender did publish these exact two objects.
+                pending.forEach { cloud.putImmutable(it.toEnvelope()) }
                 assertTrue(receiver.synchronize().conflicts >= 1)
                 val view = phone.conflictViews().single { it.kind == ConflictKind.SERIES }
                 assertTrue(view.deletionBlocked)

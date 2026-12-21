@@ -193,9 +193,14 @@ private suspend fun conflictViews(
         val rows = occurrences.getForSeries(snapshot.recordId)
         val open = rows.count { it.stateValue()?.isDeliverable == true }
         val closed = rows.size - open
+        val queuedDeletion = snapshot.kind == SeriesConflictCodec.QUEUED_DELETE
         val deletion = snapshot.kind == SeriesConflictCodec.DELETE
-        val deletionBlocked = deletion && hasReminderHistory(reminders.getById(row.recordId), rows)
-        val localText = if (deletion)
+        val current = reminders.getById(row.recordId)
+        val deletionBlocked = deletion && hasReminderHistory(current, rows)
+        val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE &&
+            (current?.lastHandledLocal != null || rows.any { it.deliveredLocal != null })
+        val localText = if (queuedDeletion) "удаление приостановлено"
+        else if (deletion)
             "напоминание${historySuffix(open, closed)}"
         else
             "расписание ${scheduleText(local)}${historySuffix(open, closed)}"
@@ -205,15 +210,20 @@ private suspend fun conflictViews(
             snapshot = null,
             series = snapshot,
             title = local?.title ?: remote?.title ?: "Напоминание",
-            original = if (deletion) "Удаление напоминания" else "Изменение расписания",
+            original = if (queuedDeletion) "Неотправленное удаление"
+                else if (deletion) "Удаление напоминания" else "Изменение расписания",
             local = localText,
             remote = if (deletion) "удалено на другом устройстве" else "расписание ${scheduleText(remote)}",
             localChanged = describeChanged(null),
             remoteChanged = describeChanged(null),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            deletionBlocked = deletionBlocked,
-            consequence = if (deletionBlocked)
+            deletionBlocked = deletionBlocked || scheduleBlocked,
+            consequence = if (queuedDeletion)
+                "Удаление приостановлено для защиты истории. Можно отменить его и восстановить напоминание со срабатываниями из облака."
+            else if (scheduleBlocked)
+                "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание."
+            else if (deletionBlocked)
                 "Принять удаление нельзя, чтобы не потерять историю срабатываний. Можно оставить напоминание только на этом устройстве без синхронизации."
             else if (deletion)
                 "При принятии удаления напоминание будет удалено на всех устройствах. " +
