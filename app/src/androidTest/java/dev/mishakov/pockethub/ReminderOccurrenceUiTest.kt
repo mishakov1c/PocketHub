@@ -108,14 +108,26 @@ class ReminderOccurrenceUiTest {
             assertTrue(repository.complete(id, listOf(time), time).applied)
             database.occurrenceDao().getForSeries(id).single()
         }
+        // Home omits the whole card if the last non-favorite task is closed.
+        // Keep a real open slot on screen so the absence checks are meaningful.
+        val open = due.plusHours(1)
+        seed(ReminderEntity("ui-occ-move", "UI открытое дело", ReminderDates.formatStorage(open),
+            "daily", true, null, null))
         activity = ActivityScenario.launch(MainActivity::class.java)
         tap("home-tab-0")
+        awaitTag("home-done-ui-occ-move-$open")
+        compose.onNodeWithTag("home-done-ui-occ-move-$open").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("home-actions-$id-$due").assertDoesNotExist()
+        compose.onNodeWithText("UI возврат дела").assertDoesNotExist()
         compose.onNodeWithTag("home-closed").assertDoesNotExist()
         compose.onNodeWithTag("home-restore-${action.id}").assertDoesNotExist()
         compose.onNodeWithTag("home-done-$id-$due").assertDoesNotExist()
         compose.onNodeWithText("Выполнено", substring = true).assertDoesNotExist()
         assertEquals(action, runBlocking { database.occurrenceDao().getForSeries(id).single() })
-        assertEquals(time, runBlocking { database.reminderDao().getById(id)?.dueLocal })
+        val series = runBlocking { requireNotNull(database.reminderDao().getById(id)) }
+        assertEquals(time, series.dueLocal)
+        assertEquals("daily", series.repeat)
+        assertTrue(series.active)
     }
 
     @Test
