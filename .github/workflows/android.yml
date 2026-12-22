@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.1-beta.5'
-  BETA_VERSION_CODE: '55'
-  PREVIOUS_VERSION: '1.0.1-beta.4'
-  PREVIOUS_VERSION_CODE: '54'
-  PREVIOUS_APK_SHA256: 'b1d7a670519bddbdd714dd286ddd22179da63c57f32b4a2b7141462be387a405'
+  BETA_VERSION: '1.0.1'
+  BETA_VERSION_CODE: '56'
+  PREVIOUS_VERSION: '1.0.1-beta.5'
+  PREVIOUS_VERSION_CODE: '55'
+  PREVIOUS_APK_SHA256: 'e5b077aeb8b85c2eca4adbb15d7a475ae071196916212262ae89e6b25f2a3535'
 
 jobs:
   debug-build:
@@ -584,6 +584,34 @@ jobs:
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
+      - name: Verify previous stable APK for the coordinated stable release
+        if: inputs.publish_stable && env.TAG == 'v1.0.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.0.0.apk
+          echo 'ed0e2aab9128b0535569eaa533dc78b5842ed34d69e6104d2f100e637222abb4  PocketHub-1.0.0.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.0.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.0.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='50' versionName='1.0.0'"
+
+      - name: Verify previous stable in-place upgrade and offline preservation on stock Android 35
+        if: inputs.publish_stable && env.TAG == 'v1.0.1'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: stable101-from100
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_beta_upgrade.py
+            PocketHub-1.0.0.apk "$APK"
+            1.0.0 50 "$BETA_VERSION" "$BETA_VERSION_CODE"
+            "$RUNNER_TEMP/ph-offline-probe.apk"
+
       - name: Publish and verify the selected GitHub release channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -595,8 +623,8 @@ jobs:
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
-          if [ "$TAG" = v1.0.1-beta.5 ]; then
-            test "$prerelease" = true
+          if [ "$TAG" = v1.0.1 ]; then
+            test "$prerelease" = false
             test -z "$existing_tag"
           fi
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
@@ -607,20 +635,20 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.0.1-beta.5 ]; then
-              test "$prerelease" = true
-              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+            if [ "$TAG" = v1.0.1 ]; then
+              test "$prerelease" = false
+              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
               sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1-beta.5 ]; then
+          elif [ "$TAG" = v1.0.1 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
-      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.9
-        if: env.TAG == 'v1.0.1-beta.5'
+      - name: Wait for coordinated publication with AppShelf 2.37.0
+        if: env.TAG == 'v1.0.1'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
