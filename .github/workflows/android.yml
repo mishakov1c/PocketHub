@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.1-beta.4'
-  BETA_VERSION_CODE: '54'
-  PREVIOUS_VERSION: '1.0.1-beta.3'
-  PREVIOUS_VERSION_CODE: '53'
-  PREVIOUS_APK_SHA256: '3f8191db88a1725ad17c39d4a6e1dfdea53ff1e94a9b2e91e5c1108e70cd50bc'
+  BETA_VERSION: '1.0.1-beta.5'
+  BETA_VERSION_CODE: '55'
+  PREVIOUS_VERSION: '1.0.1-beta.4'
+  PREVIOUS_VERSION_CODE: '54'
+  PREVIOUS_APK_SHA256: 'b1d7a670519bddbdd714dd286ddd22179da63c57f32b4a2b7141462be387a405'
 
 jobs:
   debug-build:
@@ -595,7 +595,7 @@ jobs:
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
-          if [ "$TAG" = v1.0.1-beta.4 ]; then
+          if [ "$TAG" = v1.0.1-beta.5 ]; then
             test "$prerelease" = true
             test -z "$existing_tag"
           fi
@@ -607,20 +607,20 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.0.1-beta.4 ]; then
+            if [ "$TAG" = v1.0.1-beta.5 ]; then
               test "$prerelease" = true
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
               sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1-beta.4 ]; then
+          elif [ "$TAG" = v1.0.1-beta.5 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
-      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.8
-        if: env.TAG == 'v1.0.1-beta.4'
+      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.9
+        if: env.TAG == 'v1.0.1-beta.5'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
