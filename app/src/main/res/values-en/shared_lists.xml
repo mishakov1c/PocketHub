@@ -1,0 +1,29 @@
+<resources>
+    <string name="shopping_share_edit_list">Edit shared list</string>
+    <string name="shopping_share_personal">Personal</string>
+    <string name="shopping_share_shared">Shared</string>
+    <string name="shopping_share_unread">Unread changes</string>
+    <string name="shopping_share_sync">Shared sync</string>
+    <string name="shopping_share_notifs">Notifications</string>
+    <string name="shopping_share_unavailable">No shared folder connected. Shared access has not been verified.</string>
+    <string name="shopping_share_disconnected">No shared folder connected.</string>
+    <string name="shopping_share_select">Choose shared folder</string>
+    <string name="shopping_share_create">Create shared list</string>
+    <string name="shopping_share_select_list">Select a shared list.</string>
+    <string name="shopping_share_personal_copy">Make a personal copy</string>
+    <string name="shopping_share_mute">Mute list notifications</string>
+    <string name="shopping_share_unmute">Unmute list notifications</string>
+    <string name="shopping_share_provider">Cloud storage: %1$s</string>
+    <string name="shopping_share_folder">Shared folder: %1$s</string>
+    <string name="shopping_share_participants">Participants: %1$s</string>
+    <string name="shopping_share_manage_access">Manage access in cloud</string>
+    <string name="shopping_share_notify_enabled">Receive notifications</string>
+    <string name="shopping_share_notify_added">New items</string>
+    <string name="shopping_share_notify_edited">Edited items</string>
+    <string name="shopping_share_notify_completed">Completion changes</string>
+    <string name="shopping_share_notify_removed">Deleted items</string>
+    <string name="shopping_share_notify_names">Show item names</string>
+    <string name="shopping_share_copy">Make a copy</string>
+    <string name="shopping_share_make_common">Make shared</string>
+    <string name="shopping_share_consent">People with access to the shared folder will be able to see the contents of “%1$s”.</string>
+</resources>

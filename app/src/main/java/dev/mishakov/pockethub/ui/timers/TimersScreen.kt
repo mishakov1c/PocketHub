@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub.ui.timers
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -41,6 +43,7 @@ import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.timers.TabataConfig
+import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerCue
 import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.model.timers.TimerSignalSettings
@@ -133,6 +136,8 @@ fun TimersScreen(
     Scaffold { insets ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
+            val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val landscapeLayout = wide && landscape
             Column(modifier = Modifier.fillMaxSize().padding(insets)) {
                 HubHeader("Таймеры", onBack) {
                     HubIconToggle(
@@ -168,7 +173,8 @@ fun TimersScreen(
                             settings = pomodoroSettings,
                             clock = clock,
                             onSaveSettings = { scope.launch { repository.savePomodoroSettings(it) } },
-                            wide = wide
+                            wide = wide,
+                            landscape = landscapeLayout
                         )
                         else -> TabataScreen(
                             session = session,
@@ -180,7 +186,8 @@ fun TimersScreen(
                             onOpenExercises = { exercisesOpen = true },
                             onSavePreset = { id, name, config -> savePreset(repository, id, name, config) },
                             onDeletePreset = { scope.launch { repository.deleteTabataPreset(it) } },
-                            wide = wide
+                            wide = wide,
+                            landscape = landscapeLayout
                         )
                     }
                 }

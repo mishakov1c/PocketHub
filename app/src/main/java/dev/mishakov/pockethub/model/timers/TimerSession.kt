@@ -45,30 +45,29 @@ data class TimerSession(
             this
         }
 
-    /** Named exercise for the current work round, if the preset defines names. */
-    fun currentLabel(): String? {
+    /** Label for the current work round; the sport screen also labels unnamed rounds. */
+    fun currentLabel(showUnnamed: Boolean = false): String? {
         val config = (config as? TimerConfig.Tabata)?.values ?: return null
-        return if (phase == TimerPhase.WORK) config.nameForWorkRound(round) else null
+        return if (phase == TimerPhase.WORK) config.labelFor(round, showUnnamed) else null
     }
 
-    /** Next named exercise: shown during prepare and rest phases. */
-    fun nextLabel(): String? {
+    /** Next exercise: shown during prepare and rest phases. */
+    fun nextLabel(showUnnamed: Boolean = false): String? {
         val config = (config as? TimerConfig.Tabata)?.values ?: return null
         return when (phase) {
-            TimerPhase.PREPARE -> config.nameForWorkRound(1)
-            TimerPhase.REST -> config.nameForWorkRound(round + 1)
-            TimerPhase.CYCLE_REST -> config.nameForWorkRound(1)
+            TimerPhase.PREPARE, TimerPhase.CYCLE_REST -> config.labelFor(1, showUnnamed)
+            TimerPhase.REST -> config.labelFor(round + 1, showUnnamed)
             else -> null
         }
     }
 
     /** The next position while working, without skipping unnamed rounds. */
-    fun followingWorkLabel(): String? {
+    fun followingWorkLabel(showUnnamed: Boolean = false): String? {
         val config = (config as? TimerConfig.Tabata)?.values ?: return null
         if (phase != TimerPhase.WORK) return null
         return when {
-            round < config.rounds -> config.nameForWorkRound(round + 1)
-            cycle < config.cycles -> config.nameForWorkRound(1)
+            round < config.rounds -> config.labelFor(round + 1, showUnnamed)
+            cycle < config.cycles -> config.labelFor(1, showUnnamed)
             else -> null
         }
     }
@@ -82,3 +81,6 @@ data class TimerSession(
         TimerPhase.FINISHED -> "Готово"
     }
 }
+
+private fun TabataConfig.labelFor(round: Int, showUnnamed: Boolean): String? =
+    nameForWorkRound(round) ?: if (showUnnamed) "Упражнение $round" else null

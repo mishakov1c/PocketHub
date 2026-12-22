@@ -1,0 +1,481 @@
+package dev.mishakov.pockethub.sync
+
+import androidx.room.Room
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import java.io.IOException
+import java.time.LocalDateTime
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class CausalSeriesConflictTest {
+    private val book = ReminderEntity(
+        "book", "Книга", "2026-12-13T08:00:00", "daily", true, null, null
+    )
+
+    private fun database() = Room.inMemoryDatabaseBuilder(
+        RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
+    ).build()
+
+    private suspend fun ReminderDatabase.use(block: suspend (ReminderDatabase) -> Unit) {
+        try { block(this) } finally { close() }
+    }
+
+    private suspend fun ReminderDatabase.conflictViews() = loadSyncConflictViews(this)
+
+    private class Cloud : SyncTransport {
+        val objects = linkedMapOf<SyncRevision, SyncEnvelope>()
+        override suspend fun readAll(): List<SyncEnvelope> = objects.values.reversed()
+        override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            require(objects[envelope.revision] == envelope)
+        }
+        override suspend fun putImmutable(envelope: SyncEnvelope) {
+            val previous = objects[envelope.revision]
+            require(previous == null || previous == envelope)
+            objects[envelope.revision] = envelope
+        }
+    }
+
+    private suspend fun ReminderDatabase.action(
+        series: ReminderEntity,
+        state: OccurrenceState,
+        effective: String?
+    ): String {
+        val slot = requireNotNull(ReminderDates.parseStorage(series.dueLocal))
+        val id = ReminderOccurrenceIdentity.id(series.id, slot)
+        val base = syncDao().record(ReminderSyncCollections.OCCURRENCES, id)
+        val row = ReminderOccurrenceEntity(
+            id = id, seriesId = series.id, originalSlot = series.dueLocal,
+            state = state.key, effectiveLocal = effective,
+            baseCounter = base?.counter, baseDevice = base?.deviceId,
+            changedLocal = ReminderDates.formatStorage(LocalDateTime.now())
+        )
+        SyncJournal(this).recordLocal(ReminderSyncCollections.OCCURRENCES, id) {
+            occurrenceDao().save(row)
+            ReminderOccurrenceCodec.encode(row)
+        }
+        return id
+    }
+
+    @Test fun independentBranchesWithDifferentCountersConflictAndKeepLocalResolves() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(book); b.reminderDao().save(book)
+                left.synchronize(); right.synchronize(); left.synchronize(); right.synchronize()
+                val id = b.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+                assertTrue(right.synchronize().uploaded >= 1)
+                assertTrue(left.synchronize().applied >= 1)
+                // A edits on top of the shared revision and uploads.
+                a.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:10:00")
+                assertTrue(left.synchronize().uploaded >= 1)
+                // B independently acts on the same origin before seeing A.
+                b.action(book, OccurrenceState.MOVED, "2026-12-13T22:00:00")
+                val conflict = right.synchronize()
+                assertEquals(1, conflict.conflicts)
+                assertEquals(0, conflict.uploaded)
+                assertEquals("2026-12-13T22:00:00", b.occurrenceDao().getById(id)?.effectiveLocal)
+                assertTrue(b.conflictViews().any { it.kind == ConflictKind.OCCURRENCE })
+                val view = b.conflictViews().first { it.snapshot!!.recordId == id }
+                val resolved = right.resolveConflict(id, keepLocal = true, expected = view.snapshot!!.expectation)
+                assertEquals(ConflictOutcome.RESOLVED, resolved.outcome)
+                assertEquals(1, resolved.pass?.uploaded)
+                assertTrue(left.synchronize().applied >= 1)
+                assertEquals("2026-12-13T22:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+            }
+        }
+    }
+
+    @Test fun sequentialActionsNeverConflict() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(book); b.reminderDao().save(book)
+                left.synchronize(); right.synchronize(); left.synchronize(); right.synchronize()
+                val id = a.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+                left.synchronize(); right.synchronize()
+                b.action(book, OccurrenceState.MOVED, "2026-12-13T22:00:00")
+                assertEquals(0, right.synchronize().conflicts)
+                left.synchronize()
+                assertEquals("2026-12-13T22:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                a.action(book, OccurrenceState.SNOOZED, "2026-12-13T22:30:00")
+                assertEquals(0, left.synchronize().conflicts)
+                assertEquals(0, right.synchronize().conflicts)
+                assertEquals("2026-12-13T22:30:00", b.occurrenceDao().getById(id)?.effectiveLocal)
+                assertEquals(SyncPassResult(0, 0, false, 0), left.synchronize())
+                assertEquals(SyncPassResult(0, 0, false, 0), right.synchronize())
+            }
+        }
+    }
+
+    @Test fun threeDevicesConvergeAfterAnExplicitDecision() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                database().use { c ->
+                    val cloud = Cloud()
+                    val left = ReminderSyncEngine(a, cloud)
+                    val right = ReminderSyncEngine(b, cloud)
+                    val third = ReminderSyncEngine(c, cloud)
+                    a.reminderDao().save(book); b.reminderDao().save(book); c.reminderDao().save(book)
+                    left.synchronize(); right.synchronize(); third.synchronize()
+                    left.synchronize(); right.synchronize()
+                    val noConflict = third.synchronize()
+                    assertTrue("initial convergence: ${noConflict.conflicts}", noConflict.conflicts == 0)
+                    val id = a.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+                    left.synchronize(); right.synchronize(); third.synchronize()
+                    // B and C act on the same origin without seeing each other.
+                    b.action(book, OccurrenceState.COMPLETED, "2026-12-13T08:05:00")
+                    c.action(book, OccurrenceState.SKIPPED, null)
+                    // B uploads first; C then conflicts with B's chosen action.
+                    assertEquals("b upload", 0, right.synchronize().conflicts)
+                    assertTrue("c conflict", third.synchronize().conflicts >= 1)
+                    val cView = c.conflictViews().firstOrNull { it.snapshot?.recordId == id }
+                    assertNotNull("c occurrence conflict", cView)
+                    assertEquals(ConflictOutcome.RESOLVED,
+                        third.resolveConflict(id, false, cView!!.snapshot!!.expectation).outcome)
+                    assertEquals("b after c", 0, right.synchronize().conflicts)
+                    left.synchronize()
+                    assertEquals(OccurrenceState.COMPLETED.key, a.occurrenceDao().getById(id)?.state)
+                    assertEquals(OccurrenceState.COMPLETED.key, b.occurrenceDao().getById(id)?.state)
+                    assertEquals(OccurrenceState.COMPLETED.key, c.occurrenceDao().getById(id)?.state)
+                }
+            }
+        }
+    }
+
+    private suspend fun ReminderDatabase.seriesWithHistory(): Pair<String, String> {
+        reminderDao().save(book)
+        // Must be a valid scheduled slot after the anchor, otherwise peers
+        // legitimately retire it instead of keeping the history.
+        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal)).plusDays(1)
+        val closed = ReminderOccurrenceEntity(
+            id = ReminderOccurrenceIdentity.id(book.id, slot), seriesId = book.id,
+            originalSlot = ReminderDates.formatStorage(slot), state = OccurrenceState.COMPLETED.key,
+            effectiveLocal = ReminderDates.formatStorage(slot.plusMinutes(5))
+        )
+        occurrenceDao().save(closed)
+        return closed.id to closed.id
+    }
+
+    @Test fun remoteScheduleChangeWithAnOpenOccurrenceConflictsAndCanBeResolved() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(book); b.reminderDao().save(book)
+                left.synchronize(); right.synchronize(); left.synchronize(); right.synchronize()
+                val id = a.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+                left.synchronize(); right.synchronize()
+                val changed = book.copy(dueLocal = "2026-12-14T09:00:00", repeat = "weekly")
+                SyncJournal(b).recordLocal(ReminderSyncCollections.REMINDERS, book.id, stampFields = true) {
+                    b.reminderDao().save(changed)
+                    ReminderSyncCodec.encode(changed)
+                }
+                assertEquals("right upload", 1, right.synchronize().uploaded)
+                val weeklyUploaded = cloud.objects.values
+                    .filter { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == book.id }
+                    .maxBy { it.revision }.change.payload
+                assertEquals("uploaded weekly", "weekly", ReminderSyncCodec.decode(book.id, requireNotNull(weeklyUploaded)).repeat)
+                val conflict = left.synchronize()
+                assertTrue("schedule conflict: ${conflict.conflicts} local=${a.reminderDao().getById(book.id)?.repeat}/" +
+                    "${a.reminderDao().getById(book.id)?.dueLocal} open=${a.occurrenceDao().getForSeries(book.id).size} " +
+                    "series=${a.syncDao().seriesConflicts().map { it.recordId }}",
+                    conflict.conflicts >= 1)
+                assertEquals("local schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
+                assertEquals("local occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
+                assertNotNull("series conflict view", view)
+                val kept = left.resolveSeriesConflict(book.id, true, view!!.series!!)
+                assertEquals("keep outcome ${kept.outcome}", ConflictOutcome.RESOLVED, kept.outcome)
+                assertEquals("kept schedule", "2026-12-13T08:00:00", a.reminderDao().getById(book.id)?.dueLocal)
+                assertEquals("kept occurrence", "2026-12-13T21:00:00", a.occurrenceDao().getById(id)?.effectiveLocal)
+                assertTrue("conflict cleared", a.conflictViews().isEmpty())
+                val uploaded = cloud.objects.values
+                    .filter { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == book.id }
+                    .maxBy { it.revision }.change.payload
+                assertEquals("uploaded schedule", "daily", ReminderSyncCodec.decode(book.id, requireNotNull(uploaded)).repeat)
+            }
+        }
+    }
+
+    @Test fun acceptingTheCloudScheduleKeepsHistoryAndRetiresTheOpenOccurrence() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(book); b.reminderDao().save(book)
+                left.synchronize(); right.synchronize(); left.synchronize(); right.synchronize()
+                val history = a.seriesWithHistory() // keeps a closed occurrence row
+                // A pending snooze protects the schedule on the PC side.
+                val id = a.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+                left.synchronize(); right.synchronize()
+                val changed = book.copy(dueLocal = "2026-12-14T09:00:00", repeat = "weekly")
+                SyncJournal(b).recordLocal(ReminderSyncCollections.REMINDERS, book.id, stampFields = true) {
+                    b.reminderDao().save(changed)
+                    ReminderSyncCodec.encode(changed)
+                }
+                right.synchronize()
+                assertTrue("accept schedule conflict", left.synchronize().conflicts >= 1)
+                val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
+                assertNotNull("accept series view", view)
+                assertEquals(ConflictOutcome.RESOLVED,
+                    left.resolveSeriesConflict(book.id, false, view!!.series!!).outcome)
+                assertEquals("2026-12-14T09:00:00", a.reminderDao().getById(book.id)?.dueLocal)
+                assertNull(a.occurrenceDao().getById(id))
+                assertNotNull("closed history", a.occurrenceDao().getById(history.first))
+            }
+        }
+    }
+
+    @Test fun rejectingARemoteDeletionKeepsTheSeriesLocallyOnly() = runBlocking {
+        database().use { a ->
+            database().use { b ->
+                val cloud = Cloud()
+                val left = ReminderSyncEngine(a, cloud)
+                val right = ReminderSyncEngine(b, cloud)
+                a.reminderDao().save(book); b.reminderDao().save(book)
+                left.synchronize(); right.synchronize(); left.synchronize(); right.synchronize()
+                a.seriesWithHistory()
+                left.synchronize()
+                SyncJournal(b).recordLocal(ReminderSyncCollections.REMINDERS, book.id) {
+                    b.reminderDao().delete(book.id)
+                    null
+                }
+                // This sender has not seen the completion. Simulate the old
+                // client or an upload that already passed its inventory check.
+                val deletion = b.syncDao().pending(10).single()
+                assertEquals(0, right.synchronize().uploaded)
+                cloud.putImmutable(deletion.toEnvelope())
+                assertTrue("deletion conflict", left.synchronize().conflicts >= 1)
+                val view = a.conflictViews().firstOrNull { it.kind == ConflictKind.SERIES }
+                assertNotNull("deletion series view", view)
+                assertEquals(ConflictOutcome.RESOLVED,
+                    left.resolveSeriesConflict(book.id, true, view!!.series!!).outcome)
+                assertTrue(a.reminderDao().getById(book.id)!!.syncLocalOnly)
+                val quiet = left.synchronize()
+                assertEquals("quiet conflicts ${quiet.conflicts} ${a.conflictViews().map { it.kind }} " +
+                    "records=${a.syncDao().conflicts().map { it.recordId }} " +
+                    "localOnly=${a.reminderDao().getById(book.id)?.syncLocalOnly}",
+                    0, quiet.conflicts)
+                assertEquals(0, quiet.uploaded)
+                assertEquals(book.id, a.reminderDao().getById(book.id)?.id)
+            }
+        }
+    }
+
+    @Test fun deletionOutranksAHigherLiveRevisionForBothChoices() = runBlocking {
+        for (keep in listOf(true, false)) {
+            database().use { db ->
+                val cloud = Cloud()
+                val engine = ReminderSyncEngine(db, cloud)
+                val history = db.seriesWithHistory().first
+                engine.synchronize()
+                val collection = ReminderSyncCollections.REMINDERS
+                val deletion = SyncRevision(10L, "pc")
+                cloud.putImmutable(SyncEnvelope(collection, SyncChange(book.id, deletion, null)))
+                cloud.putImmutable(SyncEnvelope(collection, SyncChange(
+                    book.id, SyncRevision(15L, "tablet"), ReminderSyncCodec.encode(book.copy(title = "Правка"))
+                )))
+                engine.synchronize()
+                val snapshot = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+                assertEquals(deletion, snapshot.remoteRevision)
+                assertFalse(db.conflictViews().single { it.kind == ConflictKind.SERIES }.deletionBlocked)
+                assertEquals(ConflictOutcome.RESOLVED,
+                    engine.resolveSeriesConflict(book.id, keep, snapshot).outcome)
+                assertEquals(0, engine.synchronize().conflicts)
+                if (keep) {
+                    assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+                    assertNotNull(db.occurrenceDao().getById(history))
+                } else {
+                    assertNull(db.reminderDao().getById(book.id))
+                    assertNull(db.occurrenceDao().getById(history))
+                }
+            }
+        }
+    }
+
+    // The old editor called repository.delete directly. Its v1 deletion includes
+    // both the series and the occurrence, even when the user had completed it.
+    @Test fun legacyDeleteWithChildTombstoneCannotEraseDownloadedCompletion() = runBlocking {
+        database().use { old ->
+            database().use { phone ->
+                val cloud = Cloud()
+                val sender = ReminderSyncEngine(old, cloud)
+                val receiver = ReminderSyncEngine(phone, cloud)
+                old.reminderDao().save(book)
+                val id = old.seriesWithHistory().first
+                sender.synchronize()
+                receiver.synchronize()
+                val completion = requireNotNull(phone.occurrenceDao().getById(id))
+                assertEquals(OccurrenceState.COMPLETED, completion.stateValue())
+
+                ReminderRepository(old).delete(book.id)
+                val pending = old.syncDao().pending(Int.MAX_VALUE)
+                assertEquals(listOf(book.id, id), pending.map { it.recordId })
+                assertTrue(pending.all { it.payload == null })
+                // Legacy v1 did not mark an explicit confirmation.
+                for (row in pending) {
+                    val proof = row.deletionOrigin()
+                    assertEquals(1, old.syncDao().deleteRecord(proof.collection, proof.recordId))
+                }
+                assertEquals(0, sender.synchronize().uploaded)
+                assertEquals(pending, old.syncDao().pending(Int.MAX_VALUE))
+                // The legacy sender did publish these exact two objects.
+                pending.forEach { cloud.putImmutable(it.toEnvelope()) }
+                assertTrue(receiver.synchronize().conflicts >= 1)
+                val view = phone.conflictViews().single { it.kind == ConflictKind.SERIES }
+                assertFalse(view.deletionBlocked)
+                assertEquals(completion, phone.occurrenceDao().getById(id))
+                assertEquals(ConflictOutcome.RESOLVED,
+                    receiver.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
+                repeat(2) {
+                    val replay = receiver.synchronize()
+                    assertEquals(0, replay.uploaded)
+                    assertEquals(0, replay.conflicts)
+                    assertEquals(completion, phone.occurrenceDao().getById(id))
+                    assertTrue(requireNotNull(phone.reminderDao().getById(book.id)).syncLocalOnly)
+                }
+                sender.synchronize()
+                assertNull(old.reminderDao().getById(book.id))
+                assertNull(old.occurrenceDao().getById(id))
+            }
+        }
+    }
+
+    @Test fun remoteDeleteProtectsDeviceLocalDeliveryWithoutOccurrenceRows() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            db.reminderDao().save(book)
+            engine.synchronize()
+            db.reminderDao().save(book.copy(lastHandledLocal = book.dueLocal))
+            cloud.putImmutable(SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                SyncChange(book.id, SyncRevision(100, "pc"), null)))
+            assertEquals(1, engine.synchronize().conflicts)
+            val view = db.conflictViews().single()
+            assertFalse(view.deletionBlocked)
+            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.lastHandledLocal)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
+            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+        }
+    }
+
+    @Test fun pendingRenamePreservesCloudScheduleIdentityAndRejectsAnOldDialog() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            db.reminderDao().save(book)
+            engine.synchronize()
+            val collection = ReminderSyncCollections.REMINDERS
+            val base = cloud.objects.values.single { it.collection == collection }.change
+            val schedule = book.copy(dueLocal = "2026-12-14T09:00:00", repeat = "weekly")
+            val revision = SyncRevision(base.revision.counter + 1, "pc")
+            cloud.putImmutable(SyncEnvelope(collection,
+                SeriesFieldMerge.stamp(SyncChange(book.id, revision, ReminderSyncCodec.encode(schedule)), base)))
+            db.action(book, OccurrenceState.SNOOZED, "2026-12-13T21:00:00")
+            suspend fun rename(title: String) {
+                val renamed = book.copy(title = title)
+                val change = SyncJournal(db).recordLocal(collection, book.id, stampFields = true) {
+                    db.reminderDao().save(renamed)
+                    ReminderSyncCodec.encode(renamed)
+                }
+                assertTrue(change.revision > revision)
+                engine.synchronize()
+            }
+            rename("Первое название")
+            val old = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(revision, old.remoteRevision)
+            rename("Новое название")
+            assertEquals(ConflictOutcome.STALE, engine.resolveSeriesConflict(book.id, false, old).outcome)
+            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.dueLocal)
+            val fresh = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(revision, fresh.remoteRevision)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, false, fresh).outcome)
+            assertEquals(schedule.dueLocal, db.reminderDao().getById(book.id)?.dueLocal)
+            assertEquals("Новое название", db.reminderDao().getById(book.id)?.title)
+        }
+    }
+
+    @Test fun reconnectSkipsRetainedSeriesAndItsHistoryButStillChecksUnrelatedReminders() = runBlocking {
+        database().use { db ->
+            val cloud = Cloud()
+            val engine = ReminderSyncEngine(db, cloud)
+            val history = db.seriesWithHistory().first
+            engine.synchronize()
+            val series = ReminderSyncCollections.REMINDERS
+            cloud.putImmutable(SyncEnvelope(series, SyncChange(book.id, SyncRevision(20L, "pc"), null)))
+            engine.synchronize()
+            val conflict = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, conflict).outcome)
+            // Disconnect drops the old space's journal, but retains local-only data.
+            val dao = db.syncDao()
+            assertTrue(dao.pending(1).isEmpty())
+            dao.forgetRecords()
+            dao.forgetClock()
+            val other = book.copy(id = "other", title = "Прогулка")
+            db.reminderDao().save(other)
+            val empty = ReminderSyncEngine(db, Cloud()).prepareFirstSync()
+            assertEquals(1, empty.remindersToUpload)
+            assertEquals(0, empty.occurrencesToUpload)
+            val preview = engine.prepareFirstSync()
+            assertTrue(preview.conflicts.isEmpty())
+            assertEquals(1, preview.remindersToUpload)
+            assertEquals(0, preview.occurrencesToDownload)
+            assertEquals(0, preview.occurrencesToUpload)
+            val pass = engine.confirmFirstSync(preview)
+            assertEquals(1, pass.uploaded)
+            assertEquals(0, pass.conflicts)
+            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+            assertNotNull(db.occurrenceDao().getById(history))
+            assertEquals(other.id, cloud.objects.values.last().change.recordId)
+        }
+    }
+
+    @Test fun legacyAndEnrichedOccurrencePayloadsStayStrict() {
+        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal))
+        val id = ReminderOccurrenceIdentity.id(book.id, slot)
+        val legacy = """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"skipped","effectiveLocal":null}"""
+        val decoded = ReminderOccurrenceCodec.decode(id, legacy)
+        assertNull(decoded.baseCounter)
+        assertNull(decoded.changedLocal)
+        val enriched = ReminderOccurrenceCodec.decode(id,
+            """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":"5","baseDevice":"pc","changedLocal":"2026-12-13T21:04:00"}"""
+        )
+        assertEquals(5L, enriched.baseCounter)
+        assertEquals("pc", enriched.baseDevice)
+        assertEquals("2026-12-13T21:04:00", enriched.changedLocal)
+        try {
+            ReminderOccurrenceCodec.decode(id, enriched.let { ReminderOccurrenceCodec.encode(it) }
+                .replace("\"state\"", "\"future\":\"1\",\"state\""))
+            throw AssertionError("Unknown action field was accepted")
+        } catch (_: IllegalArgumentException) {}
+        try {
+            ReminderOccurrenceCodec.decode(id,
+                """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":5,"baseDevice":"pc"}"""
+            )
+            throw AssertionError("Non-text origin counter was accepted")
+        } catch (_: IllegalArgumentException) {}
+    }
+}

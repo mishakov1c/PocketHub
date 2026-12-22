@@ -130,6 +130,7 @@ internal fun ReminderDateDialog(
 internal fun ReminderTimeDialog(
     initialHour: Int,
     initialMinute: Int,
+    hoursOnly: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
@@ -139,7 +140,7 @@ internal fun ReminderTimeDialog(
     var hourText by remember { mutableStateOf(initialHour.coerceIn(0, 23).toString()) }
     var minuteText by remember { mutableStateOf(initialMinute.coerceIn(0, 59).toString().padStart(2, '0')) }
     val typedHour = hourText.toIntOrNull()
-    val typedMinute = minuteText.toIntOrNull()
+    val typedMinute = if (hoursOnly) 0 else minuteText.toIntOrNull()
     val validManual = typedHour in 0..23 && typedMinute in 0..59
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -160,15 +161,17 @@ internal fun ReminderTimeDialog(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f).testTag("manual-hour")
                         )
-                        OutlinedTextField(
-                            value = minuteText,
-                            onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) minuteText = it },
-                            label = { Text("Минуты") },
-                            singleLine = true,
-                            isError = typedMinute !in 0..59,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f).testTag("manual-minute")
-                        )
+                        if (!hoursOnly) {
+                            OutlinedTextField(
+                                value = minuteText,
+                                onValueChange = { if (it.length <= 2 && it.all(Char::isDigit)) minuteText = it },
+                                label = { Text("Минуты") },
+                                singleLine = true,
+                                isError = typedMinute !in 0..59,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("manual-minute")
+                            )
+                        }
                     }
                 } else {
                     Row(
@@ -176,8 +179,10 @@ internal fun ReminderTimeDialog(
                         horizontalArrangement = Arrangement.spacedBy(HubSpacing.card, Alignment.CenterHorizontally)
                     ) {
                         WheelColumn("hour-wheel", 24, hour, Modifier.weight(1f)) { hour = it }
-                        Text(":", style = MaterialTheme.typography.headlineMedium)
-                        WheelColumn("minute-wheel", 60, minute, Modifier.weight(1f)) { minute = it }
+                        if (!hoursOnly) {
+                            Text(":", style = MaterialTheme.typography.headlineMedium)
+                            WheelColumn("minute-wheel", 60, minute, Modifier.weight(1f)) { minute = it }
+                        }
                     }
                 }
                 TextButton(onClick = {

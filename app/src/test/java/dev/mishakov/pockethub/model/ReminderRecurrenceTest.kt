@@ -39,6 +39,21 @@ class ReminderRecurrenceTest {
         assertEquals(date("2026-03-31T10:00:00"), feb.nextDue)
     }
 
+    @Test fun importedClampedCalendarCursorRetainsOriginalDayWithoutInventingPastSlots() {
+        val monthly = date("2027-02-28T09:00")
+        assertEquals(SurroundingOccurrences(null, monthly),
+            ReminderRecurrence.around(monthly, RepeatRule.MONTHLY, null,
+                monthly.minusDays(1), repeatDay = 31))
+        assertEquals(SurroundingOccurrences(monthly, date("2027-03-31T09:00")),
+            ReminderRecurrence.around(monthly, RepeatRule.MONTHLY, null, monthly, repeatDay = 31))
+        val yearly = date("2027-02-28T11:00")
+        assertEquals(SurroundingOccurrences(yearly, date("2028-02-29T11:00")),
+            ReminderRecurrence.around(yearly, RepeatRule.YEARLY, null,
+                yearly.atZone(java.time.ZoneId.of("UTC")), repeatDay = 29, repeatMonth = 2))
+        assertEquals(SurroundingOccurrences(null, null),
+            ReminderRecurrence.around(yearly, RepeatRule.YEARLY, null, yearly, repeatDay = 31, repeatMonth = 2))
+    }
+
     @Test fun leapDayClampsAndReturnsToLeapDay() {
         val a = date("2024-02-29T11:00:00")
         val range = ReminderRecurrence.around(a, RepeatRule.YEARLY, null, date("2027-03-01T00:00:00"))
@@ -105,5 +120,86 @@ class ReminderRecurrenceTest {
         val range = ReminderRecurrence.around(anchor, RepeatRule.DAILY, null, secondOneTen)
         assertEquals(date("2026-11-01T01:30:00"), range.latestDue)
         assertEquals(date("2026-11-02T01:30:00"), range.nextDue)
+    }
+
+    @Test fun weekRulesFilterTheAnchorAndCrossWeekBoundaries() {
+        val friday = date("2026-12-11T09:00")
+        val sunday = date("2026-12-13T10:00")
+        val monday = date("2026-12-14T09:00")
+        assertEquals(SurroundingOccurrences(friday, monday), ReminderRecurrence.around(friday, RepeatRule.WEEKDAYS, null, sunday))
+        assertEquals(
+            SurroundingOccurrences(date("2026-12-13T09:00"), date("2026-12-19T09:00")),
+            ReminderRecurrence.around(friday, RepeatRule.WEEKENDS, null, monday)
+        )
+        val saturday = date("2026-12-12T09:00")
+        assertEquals(
+            SurroundingOccurrences(null, monday),
+            ReminderRecurrence.around(saturday, RepeatRule.CUSTOM_WEEKDAYS, null, sunday, repeatWeekdays = 1)
+        )
+        assertEquals(
+            SurroundingOccurrences(monday, monday.plusWeeks(1)),
+            ReminderRecurrence.around(saturday, RepeatRule.CUSTOM_WEEKDAYS, null, monday, repeatWeekdays = 1)
+        )
+    }
+
+    @Test fun invalidWeekdayMasksNeverProduceOccurrences() {
+        val anchor = date("2026-12-11T09:00")
+        for (invalid in listOf(null, 0, -1, 128, 129)) {
+            assertEquals(
+                SurroundingOccurrences(null, null),
+                ReminderRecurrence.around(anchor, RepeatRule.CUSTOM_WEEKDAYS, null, anchor, repeatWeekdays = invalid)
+            )
+        }
+    }
+
+    @Test fun overnightQuietHoursPreserveHourlyPhaseAcrossDays() {
+        val anchor = date("2026-12-11T17:15")
+        val range = ReminderRecurrence.around(
+            anchor, RepeatRule.HOURLY, 5, date("2026-12-12T06:59"), quietStartHour = 22, quietEndHour = 8
+        )
+        assertEquals(SurroundingOccurrences(anchor, date("2026-12-12T08:15")), range)
+        assertEquals(
+            SurroundingOccurrences(date("2026-12-12T08:15"), date("2026-12-12T13:15")),
+            ReminderRecurrence.around(anchor, RepeatRule.HOURLY, 5, date("2026-12-12T08:15"), quietStartHour = 22, quietEndHour = 8)
+        )
+    }
+
+    @Test fun daytimeQuietHoursIncludeStartAndExcludeEnd() {
+        val anchor = date("2026-12-11T08:00")
+        val range = ReminderRecurrence.around(
+            anchor, RepeatRule.HOURLY, 2, date("2026-12-11T10:00"), quietStartHour = 10, quietEndHour = 14
+        )
+        assertEquals(SurroundingOccurrences(anchor, date("2026-12-11T14:00")), range)
+    }
+
+    @Test fun invalidOrFullyBlockedQuietHoursHaveNoOccurrences() {
+        val anchor = date("2026-12-11T23:00")
+        for ((start, end) in listOf(22 to 9, 22 to 22, 24 to 9, null to 9)) {
+            assertEquals(
+                SurroundingOccurrences(null, null),
+                ReminderRecurrence.around(anchor, RepeatRule.HOURLY, 24, anchor, quietStartHour = start, quietEndHour = end)
+            )
+        }
+    }
+
+    @Test fun dstGapDoesNotShiftAnHourlyAlertIntoQuietHours() {
+        val anchor = date("2026-03-07T02:30")
+        val now = ZonedDateTime.parse("2026-03-08T03:35-04:00[America/New_York]")
+        val range = ReminderRecurrence.around(anchor, RepeatRule.HOURLY, 2, now, quietStartHour = 3, quietEndHour = 4)
+        assertEquals(SurroundingOccurrences(date("2026-03-08T00:30"), date("2026-03-08T04:30")), range)
+    }
+
+    @Test fun customWeekdayUsesOnlyFirstCopyOfOverlappedHour() {
+        val sunday = date("2026-11-01T01:30")
+        val now = ZonedDateTime.parse("2026-11-01T01:10-05:00[America/New_York]")
+        val range = ReminderRecurrence.around(sunday, RepeatRule.CUSTOM_WEEKDAYS, null, now, repeatWeekdays = 64)
+        assertEquals(SurroundingOccurrences(sunday, sunday.plusWeeks(1)), range)
+    }
+
+    @Test fun offsetJumpCannotMoveASelectedDayIntoAnExcludedDay() {
+        val friday = date("2011-12-30T09:00")
+        val now = ZonedDateTime.parse("2011-12-29T12:00-10:00[Pacific/Apia]")
+        val range = ReminderRecurrence.around(friday, RepeatRule.CUSTOM_WEEKDAYS, null, now, repeatWeekdays = 16)
+        assertEquals(SurroundingOccurrences(null, friday.plusWeeks(1)), range)
     }
 }

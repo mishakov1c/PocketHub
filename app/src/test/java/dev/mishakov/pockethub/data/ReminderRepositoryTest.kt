@@ -104,6 +104,8 @@ class ReminderRepositoryTest {
         override suspend fun getById(id: String): ReminderEntity? =
             saved?.takeIf { it.id == id } ?: items.value.firstOrNull { it.id == id }
         override suspend fun markHandled(id: String, dueLocal: String, slot: String): Int = 0
+        override suspend fun closeOnce(id: String, slot: String): Int = 0
+        override suspend fun reopenOnce(id: String): Int = 0
 
         override suspend fun save(item: ReminderEntity) {
             failure?.let { throw it }

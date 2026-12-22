@@ -15,6 +15,10 @@ import kotlinx.coroutines.launch
 
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == DiagnosticAlarm.ACTION) {
+            DiagnosticAlarm.receive(context, intent)
+            return
+        }
         val validActions = setOf(
             ReminderScheduler.ACTION_ALARM,
             Intent.ACTION_BOOT_COMPLETED,
@@ -26,15 +30,24 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         if (intent.action !in validActions) return
 
         val receivedAt = SystemClock.elapsedRealtime()
+        val trace = intent.getLongExtra(DeliveryTrace.EXTRA, 0L).takeIf { it > 0 } ?: DeliveryTrace.fresh()
+        if (intent.action == ReminderScheduler.ACTION_ALARM)
+            DeliveryJournal.record(context, DeliverySource.ALARM, DeliveryStep.RECEIVE, trace = trace)
         ReminderDiagnostics.record(context, "RECEIVER_ENTER action=${intent.action}")
         ReminderDiagnostics.recordState(context, "RECEIVER_STATE")
         val pending = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch(DeliveryTrace.context(trace)) {
             try {
                 ReminderDiagnostics.record(appContext, "RECEIVER_IO_START action=${intent.action}")
-                val dao = ReminderDatabase.getInstance(appContext).reminderDao()
-                ReminderScheduler(appContext, dao).reconcile("broadcast:${intent.action}")
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    runCatching {
+                        dev.mishakov.pockethub.sync.ReminderSyncJob.restoreIfConfigured(appContext)
+                    }.onFailure { ReminderDiagnostics.record(appContext, "SYNC_RESTORE_FAILED") }
+                }
+                val database = ReminderDatabase.getInstance(appContext)
+                ReminderScheduler(appContext, database.reminderDao(), database.occurrenceDao())
+                    .reconcile("broadcast:${intent.action}")
             } catch (cancelled: CancellationException) {
                 ReminderDiagnostics.record(appContext, "RECEIVER_CANCELLED action=${intent.action}", cancelled)
                 throw cancelled

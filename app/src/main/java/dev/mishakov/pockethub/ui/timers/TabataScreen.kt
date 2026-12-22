@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -68,7 +69,8 @@ internal fun TabataScreen(
     onOpenExercises: () -> Unit,
     onSavePreset: suspend (id: String?, name: String, config: TabataConfig) -> String?,
     onDeletePreset: suspend (String) -> Unit,
-    wide: Boolean = false
+    wide: Boolean = false,
+    landscape: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,7 +100,7 @@ internal fun TabataScreen(
     val shownCycle = (session?.cycle ?: 1).coerceIn(1, cycles)
     val nextExercise = session?.nextLabel()
     val active = session?.isActive == true
-    LaunchedEffect(active, wide) { settingsExpanded = !active }
+    LaunchedEffect(active, wide) { settingsExpanded = !active && !landscape }
 
     val ringBlock: @Composable () -> Unit = {
         TimerRing(
@@ -123,7 +125,8 @@ internal fun TabataScreen(
                 if (draft.isValid) TimerService.start(context, TimerConfig.Tabata(draft))
             },
             onToggle = { session?.let { toggleTimer(context, it) } },
-            onReset = { session?.let { TimerService.reset(context, it.kind) } }
+            onReset = { session?.let { TimerService.reset(context, it.kind) } },
+            compact = landscape
         )
     }
 
@@ -151,7 +154,29 @@ internal fun TabataScreen(
         )
     }
 
-    if (wide) {
+    if (landscape) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = HubSpacing.page)) {
+            val compact = maxHeight < 300.dp
+            val nameHeight = (maxHeight * 0.34f).coerceIn(44.dp, 140.dp)
+            Row(
+                Modifier.fillMaxSize().testTag("tabata-landscape"),
+                horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(0.46f).fillMaxHeight().testTag("timer-landscape-ring-panel").padding(vertical = 8.dp), contentAlignment = Alignment.Center) { ringBlock() }
+                Column(
+                    Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else HubSpacing.gap)
+                ) {
+                    session?.let { WideExercisePanel(it, nameSize, nameHeight, compact, showUnnamed = true) }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        controlsBlock()
+                        CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
+                    }
+                }
+            }
+        }
+    } else if (wide) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
             horizontalArrangement = Arrangement.spacedBy(HubSpacing.card)

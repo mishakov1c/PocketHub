@@ -6,16 +6,24 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -24,6 +32,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -40,19 +49,23 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.Lifecycle
+import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.data.timer.ExerciseNameSize
@@ -63,6 +76,7 @@ import dev.mishakov.pockethub.data.timer.TimerKeepOnStore
 import dev.mishakov.pockethub.data.timer.TimerSignalStore
 import dev.mishakov.pockethub.model.timers.PomodoroConfig
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerEngine
@@ -71,13 +85,45 @@ import dev.mishakov.pockethub.model.timers.TimerPhase
 import dev.mishakov.pockethub.model.timers.TimerStatus
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.AndroidSyncConfigSource
+import dev.mishakov.pockethub.sync.BoundReminderSyncSession
+import dev.mishakov.pockethub.sync.ReminderCloudSync
+import dev.mishakov.pockethub.sync.ReminderOccurrenceCodec
+import dev.mishakov.pockethub.sync.SyncConfig
+import dev.mishakov.pockethub.sync.SyncHealth
+import dev.mishakov.pockethub.sync.SyncJournal
+import dev.mishakov.pockethub.sync.SyncProvider
+import dev.mishakov.pockethub.sync.ReminderSyncCodec
+import dev.mishakov.pockethub.sync.ReminderSyncCollections
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
+import dev.mishakov.pockethub.sync.SeriesConflictSnapshot
+import dev.mishakov.pockethub.sync.SyncConflictCodec
+import dev.mishakov.pockethub.sync.SyncConflictSnapshot
+import dev.mishakov.pockethub.sync.SyncRecordEntity
+import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.timers.TimerService
+import dev.mishakov.pockethub.ui.settings.SettingsScreen
+import dev.mishakov.pockethub.ui.settings.SyncPanelTestHooks
+import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import dev.mishakov.pockethub.update.ReleaseVersion
+import dev.mishakov.pockethub.update.UpdateClient
+import dev.mishakov.pockethub.update.UpdateController
 import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -99,10 +145,11 @@ class PocketHubUiTest {
     private lateinit var activity: ActivityScenario<MainActivity>
     private lateinit var initialTabataSettings: TabataSettings
     private var timersInitiallyEnabled = false
-    private val reminderTitles = (1..10).map { "UI тест · $it" }
+    private val reminderTitles = (1..10).map { "UI тест · ${it.toString().padStart(2, '0')}" }
 
     @Before
     fun prepare() {
+        context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().clear().commit()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (Build.VERSION.SDK_INT >= 33) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
@@ -136,44 +183,259 @@ class PocketHubUiTest {
                 setVibrationEnabled(it, true)
             }
         }
-        runBlocking {
-            timers.clearSessions()
-            reminderTitles.indices.forEach { reminders.delete("ui-fixture-$it") }
+        runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeout(10_000) {
+                timers.clearSessions()
+                reminderTitles.indices.forEach { reminders.delete("ui-fixture-$it") }
+            }
         }
     }
 
     @Test
-    fun swipeRevealsOneRowAndDeleteRequiresConfirmation() {
+    fun reminderListPlacesDeliveredUnclosedBeforeUpcoming() {
+        val old = ReminderEntity("ui-fixture-0", "Старое непогашенное", "2020-12-01T12:00:00",
+            "once", false, null, null, lastHandledLocal = "2020-12-01T12:00:00", explicitlyActive = true)
+        val next = ReminderEntity("ui-fixture-1", "Будущее", "2099-12-01T12:00:00",
+            "once", true, null, null, favorite = true)
+        runBlocking { reminders.save(next); reminders.save(old) }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+        compose.waitUntil(5_000) {
+            listOf(old, next).all { compose.onAllNodes(hasTestTag("reminder-card-${it.id}")).fetchSemanticsNodes().isNotEmpty() }
+        }
+        val oldTop = compose.onNodeWithTag("reminder-card-${old.id}").fetchSemanticsNode().boundsInRoot.top
+        val nextTop = compose.onNodeWithTag("reminder-card-${next.id}").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Oldest still incomplete must appear first", oldTop < nextTop)
+    }
+
+    @Test
+    fun favoriteAppearsOnHomeAndCanBeRemovedFromList() {
+        val id = "ui-fixture-0"
+        val title = "Избранное на главной"
+        val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
+        val original = preferences.getBoolean("stars", false)
+        try {
+            runBlocking { reminders.save(ReminderEntity(id, title, "2099-12-01T12:00:00", "once", true, null, null)) }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithText("Напоминания").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("favorite-$id").performClick()
+            // The Room invalidation can precede the end of the Compose mutation.
+            // Keep the activity alive until the new action is rendered and the
+            // writer has released its lock; teardown must not race the click.
+            compose.waitUntil(5_000) {
+                !ReminderRepository.mutationLock.isLocked &&
+                    compose.onAllNodesWithContentDescription("Убрать из избранного: $title", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            assertEquals(true, runBlocking { database.reminderDao().getById(id)?.favorite })
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("favorite-$id").performClick()
+            // The Room invalidation can precede the end of the Compose mutation.
+            // Keep the activity alive until the new action is rendered and the
+            // writer has released its lock; teardown must not race the click.
+            compose.waitUntil(5_000) {
+                !ReminderRepository.mutationLock.isLocked &&
+                    compose.onAllNodesWithContentDescription("В избранное: $title", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            assertEquals(false, runBlocking { database.reminderDao().getById(id)?.favorite })
+        } finally { preferences.edit().putBoolean("stars", original).commit() }
+    }
+
+    @Test
+    fun repeatMarkersKeepHomeAndListActionsOnCompactScreens() {
+        val due = LocalDate.now().plusDays(2).atTime(10, 30)
+        val daily = ReminderEntity("ui-fixture-0", "Прогулка", ReminderDates.formatStorage(due),
+            "daily", true, null, null, favorite = true)
+        val once = daily.copy(id = "ui-fixture-1", title = "Забрать заказ",
+            dueLocal = ReminderDates.formatStorage(due.plusHours(1)), repeat = "once")
+        val disabled = daily.copy(id = "ui-fixture-2", title = "Длинное название для проверки переноса",
+            active = false, explicitlyActive = false, repeat = "custom_weekdays", repeatWeekdays = 21)
+        val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
+        val original = preferences.getBoolean("stars", false)
+        val density = context.resources.displayMetrics.density
+        val compactWidth = (320 * density).toInt()
+        fun marker(parent: String) = compose.onNode(
+            hasTestTag("reminder-repeat") and hasAnyAncestor(hasTestTag(parent)), useUnmergedTree = true
+        )
+        fun checkMarker(parent: String, description: String) {
+            val icon = marker(parent).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+            assertEquals(description, icon.config[SemanticsProperties.StateDescription])
+            assertTrue(!icon.config.contains(SemanticsActions.OnClick))
+            assertEquals(16f * density, icon.size.width.toFloat(), 1f)
+            assertEquals(icon.size.width, icon.size.height)
+        }
+        fun checkMenu(summary: String) {
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("occurrence-schedule")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("occurrence-schedule").assertTextEquals(summary).assertIsDisplayed()
+            compose.onNodeWithTag("occurrence-move").assertExists()
+            compose.onNodeWithTag("occurrence-skip").assertExists()
+            compose.onNodeWithText("Закрыть").performClick()
+        }
+        try {
+            runBlocking { listOf(daily, once, disabled).forEach { reminders.save(it) } }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            activity.onActivity { host ->
+                // Constrain the real activity's Compose root, not a stand-in rendering of a row.
+                val root = host.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+                root.layoutParams = root.layoutParams.apply { width = compactWidth }
+            }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            val homeDaily = "home-actions-${daily.id}-$due"
+            val homeOnce = "home-actions-${once.id}-${due.plusHours(1)}"
+            compose.onNodeWithTag(homeOnce).performScrollTo().assertIsDisplayed()
+            marker(homeOnce).assertDoesNotExist()
+            checkMarker("home-actions-${disabled.id}-series", "Повтор: Пн, Ср, Пт")
+            checkMarker(homeDaily, "Повтор: Ежедневно")
+            compose.onNodeWithText("10:30 · Ежедневно", substring = true).assertIsDisplayed()
+            val row = compose.onNodeWithTag(homeDaily).fetchSemanticsNode()
+            assertEquals("Повтор: Ежедневно", row.config[SemanticsProperties.StateDescription])
+            assertTrue(compose.onNodeWithTag("home-reminders").fetchSemanticsNode().size.width <= compactWidth)
+            capture("repeat-home-320")
+            marker(homeDaily).performTouchInput { click() }
+            checkMenu("Повтор: Ежедневно")
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(daily.title)).fetchSemanticsNodes().isNotEmpty() }
+            val list = compose.onNodeWithTag("reminder-list")
+            assertTrue(list.fetchSemanticsNode().size.width <= compactWidth)
+            list.performScrollToNode(hasText(daily.title))
+            val cardTag = "reminder-card-${daily.id}"
+            marker(cardTag).assertDoesNotExist()
+            val inside = hasAnyAncestor(hasTestTag(cardTag))
+            val day = due.format(DateTimeFormatter.ofPattern("dd.MM.uuuu, HH:mm", Locale.ROOT))
+            val dateNode = compose.onNode(hasText(day, substring = true) and inside, useUnmergedTree = true)
+                .fetchSemanticsNode()
+            val layouts = mutableListOf<TextLayoutResult>()
+            val read = dateNode.config[SemanticsActions.GetTextLayoutResult]
+            compose.runOnIdle { assertTrue(read.action!!.invoke(layouts)) }
+            val dateLayout = layouts.single()
+            assertTrue(!dateLayout.hasVisualOverflow)
+            assertEquals(0, dateLayout.getLineForOffset(day.lastIndex))
+            compose.onNodeWithText("$day · Ежедневно", useUnmergedTree = true).assertIsDisplayed()
+            capture("repeat-list-320")
+            list.performScrollToNode(hasText(once.title))
+            compose.onNodeWithTag("reminder-card-${once.id}").assertIsDisplayed()
+            marker("reminder-card-${once.id}").assertDoesNotExist()
+            compose.onNodeWithTag("occurrence-actions-${once.id}", useUnmergedTree = true).assertDoesNotExist()
+            list.performScrollToNode(hasText(disabled.title))
+            marker("reminder-card-${disabled.id}").assertDoesNotExist()
+            compose.onNodeWithText("10:30 · Пн, Ср, Пт", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText(disabled.title).performClick()
+            compose.onNodeWithTag("reminder-title").assertIsDisplayed()
+        } finally {
+            preferences.edit().putBoolean("stars", original).commit()
+        }
+    }
+
+    @Test
+    fun horizontalDragsDoNotExposeActionsAndMenuDeleteRequiresConfirmation() {
         seedReminders()
         openReminders()
         val first = reminderTitles[0]
         val second = reminderTitles[1]
+        fun assertNoHiddenActions() {
+            compose.onNodeWithTag("reminder-swipe-delete", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("reminder-swipe-edit", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+            compose.onNodeWithText("Удалить").assertDoesNotExist()
+            row(first).assertIsDisplayed()
+            row(second).assertIsDisplayed()
+        }
 
-        row(first).performTouchInput { swipeLeft() }
-        compose.onAllNodesWithContentDescription("Изменить").assertCountEquals(1)
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(1)
-        capture("reminders-swipe")
-        row(first).performTouchInput { swipeRight(startX = left + 10f, endX = centerX) }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
-
-        row(first).performTouchInput { swipeLeft() }
-        row(second).performTouchInput { swipeLeft() }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(1)
-        compose.onNodeWithContentDescription("Удалить").performClick()
+        row(first).performTouchInput { swipeLeft(startX = width * .75f, endX = width * .25f) }
+        assertNoHiddenActions()
+        row(second).performTouchInput { swipeRight(startX = width * .25f, endX = width * .75f) }
+        assertNoHiddenActions()
+        row(second).performTouchInput { longClick() }
+        compose.onNodeWithText("Редактировать").assertIsDisplayed()
+        compose.onNodeWithText("Включить").assertIsDisplayed()
+        compose.onNodeWithText("Удалить").performClick()
         compose.onNodeWithText("Удалить напоминание?").assertIsDisplayed()
-        compose.onNodeWithText("«$second» будет удалено с этого устройства.").assertIsDisplayed()
+        compose.onNodeWithText("«$second»").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("со всех синхронизируемых устройств", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Отмена").performClick()
-        row(second).assertIsDisplayed()
-
-        row(first).performTouchInput { swipeLeft() }
+        assertNoHiddenActions()
         row(second).performTouchInput { click(Offset(centerX / 2, centerY)) }
-        compose.onAllNodesWithContentDescription("Удалить").assertCountEquals(0)
+        compose.onNodeWithTag("reminder-title").assertTextEquals(second).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        assertNoHiddenActions()
 
-        row(first).performTouchInput { swipeLeft() }
-        compose.onNodeWithContentDescription("Удалить").performClick()
+        compose.onNodeWithTag("reminder-menu-ui-fixture-0").performClick()
+        compose.onNodeWithText("Удалить").performClick()
+        compose.onNodeWithText("«$first»").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("со всех синхронизируемых устройств", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Удалить").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(hasText(first)).fetchSemanticsNodes().isEmpty() }
         row(second).assertIsDisplayed()
+    }
+
+    @Test
+    fun hourlyRowKeepsGeometryAndHidesQuietHoursOutsideEditor() {
+        val title = "Длинное напоминание для проверки неизменной высоты карточки"
+        val fixture = ReminderEntity(
+            id = "ui-fixture-0", title = title, dueLocal = "2099-12-01T12:00:00",
+            repeat = "hourly", active = false, repeatDay = null, repeatMonth = null,
+            hourInterval = 2, quietStartHour = 22, quietEndHour = 9
+        )
+        seedReminders()
+        runBlocking { reminders.save(fixture) }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+        // The Cyrillic title sorts after all Latin fixtures. LazyColumn need not
+        // compose it until we scroll, especially on a compact emulator.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("reminder-list")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("reminder-tab-DISABLED").performClick().assertIsSelected()
+        compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+        row(title).assertIsDisplayed()
+        val card = compose.onNodeWithTag("reminder-card-${fixture.id}")
+        val foreground = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+        val summary = compose.onNodeWithText("12:00 · Каждые 2 ч", useUnmergedTree = true)
+        compose.onNodeWithText("Тихие часы", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        val originalCard = card.fetchSemanticsNode().boundsInRoot
+        val originalSize = foreground.fetchSemanticsNode().size
+        val originalSummary = summary.fetchSemanticsNode().boundsInRoot
+        fun assertUnchanged() {
+            assertEquals(originalCard, card.fetchSemanticsNode().boundsInRoot)
+            assertEquals(originalSize, foreground.fetchSemanticsNode().size)
+            assertEquals(originalSummary, summary.fetchSemanticsNode().boundsInRoot)
+        }
+
+        card.performTouchInput {
+            down(center)
+            moveTo(center - Offset(width * 0.10f, 0f))
+            moveTo(center - Offset(width * 0.20f, 0f))
+        }
+        try {
+            assertUnchanged()
+        } finally {
+            card.performTouchInput { up() }
+        }
+        card.performTouchInput { swipeLeft(startX = width * .75f, endX = width * .25f) }
+        compose.onNodeWithTag("reminder-swipe-delete", useUnmergedTree = true).assertDoesNotExist()
+        assertUnchanged()
+        card.performTouchInput { swipeRight(startX = width * .25f, endX = width * .75f) }
+        compose.onNodeWithTag("reminder-swipe-edit", useUnmergedTree = true).assertDoesNotExist()
+        assertUnchanged()
+        row(title).performClick()
+        compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+        compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Конец тихих часов") and hasText("09:00")).performScrollTo().assertIsDisplayed()
+        assertEquals(fixture, runBlocking { remindersDaoRow(title) })
     }
 
     @Test
@@ -322,7 +584,8 @@ class PocketHubUiTest {
         third.performScrollTo().performTouchInput { click() }
         third.performTextInput("Планка")
         var keyboardTop = 0
-        compose.waitUntil(5_000) {
+        // Emulators occasionally show the IME with a multi-second delay.
+        compose.waitUntil(15_000) {
             activity.onActivity { screen ->
                 val root = screen.window.decorView
                 val insets = ViewCompat.getRootWindowInsets(root)
@@ -475,7 +738,7 @@ class PocketHubUiTest {
         val nextExercise = "Планка с попеременным подъёмом рук и медленным выдохом"
         TabataSettingsStore(context).save(
             TabataSettings(config = TabataConfig(
-                prepareSeconds = 0, workSeconds = 30, restSeconds = 10, rounds = 2,
+                prepareSeconds = 0, workSeconds = 120, restSeconds = 10, rounds = 2,
                 roundNames = listOf("Приседания", nextExercise)
             ))
         )
@@ -495,12 +758,16 @@ class PocketHubUiTest {
 
             rotateLandscape()
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            assertLandscapeControls()
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
             capture("10-tablet-tabata-settings")
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
 
             compose.onNodeWithText("Старт").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { runBlocking { timers.sessionNow(TimerKind.TABATA)?.phase == TimerPhase.WORK } }
             compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            assertTabataLandscapeLayout()
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
             val next = compose.onNodeWithTag("tabata-wide-next").assertTextEquals(nextExercise)
             val layout = mutableListOf<TextLayoutResult>()
@@ -517,19 +784,37 @@ class PocketHubUiTest {
             assertTrue(ring.right <= panel.left + 1f)
 
             val before = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
+            rotatePortrait()
             compose.onNodeWithTag("timer-tab-pomodoro").performClick()
+            rotateLandscape()
             compose.waitUntil(10_000) { hasNode("timer-side-panel") }
+            assertLandscapeControls()
+            compose.onNodeWithTag("timer-settings-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("setting-Работа").performScrollTo().assertExists()
             capture("13-tablet-pomodoro-landscape")
+            rotatePortrait()
             compose.onNodeWithTag("timer-tab-tabata").performClick()
-            compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            compose.waitUntil(10_000) { hasNode("tabata-ring-exercise") }
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
 
-            rotatePortrait()
-            compose.waitUntil(15_000) { !hasNode("timer-side-panel") }
-            compose.onNodeWithTag("tabata-ring-exercise").assertExists()
             capture("12a-tablet-tabata-work-portrait")
+            rotateLandscape()
+            assertTabataLandscapeLayout()
+            compose.onNodeWithContentDescription("Сброс").performScrollTo().performClick()
+            compose.waitUntil(10_000) { hasNode("timer-tab-tabata") }
+            assertLandscapeControls()
+            compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
+
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 7, rounds = 1
+            )))
+            compose.waitUntil(10_000) { hasNode("tabata-wide-current") }
+            compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Упражнение 1")
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Завершено")).fetchSemanticsNodes().isNotEmpty() }
+            assertLandscapeControls()
+            compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
+            compose.onNodeWithTag("timer-ring-phase").assertTextEquals("Завершено")
         } finally {
             rotatePortrait()
             TimerService.stopAll(context)
@@ -641,6 +926,7 @@ class PocketHubUiTest {
             // Landscape windows use the two-column layout on phones too.
             compose.waitUntil(15_000) { hasNode("timer-side-panel") }
             compose.onNodeWithTag("tabata-wide-current").assertTextEquals("Приседания")
+            assertTabataLandscapeLayout()
             val after = requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) })
             assertEquals(before.id, after.id)
             assertEquals(before.phase, after.phase)
@@ -656,6 +942,7 @@ class PocketHubUiTest {
             assertEquals(before.phaseStartedElapsedMs,
                 requireNotNull(runBlocking { timers.sessionNow(TimerKind.TABATA) }).phaseStartedElapsedMs)
             assertPausedRotation(TimerKind.TABATA, ::rotateLandscape, wide = true)
+            assertTabataLandscapeLayout()
             rotatePortrait()
 
             TimerService.stopAll(context)
@@ -674,6 +961,7 @@ class PocketHubUiTest {
             assertEquals(pomodoroBefore.phaseStartedElapsedMs, pomodoroAfter.phaseStartedElapsedMs)
             assertEquals(pomodoroBefore.phaseDurationMs, pomodoroAfter.phaseDurationMs)
             assertEquals(1, timerAudioPlays())
+            assertLandscapeControls()
             capture("18-phone-pomodoro-landscape")
             assertPausedRotation(TimerKind.POMODORO, ::rotatePortrait, wide = false)
         } finally {
@@ -697,6 +985,82 @@ class PocketHubUiTest {
         resume.assertIsDisplayed()
         assertEquals(paused, runBlocking { timers.sessionNow(kind) })
         assertEquals(plays, timerAudioPlays())
+    }
+
+    @Test
+    fun idleLandscapeTimerControlsMatchSettingsWidth() {
+        launchTimers()
+        try {
+            rotateLandscape()
+            compose.waitUntil(15_000) { hasNode("timer-side-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                compose.onNodeWithText("Старт").assertIsDisplayed()
+                assertLandscapeControls()
+                val start = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
+                val settings = compose.onNodeWithTag("timer-settings-toggle").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Start and settings must have equal left edges", kotlin.math.abs(start.left - settings.left) <= 2f)
+                assertTrue("Start and settings must have equal right edges", kotlin.math.abs(start.right - settings.right) <= 2f)
+                assertTrue("Start and settings must have a gap", settings.top - start.bottom >= 10 * context.resources.displayMetrics.density)
+                val circle = compose.onNodeWithTag("timer-ring-circle").fetchSemanticsNode().boundsInRoot
+                val panel = compose.onNodeWithTag("timer-landscape-ring-panel").fetchSemanticsNode().boundsInRoot
+                val minGap = 7 * context.resources.displayMetrics.density
+                assertTrue("Ring needs top clearance", circle.top - panel.top >= minGap)
+                assertTrue("Ring needs bottom clearance", panel.bottom - circle.bottom >= minGap)
+                assertTrue("Ring must be vertically centered", kotlin.math.abs((circle.top - panel.top) - (panel.bottom - circle.bottom)) <= 2f)
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Пауза")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-primary-action").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Продолжить")).fetchSemanticsNodes().isNotEmpty() }
+                assertExpandedTimerActions()
+                compose.onNodeWithTag("timer-reset").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Старт")).fetchSemanticsNodes().isNotEmpty() }
+            }
+            rotatePortrait()
+            compose.waitUntil(15_000) { !hasNode("timer-landscape-ring-panel") }
+            for (tab in listOf("pomodoro", "tabata")) {
+                compose.onNodeWithTag("timer-tab-$tab").performClick()
+                val ring = compose.onNodeWithTag("timer-ring-circle").performScrollTo().fetchSemanticsNode().boundsInRoot
+                val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+                assertTrue("Portrait controls remain below the ring", controls.top >= ring.bottom)
+                assertTrue("Portrait has no landscape ring panel", !hasNode("timer-landscape-ring-panel"))
+            }
+        } finally {
+            rotatePortrait()
+        }
+    }
+
+    private fun assertExpandedTimerActions() {
+        val reset = compose.onNodeWithTag("timer-reset").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val action = compose.onNodeWithTag("timer-primary-action").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").fetchSemanticsNode().boundsInRoot
+        val visual = compose.onNodeWithTag("timer-reset-visual", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val expected = 46 * context.resources.displayMetrics.density
+        assertTrue("Reset visual width: ${visual.width}, expected $expected", kotlin.math.abs(visual.width - expected) <= 2f)
+        assertTrue("Reset visual height: ${visual.height}, expected $expected", kotlin.math.abs(visual.height - expected) <= 2f)
+        assertTrue("Reset starts at panel edge", kotlin.math.abs(reset.left - controls.left) <= 2f)
+        assertTrue("Action fills remaining width", kotlin.math.abs(action.right - controls.right) <= 2f && action.left > reset.right)
+    }
+
+    private fun assertLandscapeControls() {
+        compose.onNodeWithTag("timer-tab-pomodoro").assertIsDisplayed()
+        compose.onNodeWithTag("timer-tab-tabata").assertIsDisplayed()
+        val ring = compose.onNodeWithTag("timer-ring").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertTrue("Ring and controls must be separated", ring.right < controls.left)
+    }
+
+    private fun assertTabataLandscapeLayout() {
+        compose.onNodeWithTag("tabata-landscape").assertIsDisplayed()
+        assertLandscapeControls()
+        compose.onNodeWithText("Раунд 1/2 · Цикл 1/1").assertIsDisplayed()
+        val ring = compose.onNodeWithTag("timer-ring").fetchSemanticsNode().boundsInRoot
+        val current = compose.onNodeWithTag("tabata-wide-current").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithTag("tabata-wide-next").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("timer-controls").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(ring.right <= current.left && ring.right <= controls.left)
+        assertTrue(current.bottom <= next.top && next.bottom <= controls.top)
     }
 
     @Test
@@ -954,6 +1318,87 @@ class PocketHubUiTest {
     private fun timerAudioCues(): List<String> = Regex("AUDIO_PLAY cue=([A-Z_]+)")
         .findAll(shell("logcat -d -s PocketHubTimer:I")).map { it.groupValues[1] }.toList()
 
+    @Test
+    fun timerVolumeChannelPersistsAndIsUsedInBackground() {
+        val signals = TimerSignalStore.get(context)
+        val previous = signals.volumeChannel()
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-timers").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-timers-enabled").assertIsOn()
+            val setting = compose.onNodeWithTag("timer-volume-channel")
+            setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Будильник")
+            setting.performClick()
+            compose.onNodeWithText("Мультимедиа").performClick()
+            activity.recreate()
+            setting.performScrollTo().assertTextEquals("Канал громкости таймеров", "Мультимедиа")
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithTag("settings-menu").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Таймеры").performClick()
+            clearTimerLog()
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 0, workSeconds = 7, restSeconds = 10, rounds = 2
+            )))
+            compose.waitUntil(5_000) { runBlocking { timers.sessionNow(TimerKind.TABATA) != null } }
+            activity.moveToState(Lifecycle.State.CREATED)
+            compose.waitUntil(12_000) {
+                shell("logcat -d -s PocketHubTimer:I")
+                    .contains("AUDIO_PLAY cue=REST_START usage=${AudioAttributes.USAGE_MEDIA}")
+            }
+        } finally {
+            signals.setVolumeChannel(previous)
+            activity.moveToState(Lifecycle.State.RESUMED)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
+    @Test
+    fun optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake() {
+        val signals = TimerSignalStore.get(context)
+        val old = signals.tabataVoiceEnabled()
+        val priorSound = signals.settingsFor(TimerKind.TABATA).soundEnabled
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        requireNotNull(power)
+        PocketHubModule.setEnabled(context, PocketHubModule.TIMERS, true)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-timers").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-tabata-voice").performScrollTo().assertIsOff().performClick().assertIsOn()
+            activity.recreate()
+            compose.onNodeWithTag("settings-tabata-voice").performScrollTo().assertIsOn()
+            signals.setSoundEnabled(TimerKind.TABATA, true)
+            clearTimerLog()
+            TimerService.start(context, TimerConfig.Tabata(TabataConfig(
+                prepareSeconds = 5, workSeconds = 4, restSeconds = 4, rounds = 8
+            )))
+            compose.waitUntil(8_000) { shell("logcat -d -s PocketHubTimer:I").contains("TABATA_VOICE cue=WARN voice=WORK") }
+            shell("input keyevent KEYCODE_SLEEP")
+            compose.waitUntil(5_000) { !power.isInteractive }
+            compose.waitUntil(85_000) { shell("logcat -d -s PocketHubTimer:I").contains("AUDIO_PLAY cue=COMPLETE") }
+            assertTrue(!power.isInteractive)
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            compose.waitUntil(5_000) { power.isInteractive }
+            val log = shell("logcat -d -s PocketHubTimer:I")
+            val voices = Regex("TABATA_VOICE cue=WARN voice=(WORK|REST)").findAll(log).map { it.groupValues[1] }.toList()
+            assertEquals(List(7) { listOf("WORK", "REST") }.flatten() + listOf("WORK"), voices)
+            assertEquals(33, Regex("AUDIO_PLAY cue=WARN").findAll(log).count())
+            assertEquals(0, Regex("AUDIO_PLAY cue=(WORK_START|REST_START|CYCLE_REST_START)").findAll(log).count())
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            signals.setTabataVoiceEnabled(old)
+            signals.setSoundEnabled(TimerKind.TABATA, priorSound)
+            TimerService.stopAll(context)
+            compose.waitUntil(5_000) { runBlocking { timers.sessionsNow().isEmpty() } }
+        }
+    }
+
     private fun openExercises() = compose.onNodeWithTag("setting-Упражнения").performScrollTo().performClick()
 
     private fun assertExercise(round: Int, name: String) {
@@ -1035,6 +1480,8 @@ class PocketHubUiTest {
             activity.moveToState(Lifecycle.State.CREATED)
             compose.waitUntil(12_000) { timerAudioPlays() >= 5 }
             assertEquals(listOf("WORK_START", "WARN", "WARN", "WARN", "WORK_START"), timerAudioCues())
+            assertTrue(shell("logcat -d -s PocketHubTimer:I")
+                .contains("AUDIO_PLAY cue=WARN usage=${AudioAttributes.USAGE_ALARM}"))
             val tags = ids.map { "reminder:$it" }
             compose.waitUntil(80_000) { notifications.activeNotifications.map { it.tag }.containsAll(tags) }
             compose.waitUntil(70_000) {
@@ -1110,6 +1557,143 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun extendedReminderSchedulesCanBeCreatedEditedAndValidated() {
+        val weekly = "Дни недели · UI"
+        val hourly = "Тихие часы · UI"
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithText("Напоминания").performClick()
+
+        fun create(title: String) {
+            compose.onNodeWithContentDescription("Добавить напоминание").performClick()
+            compose.onNodeWithTag("reminder-title").performTextInput(title)
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            compose.onNodeWithTag("setting-Дата").performClick()
+            compose.onNodeWithTag("date-tomorrow").performClick()
+            compose.onNodeWithText("Готово").performClick()
+        }
+
+        fun repeatMenu() = compose.onNodeWithText("Повтор").performScrollTo().performClick()
+        fun save() = compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        fun awaitCard(title: String) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("reminder-list")).fetchSemanticsNodes().isNotEmpty() &&
+                    runBlocking { remindersDaoRow(title) != null }
+            }
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+        }
+
+        fun edit(title: String) {
+            awaitCard(title)
+            val card = compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
+            compose.runOnIdle { assertTrue(edit.action()) }
+        }
+
+        try {
+            create(weekly)
+            repeatMenu()
+            compose.onNodeWithText("По будням").assertExists()
+            compose.onNodeWithText("По выходным").assertExists()
+            compose.onNodeWithText("Выбранные дни недели").performClick()
+            save()
+            compose.onNodeWithText("Выберите хотя бы один день недели").assertExists()
+            compose.onNodeWithContentDescription("Понедельник").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Воскресенье").performScrollTo().performClick()
+            save()
+            edit(weekly)
+            compose.onNodeWithContentDescription("Воскресенье").performScrollTo().assertIsSelected().performClick()
+            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithText("Продолжить редактирование").performClick()
+            save()
+            awaitCard(weekly)
+            assertEquals(1, runBlocking { remindersDaoRow(weekly)?.repeatWeekdays })
+
+            create(hourly)
+            repeatMenu()
+            compose.onNodeWithText("Каждые N часов").performClick()
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().performClick()
+            save()
+            edit(hourly)
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithTag("time-manual-toggle").performClick()
+            compose.onNodeWithTag("manual-minute").assertDoesNotExist()
+            compose.onNodeWithTag("manual-hour").performTextClearance()
+            compose.onNodeWithTag("manual-hour").performTextInput("22")
+            compose.onNodeWithText("Готово").performClick()
+            save()
+            compose.onNodeWithText("Начало и конец тихих часов должны различаться").assertExists()
+            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithTag("time-manual-toggle").performClick()
+            compose.onNodeWithTag("manual-hour").performTextClearance()
+            compose.onNodeWithTag("manual-hour").performTextInput("7")
+            compose.onNodeWithText("Готово").performClick()
+            save()
+            awaitCard(hourly)
+            val saved = runBlocking { remindersDaoRow(hourly) }
+            assertEquals(22, saved?.quietStartHour)
+            assertEquals(7, saved?.quietEndHour)
+            compose.onNodeWithText("Тихие часы 22:00–07:00", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Каждые 2 ч", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            edit(hourly)
+            compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
+            compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Конец тихих часов") and hasText("07:00")).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Назад").performClick()
+        } finally {
+            runBlocking {
+                for (title in listOf(weekly, hourly)) remindersDaoRow(title)?.let { reminders.delete(it.id) }
+                ReminderScheduler(context, database.reminderDao()).reconcile("ui-test-cleanup")
+            }
+        }
+    }
+
+    @Test
+    fun deliveredOnceReminderCanBeExplicitlyDisabledInTheEditor() {
+        val reminder = ReminderEntity(
+            "ui-delivered-once", "Доставлено · UI", "2026-11-16T09:00:00", "once", false, null, null,
+            lastHandledLocal = "2026-11-16T09:00:00", explicitlyActive = true
+        )
+        runBlocking { kotlinx.coroutines.withTimeout(10_000) { reminders.save(reminder) } }
+        android.util.Log.i("OccurrenceUiTrace", "seeded delivered once")
+        try {
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithText("Напоминания").performClick()
+            android.util.Log.i("OccurrenceUiTrace", "opened reminders")
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(reminder.title)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(reminder.title))
+            compose.onNodeWithContentDescription("Активно: ${reminder.title}").assertDoesNotExist()
+            compose.onNodeWithTag("reminder-disabled-group").assertDoesNotExist()
+            val card = compose.onNode(hasText(reminder.title) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+            val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == "Изменить" }
+            compose.runOnIdle { assertTrue(edit.action()) }
+            android.util.Log.i("OccurrenceUiTrace", "opened editor")
+            val active = compose.onNodeWithContentDescription("Активно")
+            active.performScrollTo().assertIsOn().performClick()
+            active.assertIsOff()
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            android.util.Log.i("OccurrenceUiTrace", "clicked save")
+            // Wait for the actual UI save to finish, letting Compose advance frames.
+            // Do not block the UI polling predicate on database work.
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("reminder-card-${reminder.id}")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("reminder-disabled-group").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-menu-${reminder.id}").performClick()
+            compose.onNodeWithText("Включить").assertIsDisplayed()
+            android.util.Log.i("OccurrenceUiTrace", "editor closed and switch disabled")
+            assertEquals(reminder.copy(explicitlyActive = false), runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(5_000) { database.reminderDao().getById(reminder.id) }
+            })
+            android.util.Log.i("OccurrenceUiTrace", "persisted row verified")
+        } finally {
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(10_000) { reminders.delete(reminder.id) }
+            }
+        }
+    }
+
+    @Test
     fun captureActiveTimerAndReminderScreens() {
         if (!screenshotsEnabled()) return
         val titles = listOf("Выпить лекарство", "Купить продукты", "Поздравить маму", "Прогулка с детьми", "Проверить почту")
@@ -1157,8 +1741,9 @@ class PocketHubUiTest {
             compose.waitUntil(10_000) { row(titles.first()).isDisplayed() }
             val card = titles[3]
             compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(card))
-            row(card).performTouchInput { swipeLeft() }
-            compose.onNodeWithContentDescription("Удалить").assertIsDisplayed()
+            row(card).performTouchInput { longClick() }
+            compose.onNodeWithText("Редактировать").assertIsDisplayed()
+            compose.onNodeWithText("Удалить").assertIsDisplayed()
             capture("04-reminders")
         } finally {
             TimerService.stopAll(context)
@@ -1200,13 +1785,668 @@ class PocketHubUiTest {
         check(presented.await(5, TimeUnit.SECONDS))
         val automation = instrumentation.uiAutomation
         val screenshot = requireNotNull(automation.takeScreenshot())
-        val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
+        val directoryName = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+        val directory = requireNotNull(context.getExternalFilesDir(directoryName))
         try {
             File(directory, "$name.png").outputStream().use { output ->
                 check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
             }
         } finally {
             screenshot.recycle()
+        }
+    }
+
+    @Test
+    fun settingsIndexOpensBackupAndSystemBackReturnsToIndexBeforeHome() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        listOf("reminders", "sync", "timers", "about").forEach { section ->
+            compose.onNodeWithTag("settings-$section").performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+        compose.onNodeWithTag("timer-volume-channel").assertDoesNotExist()
+        compose.onNodeWithTag("snooze-intervals").assertDoesNotExist()
+        compose.onNodeWithTag("settings-version").assertDoesNotExist()
+        capture("settings-sections")
+        compose.onNodeWithTag("settings-about").performClick()
+        compose.onNodeWithTag("settings-version").assertIsDisplayed()
+        compose.onNodeWithText("Экспортировать данные").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Импортировать данные").performScrollTo().assertIsDisplayed()
+        activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings-menu").assertIsDisplayed()
+        compose.onNodeWithText("Импортировать данные").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Назад").performClick()
+        compose.onNodeWithContentDescription("Настройки").assertIsDisplayed()
+    }
+
+    @Test
+    fun aboutOffersManualCheckAtTheTopEvenWithNoPendingUpdate() {
+        // Debug builds have no production updater. Exercise the release controls
+        // with an in-memory feed, without requesting an APK or using the network.
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "1.2.3"
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { """{"schema":1,"repository":"mishakov1c/PocketHub","releases":[]}""" })
+        val automatic = controller.preferences.automaticCheck
+        try {
+            openUpdateSettings(version, controller)
+            compose.onNodeWithText("Текущая версия: $version").assertIsDisplayed()
+            compose.onNodeWithText("Проверить обновления").assertIsDisplayed().performClick()
+            val current = "Установлена актуальная версия для выбранного канала."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(current)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("update-check").assertIsDisplayed()
+            compose.onNodeWithText("Проверять обновления при запуске").assertExists()
+            compose.onNodeWithText("Получать бета-версии").assertExists()
+            assertEquals(automatic, controller.preferences.automaticCheck)
+        } finally {
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    @Test
+    fun aboutFormatsReleaseNotesFromCatalogAndCacheAndKeepsDownloadReachable() {
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "0.50.0-beta.7"
+        val target = "0.50.0-beta.8"
+        val notes = buildString {
+            appendLine("### Русский")
+            appendLine("# PocketHub $target")
+            appendLine()
+            appendLine("## Что изменилось")
+            appendLine("- **Напоминания:** настройка интервалов")
+            appendLine("* Таймеры и звук")
+            appendLine("1. Установите обновление поверх прежней версии.")
+            repeat(24) { appendLine("- Дополнительный пункт $it") }
+            appendLine()
+            appendLine("### English")
+            appendLine("- English-only release-note probe")
+        }
+        val catalog = availableUpdateCatalog(target, notes)
+        var checks = 0
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { if (++checks == 1) catalog else throw IOException("offline") },
+            fetchApk = { _, _, _ -> throw IOException("test download") })
+        val beta = controller.preferences.includeBeta
+        try {
+            controller.preferences.includeBeta = true
+            // The system is English, but the About screen itself is still Russian.
+            openUpdateSettings(version, controller, uiConfigurationLocale = Locale.US)
+            compose.onNodeWithTag("update-check").performClick()
+            val title = "PocketHub $target"
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+            compose.onNode(hasText(title) and heading).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Что изменилось") and heading).performScrollTo().assertIsDisplayed()
+            val item = "• Напоминания: настройка интервалов"
+            val text = compose.onNodeWithText(item).performScrollTo().assertIsDisplayed()
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single()
+            assertTrue(text.spanStyles.any {
+                it.item.fontWeight == FontWeight.Bold && text.text.substring(it.start, it.end) == "Напоминания:"
+            })
+            compose.onNodeWithText("• Таймеры и звук").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("1. Установите обновление поверх прежней версии.").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("English").assertDoesNotExist()
+            compose.onNodeWithText("• English-only release-note probe").assertDoesNotExist()
+            assertTrue(feed.getString("json", null).orEmpty().contains("English-only release-note probe"))
+            capture("settings-update-notes")
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed()
+
+            // A second manual check is offline. The cached body must use exactly the same renderer.
+            compose.onNodeWithTag("update-check").performScrollTo().performClick()
+            val offline = "Сохранённые данные. Актуальность не подтверждена."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(offline)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(item).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("English").assertDoesNotExist()
+            compose.onNodeWithText("• English-only release-note probe").assertDoesNotExist()
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Скачать заново")).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            controller.preferences.includeBeta = beta
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    @Test
+    fun aboutExplainsMissingRussianNotesWithoutSubstitutingEnglish() {
+        val feed = context.getSharedPreferences("update_feed", Context.MODE_PRIVATE)
+        val previous = feed.getString("json", null)
+        val version = "0.50.0-beta.7"
+        val target = "0.50.0-beta.8"
+        val catalog = availableUpdateCatalog(target, "### English\n- Foreign notes")
+        val controller = UpdateController(context, requireNotNull(ReleaseVersion.parse(version)),
+            client = UpdateClient { catalog })
+        val beta = controller.preferences.includeBeta
+        try {
+            controller.preferences.includeBeta = true
+            openUpdateSettings(version, controller)
+            compose.onNodeWithTag("update-check").performClick()
+            val unavailable = "Заметки на русском недоступны."
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(unavailable)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("• Foreign notes").assertDoesNotExist()
+            compose.onNodeWithText("Скачать APK").performScrollTo().assertIsDisplayed()
+        } finally {
+            controller.preferences.includeBeta = beta
+            feed.edit().putString("json", previous).commit()
+        }
+    }
+
+    private fun availableUpdateCatalog(target: String, notes: String): String {
+        val body = org.json.JSONObject.quote(notes)
+        val digest = "d".repeat(64)
+        return """
+            {"schema":1,"repository":"mishakov1c/PocketHub","releases":[{
+              "tag_name":"v$target","draft":false,"prerelease":true,"body":$body,"assets":[{
+                "name":"PocketHub-$target.apk",
+                "browser_download_url":"https://github.com/mishakov1c/PocketHub/releases/download/v$target/PocketHub-$target.apk",
+                "size":1000,"digest":"sha256:$digest"
+              }]
+            }]}
+        """.trimIndent()
+    }
+
+    private fun openUpdateSettings(
+        version: String,
+        controller: UpdateController,
+        uiConfigurationLocale: Locale? = null
+    ) {
+        val scheduler = ReminderScheduler(context, database.reminderDao(), database.occurrenceDao())
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        activity.onActivity { host ->
+            val configured = uiConfigurationLocale?.let {
+                host.createConfigurationContext(Configuration(host.resources.configuration).apply { setLocale(it) })
+            }
+            host.setContent {
+                val settings: @Composable () -> Unit = {
+                    PocketHubTheme {
+                        SettingsScreen(
+                            onBack = {}, scheduler = scheduler, versionName = version, updates = controller,
+                            permissionRevision = 0, timersEnabled = false, activeTimerCount = 0,
+                            onTimersEnabledChange = {}, onDataRestored = {}
+                        )
+                    }
+                }
+                if (configured == null) settings()
+                else CompositionLocalProvider(
+                    LocalContext provides configured,
+                    LocalConfiguration provides configured.resources.configuration,
+                    // The language fixture supplies a configured Context rather than
+                    // the host Activity. Keep the real BackupPanel's launcher owner.
+                    LocalActivityResultRegistryOwner provides host,
+                    content = settings
+                )
+            }
+        }
+        compose.onNodeWithTag("settings-about").performScrollTo().performClick()
+    }
+
+    @Test
+    fun settingsSyncSummaryShowsOnlyProviderAndLiveActionableConflicts() {
+        resetSyncState()
+        val dao = database.syncDao()
+        val item = ReminderEntity("settings-series", "Прогулка", "2026-12-13T08:00:00", "daily", true, null, null)
+        val conflict = SeriesConflictSnapshot(
+            item.id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null, 10L, "pc", 5L, "phone", 1L
+        )
+        fun expect(label: String) {
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("settings-sync").assertTextEquals("Синхронизация", label)
+        }
+        try {
+            // No credentials are needed to render the provider on the settings index.
+            syncPreferences().edit().putString("provider", "mail").commit()
+            runBlocking {
+                dao.bindConnection(dev.mishakov.pockethub.sync.SyncConnectionEntity(spaceId = "test-space"))
+                dao.saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT, "bad", 1L, "pc", "{}", 1))
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            expect("Облако Mail.ru")
+            runBlocking {
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id, 10L, "pc",
+                    SeriesConflictCodec.encode(conflict), 1
+                ))
+            }
+            expect("Облако Mail.ru · 1 конфликт")
+            runBlocking { dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id) }
+            expect("Облако Mail.ru")
+        } finally {
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelOffersPreviewWithoutAutomaticCredentials() {
+        openSyncPanel()
+        compose.onNodeWithText("Синхронизация напоминаний").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Проверить и показать объединение").assertExists()
+        compose.onNodeWithText("Провайдер: WebDAV").assertExists()
+    }
+
+    @Test
+    fun syncPanelCanDeferOneConflictAndInspectAnotherWithoutChangingEither() {
+        resetSyncState()
+        try {
+            runBlocking {
+                listOf("Книга", "Прогулка").forEachIndexed { index, title ->
+                    val id = "series-$index"
+                    val item = ReminderEntity(id, title, "2026-12-13T08:00:00", "daily", true, null, null)
+                    val conflict = SeriesConflictSnapshot(
+                        id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null,
+                        10L, "pc", 5L, "phone", 1L
+                    )
+                    database.syncDao().saveRecord(SyncRecordEntity(
+                        ReminderSyncCollections.LOCAL_SERIES_CONFLICT, id, 10L, "pc",
+                        SeriesConflictCodec.encode(conflict), 1
+                    ))
+                }
+            }
+            openSyncPanel()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("sync-conflict-open")).fetchSemanticsNodes().isNotEmpty()
+            }
+            for (title in listOf("Книга", "Прогулка")) {
+                compose.onNodeWithTag("sync-conflict-open").performScrollTo().performClick()
+                compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+                compose.onNodeWithText(title).performClick()
+                compose.onNodeWithText(title).assertIsDisplayed()
+                compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Оставить здесь")
+                compose.onNodeWithText("Решить позже").performScrollTo().assertIsDisplayed().performClick()
+            }
+            assertEquals(2, runBlocking { database.syncDao().seriesConflicts().size })
+        } finally {
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelRejectsBadCredentialsWithoutSaving() {
+        val fake = FakeSyncStore().apply { failNextList = true }
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(
+                    hasText("Не удалось проверить облако", substring = true)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(0, syncConnectionCount())
+            assertEquals(0, fake.files.size)
+            assertTrue(syncPreferences().all.isEmpty())
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelCancelPreviewDoesNotMergeOrConnect() {
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("sync-cancel").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(0, syncConnectionCount())
+            assertTrue(fake.files.isEmpty())
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun syncPanelRecoversAfterNetworkFailureFollowingConfirmation() {
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        resetSyncState()
+        val stats = SyncHealth.prefs(context)
+        val wasAutomatic = SyncHealth.enabled(context)
+        dev.mishakov.pockethub.sync.ReminderSyncJob.setEnabled(context, false)
+        stats.edit().clear().putBoolean(SyncHealth.AUTO, false).commit()
+        // Force a real upload after binding, independent of whether the
+        // current device already contains reminders to bootstrap.
+        runBlocking {
+            reminders.save(ReminderEntity("ui-fixture-1", "Проверка обмена", "2099-12-01T12:00:00",
+                "once", false, null, null))
+        }
+        try {
+            openSyncPanel()
+            configureWebDav()
+            compose.onNodeWithTag("sync-preview").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
+            }
+            fake.failUploadsAfterBinding = true
+            compose.onNodeWithTag("sync-confirm").assertIsEnabled().performTouchInput { click() }
+            try {
+                compose.waitUntil(10_000) {
+                    fake.refusedUploads > 0 && stats.getString(SyncHealth.LAST_RESULT, "") == "error"
+                }
+            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                val outcome = stats.getString(SyncHealth.LAST_RESULT, "")
+                val step = stats.getString(SyncHealth.ERROR_STAGE, "")
+                val safeFeedback = compose.onAllNodes(hasTestTag("sync-message"), useUnmergedTree = true)
+                    .fetchSemanticsNodes().map { if (it.config.contains(SemanticsProperties.Text)) it.config[SemanticsProperties.Text] else emptyList() }
+                throw AssertionError("First exchange: marker=${fake.markerCreated}, refused=${fake.refusedUploads}, " +
+                    "binding=${syncConnectionCount()}, result=$outcome, stage=$step, feedback=$safeFeedback", timeout)
+            }
+            assertEquals("UPLOAD", stats.getString(SyncHealth.ERROR_STAGE, ""))
+            assertEquals(1, syncConnectionCount())
+            assertTrue(fake.markerCreated)
+            assertTrue("The confirmed outgoing write must fail", fake.refusedUploads > 0)
+            compose.onNodeWithTag("sync-now").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-times").assertExists()
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+                .assertTextEquals("Ошибка отправки")
+            assertTrue(runBlocking { database.syncDao().outboxSize() } > 0L)
+            capture("01-sync-error")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-exchange-details").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-save").performScrollTo().assertIsDisplayed()
+            capture("05-sync-error-details")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-auto").assertExists()
+            compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+            compose.onNodeWithTag("sync-background-times").assertDoesNotExist()
+            compose.onNodeWithTag("sync-config-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-folder").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithTag("sync-detach").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-config-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-background-times").performScrollTo().assertIsDisplayed()
+
+            fake.failUploadsAfterBinding = false
+            compose.onNodeWithTag("sync-now").performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                stats.getString(SyncHealth.LAST_RESULT, "") == "OK" &&
+                    compose.onAllNodes(hasText("Последний успешный обмен с облаком (полный)", substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, syncConnectionCount())
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+            compose.onAllNodes(hasText("Облако подключено, обмен не завершён", substring = true))
+                .assertCountEquals(0)
+            assertEquals(0L, runBlocking { database.syncDao().outboxSize() })
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Последний успешный обмен с облаком (полный)", substring = true)
+                .performScrollTo().assertIsDisplayed()
+            capture("02-sync-complete")
+            compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-exchange-details").performScrollTo().assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("sync-operation")).fetchSemanticsNodes().size >= 2 }
+            val entries = compose.onAllNodes(hasTestTag("sync-operation"))
+            entries[0].performScrollTo().performClick()
+            entries[1].performScrollTo().performClick()
+            compose.onAllNodes(hasTestTag("sync-operation-details"), useUnmergedTree = true).assertCountEquals(2)
+            entries[0].performScrollTo().performClick()
+            compose.onAllNodes(hasTestTag("sync-operation-details"), useUnmergedTree = true).assertCountEquals(1)
+            compose.onNodeWithTag("sync-save").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("sync-copy").assertIsDisplayed()
+            capture("03-sync-details")
+            val snapshot = runBlocking(Dispatchers.IO) {
+                dev.mishakov.pockethub.notifications.deliveryReport(context).export()
+            }
+            val file = File.createTempFile("sync", ".txt", context.cacheDir)
+            try {
+                dev.mishakov.pockethub.ui.settings.saveSyncReport(context, android.net.Uri.fromFile(file), snapshot)
+                assertEquals(snapshot.fullText, file.readText())
+                assertTrue("cloud.example.test" !in snapshot.fullText && "secret" !in snapshot.fullText)
+            } finally { file.delete() }
+            compose.onNodeWithTag("sync-delivery-report").performScrollTo().performClick()
+            compose.onNodeWithTag("delivery-toggle").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("из кеша", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            capture("04-sync-journal")
+        } finally {
+            SyncPanelTestHooks.storeFactory = null
+            if (::activity.isInitialized) activity.close()
+            resetSyncState()
+            stats.edit().clear().putBoolean(SyncHealth.AUTO, wasAutomatic).commit()
+        }
+    }
+
+    @Test
+    fun homeConflictsTrackRoomAndOpenTheResolverWithoutSettings() {
+        resetSyncState()
+        val dao = database.syncDao()
+        val tag = "home-sync-conflicts"
+        val item = ReminderEntity("home-series", "Прогулка", "2026-12-13T08:00:00", "daily", true, null, null)
+        val series = SeriesConflictSnapshot(
+            item.id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null, 10L, "pc", 5L, "phone", 1L
+        )
+        val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal)))
+        val action = ReminderOccurrenceEntity(id, item.id, item.dueLocal, "completed", item.dueLocal)
+        val conflict = SyncConflictSnapshot(
+            id, ReminderOccurrenceCodec.encode(action), 6L, "phone",
+            ReminderOccurrenceCodec.encode(action.copy(state = "skipped", effectiveLocal = null)), 11L, "pc", 1L
+        )
+        fun open(label: String) {
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(tag).performScrollTo().assertTextEquals(label).performClick()
+            compose.onNodeWithTag("sync-folder").assertDoesNotExist()
+        }
+        try {
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithTag(tag).assertDoesNotExist()
+            runBlocking {
+                // A malformed local entry must not inflate the count or open an empty chooser.
+                dao.saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT, "bad", 1L, "pc", "{}", 1))
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id, 10L, "pc", SeriesConflictCodec.encode(series), 1
+                ))
+            }
+            open("1 конфликт синхронизации")
+            compose.onNodeWithText("Конфликт напоминания").assertIsDisplayed()
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+
+            activity.moveToState(Lifecycle.State.CREATED)
+            runBlocking {
+                dao.saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_CONFLICT, id, 11L, "pc", SyncConflictCodec.encode(conflict), 1
+                ))
+            }
+            activity.moveToState(Lifecycle.State.RESUMED)
+            open("2 конфликта синхронизации")
+            compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+            compose.onNodeWithText("Напоминание").performClick()
+            compose.onNodeWithTag("sync-conflict-title").assertTextEquals("Напоминание").assertIsDisplayed()
+            compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Отметить выполненным", "Телефон")
+            compose.onNodeWithTag("sync-conflict-accept").assertTextEquals("Пропустить это напоминание", "Облако")
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+
+            // Both choices were deferred. Another sync can clear the records while the picker is open.
+            open("2 конфликта синхронизации")
+            compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
+            runBlocking {
+                dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT, id)
+                dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT, item.id)
+            }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithText("Выберите конфликт").assertDoesNotExist()
+            compose.onNodeWithTag("sync-conflict-keep").assertDoesNotExist()
+            compose.onNodeWithText("Напоминания").performScrollTo().assertIsDisplayed()
+        } finally {
+            resetSyncState()
+        }
+    }
+
+    @Test
+    fun homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff() {
+        resetSyncState()
+        val fake = FakeSyncStore()
+        SyncPanelTestHooks.storeFactory = { fake }
+        val health = SyncHealth.prefs(context)
+        val auto = SyncHealth.enabled(context)
+        health.edit().putBoolean(SyncHealth.AUTO, false).commit()
+        val source = AndroidSyncConfigSource(context)
+        val peer = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
+        val owner = ReminderCloudSync(context, database, source, scheduleDelivery = { true }) { fake }
+        val remote = BoundReminderSyncSession(peer, fake)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val choice = ReminderEntity("ui-resolution", "Синтетический конфликт", "2099-12-13T08:00:00", "daily", true, null, null)
+        val actionId = ReminderOccurrenceIdentity.id(choice.id, requireNotNull(ReminderDates.parseStorage(choice.dueLocal)))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val checkStarted = CompletableDeferred<Unit>()
+        val allowCheck = CompletableDeferred<Unit>()
+        try {
+            runBlocking {
+                source.save(SyncConfig(SyncProvider.WEBDAV, "https://fixture.example.test/", "fixture", "fixture"))
+                remote.confirmFirstSync(remote.prepareFirstSync())
+                owner.confirmFirstSync(owner.prepareFirstSync())
+                SyncJournal(peer).recordLocal(ReminderSyncCollections.REMINDERS, choice.id) {
+                    peer.reminderDao().save(choice)
+                    ReminderSyncCodec.encode(choice)
+                }
+                remote.synchronize(); owner.synchronize()
+                suspend fun action(db: ReminderDatabase, state: String, effective: String) {
+                    val row = ReminderOccurrenceEntity(actionId, choice.id, choice.dueLocal, state, effective)
+                    SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES, actionId) {
+                        db.occurrenceDao().save(row)
+                        ReminderOccurrenceCodec.encode(row)
+                    }
+                }
+                action(peer, "snoozed", "2099-12-13T08:20:00")
+                action(database, "completed", "2099-12-13T08:05:00")
+                remote.synchronize()
+                assertEquals(1, owner.synchronize().conflicts)
+            }
+            fake.beforeList = { checkStarted.complete(Unit); allowCheck.await() }
+            fake.beforeWrite = { entered.complete(Unit); release.await() }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("home-sync-conflicts")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("home-sync-conflicts").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-conflict-keep").performScrollTo().assertIsDisplayed()
+                .performTouchInput { click() }
+            // v2 runs the composable action scope on the controlled scheduler.
+            // Pump it while observing the deliberately suspended fake request.
+            compose.waitUntil(10_000) { checkStarted.isCompleted }
+            compose.onNodeWithText("Проверяем изменения в облаке…").assertIsDisplayed()
+            allowCheck.complete(Unit)
+            fun awaitStatus(label: String) = compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(label, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            awaitStatus("Ожидает отправки в облако.")
+            compose.onNodeWithTag("sync-conflict-keep").assertDoesNotExist()
+            compose.onNodeWithTag("home-sync-conflicts").assertDoesNotExist()
+
+            val continued = scope.async { owner.deliverConflictChoices() }
+            compose.waitUntil(10_000) { entered.isCompleted }
+            compose.onNodeWithTag("sync-conflict-result").performScrollTo().assertIsDisplayed()
+            assertEquals("completed", runBlocking { database.occurrenceDao().getById(actionId)?.state })
+            release.complete(Unit)
+            awaitStatus("Решение отправлено в облако.")
+            assertEquals(false, runBlocking { withTimeout(10_000) { continued.await() } })
+        } finally {
+            allowCheck.complete(Unit)
+            release.complete(Unit)
+            scope.cancel()
+            if (::activity.isInitialized) activity.close()
+            SyncPanelTestHooks.storeFactory = null
+            runBlocking {
+                database.occurrenceDao().delete(actionId)
+                database.reminderDao().delete(choice.id)
+            }
+            health.edit().putBoolean(SyncHealth.AUTO, auto).commit()
+            peer.close()
+            resetSyncState()
+        }
+    }
+
+    private fun openSyncPanel() {
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithTag("settings-sync").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("sync-folder")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("sync-folder").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun configureWebDav() {
+        compose.onNodeWithTag("sync-folder").performScrollTo()
+            .performTextInput("https://cloud.example.test/AppShelf/")
+        compose.onNodeWithTag("sync-username").performScrollTo().performTextInput("user")
+        compose.onNodeWithTag("sync-password").performScrollTo().performTextInput("secret")
+    }
+
+    private fun syncPreferences() =
+        context.getSharedPreferences("reminder_sync", Context.MODE_PRIVATE)
+
+    private fun resetSyncState() {
+        syncPreferences().edit().clear().commit()
+        database.openHelper.writableDatabase.apply {
+            execSQL("DELETE FROM sync_connection")
+            execSQL("DELETE FROM sync_records")
+            execSQL("DELETE FROM sync_clock")
+            execSQL("DELETE FROM sync_outbox")
+        }
+    }
+
+    private fun syncConnectionCount(): Int {
+        database.openHelper.readableDatabase
+            .query("SELECT COUNT(*) FROM sync_connection")
+            .use { cursor ->
+                cursor.moveToFirst()
+                return cursor.getInt(0)
+            }
+    }
+
+    private class FakeSyncStore : ImmutableObjectStore {
+        val files = linkedMapOf<String, String>()
+        var failNextList = false
+        @Volatile var failUploadsAfterBinding = false
+        @Volatile var refusedUploads = 0
+        var markerCreated = false
+        var beforeList: suspend () -> Unit = {}
+        var beforeWrite: suspend () -> Unit = {}
+
+        override suspend fun listNames(): List<String> {
+            beforeList()
+            if (failNextList) {
+                failNextList = false
+                throw IOException("Unauthorized")
+            }
+
+            return files.keys.toList()
+        }
+
+        override suspend fun read(name: String): String =
+            files[name] ?: throw IOException("Missing object")
+
+        override suspend fun createIfAbsent(name: String, content: String) {
+            beforeWrite()
+            // Fail exactly at the queued object write, after confirmation.
+            // The number of inventory requests is not a sync contract.
+            if (failUploadsAfterBinding && markerCreated && name != "ph-space-v1.json") {
+                refusedUploads++
+                throw IOException("Network down")
+            }
+            val previous = files[name]
+            require(previous == null || previous == content)
+            files[name] = content
+            if (name == "ph-space-v1.json") {
+                markerCreated = true
+            }
         }
     }
 

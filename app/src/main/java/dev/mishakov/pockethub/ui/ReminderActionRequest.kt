@@ -1,0 +1,11 @@
+package dev.mishakov.pockethub.ui
+
+/** An occurrence action requested by a notification tap. */
+data class ReminderActionRequest(
+    val kind: Kind,
+    val seriesId: String,
+    val slots: List<String>,
+    val expectedEffective: String?
+) {
+    enum class Kind { SNOOZE, MOVE, SKIP }
+}

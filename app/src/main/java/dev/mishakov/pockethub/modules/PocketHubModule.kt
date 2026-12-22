@@ -10,7 +10,10 @@ import android.content.Context
  */
 enum class PocketHubModule(val id: String, val title: String, val core: Boolean) {
     REMINDERS("reminders", "Напоминания", true),
-    TIMERS("timers", "Таймеры", false);
+    TIMERS("timers", "Таймеры", false),
+    WORKOUT("workout", "Дневник тренировок", false),
+    WALLET("wallet", "Кошелёк", false),
+    SHOPPING("shopping", "Списки", false);
 
     companion object {
         private const val PREFS = "pockethub-modules"
@@ -26,6 +29,7 @@ enum class PocketHubModule(val id: String, val title: String, val core: Boolean)
         fun setEnabled(context: Context, module: PocketHubModule, enabled: Boolean) {
             if (module.core) return
             preferences(context).edit().putBoolean(KEY_PREFIX + module.id, enabled).apply()
+            if (module == WALLET) dev.mishakov.pockethub.wallet.WalletTransferJob.restore(context.applicationContext)
         }
 
         private fun preferences(context: Context) =

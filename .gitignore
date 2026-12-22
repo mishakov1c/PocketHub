@@ -20,3 +20,4 @@ ses_*.json
 *.db-*
 *.sqlite*
 PocketHub-backup*.json
+__pycache__/

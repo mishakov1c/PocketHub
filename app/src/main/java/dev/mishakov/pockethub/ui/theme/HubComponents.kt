@@ -52,8 +52,13 @@ internal enum class HubIcon(outline: String) {
     CALENDAR("M3 6h18v14H3zM7 3v5m10-5v5M3 10h18M7 14h.1m4 0h.1m4 0h.1m-8 3h.1m4 0h.1"),
     HOURGLASS("M7 3h10M7 21h10M8 3v4l4 4 4-4V3M8 21v-4l4-4 4 4v4"),
     DUMBBELL("M6.5 7v10M4 9v6m13.5-8v10M20 9v6M8.5 7v10m7-10v10M8.5 12h7"),
+    BASKET("M2 9h20M4 9l2 11h12l2-11M6 9l4-6m4 0 4 6M10 13v3m4-3v3"),
+    WALLET("M19 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8h-1M20 12h-5a2 2 0 0 0 0 4h5M16 14h.1"),
+    SCAN("M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 8v8M10 8v8M14 8v8M17 8v8"),
+    GALLERY("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 17l5-5 4 4 4-5 5 5M10 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0"),
     COFFEE("M5 9h11v3.5A4.5 4.5 0 0 1 11.5 17H9.5A4.5 4.5 0 0 1 5 12.5V9Zm11 .8h1.8a2.2 2.2 0 0 1 0 4.4H16M4 21h13"),
     REPEAT("M17 3l3 3-3 3M20 6H8a4 4 0 0 0-4 4v1M7 21l-3-3 3-3M4 18h12a4 4 0 0 0 4-4v-1"),
+    STAR("M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"),
     CHECK("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
     MINUS("M5 12h14"),
     UP("M6 14l6-6 6 6"),
@@ -68,6 +73,12 @@ internal enum class HubIcon(outline: String) {
     EDIT("M4 16l12-12 4 4L8 20H4Zm10-10 4 4"),
     DELETE("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"),
     ADD("M12 5v14M5 12h14"),
+    MORE_VERTICAL("M12 5v.1M12 12v.1M12 19v.1"),
+    PHONE("M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2"),
+    CLOUD("M6 19a5 5 0 0 1-.9-9.9A7 7 0 0 1 18.6 10a4.5 4.5 0 0 1-.6 9Z"),
+    CLOUD_CHECK("M6 19a5 5 0 0 1-.9-9.9A7 7 0 0 1 18.6 10a4.5 4.5 0 0 1-.6 9ZM8.8 12.3l2.2 2.2 4.6-4.6"),
+    CLOUD_OFF("M3 3l18 18M8 6a7 7 0 0 1 10.6 4 4.5 4.5 0 0 1 2.8 6.6M16 19H6a5 5 0 0 1-.9-9.9l.4-1"),
+    CLOUD_ALERT("M6 19a5 5 0 0 1-.9-9.9A7 7 0 0 1 18.6 10a4.5 4.5 0 0 1-.6 9ZM12 9v3M12 15v.1"),
     INFO("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-8v.1"),
     VOLUME("M4 9v6h4l5 4V5L8 9H4M16 8.5a5 5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12"),
     VOLUME_OFF("M4 9v6h4l5 4V5L8 9H4M16.5 9.5l5 5m0-5-5 5"),
@@ -77,6 +88,10 @@ internal enum class HubIcon(outline: String) {
     EYE_OFF("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M4 4l16 16"),
     POMODORO("M12 5a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM12 5c-1-1.8-3-2.6-5-2 .6 2 2 3.4 4 3.8M12 5c1-1.8 3-2.6 5-2-.6 2-2 3.4-4 3.8M12 5V3.5"),
     TABATA("M7 9v6M4 10.5v3M17 9v6M20 10.5v3M7 12h10"),
+    STAR_FILLED("M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z"),
+    CALENDAR_CLOCK("M9 20H3V5h17v5M7 3v4m9-4v4M3 10h9M22 17a5 5 0 1 1-10 0 5 5 0 0 1 10 0M17 14v3l2 1"),
+    ALARM("M20 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0M3 5l3-3m12 0 3 3M5 22l2-3m12 3-2-3M12 9v4l3 2"),
+    SEARCH("M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0M16.5 16.5L22 22"),
     SLIDERS("M4 7h9m5 0h2M4 17h4m5 0h7M15 4v6M9 14v6");
 
     val path = PathParser().parsePathString(outline).toPath()
@@ -95,8 +110,8 @@ internal fun OutlineIcon(
     Canvas(Modifier.size(size).then(semantics)) {
         scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) {
             when (icon) {
-                HubIcon.PLAY -> drawPath(icon.path, color)
-                HubIcon.PAUSE -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
+                HubIcon.PLAY, HubIcon.STAR_FILLED -> drawPath(icon.path, color)
+                HubIcon.PAUSE, HubIcon.MORE_VERTICAL -> drawPath(icon.path, color, style = Stroke(3.8f, cap = StrokeCap.Round))
                 else -> drawPath(icon.path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }

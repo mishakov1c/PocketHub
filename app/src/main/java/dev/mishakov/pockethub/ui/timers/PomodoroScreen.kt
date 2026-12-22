@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -92,7 +93,8 @@ fun PomodoroScreen(
     settings: PomodoroConfig,
     clock: LongState,
     onSaveSettings: suspend (PomodoroConfig) -> Unit,
-    wide: Boolean = false
+    wide: Boolean = false,
+    landscape: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -116,7 +118,7 @@ fun PomodoroScreen(
     }
     val active = session?.isActive == true
     var settingsExpanded by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(active, wide) { settingsExpanded = !active }
+    LaunchedEffect(active, wide) { settingsExpanded = !active && !landscape }
 
     val ringBlock: @Composable () -> Unit = {
         TimerRing(
@@ -140,7 +142,8 @@ fun PomodoroScreen(
                 TimerService.start(context, TimerConfig.Pomodoro(config))
             },
             onToggle = { session?.let { toggleTimer(context, it) } },
-            onReset = { session?.let { TimerService.reset(context, it.kind) } }
+            onReset = { session?.let { TimerService.reset(context, it.kind) } },
+            compact = landscape
         )
     }
 
@@ -148,7 +151,22 @@ fun PomodoroScreen(
         PomodoroSettingsBlock(config, active, shown, onEdit = { editing = it }, wrapInCard = !wide)
     }
 
-    if (wide) {
+    if (landscape) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = HubSpacing.page),
+            horizontalArrangement = Arrangement.spacedBy(HubSpacing.card),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(0.46f).fillMaxHeight().testTag("timer-landscape-ring-panel").padding(vertical = 8.dp), contentAlignment = Alignment.Center) { ringBlock() }
+            Column(
+                Modifier.weight(0.54f).verticalScroll(rememberScrollState()).testTag("timer-side-panel"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                controlsBlock()
+                CollapsibleSettingsCard(settingsExpanded, { settingsExpanded = it }) { settingsBlock() }
+            }
+        }
+    } else if (wide) {
         Row(
             Modifier.fillMaxSize().padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
             horizontalArrangement = Arrangement.spacedBy(HubSpacing.card)

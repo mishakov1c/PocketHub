@@ -44,7 +44,10 @@ class ReminderDatesTest {
 
     @Test
     fun allRepeatKeysRoundTripAndUnknownKeyFallsBackToOnce() {
-        assertEquals(listOf("once", "hourly", "daily", "weekly", "monthly", "yearly"), RepeatRule.entries.map { it.key })
+        assertEquals(
+            listOf("once", "hourly", "daily", "weekdays", "weekends", "custom_weekdays", "weekly", "monthly", "yearly"),
+            RepeatRule.entries.map { it.key }
+        )
         RepeatRule.entries.forEach { rule ->
             assertEquals(rule, RepeatRule.fromKey(rule.key))
         }

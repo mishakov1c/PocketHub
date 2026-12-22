@@ -1,0 +1,23 @@
+<resources>
+    <string name="pair_title">Проверка Mail.ru</string>
+    <string name="pair_help">Только тестовые товары. Используется ваше подключение Mail.ru. Введите общий код или создайте новый.</string>
+    <string name="pair_code">12 цифр</string>
+    <string name="pair_generate">Создать код</string>
+    <string name="pair_owner">Владелец создаёт в корне Облака пустую папку с указанным именем и даёт второму аккаунту доступ к ней по почте. Владелец нажимает «Начать проверку», участник — «Обновить».</string>
+    <string name="pair_start">Начать проверку</string>
+    <string name="pair_refresh">Обновить</string>
+    <string name="pair_once">Каждый товар можно отметить один раз. Оставьте один товар для проверки после отзыва доступа.</string>
+    <string name="pair_egg">Яйца</string>
+    <string name="pair_milk">Молоко</string>
+    <string name="pair_bread">Хлеб</string>
+    <string name="pair_mark">Отметить · %1$s</string>
+    <string name="pair_checked">✓ %1$s</string>
+    <string name="pair_limits">Проверка не подтверждает роли участников. После проверки удалите тестовую папку вместе со служебными файлами вручную.</string>
+    <string name="pair_connect">Сначала подключите свою личную папку Mail.ru в настройках облака. Тестовая папка для этого не подходит.</string>
+    <string name="pair_changed">Подключение изменилось. Откройте проверку заново.</string>
+    <string name="pair_overlap">Проверьте путь к личной папке. Она должна находиться вне тестовой папки.</string>
+    <string name="pair_missing">Контрольный файл не найден. Проверьте код, доступ и запуск проверки владельцем.</string>
+    <string name="pair_access">Mail.ru отказал в доступе. Проверьте подключение и права на папку.</string>
+    <string name="pair_unsafe">Запись без замены и чтение результата не подтверждены. Нажмите «Обновить».</string>
+    <string name="pair_failed">Проверка не завершена. Проверьте сеть, права на папку и содержимое тестовых файлов.</string>
+</resources>

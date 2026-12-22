@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -15,12 +16,22 @@ import dev.mishakov.pockethub.model.timers.TimerKind
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
+import dev.mishakov.pockethub.notifications.ReminderNotifications
+import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.ReminderCloudSync
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.PocketHubNavHost
+import dev.mishakov.pockethub.ui.ReminderActionRequest
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import dev.mishakov.pockethub.sync.ReminderSyncJob
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -30,13 +41,27 @@ class MainActivity : ComponentActivity() {
         /** Set by timer notifications: open the timers tool, optionally on a tab. */
         const val EXTRA_OPEN_TIMERS = "dev.mishakov.pockethub.OPEN_TIMERS"
         const val EXTRA_TIMERS_TAB = "dev.mishakov.pockethub.TIMERS_TAB"
+
+        /** Reminder body tap and occurrence action intents. */
+        const val EXTRA_REMINDER_ID = "dev.mishakov.pockethub.REMINDER_ID"
+        const val EXTRA_REMINDER_ACTION = "dev.mishakov.pockethub.REMINDER_ACTION"
+        const val EXTRA_REMINDER_SERIES_ID = "dev.mishakov.pockethub.REMINDER_SERIES_ID"
+        const val EXTRA_REMINDER_SLOTS = "dev.mishakov.pockethub.REMINDER_SLOTS"
+        const val EXTRA_REMINDER_EFFECTIVE = "dev.mishakov.pockethub.REMINDER_EFFECTIVE"
         private const val NAVIGATION_STATE = "pockethub.navigation"
     }
 
     private lateinit var scheduler: ReminderScheduler
     private lateinit var timerRepository: TimerRepository
+    private lateinit var cloudSync: ReminderCloudSync
+    private var lastCloudSyncAt = 0L
+    private var cloudPoll: Job? = null
+    private var cloudPending: Job? = null
+    private var cloudSend: Job? = null
     private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
+    private val openReminderId = mutableStateOf<String?>(null)
+    private val reminderAction = mutableStateOf<ReminderActionRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,22 +69,41 @@ class MainActivity : ComponentActivity() {
         ReminderDiagnostics.record(applicationContext, "ACTIVITY_CREATE")
         val database = ReminderDatabase.getInstance(applicationContext)
         val dao = database.reminderDao()
-        scheduler = ReminderScheduler(applicationContext, dao)
-        val repository = ReminderRepository(dao)
+        scheduler = ReminderScheduler(applicationContext, dao, database.occurrenceDao())
+        cloudSync = ReminderCloudSync(applicationContext, database)
+        val repository = ReminderRepository(database)
+        val occurrenceController = ReminderOccurrenceController(applicationContext, database)
         timerRepository = TimerRepository(database.timerDao())
+        openReminderId.value = intent?.getStringExtra(EXTRA_REMINDER_ID)
+        reminderAction.value = parseReminderAction(intent)
 
         val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
             ?.let { NavigationState.restore(it) } ?: NavigationState(initialDestination(intent))
         this.navigation = navigation
+        val versionName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        val updates = UpdateController.get(this, versionName)
 
         setContent {
             PocketHubTheme {
                 PocketHubNavHost(
                     navigation = navigation,
                     repository = repository,
+                    occurrenceController = occurrenceController,
                     timerRepository = timerRepository,
                     scheduler = scheduler,
-                    permissionRevision = permissionRevision.intValue
+                    permissionRevision = permissionRevision.intValue,
+                    versionName = versionName,
+                    updates = updates,
+                    openReminderId = openReminderId.value,
+                    onOpenReminderHandled = {
+                        openReminderId.value = null
+                        intent?.removeExtra(EXTRA_REMINDER_ID)
+                    },
+                    reminderAction = reminderAction.value,
+                    onReminderActionHandled = {
+                        reminderAction.value = null
+                        clearReminderActionExtras()
+                    }
                 )
             }
         }
@@ -68,8 +112,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        openReminderId.value = intent.getStringExtra(EXTRA_REMINDER_ID)
+        reminderAction.value = parseReminderAction(intent)
         when {
-            intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) ->
+            intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) || reminderAction.value != null ->
                 navigation?.openFromExternal(PocketHubDestination.Reminders)
             intent.getBooleanExtra(EXTRA_OPEN_TIMERS, false) ->
                 navigation?.openFromExternal(PocketHubDestination.Timers(timersTab(intent)))
@@ -78,8 +124,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch(Dispatchers.IO) {
+            dev.mishakov.pockethub.shopping.ShoppingSyncScheduler.request(applicationContext)
+            dev.mishakov.pockethub.shopping.ShoppingPullScheduler.reconcile(applicationContext)
+        }
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_RESUME")
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Diagnostics must not block local reminders or a foreground exchange.
+            runCatching { ReminderSyncJob.recordOnResume(applicationContext) }
+        }
         permissionRevision.intValue++
+        cloudPoll?.cancel()
+        cloudPoll = lifecycleScope.launch {
+            while (true) {
+                delay(60_000)
+                cloudSync.synchronizeQuietly(dev.mishakov.pockethub.notifications.ExchangeReason.POLL)
+            }
+        }
+        cloudPending?.cancel()
+        cloudPending = lifecycleScope.launch {
+            val dao = ReminderDatabase.getInstance(applicationContext).syncDao()
+            dao.pendingCounter().collectLatest { counter ->
+                if (cloudSync.configured() && cloudSync.connected()) {
+                    ReminderSyncJob.schedulePeriodic(applicationContext)
+                    if (counter > 0) {
+                        ReminderSyncJob.schedulePending(applicationContext)
+                        delay(5_000)
+                        if (cloudSend?.isActive != true)
+                            cloudSend = lifecycleScope.launch {
+                                cloudSync.synchronizeQuietly(dev.mishakov.pockethub.notifications.ExchangeReason.LOCAL)
+                            }
+                    }
+                }
+            }
+        }
         lifecycleScope.launch {
             try {
                 scheduler.reconcile("activity-resume")
@@ -100,10 +178,27 @@ class MainActivity : ComponentActivity() {
             } catch (error: Exception) {
                 Log.w("PocketHubTimer", "Unable to sync timers on resume", error)
             }
+            // Cloud sync is optional and never blocks local reminders. A short
+            // throttle avoids repeated provider requests on configuration changes.
+            val now = System.currentTimeMillis()
+            if (now - lastCloudSyncAt >= 60_000L) {
+                lastCloudSyncAt = now
+                try {
+                    cloudSync.synchronizeQuietly()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w("PocketHubSync", "Cloud sync was skipped", error)
+                }
+            }
         }
     }
 
     override fun onStop() {
+        cloudPoll?.cancel()
+        cloudPending?.cancel()
+        if (!isChangingConfigurations && dev.mishakov.pockethub.sync.AndroidSyncConfigSource(this).savedProvider() != null)
+            ReminderSyncJob.scheduleFollowUp(applicationContext)
         ReminderDiagnostics.recordState(applicationContext, "ACTIVITY_STOP")
         super.onStop()
     }
@@ -118,6 +213,34 @@ class MainActivity : ComponentActivity() {
         intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) -> PocketHubDestination.Reminders
         intent.getBooleanExtra(EXTRA_OPEN_TIMERS, false) -> PocketHubDestination.Timers(timersTab(intent))
         else -> PocketHubDestination.Home
+    }
+
+    private fun parseReminderAction(intent: Intent?): ReminderActionRequest? {
+        if (intent == null) return null
+        val kind = when (intent.getStringExtra(EXTRA_REMINDER_ACTION)) {
+            ReminderNotifications.ACTION_SNOOZE -> ReminderActionRequest.Kind.SNOOZE
+            ReminderNotifications.ACTION_MOVE -> ReminderActionRequest.Kind.MOVE
+            ReminderNotifications.ACTION_SKIP -> ReminderActionRequest.Kind.SKIP
+            else -> return null
+        }
+        val seriesId = intent.getStringExtra(EXTRA_REMINDER_SERIES_ID) ?: return null
+        val slots = intent.getStringArrayListExtra(EXTRA_REMINDER_SLOTS)
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        if (seriesId.isBlank() || slots.isEmpty()) return null
+        return ReminderActionRequest(
+            kind = kind,
+            seriesId = seriesId,
+            slots = slots.distinct(),
+            expectedEffective = intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE)
+        )
+    }
+
+    private fun clearReminderActionExtras() {
+        intent?.removeExtra(EXTRA_REMINDER_ACTION)
+        intent?.removeExtra(EXTRA_REMINDER_SERIES_ID)
+        intent?.removeExtra(EXTRA_REMINDER_SLOTS)
+        intent?.removeExtra(EXTRA_REMINDER_EFFECTIVE)
     }
 
     private fun timersTab(intent: Intent): TimerKind {

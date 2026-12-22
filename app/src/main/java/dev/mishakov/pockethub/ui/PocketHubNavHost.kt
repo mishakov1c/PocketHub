@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,13 +15,17 @@ import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.modules.PocketHubModule
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
+import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.timers.TimerService
 import dev.mishakov.pockethub.ui.home.HomeScreen
 import dev.mishakov.pockethub.ui.settings.SettingsScreen
+import dev.mishakov.pockethub.ui.shopping.ShoppingScreen
 import dev.mishakov.pockethub.ui.timers.TimersScreen
 import dev.mishakov.pockethub.ui.timers.toggleTimer
-import kotlinx.coroutines.flow.map
+import dev.mishakov.pockethub.ui.wallet.WalletScreen
+import dev.mishakov.pockethub.ui.workout.WorkoutScreen
+import dev.mishakov.pockethub.update.UpdateController
 import kotlinx.coroutines.launch
 
 /**
@@ -28,12 +33,19 @@ import kotlinx.coroutines.launch
  * branch, so adding a module never requires reworking the navigation itself.
  */
 @Composable
-fun PocketHubNavHost(
+internal fun PocketHubNavHost(
     navigation: NavigationState,
     repository: ReminderRepository,
+    occurrenceController: ReminderOccurrenceController,
     timerRepository: TimerRepository,
     scheduler: ReminderScheduler,
-    permissionRevision: Int
+    permissionRevision: Int,
+    versionName: String,
+    updates: UpdateController?,
+    openReminderId: String?,
+    onOpenReminderHandled: () -> Unit,
+    reminderAction: ReminderActionRequest?,
+    onReminderActionHandled: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -48,16 +60,23 @@ fun PocketHubNavHost(
 
     when (val current = navigation.current) {
         PocketHubDestination.Home -> {
-            val activeReminders = remember(repository) {
-                repository.reminders.map { reminders -> reminders.count { it.active } }
-            }
-            val activeReminderCount by activeReminders.collectAsState(initial = null)
+            val walletEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WALLET) }
+            val workoutEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT) }
+            val shoppingEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING) }
+            val rows by repository.reminders.collectAsState(initial = null)
             HomeScreen(
-                activeReminderCount = activeReminderCount,
+                rows = rows,
+                scheduler = scheduler,
+                repository = repository,
+                occurrenceController = occurrenceController,
+                permissionRevision = permissionRevision,
                 timersEnabled = timersEnabled,
                 sessions = timerSessions,
                 onOpenReminders = { navigation.navigate(PocketHubDestination.Reminders) },
                 onOpenTimers = { navigation.navigate(PocketHubDestination.Timers(it)) },
+                onOpenWallet = if (walletEnabled) ({ navigation.navigate(PocketHubDestination.Wallet) }) else null,
+                onOpenShopping = if (shoppingEnabled) ({ navigation.navigate(PocketHubDestination.Shopping) }) else null,
+                onOpenWorkout = if (workoutEnabled) ({ navigation.navigate(PocketHubDestination.Workout) }) else null,
                 onToggleTimer = { toggleTimer(context, it) },
                 onOpenSettings = { navigation.navigate(PocketHubDestination.Settings) }
             )
@@ -65,8 +84,13 @@ fun PocketHubNavHost(
 
         PocketHubDestination.Reminders -> RemindersScreen(
             repository = repository,
+            occurrenceController = occurrenceController,
             scheduler = scheduler,
             permissionRevision = permissionRevision,
+            openReminderId = openReminderId,
+            onOpenReminderHandled = onOpenReminderHandled,
+            reminderAction = reminderAction,
+            onReminderActionHandled = onReminderActionHandled,
             onBack = { navigation.back() }
         )
 
@@ -76,8 +100,39 @@ fun PocketHubNavHost(
             onBack = { navigation.back() }
         )
 
-        PocketHubDestination.Settings -> SettingsScreen(
+        PocketHubDestination.Workout -> {
+            // A restored navigation stack is not permission to open a disabled module.
+            if (PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT)) {
+                WorkoutScreen(onBack = { navigation.back() })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
+
+        PocketHubDestination.Wallet -> {
+            if (PocketHubModule.isEnabled(context, PocketHubModule.WALLET)) {
+                WalletScreen(onBack = { navigation.back() })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
+
+        PocketHubDestination.Shopping -> {
+            if (PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING)) {
+                ShoppingScreen(onBack = { navigation.back() },
+                    onOpenCloudSettings = { navigation.navigate(PocketHubDestination.CloudSettings) })
+            } else {
+                LaunchedEffect(navigation) { navigation.back() }
+            }
+        }
+
+        PocketHubDestination.Settings, PocketHubDestination.CloudSettings -> SettingsScreen(
+            openSync = current == PocketHubDestination.CloudSettings,
             onBack = { navigation.back() },
+            scheduler = scheduler,
+            versionName = versionName,
+            updates = updates,
+            permissionRevision = permissionRevision,
             timersEnabled = timersEnabled,
             activeTimerCount = timerSessions.size,
             onDataRestored = {

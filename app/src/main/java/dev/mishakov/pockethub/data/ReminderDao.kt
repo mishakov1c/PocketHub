@@ -14,7 +14,11 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY id")
     suspend fun getAllForBackup(): List<ReminderEntity>
 
-    @Query("SELECT * FROM reminders WHERE active = 1")
+    @Query("""
+        SELECT * FROM reminders WHERE active = 1 AND NOT EXISTS (
+            SELECT 1 FROM sync_records WHERE collection = 'local_restore_hold' AND recordId = reminders.id
+        )
+    """)
     suspend fun getActive(): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE id = :id")
@@ -23,11 +27,33 @@ interface ReminderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(item: ReminderEntity)
 
-    @Query("UPDATE reminders SET active = :active WHERE id = :id")
+    @Query("""
+        UPDATE reminders SET
+            explicitlyActive = :active,
+            active = CASE WHEN repeat = 'once' AND lastHandledLocal IS NOT NULL THEN 0 ELSE :active END
+        WHERE id = :id
+    """)
     suspend fun setActive(id: String, active: Boolean)
 
     @Query("DELETE FROM reminders WHERE id = :id")
     suspend fun delete(id: String)
+
+    // A skipped once-only occurrence is terminal without pretending it was
+    // delivered. explicitlyActive stays as the user's explicit intent.
+    @Query("""
+        UPDATE reminders SET lastHandledLocal = :slot, active = 0
+        WHERE id = :id AND repeat = 'once'
+            AND (lastHandledLocal IS NULL OR lastHandledLocal <= :slot)
+    """)
+    suspend fun closeOnce(id: String, slot: String): Int
+
+    // A synchronized snooze/move of a delivered once-only occurrence must become
+    // deliverable again on every device where the user still keeps it enabled.
+    @Query("""
+        UPDATE reminders SET active = 1
+        WHERE id = :id AND repeat = 'once' AND explicitlyActive = 1
+    """)
+    suspend fun reopenOnce(id: String): Int
 
     // Atomic guard against duplicate broadcast delivery and concurrent edits.
     // For once-only reminders we turn activity off after recording the occurrence.
