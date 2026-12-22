@@ -30,4 +30,7 @@ internal interface SyncTransport {
      * after persistence is confirmed; ambiguous failures are safe to retry.
      */
     suspend fun putImmutable(envelope: SyncEnvelope)
+
+    /** Confirm current contents of an existing revision without writing or using inventory cache. */
+    suspend fun verifyExisting(envelope: SyncEnvelope)
 }

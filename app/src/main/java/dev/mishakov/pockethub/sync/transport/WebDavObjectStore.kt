@@ -82,6 +82,10 @@ internal class WebDavObjectStore(
         http.trackedRequest("GET", objectUrl(name), auth,
             if (shopping != null) mapOf("Cache-Control" to "no-cache") else emptyMap()).expect(200).body
 
+    override suspend fun readForVerification(name: String): String =
+        http.trackedRequest("GET", objectUrl(name), auth,
+            headers = mapOf("Cache-Control" to "no-cache")).expect(200).body
+
     override suspend fun createIfAbsent(name: String, content: String) {
         putNew(name, content)
     }

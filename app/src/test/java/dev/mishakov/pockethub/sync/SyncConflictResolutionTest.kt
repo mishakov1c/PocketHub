@@ -45,6 +45,10 @@ class SyncConflictResolutionTest {
         val objects = linkedMapOf<SyncRevision, SyncEnvelope>()
         var failRead = false
 
+        override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            require(objects[envelope.revision] == envelope)
+        }
+
         override suspend fun readAll(): List<SyncEnvelope> {
             if (failRead) throw IOException("Offline")
             return objects.values.reversed()

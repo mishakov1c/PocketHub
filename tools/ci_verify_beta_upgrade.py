@@ -447,8 +447,20 @@ def tabata_voice_switch(checked):
                 and node.get("checkable") == "true" and node.get("checked") == checked), None))
 
 
+def offline_snapshot(mode):
+    component = "dev.mishakov.pockethub.offlinetest/.OfflineUpgrade"
+    out = adb("shell", "am", "instrument", "-w", "-e", "mode", mode, component)
+    hashes = re.findall(r"(?m)^INSTRUMENTATION_RESULT: ph_offline_snapshot=([0-9a-f]{64})\s*$", out)
+    if len(hashes) != 1 or not re.search(r"(?m)^INSTRUMENTATION_CODE: -1\s*$", out):
+        raise RuntimeError(f"Offline {mode} probe failed:\n{out}")
+    return hashes[0]
+
+
 if __name__ == "__main__":
-    previous, candidate, previous_version, previous_code, candidate_version, candidate_code = sys.argv[1:]
+    previous, candidate, previous_version, previous_code, candidate_version, candidate_code = sys.argv[1:7]
+    offline_probe, = sys.argv[7:] or [None]
+    if offline_probe and adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
+        raise RuntimeError("Offline preservation requires a disposable AVD")
     check_wallet_capture = int(candidate_code) >= 33
     print(adb("install", previous).strip())
     check_version(previous_version, previous_code)
@@ -464,6 +476,9 @@ if __name__ == "__main__":
         seed_wallet(previous_capture=(int(previous_code) >= 33) if check_wallet_capture else None)
     if int(previous_code) >= 31:
         seed_existing_reminder()
+    if offline_probe:
+        print(adb("install", "-t", offline_probe).strip())
+        before_snapshot = offline_snapshot("seed")
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
     check_version(candidate_version, candidate_code)
@@ -498,4 +513,8 @@ if __name__ == "__main__":
             verify_wallet_cloud_starts_off(check_capture=check_wallet_capture)
     if int(previous_code) >= 31:
         verify_existing_reminder()
+    if offline_probe:
+        if offline_snapshot("verify") != before_snapshot:
+            raise RuntimeError("Offline history, queue, clock, or cloud binding changed on update")
+        print("PASS: exact offline history, outbox, logical clock and cloud binding retained; Keystore credential still readable")
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")

@@ -21,6 +21,7 @@ import org.json.JSONObject
 internal interface ImmutableObjectStore {
     suspend fun listNames(): List<String>
     suspend fun read(name: String): String
+    suspend fun readForVerification(name: String): String = read(name)
     /** Return after a create-only attempt, whether newly created or already present. */
     suspend fun createIfAbsent(name: String, content: String)
 }
@@ -110,8 +111,13 @@ internal class ImmutableObjectTransport(private val store: ImmutableObjectStore,
     override suspend fun putImmutable(envelope: SyncEnvelope) {
         val name = SyncWire.name(envelope.revision)
         store.createIfAbsent(name, SyncWire.encode(envelope))
+        verifyExisting(envelope)
+    }
+
+    override suspend fun verifyExisting(envelope: SyncEnvelope) {
+        val name = SyncWire.name(envelope.revision)
         transferCount("verify", 0)
-        require(SyncWire.decode(name, store.read(name)) == envelope) {
+        require(SyncWire.decode(name, store.readForVerification(name)) == envelope) {
             "Conflicting immutable object"
         }
     }

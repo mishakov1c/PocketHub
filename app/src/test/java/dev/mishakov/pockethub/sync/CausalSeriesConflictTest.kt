@@ -41,6 +41,9 @@ class CausalSeriesConflictTest {
     private class Cloud : SyncTransport {
         val objects = linkedMapOf<SyncRevision, SyncEnvelope>()
         override suspend fun readAll(): List<SyncEnvelope> = objects.values.reversed()
+        override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            require(objects[envelope.revision] == envelope)
+        }
         override suspend fun putImmutable(envelope: SyncEnvelope) {
             val previous = objects[envelope.revision]
             require(previous == null || previous == envelope)

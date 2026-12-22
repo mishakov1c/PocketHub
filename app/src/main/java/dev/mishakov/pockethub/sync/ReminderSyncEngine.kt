@@ -103,6 +103,7 @@ internal class ReminderSyncEngine(
         decide: suspend (Map<SyncRevision, SyncEnvelope>) -> LocalConflictCommit
     ): ConflictResolutionResult = sessionLock.withLock {
         val inventory = readInventory()
+        verifyPendingReceipts(inventory)
         currentCoroutineContext().ensureActive()
         phase(ConflictProgress.APPLYING)
         if (delivery == null) {
@@ -217,8 +218,9 @@ internal class ReminderSyncEngine(
         spaceId: String? = null,
         authorized: Set<SyncRevision>? = null
     ): SyncPassResult {
-        val (applied, throughCounter) = applyInventory(inventory, expectedFirstSyncState, spaceId)
+        verifyPendingReceipts(inventory)
         val progress = currentCoroutineContext()[ExchangeProgress]
+        val (applied, throughCounter) = applyInventory(inventory, expectedFirstSyncState, spaceId)
         progress?.stage = DeliveryStage.QUEUE
         currentCoroutineContext().ensureActive()
         fun mayUpload(row: SyncOutboxEntity) =
@@ -241,9 +243,11 @@ internal class ReminderSyncEngine(
             progress?.stage = DeliveryStage.UPLOAD
             val envelope = row.toEnvelope()
             // An earlier attempt may have persisted the exact immutable change
-            // but lost its reply. Never rewrite a verified deletion on retry.
+            // but lost its reply. Inventory, possibly cached, is not a receipt.
             if (inventory[envelope.revision] != envelope) {
                 transport.putImmutable(envelope)
+            } else {
+                transport.verifyExisting(envelope)
             }
             progress?.stage = DeliveryStage.QUEUE
             database.withTransaction {
@@ -260,6 +264,20 @@ internal class ReminderSyncEngine(
         val more = if (unfiltered) dao.pending(1).isNotEmpty()
             else dao.pending(Int.MAX_VALUE).any { mayUpload(it) && !blocked(it) }
         return SyncPassResult(applied.count, pending.size, more, applied.conflicts.size)
+    }
+
+    // Incoming chains may supersede queued local actions. Verify exact retry
+    // candidates before trusting inventory for any such local decision.
+    private suspend fun verifyPendingReceipts(inventory: Map<SyncRevision, SyncEnvelope>) {
+        if (inventory.isEmpty()) return
+        val progress = currentCoroutineContext()[ExchangeProgress]
+        for (row in dao.pending(Int.MAX_VALUE)) {
+            val expected = row.toEnvelope()
+            if (inventory[expected.revision] == expected) {
+                progress?.stage = DeliveryStage.VERIFY
+                transport.verifyExisting(expected)
+            }
+        }
     }
 
     companion object {

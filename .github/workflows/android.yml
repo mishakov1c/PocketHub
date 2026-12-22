@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.1-beta.2'
-  BETA_VERSION_CODE: '52'
-  PREVIOUS_VERSION: '1.0.1-beta.1'
-  PREVIOUS_VERSION_CODE: '51'
-  PREVIOUS_APK_SHA256: 'b0b746f8643baf7c6f4815b61bc3ecb6e2f2ff1e7407edfbab61d14644796079'
+  BETA_VERSION: '1.0.1-beta.3'
+  BETA_VERSION_CODE: '53'
+  PREVIOUS_VERSION: '1.0.1-beta.2'
+  PREVIOUS_VERSION_CODE: '52'
+  PREVIOUS_APK_SHA256: 'c4886de6cbacb46c0fcf3b63ff68287cc947c2f169874c7867225a3f8b4bd'
 
 jobs:
   debug-build:
@@ -425,6 +425,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Build temporary offline test probe
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+          bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
       - name: Sign both APKs with one disposable rehearsal key
         env:
           GH_TOKEN: ${{ github.token }}
@@ -450,7 +454,8 @@ jobs:
             -dname 'CN=Disposable PocketHub CI' -keyalg RSA -validity 1 -noprompt
           tools="$ANDROID_HOME/build-tools/36.0.0"
           for pair in "PocketHub-$PREVIOUS_VERSION.apk:rehearsal-before.apk" \
-              "candidate/app-release-unsigned.apk:rehearsal-after.apk"; do
+              "candidate/app-release-unsigned.apk:rehearsal-after.apk" \
+              "$RUNNER_TEMP/ph-offline-probe-aligned.apk:rehearsal-probe.apk"; do
             input=${pair%:*}; output=${pair#*:}
             "$tools/zipalign" -f -P 16 4 "$input" "$work/aligned.apk"
             "$tools/apksigner" sign --ks "$work/disposable.p12" --ks-key-alias disposable \
@@ -460,25 +465,15 @@ jobs:
             test -s "$output.cert"
           done
           cmp rehearsal-before.apk.cert rehearsal-after.apk.cert
+          cmp rehearsal-before.apk.cert rehearsal-probe.apk.cert
           python3 tools/ci_verify_no_push_runtime.py rehearsal-after.apk
-      - name: Enable KVM for the trusted synthetic fixture
+      - name: Enable KVM for the offline rehearsal
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Rehearse preserving linked cloud on a disposable Android 13 device
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 33
-          arch: x86_64
-          target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -writable-system
-          script: bash tools/ci_run_signed_reminder_binding.sh rehearsal-before.apk rehearsal-after.apk "$BETA_VERSION" "$BETA_VERSION_CODE"
-
-
-      - name: Rehearse full Android 35 preservation and Tabata voice default
-        if: github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists'
+      - name: Rehearse offline upgrade with a disposable shared signing key
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -488,6 +483,7 @@ jobs:
             python3 tools/ci_verify_beta_upgrade.py
             rehearsal-before.apk rehearsal-after.apk
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
+            rehearsal-probe.apk
 
 
   publish-beta:
@@ -525,6 +521,11 @@ jobs:
       - name: Install APK signing tools
         run: sdkmanager 'build-tools;36.0.0'
 
+      - name: Build ephemeral test probe before release credentials are available
+        run: |
+          sdkmanager "platforms;android-37.0"
+          bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+
       - name: Sign and verify the release APK
         env:
           KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
@@ -553,6 +554,9 @@ jobs:
             --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
           certificate=$(certificate_of "$APK")
           test "$certificate" = "$previous_certificate"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$RUNNER_TEMP/ph-offline-probe.apk" "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+          test "$(certificate_of "$RUNNER_TEMP/ph-offline-probe.apk")" = "$previous_certificate"
           "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
           grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
@@ -568,7 +572,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Upgrade published 1.0.1-beta.1 to signed 1.0.1-beta.2 on Android 35
+      - name: Verify signed in-place upgrade and offline preservation on stock Android 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -578,15 +582,7 @@ jobs:
             python3 tools/ci_verify_beta_upgrade.py
             "$PREVIOUS_APK" "$APK"
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
-
-      - name: Verify signed predecessor in-place upgrade retains HTTPS reminder cloud binding
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 33
-          arch: x86_64
-          target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -writable-system
-          script: bash tools/ci_run_signed_reminder_binding.sh "$PREVIOUS_APK" "$APK" "$BETA_VERSION" "$BETA_VERSION_CODE"
+            "$RUNNER_TEMP/ph-offline-probe.apk"
 
       - name: Publish and verify the selected GitHub release channel
         env:
@@ -599,6 +595,10 @@ jobs:
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
+          if [ "$TAG" = v1.0.1-beta.3 ]; then
+            test "$prerelease" = true
+            test -z "$existing_tag"
+          fi
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
               --draft --prerelease="$prerelease" --latest=false --notes-file "docs/release-$BETA_VERSION.md"
@@ -607,20 +607,20 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.0.1-beta.2 ]; then
+            if [ "$TAG" = v1.0.1-beta.3 ]; then
               test "$prerelease" = true
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
               sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1-beta.2 ]; then
+          elif [ "$TAG" = v1.0.1-beta.3 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
-      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.6
-        if: env.TAG == 'v1.0.1-beta.2'
+      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.7
+        if: env.TAG == 'v1.0.1-beta.3'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}

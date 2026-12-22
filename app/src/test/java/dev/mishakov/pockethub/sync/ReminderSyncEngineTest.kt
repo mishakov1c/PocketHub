@@ -37,13 +37,24 @@ class ReminderSyncEngineTest {
         var failRead = false
         var loseReceipt = false
         var extra: List<SyncEnvelope> = emptyList()
+        var uploads = 0
+        var afterListing: () -> Unit = {}
+        var afterVerification: () -> Unit = {}
+        var verificationFailure: IOException? = null
 
         override suspend fun readAll(): List<SyncEnvelope> {
             if (failRead) throw IOException("Offline")
-            return objects.values.reversed() + extra
+            return (objects.values.reversed() + extra).also { afterListing() }
+        }
+
+        override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            verificationFailure?.let { throw it }
+            require(objects[envelope.revision] == envelope) { "Conflicting immutable object" }
+            afterVerification()
         }
 
         override suspend fun putImmutable(envelope: SyncEnvelope) {
+            uploads++
             val previous = objects[envelope.revision]
             require(previous == null || previous == envelope)
             objects[envelope.revision] = envelope
@@ -301,9 +312,46 @@ class ReminderSyncEngineTest {
             assertEquals(pending, db.syncDao().pending(10))
             assertEquals(1, cloud.objects.size)
             cloud.loseReceipt = false
+            val existing = cloud.objects.values.single()
+            cloud.afterListing = {
+                cloud.objects[existing.revision] = existing.copy(
+                    change = existing.change.copy(payload = "changed after listing")
+                )
+            }
+            try {
+                engine.synchronize()
+                fail("Expected changed object to block acknowledgement")
+            } catch (_: IllegalArgumentException) {}
+            assertEquals(pending, db.syncDao().pending(10))
+            assertEquals(1, cloud.uploads)
+
+            cloud.afterListing = {}
+            cloud.objects[existing.revision] = existing
+            cloud.verificationFailure = java.net.SocketTimeoutException("Read-back timed out")
+            try {
+                engine.synchronize()
+                fail("Expected timeout to block acknowledgement")
+            } catch (_: java.net.SocketTimeoutException) {}
+            assertEquals(pending, db.syncDao().pending(10))
+            assertEquals(1, cloud.uploads)
+
+            cloud.verificationFailure = null
+            cloud.afterVerification = {
+                cloud.objects.remove(existing.revision)
+            }
+            try {
+                engine.synchronize()
+                fail("Expected object removed after pre-merge verification to block acknowledgement")
+            } catch (_: IllegalArgumentException) {}
+            assertEquals(pending, db.syncDao().pending(10))
+            assertEquals(1, cloud.uploads)
+
+            cloud.afterVerification = {}
+            cloud.objects[existing.revision] = existing
             assertEquals(SyncPassResult(0, 1, false), engine.synchronize())
             assertTrue(db.syncDao().pending(10).isEmpty())
             assertEquals(1, cloud.objects.size)
+            assertEquals(1, cloud.uploads)
         }
     }
 

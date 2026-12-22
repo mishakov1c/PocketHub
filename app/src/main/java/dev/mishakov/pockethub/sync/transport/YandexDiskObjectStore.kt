@@ -98,11 +98,17 @@ internal class YandexDiskObjectStore(
         return names.toList()
     }
 
-    override suspend fun read(name: String): String {
-        val url = link("download", name, "GET")
+    override suspend fun read(name: String): String = download(name)
+
+    override suspend fun readForVerification(name: String): String =
+        download(name, mapOf("Cache-Control" to "no-cache"))
+
+    private suspend fun download(name: String, headers: Map<String, String> = emptyMap()): String {
+        val response = http.trackedRequest("GET", linkRequest("download", name), auth, headers).expect(200)
+        val url = parseLink(response.body, "GET")
         // The signed download URL is already authorized; do not send the
         // OAuth token to a second host.
-        return http.trackedRequest("GET", url).expect(200).body
+        return http.trackedRequest("GET", url, headers = headers).expect(200).body
     }
 
     override suspend fun createIfAbsent(name: String, content: String) {
@@ -119,9 +125,6 @@ internal class YandexDiskObjectStore(
         // confirm the file; if not visible yet, the outbox remains pending.
         return http.trackedRequest("PUT", upload, body = content).expect(201, 202, 409).status != 409
     }
-
-    private suspend fun link(operation: String, name: String, method: String): HttpUrl =
-        parseLink(http.trackedRequest("GET", linkRequest(operation, name), auth).expect(200).body, method)
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
         require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))

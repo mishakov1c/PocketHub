@@ -45,6 +45,15 @@ internal class BoundReminderSyncSession(
             validateCredentials()
             transport.putImmutable(envelope)
         }
+
+        override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            val identity = requireNotNull(active) { "Cloud connection not confirmed" }
+            validateCredentials()
+            identityStore.requireBound(identity)
+            validateCredentials()
+            transport.verifyExisting(envelope)
+            validateCredentials()
+        }
     }
 
     private val engine = ReminderSyncEngine(database, guardedTransport, onCommitted = onCommitted)
