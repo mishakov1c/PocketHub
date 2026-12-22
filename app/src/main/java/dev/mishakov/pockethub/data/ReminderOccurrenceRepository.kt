@@ -177,7 +177,8 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun hasOtherRemainingToday(
         seriesId: String,
         slots: List<String>,
-        expectedEffective: String?
+        expectedEffective: String?,
+        allScheduledToday: Boolean = false
     ): Boolean = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock false
         val targets = resolveTargets(series, slots, expectedEffective) ?: return@withLock false
@@ -185,7 +186,8 @@ class ReminderOccurrenceRepository private constructor(
         val targetIds = targets.mapTo(HashSet()) {
             ReminderOccurrenceIdentity.id(series.id, it.slot)
         }
-        series.remainingToday(now(), exceptions).any { it.occurrenceId !in targetIds }
+        series.remainingToday(now(), exceptions, includeDelivered = allScheduledToday,
+            allScheduledToday = allScheduledToday).any { it.occurrenceId !in targetIds }
     }
 
     /** Next occurrence the list should offer for snooze, move or skip. */
@@ -341,14 +343,16 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun skipRemainingToday(
         seriesId: String,
         slots: List<String>,
-        expectedEffective: String?
+        expectedEffective: String?,
+        allScheduledToday: Boolean = false
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
         val targets = resolveTargets(series, slots, expectedEffective)
             ?: return@withLock OccurrenceActionResult.stale()
         val now = now()
         val exceptions = occurrences.getForSeries(seriesId)
-        val remaining = series.remainingToday(now, exceptions, includeDelivered = true)
+        val remaining = series.remainingToday(now, exceptions, includeDelivered = true,
+            allScheduledToday = allScheduledToday)
         val rows = LinkedHashMap<String, ReminderOccurrenceEntity>()
 
         fun addSkipped(slot: LocalDateTime, existing: ReminderOccurrenceEntity?) {

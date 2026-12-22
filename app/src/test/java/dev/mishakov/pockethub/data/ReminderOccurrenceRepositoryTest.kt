@@ -83,6 +83,45 @@ class ReminderOccurrenceRepositoryTest {
         )
     }
 
+    @Test fun todayHourlyShowsAllOpenSlotsWithoutChangingDeliveryAndActionsTargetExactSlot() = runBlocking {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Novokuznetsk"))
+        clock.value = Instant.parse("2026-12-22T12:15:00Z")
+        val now = clock.instant().atZone(ZoneId.systemDefault())
+        assertEquals(19, now.hour)
+        val item = series(due = "2026-12-18T16:00:00", repeat = "hourly", hourInterval = 2,
+            quietStart = 19, quietEnd = 10, lastHandled = "2026-12-22T18:00:00")
+        seed(item)
+        fun slot(hour: Int) = now.toLocalDate().atTime(hour, 0)
+        fun stamp(hour: Int) = ReminderDates.formatStorage(slot(hour))
+        val moved = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id,slot(10)), item.id,
+            stamp(10), OccurrenceState.MOVED.key, effectiveLocal = stamp(12), deliveredLocal = stamp(12))
+        val skipped = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id,slot(12)), item.id,
+            stamp(12), OccurrenceState.SKIPPED.key)
+        database.occurrenceDao().save(moved)
+        database.occurrenceDao().save(skipped)
+        suspend fun visible() = dev.mishakov.pockethub.ui.home.homeAgenda(
+            listOf(item), repository.pending(item.id), now).today
+        val before = visible()
+        assertEquals(listOf(12,14,16,18),before.map { it.time.hour })
+        assertEquals(listOf(10,14,16,18),before.map { it.slot.hour })
+        assertEquals(moved,before.first().exception)
+        assertTrue(item.deliveryGroups(now, repository.pending(item.id)).isEmpty())
+        assertEquals(18,item.copy(lastHandledLocal = null).deliveryGroups(now, repository.pending(item.id)).single().plannedSlot!!.hour)
+        val fourteen = before[1]
+        assertTrue(repository.complete(item.id,fourteen.slots,fourteen.expected).applied)
+        assertTrue(repository.complete(item.id,fourteen.slots,fourteen.expected).stale)
+        val after = visible()
+        assertEquals(listOf(10,16,18),after.map { it.slot.hour })
+        val sixteen = after[1]
+        assertTrue(repository.hasOtherRemainingToday(item.id,sixteen.slots,sixteen.expected,allScheduledToday = true))
+        assertTrue(repository.skipRemainingToday(item.id,sixteen.slots,sixteen.expected,allScheduledToday = true).applied)
+        assertTrue(visible().isEmpty())
+        assertEquals(item, database.reminderDao().getById(item.id))
+        assertEquals(OccurrenceState.COMPLETED, row(item,stamp(14))?.stateValue())
+        assertEquals(OccurrenceState.SKIPPED, row(item,stamp(18))?.stateValue())
+        assertEquals(slot(10).plusDays(1),item.nextScheduledUnseen(now,repository.pending(item.id)))
+    }
+
     @Test fun completeClosesOnlyOneSlotAndRejectsLateActions() = runBlocking {
         val item = series(repeat = "hourly", hourInterval = 2, lastHandled = "2026-12-11T09:00:00").copy(favorite = true)
         seed(item)

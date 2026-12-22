@@ -256,6 +256,34 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun todayDisplaysAllOpenHourlySlotsAndCompletesTheSelectedOne() {
+        val id = "ui-home-slots"
+        val day = LocalDate.now()
+        val anchor = day.minusDays(1).atStartOfDay()
+        val first = day.atStartOfDay()
+        val second = first.plusHours(2)
+        val third = first.plusHours(4)
+        seed(ReminderEntity(id, "UI hourly open slots", ReminderDates.formatStorage(anchor),
+            "hourly", true, null, null, hourInterval = 2,
+            lastHandledLocal = ReminderDates.formatStorage(first)))
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-0")
+        awaitTag("home-done-$id-$first")
+        awaitTag("home-done-$id-$second")
+        awaitTag("home-done-$id-$third")
+        compose.onNodeWithTag("home-done-$id-$anchor").assertDoesNotExist()
+        tap("home-done-$id-$first")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("home-done-$id-$first")).fetchSemanticsNodes().isEmpty()
+        }
+        awaitTag("home-done-$id-$second")
+        awaitTag("home-done-$id-$third")
+        val closed = runBlocking { database.occurrenceDao().getForSeries(id) }
+        assertEquals(OccurrenceState.COMPLETED, closed.single().stateValue())
+        assertEquals(ReminderDates.formatStorage(first), closed.single().originalSlot)
+    }
+
+    @Test
     fun homeMovesTheSelectedOriginalSlotEvenWhenTwoOccurrencesHaveTheSameTime() {
         val day = LocalDate.now()
         val id = "ui-home-slots"

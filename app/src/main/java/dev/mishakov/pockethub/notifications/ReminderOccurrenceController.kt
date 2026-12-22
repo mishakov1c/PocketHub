@@ -39,8 +39,9 @@ class ReminderOccurrenceController(
     suspend fun hasOtherRemainingToday(
         seriesId: String,
         slots: List<String>,
-        expectedEffective: String?
-    ): Boolean = repository.hasOtherRemainingToday(seriesId, slots, expectedEffective)
+        expectedEffective: String?,
+        allScheduledToday: Boolean = false
+    ): Boolean = repository.hasOtherRemainingToday(seriesId, slots, expectedEffective, allScheduledToday)
 
     suspend fun snooze(
         seriesId: String,
@@ -74,9 +75,10 @@ class ReminderOccurrenceController(
     suspend fun skipRemainingToday(
         seriesId: String,
         slots: List<String>,
-        expectedEffective: String?
+        expectedEffective: String?,
+        allScheduledToday: Boolean = false
     ): OccurrenceActionResult = apply(seriesId) {
-        repository.skipRemainingToday(seriesId, slots, expectedEffective)
+        repository.skipRemainingToday(seriesId, slots, expectedEffective, allScheduledToday)
     }
 
     private suspend fun apply(
