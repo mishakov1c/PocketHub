@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.0.1-beta.3",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.0.1-beta.3\n\n- Действия с напоминаниями сразу сохраняются в очереди, даже если облако недоступно.\n- При повторном обмене приложение перепроверяет облачные изменения и не считает отправку успешной без подтверждения.\n- В журнале синхронизации отдельно видны последняя попытка, успешный и частичный обмен, а также ошибка. Диагностику можно сохранить или скопировать.\n\nПеред обновлением создайте резервные копии. Обновляйте PocketHub вместе с AppShelf 2.37.0-beta.7.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.3.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.3/PocketHub-1.0.1-beta.3.apk",
+          "size": 15427739,
+          "digest": "sha256:3f8191db88a1725ad17c39d4a6e1dfdea53ff1e94a9b2e91e5c1108e70cd50bc"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.0.1-beta.2",
       "draft": false,
       "prerelease": true,
