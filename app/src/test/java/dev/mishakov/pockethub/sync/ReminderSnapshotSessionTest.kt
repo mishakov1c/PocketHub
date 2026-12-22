@@ -44,6 +44,7 @@ class ReminderSnapshotSessionTest {
         var failRetire = false
         var hide: String? = null
         var corruptRead = false
+        var transientLegacyName: String? = null
         var hasChild = false
         private val config = SyncConfig(provider, when(provider) {
             SyncProvider.YANDEX -> "disk:/test"
@@ -107,8 +108,14 @@ class ReminderSnapshotSessionTest {
                     if (loseReceipt) throw IOException("after commit")
                     SyncHttpResponse(201,"")
                 }
-                "GET" -> SyncHttpResponse(200, files.getValue(name) +
-                    if (corruptRead && SnapshotKey.allows(name)) "x" else "")
+                "GET" -> {
+                    if (name == transientLegacyName) {
+                        transientLegacyName = null
+                        throw java.net.SocketTimeoutException("Cloud request timed out")
+                    }
+                    SyncHttpResponse(200, files.getValue(name) +
+                        if (corruptRead && SnapshotKey.allows(name)) "x" else "")
+                }
                 "DELETE" -> {
                     require(SnapshotKey.allows(name))
                     if (failRetire) throw IOException("cleanup")
@@ -131,14 +138,14 @@ class ReminderSnapshotSessionTest {
             cloud.session(a).synchronize()
             cloud.calls.clear()
             assertTrue(cloud.session(a).synchronize().complete)
-            assertEquals(cloud.calls.toString(), if (yandex) 3 else 2, cloud.calls.size)
+            assertEquals(cloud.calls.toString(), if (yandex) 7 else 4, cloud.calls.size)
             repeat(4) { ReminderRepository(a).save(item.copy(id = "series$it")) }
             cloud.calls.clear()
             assertEquals(4, cloud.session(a).synchronize().uploaded)
-            assertEquals(cloud.calls.toString(), if (yandex) 8 else 5, cloud.calls.size)
+            assertEquals(cloud.calls.toString(), if (yandex) 12 else 7, cloud.calls.size)
             cloud.calls.clear()
             assertEquals(4, cloud.session(b).synchronize().applied)
-            assertEquals(cloud.calls.toString(), if (yandex) 5 else 3, cloud.calls.size)
+            assertEquals(cloud.calls.toString(), if (yandex) 7 else 4, cloud.calls.size)
             assertEquals(2, cloud.snapshots.size)
             val c = database()
             cloud.connect(c)
@@ -191,12 +198,16 @@ class ReminderSnapshotSessionTest {
         protectBeforeMigration(app,db)
         val backup = File(app.noBackupFilesDir, requireNotNull(SyncHealth.prefs(app).getString("before_reminders_v2", null)))
         assertTrue(backup.isFile)
+        val oldName = legacy.keys.single { SyncWire.isChangeName(it) }
+        cloud.transientLegacyName = oldName
+        cloud.calls.clear()
         assertTrue(cloud.session(db,migrate = true).synchronize().complete)
+        assertEquals(2, cloud.calls.count { it == "GET $oldName" })
         assertEquals(legacy,cloud.files.filterKeys { !SnapshotKey.allows(it) })
         assertEquals(1,cloud.snapshots.size)
         cloud.calls.clear()
         assertTrue(cloud.session(db).synchronize().complete)
-        assertEquals(2,cloud.calls.size)
+        assertEquals(3,cloud.calls.size)
         val fresh = database()
         cloud.connect(fresh)
         assertEquals("Офлайн",fresh.reminderDao().getById(item.id)?.title)
@@ -227,6 +238,25 @@ class ReminderSnapshotSessionTest {
         cloud.connect(fresh)
         assertNull(fresh.reminderDao().getById(item.id))
         assertEquals(1L,b.syncDao().outboxSize())
+    }
+
+    @Test fun corruptSameNameAfterWarmReadIsNeverAccepted() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val a = database()
+            val b = database()
+            ReminderRepository(a).save(item)
+            cloud.connect(a)
+            cloud.connect(b)
+            assertTrue(cloud.session(b).synchronize().complete)
+            val name = cloud.snapshots.keys.first()
+            cloud.files[name] = cloud.files.getValue(name) + "x"
+            ReminderRepository(b).setFavorite(item.id, true)
+            val queue = b.syncDao().pending(10)
+            assertTrue(queue.isNotEmpty())
+            assertTrue(runCatching { cloud.session(b).synchronize() }.isFailure)
+            assertEquals(queue, b.syncDao().pending(10))
+        }
     }
 
     @Test fun simultaneousTitlesRequireFreshExplicitChoice() = runBlocking<Unit> {
@@ -315,13 +345,13 @@ class ReminderSnapshotSessionTest {
         cloud.calls.clear()
         assertEquals(10000,cloud.session(db).synchronize().uploaded)
         assertEquals(0L,dao.outboxSize())
-        assertEquals(5,cloud.calls.size)
+        assertEquals(6,cloud.calls.size)
         val (key,raw) = cloud.snapshots.entries.single()
         val snap = ReminderSnapshot.decode(requireNotNull(dao.connection()).spaceId,key,raw)
         assertEquals(10000L,snap.records.single().revision.counter)
         cloud.calls.clear()
         assertTrue(cloud.session(db).synchronize().complete)
-        assertEquals(2,cloud.calls.size)
+        assertEquals(3,cloud.calls.size)
         val peer = database()
         cloud.connect(peer)
         assertEquals("Книга 10000", peer.reminderDao().getById(item.id)?.title)

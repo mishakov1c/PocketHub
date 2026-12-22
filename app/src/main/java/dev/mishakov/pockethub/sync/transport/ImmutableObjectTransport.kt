@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /**
@@ -74,7 +75,7 @@ internal class ImmutableObjectTransport(private val store: ImmutableObjectStore,
     override suspend fun readAll(): List<SyncEnvelope> = readListed(store.listNames())
 
     /** [listing] must be a freshly fetched, complete inventory from this store. */
-    suspend fun readListed(listing: List<String>, spaceId: String? = null): List<SyncEnvelope> = coroutineScope {
+    suspend fun readListed(listing: List<String>, spaceId: String? = null, migration: Boolean = false): List<SyncEnvelope> = coroutineScope {
         val names = listing.filter { it.startsWith("ph1-") }
         require(names.toSet().size == names.size) { "Duplicate immutable object name" }
         transferCount("found", names.size)
@@ -93,11 +94,28 @@ internal class ImmutableObjectTransport(private val store: ImmutableObjectStore,
                 result += coroutineScope {
                     batch.map { name ->
                         async {
-                            cache?.read(name) ?: run {
+                            suspend fun readOne(): SyncEnvelope = cache?.read(name) ?: run {
                                 val body = store.read(name)
                                 transferCount("downloaded")
                                 SyncWire.decode(name, body)
                             }
+                            // One-time migration can read hundreds of legacy files with no
+                            // validators. Retry the failed object, never replay the successful
+                            // prefix. Do not retry malformed bodies or changed strong validators.
+                            var attempt = 1
+                            while (true) {
+                                try { return@async readOne() }
+                                catch (error: java.io.IOException) {
+                                    val transient = error is java.net.SocketTimeoutException ||
+                                        error.message == "Cloud request failed" ||
+                                        error is SyncHttpStatusException &&
+                                            (error.status == 408 || error.status == 429 || error.status in 500..599)
+                                    if (!migration || !transient || attempt >= 3) throw error
+                                    delay(500L * attempt++)
+                                }
+                            }
+                            @Suppress("UNREACHABLE_CODE")
+                            error("Unreachable retry state")
                         }
                     }.awaitAll()
                 }

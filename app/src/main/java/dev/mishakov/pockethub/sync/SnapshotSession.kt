@@ -127,7 +127,6 @@ internal class SnapshotSession(
         // A second installation using the same writer must never take over its stream.
         val pending = dao.record(LOCAL, "plan:$id")?.payload?.let(::JSONObject)
         val ownHead = writer?.let(heads::get)
-        val retiring = dao.record(LOCAL, "cleanup:$id") != null
         if (ownHead != null && ownHead != old[ownHead.owner]) {
             require(pending?.getString("name") == ownHead.name) { "Unrecognized writer generation" }
         }
@@ -140,7 +139,11 @@ internal class SnapshotSession(
         val records = linkedMapOf<SyncRevision, SyncEnvelope>()
         val clocks = mutableMapOf<String, Long>()
         for (head in heads.values) {
-            val snap = get(head, verify = head == ownHead && (pending != null || retiring))
+            // A content hash in the listed name identifies bytes, but cannot
+            // attest that these bytes are still stored at that path. No adapter
+            // currently attests the body with reliable metadata, so read each
+            // current head afresh (bounded by the device count).
+            val snap = get(head, verify = true)
             authors[snap.writer] = snap.records
             if (head == ownHead) own = snap.records
             for (e in snap.records) {
@@ -157,7 +160,7 @@ internal class SnapshotSession(
         val includeLegacy = preparation?.let { it.payload == "legacy" } ?: (connected || names.isNullOrEmpty())
         if (initial && includeLegacy) {
             val legacy = ImmutableObjectTransport(root, File(files, "legacy")).readListed(
-                SyncSpaceIdentityStore(root).listBound(SyncSpaceIdentity(id)), id)
+                SyncSpaceIdentityStore(root).listBound(SyncSpaceIdentity(id)), id, migration = true)
             importingLegacy = legacy.isNotEmpty()
             for (e in legacy) {
                 val prev = records.put(e.revision, e)

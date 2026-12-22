@@ -24,6 +24,7 @@ public final class OfflineUpgrade extends Instrumentation {
     private static final String PASSWORD = "synthetic-not-a-credential";
     private static final String COLLECTION = "reminder_occurrences";
     private static final LocalDateTime SLOT = LocalDateTime.of(2025, 2, 3, 10, 0);
+    private static final LocalDateTime OPEN_SLOT = LocalDateTime.of(2030, 2, 4, 10, 0);
     private static final String TITLE = "CIReminderBeforeUpdate";
     private Bundle args;
 
@@ -80,12 +81,20 @@ public final class OfflineUpgrade extends Instrumentation {
                         .invoke(identity.getField("INSTANCE").get(null), seriesId, SLOT);
                 String payload = new JSONObject().put("id", id).put("seriesId", seriesId).put("originalSlot", slot)
                         .put("state", "completed").put("effectiveLocal", slot).put("changedLocal", slot).toString();
+                String openSlot = (String) dates.getMethod("formatStorage", LocalDateTime.class)
+                        .invoke(dates.getField("INSTANCE").get(null), OPEN_SLOT);
+                String movedSlot = (String) dates.getMethod("formatStorage", LocalDateTime.class)
+                        .invoke(dates.getField("INSTANCE").get(null), OPEN_SLOT.plusHours(2));
+                String openId = (String) identity.getMethod("id", String.class, LocalDateTime.class)
+                        .invoke(identity.getField("INSTANCE").get(null), seriesId, OPEN_SLOT);
+                String openPayload = new JSONObject().put("id", openId).put("seriesId", seriesId).put("originalSlot", openSlot)
+                        .put("state", "moved").put("effectiveLocal", movedSlot).put("changedLocal", openSlot).toString();
                 if (seed) {
                     JSONArray clock = rows(db, "SELECT deviceId,counter FROM sync_clock WHERE id=1");
                     JSONArray value = only(clock, "actual local sync clock");
                     String device = value.getString(0);
                     long counter = value.getLong(1) + 1;
-                    db.execSQL("UPDATE sync_clock SET counter=? WHERE id=1", new Object[]{counter});
+                    db.execSQL("UPDATE sync_clock SET counter=? WHERE id=1", new Object[]{counter + 1});
                     db.execSQL("INSERT INTO sync_connection(id,spaceId) VALUES(1,?)", new Object[]{SPACE});
                     db.execSQL("INSERT INTO reminder_occurrences(id,seriesId,originalSlot,state,effectiveLocal,changedLocal) VALUES(?,?,?,?,?,?)",
                             new Object[]{id,seriesId,slot,"completed",slot,slot});
@@ -93,6 +102,12 @@ public final class OfflineUpgrade extends Instrumentation {
                             new Object[]{COLLECTION,id,counter,device,payload});
                     db.execSQL("INSERT INTO sync_outbox(deviceId,counter,collection,recordId,payload,schemaVersion) VALUES(?,?,?,?,?,1)",
                             new Object[]{device,counter,COLLECTION,id,payload});
+                    db.execSQL("INSERT INTO reminder_occurrences(id,seriesId,originalSlot,state,effectiveLocal,changedLocal) VALUES(?,?,?,?,?,?)",
+                            new Object[]{openId,seriesId,openSlot,"moved",movedSlot,openSlot});
+                    db.execSQL("INSERT INTO sync_records(collection,recordId,counter,deviceId,payload,schemaVersion) VALUES(?,?,?,?,?,1)",
+                            new Object[]{COLLECTION,openId,counter+1,device,openPayload});
+                    db.execSQL("INSERT INTO sync_outbox(deviceId,counter,collection,recordId,payload,schemaVersion) VALUES(?,?,?,?,?,1)",
+                            new Object[]{device,counter+1,COLLECTION,openId,openPayload});
                 }
                 require(SPACE.equals(only(rows(db, "SELECT spaceId FROM sync_connection WHERE id=1"), "space").getString(0)),
                         "wrong cloud space");
@@ -102,8 +117,14 @@ public final class OfflineUpgrade extends Instrumentation {
                 JSONArray event = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_outbox WHERE collection=? AND recordId=?", COLLECTION,id), "pending completion");
                 JSONArray record = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_records WHERE collection=? AND recordId=?", COLLECTION,id), "revision");
                 require(payload.equals(event.getString(4)) && event.toString().equals(record.toString()), "pending revision was changed");
+                JSONArray openOccurrence = only(rows(db, "SELECT id,seriesId,originalSlot,state,effectiveLocal,deliveredLocal,baseCounter,baseDevice,changedLocal,localAudit FROM reminder_occurrences WHERE id=?", openId), "current moved occurrence");
+                require("moved".equals(openOccurrence.getString(3)) && movedSlot.equals(openOccurrence.getString(4)), "current occurrence changed");
+                JSONArray openEvent = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_outbox WHERE collection=? AND recordId=?", COLLECTION,openId), "pending move");
+                JSONArray openRecord = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_records WHERE collection=? AND recordId=?", COLLECTION,openId), "move revision");
+                require(openPayload.equals(openEvent.getString(4)) && openEvent.toString().equals(openRecord.toString()), "pending move revision changed");
+                require(rows(db,"SELECT recordId FROM sync_records WHERE collection='local_snapshot_v2'").length() == 0, "migration started without confirmation");
                 JSONArray clock = rows(db, "SELECT deviceId,counter FROM sync_clock WHERE id=1");
-                String snapshot = new JSONArray().put(SPACE).put(revision).put(series).put(history).put(queue).put(record).put(clock).toString();
+                String snapshot = new JSONArray().put(SPACE).put(revision).put(series).put(history).put(queue).put(record).put(openOccurrence).put(openEvent).put(openRecord).put(clock).toString();
                 if (seed) db.setTransactionSuccessful();
                 byte[] hash = MessageDigest.getInstance("SHA-256").digest(snapshot.getBytes(StandardCharsets.UTF_8));
                 StringBuilder result = new StringBuilder();

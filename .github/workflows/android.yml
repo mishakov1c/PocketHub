@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.1-beta.3'
-  BETA_VERSION_CODE: '53'
-  PREVIOUS_VERSION: '1.0.1-beta.2'
-  PREVIOUS_VERSION_CODE: '52'
-  PREVIOUS_APK_SHA256: 'c4886de6cbacb46c0fcf3b63ff68287cc947c2f169874c7867667225a3f8b4bd'
+  BETA_VERSION: '1.0.1-beta.4'
+  BETA_VERSION_CODE: '54'
+  PREVIOUS_VERSION: '1.0.1-beta.3'
+  PREVIOUS_VERSION_CODE: '53'
+  PREVIOUS_APK_SHA256: '3f8191db88a1725ad17c39d4a6e1dfdea53ff1e94a9b2e91e5c1108e70cd50bc'
 
 jobs:
   debug-build:
@@ -134,38 +134,38 @@ jobs:
           if-no-files-found: error
 
       - name: Verify the synthetic AppShelf alias return fixture
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         run: |
           test "$(wc -l < build/workout-alias-interop/android-return.jsonl)" -eq 10
           sha256sum build/workout-alias-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         with:
           name: PocketHub-workout-alias-interop
           path: build/workout-alias-interop/android-return.jsonl
           if-no-files-found: error
 
       - name: Verify observed Android set removal return fixture
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         run: |
           test "$(wc -l < build/workout-interop/set-removal-roundtrip.jsonl)" -eq 6
           sha256sum build/workout-interop/set-removal-roundtrip.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         with:
           name: PocketHub-workout-set-removal-interop
           path: build/workout-interop/set-removal-roundtrip.jsonl
           if-no-files-found: error
 
       - name: Verify synthetic paired device weight round-trip
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         run: |
           test "$(wc -l < build/workout-weights-interop/android-return.jsonl)" -eq 7
           sha256sum build/workout-weights-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration'
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2')
         with:
           name: PocketHub-workout-weights-interop
           path: build/workout-weights-interop/android-return.jsonl
@@ -368,7 +368,7 @@ jobs:
 
 
   build-unsigned-beta19-rehearsal:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2') || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -407,7 +407,7 @@ jobs:
           if-no-files-found: error
 
   rehearse-signed-reminder-binding:
-    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
+    if: (github.ref_name == 'feature/reminder-unifiedpush-beta19-candidate' || github.ref_name == 'feature/reminder-attention-beta21' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || github.ref_name == 'codex/reminders-current-v2') || github.ref_name == 'feature/universal-personal-lists' || github.ref_name == 'fix/lists-mailru-paired') && !inputs.publish_beta && (inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[candidate-beta] ')))
     needs: build-unsigned-beta19-rehearsal
     runs-on: ubuntu-latest
     permissions:
@@ -488,7 +488,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: (inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
+    if: (inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && (github.ref == 'refs/heads/feature/sync-integration' || github.ref == 'refs/heads/codex/reminders-current-v2')
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -595,7 +595,7 @@ jobs:
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
-          if [ "$TAG" = v1.0.1-beta.3 ]; then
+          if [ "$TAG" = v1.0.1-beta.4 ]; then
             test "$prerelease" = true
             test -z "$existing_tag"
           fi
@@ -607,20 +607,20 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.0.1-beta.3 ]; then
+            if [ "$TAG" = v1.0.1-beta.4 ]; then
               test "$prerelease" = true
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
               sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1-beta.3 ]; then
+          elif [ "$TAG" = v1.0.1-beta.4 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
-      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.7
-        if: env.TAG == 'v1.0.1-beta.3'
+      - name: Wait for coordinated publication with AppShelf 2.37.0-beta.8
+        if: env.TAG == 'v1.0.1-beta.4'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
@@ -665,7 +665,7 @@ jobs:
           python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
 
   verify-release-signing:
-    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration'
+    if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && (github.ref == 'refs/heads/feature/sync-integration' || github.ref == 'refs/heads/codex/reminders-current-v2')
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release

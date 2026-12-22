@@ -516,5 +516,5 @@ if __name__ == "__main__":
     if offline_probe:
         if offline_snapshot("verify") != before_snapshot:
             raise RuntimeError("Offline history, queue, clock, or cloud binding changed on update")
-        print("PASS: exact offline history, outbox, logical clock and cloud binding retained; Keystore credential still readable")
+        print("PASS: exact pending completion, current moved occurrence, outbox, logical clock and cloud binding retained; no unconfirmed migration; Keystore credential still readable")
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")
