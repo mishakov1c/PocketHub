@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrElse
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -2115,7 +2116,8 @@ class PocketHubUiTest {
         resetSyncState()
         val stats = SyncHealth.prefs(context)
         val wasAutomatic = SyncHealth.enabled(context)
-        stats.edit().clear().putBoolean(SyncHealth.AUTO, true).commit()
+        dev.mishakov.pockethub.sync.ReminderSyncJob.setEnabled(context, false)
+        stats.edit().clear().putBoolean(SyncHealth.AUTO, false).commit()
         // Force a real upload after binding, independent of whether the
         // current device already contains reminders to bootstrap.
         runBlocking {
@@ -2130,18 +2132,27 @@ class PocketHubUiTest {
                 compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
             }
             fake.failUploadsAfterBinding = true
-            compose.onNodeWithTag("sync-confirm").performClick()
-            compose.waitUntil(10_000) {
-                compose.onAllNodes(
-                    hasText("Облако подключено, обмен не завершён", substring = true)
-                ).fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithTag("sync-confirm").assertIsEnabled().performTouchInput { click() }
+            try {
+                compose.waitUntil(10_000) {
+                    fake.refusedUploads > 0 && stats.getString(SyncHealth.LAST_RESULT, "") == "error"
+                }
+            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                val outcome = stats.getString(SyncHealth.LAST_RESULT, "")
+                val step = stats.getString(SyncHealth.ERROR_STAGE, "")
+                val safeFeedback = compose.onAllNodes(hasTestTag("sync-message"), useUnmergedTree = true)
+                    .fetchSemanticsNodes().map { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+                throw AssertionError("First exchange: marker=${fake.markerCreated}, refused=${fake.refusedUploads}, " +
+                    "binding=${syncConnectionCount()}, result=$outcome, stage=$step, feedback=$safeFeedback", timeout)
             }
+            assertEquals("UPLOAD", stats.getString(SyncHealth.ERROR_STAGE, ""))
             assertEquals(1, syncConnectionCount())
             assertTrue(fake.markerCreated)
             assertTrue("The confirmed outgoing write must fail", fake.refusedUploads > 0)
             compose.onNodeWithTag("sync-now").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("sync-times").assertExists()
             compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
+                .assertTextEquals("Ошибка отправки")
             assertTrue(runBlocking { database.syncDao().outboxSize() } > 0L)
             capture("01-sync-error")
             compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
@@ -2162,9 +2173,9 @@ class PocketHubUiTest {
             fake.failUploadsAfterBinding = false
             compose.onNodeWithTag("sync-now").performScrollTo().performClick()
             compose.waitUntil(10_000) {
-                compose.onAllNodes(
-                    hasText("Обмен с облаком завершён", substring = true)
-                ).fetchSemanticsNodes().isNotEmpty()
+                stats.getString(SyncHealth.LAST_RESULT, "") == "OK" &&
+                    compose.onAllNodes(hasText("Последний успешный обмен с облаком (полный)", substring = true))
+                        .fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(1, syncConnectionCount())
             compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
@@ -2205,8 +2216,9 @@ class PocketHubUiTest {
             capture("04-sync-journal")
         } finally {
             SyncPanelTestHooks.storeFactory = null
-            stats.edit().clear().putBoolean(SyncHealth.AUTO, wasAutomatic).commit()
+            if (::activity.isInitialized) activity.close()
             resetSyncState()
+            stats.edit().clear().putBoolean(SyncHealth.AUTO, wasAutomatic).commit()
         }
     }
 
