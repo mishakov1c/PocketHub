@@ -1,0 +1,636 @@
+{
+  "schema": 1,
+  "repository": "mishakov1c/PocketHub",
+  "releases": [
+    {
+      "tag_name": "v1.0.1-beta.5",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.0.1-beta.5\n\n- В разделе «Сегодня» показаны все незакрытые срабатывания текущего дня, включая просроченные. Повторы прошлых дней не накапливаются; перенесённые и отложенные задачи остаются самостоятельными.\n- Доставка уведомлений, действия с отдельными срабатываниями и формат обмена сохранены.\n\nСовместимая версия: AppShelf 2.37.0-beta.9.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.5.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.5/PocketHub-1.0.1-beta.5.apk",
+          "size": 15460507,
+          "digest": "sha256:e5b077aeb8b85c2eca4adbb15d7a475ae071196916212262ae89e6b25f2a3535"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.1-beta.4",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.0.1-beta.4\n\n- Новый формат синхронизации напоминаний: актуальные снимки состояния устройств вместо накопления отдельных файлов истории.\n- Удалены пользовательская история и статистика напоминаний. Сохранены текущие действия, расписания, диагностика и технические отметки для предотвращения повторной доставки.\n- Переход требует подтверждения и резервных копий на всех устройствах; прежние облачные файлы сохраняются. До перехода обновите все устройства и остановите обмен в старых версиях.\n\nСовместимая версия: AppShelf 2.37.0-beta.8. Не удаляйте прежние облачные файлы и резервные копии до ручной проверки.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.4.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.4/PocketHub-1.0.1-beta.4.apk",
+          "size": 15460507,
+          "digest": "sha256:b1d7a670519bddbdd714dd286ddd22179da63c57f32b4a2b7141462be387a405"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.1-beta.3",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.0.1-beta.3\n\n- Действия с напоминаниями сразу сохраняются в очереди, даже если облако недоступно.\n- При повторном обмене приложение перепроверяет облачные изменения и не считает отправку успешной без подтверждения.\n- В журнале синхронизации отдельно видны последняя попытка, успешный и частичный обмен, а также ошибка. Диагностику можно сохранить или скопировать.\n\nПеред обновлением создайте резервные копии. Обновляйте PocketHub вместе с AppShelf 2.37.0-beta.7.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.3.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.3/PocketHub-1.0.1-beta.3.apk",
+          "size": 15427739,
+          "digest": "sha256:3f8191db88a1725ad17c39d4a6e1dfdea53ff1e94a9b2e91e5c1108e70cd50bc"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.1-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Основной список напоминаний\n\n- Поиск по названию работает во вкладках «Все», «Избранные» и «Выключенные». Счётчики видны даже при нуле. Просроченное время выделено цветом.\n- Нажмите строку для правки, звезду слева для избранного. Меню открывается троеточием или долгим нажатием. Свайпы убраны только из этого списка. Тихие часы по-прежнему настраиваются в редакторе.\n- Выполненные разовые дела видны среди выключенных. Для нового срока создайте новое напоминание. Удаление при наличии истории ограничено.\n\n### Перед обновлением\n\n1. Сохраните отдельную резервную копию на каждом устройстве. До окончания перехода закройте приложения на остальных устройствах и приостановите фоновый обмен. Не удаляйте и не редактируйте напоминания в старых версиях.\n2. Обновите **все** устройства, использующие синхронизацию напоминаний, за один согласованный сеанс. Установите AppShelf 2.37.0-beta.6 на Windows и PocketHub 1.0.1-beta.2 (52) на Android. Старые клиенты могут удалить историю.\n3. Возобновите обмен, проверьте конфликты и историю на каждом устройстве. До сверки сохраните все копии и не возвращайтесь на прежние версии.\n\n### Защита напоминаний\n\n- Неподтверждённые удаления из старой очереди остаются на устройстве до разрешения. При конфликте проверьте облачную запись. Если подтвердить её нельзя, сохраните локальные данные.\n- После восстановления из резервной копии уведомления для импортированных напоминаний приостановлены до успешной сверки с облаком. Без подключения они останутся на паузе. Обычные автономные напоминания продолжают работать.\n- После правки напоминания удаление с другого устройства может потребовать подтверждения, даже если обмен уже завершался. Если сохраните напоминание только на этом устройстве, его история останется локальной.\n- Отдельного синхронизируемого архива истории пока нет. Сохраните устройство с локальным выполнением до разрешения конфликта.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.2/PocketHub-1.0.1-beta.2.apk",
+          "size": 15378587,
+          "digest": "sha256:c4886de6cbacb46c0fcf3b63ff68287cc947c2f169874c7867667225a3f8b4bd"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.1-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Выбор действия для напоминания\n\n- Если на телефоне и в облаке выбраны разные действия, две карточки показывают результат каждого варианта. Сразу видно, сколько осталось до конца короткой отсрочки и какой срок уже прошёл.\n- Время изменений и сведения об устройстве можно раскрыть в «Подробностях». «Решить позже» оставляет оба варианта для дальнейшего выбора.\n- Выбор относится только к одному срабатыванию. Расписание серии не меняется.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.1/PocketHub-1.0.1-beta.1.apk",
+          "size": 15362203,
+          "digest": "sha256:b0b746f8643baf7c6f4815b61bc3ecb6e2f2ff1e7407edfbab61d14644796079"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0",
+      "draft": false,
+      "prerelease": false,
+      "body": "## PocketHub 1.0.0 для Android\n\nСтабильный выпуск на основе 1.0.0-beta.5. Если у вас уже установлена бета, обновите её поверх текущей версии. Включать получение бета-версий для этого не нужно.\n\n- На главном экране название и время просроченного дела выделены жёлтым. После переноса или откладывания учитывается новый срок.\n- Отдельное срабатывание можно перенести, отложить или пропустить, сохранив расписание серии.\n- Личные списки и напоминания можно синхронизировать с AppShelf. Таймеры, дневник тренировок и кошелёк доступны как отдельные модули.\n\nВ разделе «Общие» доступна только проверка на трёх тестовых товарах для двух аккаунтов Mail.ru. Полноценные семейные списки пока не поддерживаются.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0/PocketHub-1.0.0.apk",
+          "size": 15345819,
+          "digest": "sha256:ed0e2aab9128b0535569eaa533dc78b5842ed34d69e6104d2f100e637222abb4"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0-beta.5",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Напоминания на главном экране\n\n- Когда наступает срок, название и время незавершённого дела в «Сегодня» подсвечиваются жёлтым, как в AppShelf. В светлой теме оттенок темнее для контраста.\n- После откладывания или переноса подсветка появится в новое время. Выполненные и пропущенные дела сохраняют обычный цвет.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.5.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.5/PocketHub-1.0.0-beta.5.apk",
+          "size": 15345819,
+          "digest": "sha256:79ef379d762316d4f45511708804f702eda2043b4c9d804bfee2bb35ed3b6de9"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0-beta.4",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Проверка общего списка вдвоём\n\n- Откройте «Списки → Общие → Проверка Mail.ru». Для проверки нужны два разных аккаунта Mail.ru. Второй участник может использовать AppShelf 2.37.0-beta.4.\n- Владелец создаёт в корне Облака новую пустую папку с именем из приложения, приглашает второго участника по почте с правом редактирования и нажимает «Начать проверку». Участник подключает папку под тем же именем, вводит 12 цифр и нажимает «Обновить».\n- По очереди отметьте два разных товара и сверьте обе отметки после обновления. Оставьте третий для проверки ограничения записи. После отзыва доступа проверьте, что второй аккаунт больше не может прочитать список.\n\nРаботает только тест с тремя товарами. Код не даёт прав на папку. Личные списки остаются отдельно. После проверки владелец может удалить тестовую папку со служебными файлами вручную.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.4.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.4/PocketHub-1.0.0-beta.4.apk",
+          "size": 15345819,
+          "digest": "sha256:a6ea982a02bfd9d8cb1592e23d4f02ba52ca56e0c5ba64820e2eb7023bb73fed"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0-beta.3",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Повторяющиеся напоминания\n\n- Повторное откладывание в общем списке сохраняет выбранное срабатывание, даже если уведомление уже пришло. Следующие дни остаются в расписании.\n- «Отложить» доступно, когда наступило время напоминания. Чтобы изменить время заранее, выберите «Перенести».\n- В блоке «Сегодня» нажмите на название напоминания и выберите «Отложить». Отдельную кнопку с часами убрали. Галочка выполнения и действие в уведомлении остались.\n\nУстанавливайте поверх предыдущей беты. Уже изменённые даты сохраняются. Если будущее срабатывание по ошибке попало в «Сегодня», откройте его меню и выберите «Перенести», затем укажите исходные дату и время.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.3.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.3/PocketHub-1.0.0-beta.3.apk",
+          "size": 15321243,
+          "digest": "sha256:c2115e021eece22d75ed4341c8c6b391d86fd09ae01a28c80de00f3d0ec6288c"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Выбор варианта напоминания\n\n- Если напоминание изменили и на телефоне, и на другом устройстве, обе кнопки показывают, что именно вы выбираете. На них видны действие или расписание каждого варианта.\n- При удалении по-прежнему доступны «Оставить здесь» и «Принять удаление». Выбор можно отложить кнопкой «Решить позже».\n\nУстанавливайте поверх предыдущей беты без удаления приложения. Формат данных и правила обмена не изменились.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.2/PocketHub-1.0.0-beta.2.apk",
+          "size": 15321243,
+          "digest": "sha256:c2606d8310ce9c5bab0067168c6d3fbcf2c6dd5fd757652420a93e410c4e779c"
+        }
+      ]
+    },
+    {
+      "tag_name": "v1.0.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Напоминания и фоновый обмен\n\n- В разделе «Сегодня» можно отложить, перенести или пропустить отдельное срабатывание напоминания. Срабатывания с одинаковым сроком можно изменить по отдельности.\n- В подробностях видны исходный срок и история изменений времени на этом устройстве. С AppShelf синхронизируется итоговое состояние. Если прежний срок пропущенного напоминания неизвестен, PocketHub не подставляет его автоматически.\n- В журнале личных списков один ID связывает запуск фоновой задачи, этапы и результат. Повторное чтение собственной отправки больше не увеличивает число полученных изменений.\n- Тепловой статус Android при событии и сейчас показан отдельно от причины остановки задачи. Чтобы отправить полный отчёт, откройте «Настройки → Напоминания → Диагностика уведомлений и списков → Журнал → Отправить файл».\n\nУстановите APK поверх предыдущей беты без удаления приложения. Перед обновлением рекомендуем сохранить резервную копию. Локальная база обновится до версии 11.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.0-beta.1/PocketHub-1.0.0-beta.1.apk",
+          "size": 15321243,
+          "digest": "sha256:d7176c75c14484a9ebe91dedb30a45d1a4724dd7dae460e6351e3ba755d77e0f"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.28",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Диагностика напоминаний и списков\n\n- Откройте «Настройки → Напоминания → Диагностика уведомлений и списков». В сводке видны фоновые и ручные запуски обмена, оставшиеся изменения, ближайший сигнал и состояние уведомлений Android.\n- В журнале можно проследить этапы одной операции по ID. Если Android сообщил причину остановки фонового обмена напоминаниями, она появится рядом с событием. Частичная отправка больше не отмечается как успешная.\n- Сводку можно скопировать, журнал — отправить файлом. В пользовательский отчёт не включаются названия напоминаний, адреса и данные входа. Хранится до 160 событий за 7 дней.\n- Локальный тест сигнала работает отдельно от облачного обмена. Диагностика помогает найти место задержки. Работа на POCO с HyperOS ещё требует проверки.\n\nУстанавливайте APK поверх предыдущей беты без удаления приложения.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.28.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.28/PocketHub-0.50.0-beta.28.apk",
+          "size": 15304859,
+          "digest": "sha256:f2e3cbd427a842695ceb3ea3deeb3c31eed236d41648028e67b5ede1dfa85823"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.27",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Списки\n\n- Исправлена безопасная отправка личных списков через Облако Mail.ru. Проверка защиты от перезаписи по-прежнему обязательна, при её отказе локальные правки не теряются.\n- Для восстановления не нужно заново вводить пароль, отключать синхронизацию или удалять файлы. Формат списков и история правок не изменились.\n- Уточнено оформление вкладок, строк, меню и панели добавления. Общие списки остаются доступными для просмотра интерфейса, без межаккаунтного обмена.\n- Для парной проверки обновите AppShelf до 2.36.0-beta.20.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.27.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.27/PocketHub-0.50.0-beta.27.apk",
+          "size": 15272091,
+          "digest": "sha256:bd20cf5079b89c6a812266420dbd6236a8a481052c367fb65215683a43a45fa3"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.26",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Списки\n\n- Обновлён интерфейс личных списков: компактные строки, количество, ручной порядок, отдельная группа выполненных.\n- Личные списки работают без интернета. Правки остаются в очереди, пока облако не подтвердит безопасную запись. Обмен через Облако Mail.ru предстоит проверить вручную.\n- Раздел «Общие» доступен для просмотра интерфейса. Межаккаунтный обмен и системные уведомления ещё не подключены.\n- Для парной проверки обновите AppShelf до 2.36.0-beta.19.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.26.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.26/PocketHub-0.50.0-beta.26.apk",
+          "size": 15272091,
+          "digest": "sha256:5f26a0c8b2e99731d1ad8aa152e2614f7dfd7a32131184754c18544539d9e4ae"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.25",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Личные списки\n\n- Встроенный модуль «Списки» работает офлайн. Можно менять порядок списков и элементов, указывать количество текстом и сворачивать выполненное.\n- Обмен включается отдельно и использует уже подключённое облако. Правки остаются в очереди до подтверждения. Если облако не подтверждает безопасную запись, отправка не начинается.\n- Фоновое получение зависит от Android и может задерживаться. Для парной проверки обновите также AppShelf до беты с модулем «Списки».\n- Общие списки пока не добавлены. Напоминания и дневник тренировок сохраняются.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.25.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.25/PocketHub-0.50.0-beta.25.apk",
+          "size": 15173787,
+          "digest": "sha256:b47a84cb02cd40d066f0a2b5af77eff5ce8db675076d7c8b9c9903b9c683464b"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.24",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n\n- У дневника тренировок компактная шапка. Кнопка записи сразу под ней; число тренировок видно рядом с заголовком истории.\n- Значок облака открывает состояние обмена, последнее подтверждённое время в текущем сеансе, когда оно известно, ручное обновление и настройки. «Связи упражнений» находятся в меню ⋮.\n- История, редактор, индивидуальный вес подходов и облачный формат не менялись.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.24.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.24/PocketHub-0.50.0-beta.24.apk",
+          "size": 15022235,
+          "digest": "sha256:1540a67e8702ac3cfa49b1c1d82bdf925163f19c05e6fef107614e53c8a39abc"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.23",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n- Вес в дневнике тренировок теперь задаётся для каждого подхода отдельно. Можно вводить дробные значения через запятую или точку и оставлять поле пустым.\n- Новый подход подставляет предыдущий вес. «Повторить прошлую» копирует повторы и вес, не меняя исходную тренировку.\n- При удалении подхода остальные веса остаются с нужными повторами. Формат обмена с AppShelf не изменился. Перед первой правкой старой записи сохраняется локальная копия дневника.\n\n### English\n- Set the weight separately for every set. Use a comma or point for decimals, or leave weight blank.\n- Each new set starts with the previous weight. Repeat the last workout with all reps and weights without changing the original.\n- Removing a set keeps the remaining weights with their reps. AppShelf sync stays on the same format. A local snapshot protects your journal before the first edit of a saved workout.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.23.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.23/PocketHub-0.50.0-beta.23.apk",
+          "size": 15005851,
+          "digest": "sha256:ca668d99e8e63bafb14751a6ed840172425b7b44d53365dee5e1264c5fe5de96"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.22",
+      "draft": false,
+      "prerelease": true,
+      "body": "### Русский\n- В дневнике можно убрать любой подход. Остальные подходы и их записанный вес остаются на месте.\n- Стандартные упражнения и подтверждённые связи позволяют сопоставить записи с ПК и телефона. Одинаковые названия сами по себе не объединяются; исходные тренировки не переписываются.\n- Обновление с beta.21: прежний порядок напоминаний и настройка голоса Табаты сохраняются. Экспериментальный сигнал ntfy не возвращён.\n\n### English\n- Remove any set in the workout journal without changing the other sets or their recorded weights.\n- Use standard exercises and explicit identity links to align diary records across devices. Matching names alone never merge exercises, and original workouts are not rewritten.\n- Updating from beta.21 preserves reminder ordering and the Tabata voice setting. Experimental ntfy notifications remain removed.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.22.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.22/PocketHub-0.50.0-beta.22.apk",
+          "size": 14989467,
+          "digest": "sha256:4a77741c5500062f4f5692ae1acc3fc58828ad72eca6cd691521419afcd949e0"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.21",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Напоминаниях» незакрытые срабатывания идут от самых старых, будущие — по времени, выполненные одноразовые — внизу. Расписание, действия и облачный обмен не менялись.\n\n## English\n\n- Reminders needing attention are listed oldest first, upcoming reminders by time, and completed one-time reminders last. Scheduling, actions, and cloud sync are unchanged.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.21.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.21/PocketHub-0.50.0-beta.21.apk",
+          "size": 14956699,
+          "digest": "sha256:8c5fec02d31308dc7cbe3781bd917ce27da61ec0fd05389302220a37836742b2"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.20",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Настройки → Таймеры» появился «Голос Табаты: Дмитрий». Русские подсказки «Работа» и «Отдых» заменяют последний сигнал отсчёта за секунду до смены фазы. Голос выключен по умолчанию, работает без интернета и соблюдает настройку звука.\n- Предупреждения обратного отсчёта, вибрация, названия упражнений и Помодоро не изменились.\n\n- Удалён экспериментальный сигнал через ntfy. Ручной и плановый обмен, облачная привязка и локальные уведомления сохранены.\n\n## English\n\n- Settings → Timers now offers Dmitri’s Russian Tabata voice cues in place of the final countdown beep, one second before work or rest. Voice is off by default, works offline, and respects the sound setting.\n- Countdown warnings, vibration, exercise names, and Pomodoro are unchanged.\n- The experimental ntfy wake signal was removed. Manual and scheduled sync, cloud binding, and local reminders are unchanged.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.20.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.20/PocketHub-0.50.0-beta.20.apk",
+          "size": 14956699,
+          "digest": "sha256:d32b4463900536154b03e234d942ff34d45a3e37a1acfdaf2b4716892fc7a4b0"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.19",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В настройках синхронизации напоминаний появился добровольно подключаемый «Сигнал с ПК». Привязанный AppShelf может попросить PocketHub проверить облако через ntfy/UnifiedPush без Google. Сигнал не содержит текста напоминаний или облачных реквизитов. По умолчанию функция выключена.\n- Уведомления о напоминаниях, уже загруженных на телефон, по-прежнему работают отдельно. Сигнал ускоряет проверку новых записей, но не гарантирует, что Android завершит обмен сразу.\n- В «О приложении» заметки к обновлению показываются только на языке интерфейса. Старые заметки без языковых разделов отображаются как есть.\n\n## English\n\n- Reminder sync has an opt-in PC wake signal. A paired AppShelf can request a PocketHub cloud check through ntfy/UnifiedPush without Google. The signal contains no reminder text or cloud credentials. It is off by default.\n- Existing local reminder delivery is unchanged. The wake signal requests a cloud check; Android may still defer or interrupt the exchange.\n- About shows tagged release notes only in the interface language and preserves older notes without language sections.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.19.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.19/PocketHub-0.50.0-beta.19.apk",
+          "size": 16477592,
+          "digest": "sha256:90016512dad0826915ff14f4a69335e115bcea535069acbacd08b3da1178ba17"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.18",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- При ошибке включения облачного Кошелька видны этап и безопасная причина, без паролей, токенов, путей или данных карт.\n- Защита от перезаписи и шифрование не менялись. Эта бета помогает выяснить причину, а не исправляет сбой Mail.ru.\n\n## English\n\n- Wallet now identifies the stage and safe reason when cloud sync cannot be enabled. No credentials, paths or card details are shown.\n- Overwrite protection and encryption are unchanged. This is diagnostics, not a Mail.ru fix.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.18.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.18/PocketHub-0.50.0-beta.18.apk",
+          "size": 14849928,
+          "digest": "sha256:cbfedc8d87f52dde270d5f274c89c4979d6331729e6cdf58a3162dda9ca6a47c"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.17",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Кошельке» работают обычные скриншоты списка карт и полноэкранного QR-кода или штрихкода. Также можно снять статус, предварительный просмотр и сообщение об ошибке в «Кошелёк → Синхронизация».\n- Защита камеры, импорта и редактирования не снята. Подключение и обмен с облаком в этой версии не менялись.\n- Установите поверх beta.16, не удаляя приложение.\n\n## English\n\n- You can take normal Android screenshots of the Wallet list, a full-screen QR code or barcode, and Wallet cloud status, preview or error messages.\n- The camera, import and editing remain protected. Cloud setup and sync have not changed.\n- Install over beta.16 without uninstalling.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.17.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.17/PocketHub-0.50.0-beta.17.apk",
+          "size": 14849928,
+          "digest": "sha256:eec50b0d87185285fd4c9c55c943a695088569160c47de50d88559ce94795231"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.16",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- Выбор при конфликте напоминаний сначала сохраняется на телефоне, а расписание обновляется сразу. Диалог закрывается, не дожидаясь сети. Статус показывает, что решение ещё в очереди, отправлено или требует повтора. При выключенном автообмене отправляется только результат этого выбора, не остальная очередь.\n- В «Кошелёк» → «Синхронизация» можно отдельно включить облачную копию карт, избранного и значков. По умолчанию выключено. Перед включением показывается, что будет объединено. Исходные фотографии не отправляются.\n- Для восстановления на новом телефоне нужно то же личное облако и та же папка. Дополнительного кода нет. Данные шифруются на телефоне, а ключи хранятся отдельно в том же облаке: провайдер или тот, кто имеет доступ к обеим папкам, сможет прочитать карты. Не используйте общую папку.\n- Устанавливайте поверх beta.15, не удаляя приложение. Проверки обмена сделаны на синтетических данных; реальный облачный аккаунт не использовался.\n\n## English\n\n- A reminder conflict choice is saved on the phone and the local alarm schedule is updated before upload. The dialog closes without waiting for the network. The status shows pending, sent or retry. With automatic sync off, only the changes made by that choice are sent.\n- Wallet → Cloud sync can back up cards, favorites and icons. It is off by default. Preview the merge before enabling it. Source photos are not uploaded.\n- Restore on a new phone using the same personal cloud account and folder. No extra recovery code is required. The phone encrypts the cards, but stores keys separately in the same cloud: the provider or anyone with access to both folders can read the cards. Do not use a shared folder.\n- Install over beta.15 without uninstalling. Cloud behavior was tested with synthetic data, not a real account.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.16.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.16/PocketHub-0.50.0-beta.16.apk",
+          "size": 14849928,
+          "digest": "sha256:3be1f6f520bdb3ed5a0d1d85465e332bedf220e13cbf2d1bf659040df98f1747"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.15",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- При включённой автосинхронизации PocketHub восстанавливает фоновые задания после перезагрузки или обновления, даже если ключ облака доступен не сразу.\n- Если напоминания давно не синхронизировались, приложение может запросить проверку при выходе телефона из простоя или включении экрана. Постоянной службы нет.\n- После получения новых, изменённых или удалённых напоминаний PocketHub пересчитывает ближайшее уведомление, даже если Android прервал обмен.\n- Это бета для проверки на телефоне. Android и прошивка могут отложить получение данных с ПК. Для важного напоминания заранее убедитесь, что оно появилось на телефоне.\n\n## English\n\n- With automatic sync enabled, PocketHub restores background jobs after reboot or an app update even if the cloud key is temporarily unavailable.\n- If reminders have not synced recently, the app may request a check when the phone leaves idle or the screen turns on. There is no continuous service.\n- PocketHub recalculates the next notification after applying new, edited or deleted reminders, even if Android interrupts the exchange.\n- This beta needs testing on a real phone. Android and device firmware can delay fetching changes from a PC. For important reminders, check that they have reached the phone in advance.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.15.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.15/PocketHub-0.50.0-beta.15.apk",
+          "size": 14751566,
+          "digest": "sha256:7cbdccfde5d1a00e56e11bda06f36627d2ac75bb7644d62aa5a908651b32c8d4"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.14",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Русский\n\n- В «Кошельке» появилась кнопка «На часы». Откройте приём на PocketHubWear 0.1.0-beta.1, выберите часы и подтвердите передачу.\n- Избранные карты заменяют список на часах. Без избранных карт список очистится. Фото и значки не передаются. Google Play services могут передавать данные через интернет.\n- Передача выполняется вручную, не в фоне. Для первой проверки используйте тестовую карту. Автоматические проверки не подтверждают передачу на физических часах.\n\n## English\n\n- Wallet can send favorite cards to PocketHubWear 0.1.0-beta.1. Enable reception on the watch, choose the watch and confirm.\n- Favorites replace the watch list. No favorites clears it. Photos and icons are not sent. Google Play services may route the transfer over the internet.\n- No background transfer. Use a synthetic card for the first check. Automated checks do not verify delivery on physical watches.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.14.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.14/PocketHub-0.50.0-beta.14.apk",
+          "size": 14735182,
+          "digest": "sha256:83acdc63b3c483590b29560b7b741442933e300b07ab41c6b8fba2fec2ad750f"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.9",
+      "draft": false,
+      "prerelease": true,
+      "body": "Что изменилось\n\n• В разделе «О приложении» описания следующих обновлений будут отображаться с заголовками, списками и выделением текста. Длинные описания можно прокручивать.\n\n• Если при открытии приложения Android одновременно запустит несколько заданий синхронизации, PocketHub сможет получить изменения за один обмен. Новые изменения и ручной запрос не пропускаются.\n\n• В локальном журнале теперь видно, когда задание ждало своей очереди, когда начался обмен и когда Android его остановил. На Android 16 и новее доступна история причин задержки, если система её предоставила.\n\nAndroid по-прежнему решает, когда запускать обмен в фоне. Доставка нового напоминания с компьютера к точному времени не гарантируется. Если напоминание срочное, откройте PocketHub и убедитесь, что оно появилось на телефоне.\n\nУстановите обновление поверх beta.8, не удаляя приложение. Форматы данных и облачного обмена не изменились.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.9.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.9/PocketHub-0.50.0-beta.9.apk",
+          "size": 10095618,
+          "digest": "sha256:93c1711d2cf70c4fbee4d9a7a3f173187d9479264481e016827f4ca9507eaa4e"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.8",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.8\n\nТестовая версия для Android, versionCode 24. Обновляйте поверх beta.7, не удаляя приложение. Перед обновлением сохраните резервную копию. Форматы базы и облачного обмена не менялись.\n\n## Что изменилось\n\nВ настройках теперь четыре раздела. Кнопка «Назад» сначала возвращает к меню, затем на главную.\n\n- **Напоминания:** состояние уведомлений, диагностика и интервалы откладывания.\n- **Синхронизация:** в меню видны подключённый провайдер и число нерешённых конфликтов, если они есть. Внутри раздела сначала показаны статус, ручной обмен и конфликты. Параметры подключения и диагностика раскрываются отдельно. При первом подключении форма открыта сразу.\n- **Таймеры:** включение модуля и выбор канала громкости.\n- **О приложении:** текущая версия и «Проверить обновления» вверху, ниже — настройки обновлений, экспорт и импорт данных. Автопроверка при запуске работает как раньше.\n\n## Проверка на телефоне\n\n1. Установите обновление поверх beta.7 и убедитесь, что сохранились напоминания, пресеты и настройки.\n2. Откройте «Настройки» → «Синхронизация». Если облако уже подключено, сверьте название провайдера и число конфликтов, раскройте диагностику. Повторно вводить данные подключения не нужно.\n3. Вернитесь в меню и откройте «О приложении». Проверьте версию 0.50.0-beta.8, запустите «Проверить обновления» и найдите кнопки экспорта и импорта.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.8.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.8/PocketHub-0.50.0-beta.8.apk",
+          "size": 10079234,
+          "digest": "sha256:ae1bdf5b553a6b713cef52fbe47c7abc3a6bf470685f8f805c74001972cadc6f"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.7",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.7\n\nТестовая версия, versionCode 23. Устанавливайте подписанный APK поверх beta.6, без удаления приложения. Сделайте резервную копию напоминаний. База и облачный протокол не менялись; для обмена по-прежнему подходит AppShelf 2.34.1-beta.6 или новее.\n\n- «+» на плитке «Напоминания» открывает создание. Из карточки на главной можно открыть список действий; галочка выполняет дело сразу.\n- «Отложить», «Перенести» и «Пропустить» работают с выбранным срабатыванием, не с расписанием всей серии. «Редактировать» и «Удалить» относятся ко всему напоминанию; удаление требует подтверждения.\n- Избранное напоминание без ближайшего срабатывания можно отредактировать или удалить, но к нему не предлагаются действия над несуществующим срабатыванием.\n\n## Ручная проверка\n\n1. Установите поверх beta.6 и проверьте, что ваши напоминания на месте.\n2. Создайте тестовое напоминание через «+» на главной, откройте меню его карточки и отредактируйте название.\n3. Перенесите одно тестовое срабатывание, проверьте новое время и неизменившееся расписание серии.\n4. Откройте удаление, сначала отмените, затем удалите тестовую запись с подтверждением.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.7.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.7/PocketHub-0.50.0-beta.7.apk",
+          "size": 10062850,
+          "digest": "sha256:feec0395c9c4a7a694041263f3c0985193e5215030e99c7a3da149011007da04"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.6",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.6\n\nТестовая версия, versionCode 22. Установите подписанный APK поверх beta.5 без удаления приложения. Сделайте резервную копию напоминаний. Совместима с AppShelf 2.34.1-beta.6 и новее; база и правила обмена не изменились.\n\n- Если синхронизация обнаружила конфликт, строка над «Сегодня» показывает счётчик и открывает список или карточку.\n- В диалоге доступны все три действия даже при крупном шрифте. При отправке виден статус, повторное нажатие заблокировано, при ошибке остаётся объяснение.\n- После решения последнего конфликта строка на главной автоматически исчезает. В настройках можно открыть тот же список.\n\n## Ручная проверка\n\n1. Установите поверх beta.5; убедитесь, что напоминания и настройки сохранились.\n2. Создайте конфликт двух разных действий на тестовом напоминании. Откройте его по строке над «Сегодня».\n3. На небольшом экране или с увеличенным шрифтом прокрутите до «Решить позже» и убедитесь, что все действия доступны.\n4. Разрешите конфликт. Проверьте статус ожидания, исчезновение строки после последнего решения и обмен выбранным действием.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.6.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.6/PocketHub-0.50.0-beta.6.apk",
+          "size": 10062850,
+          "digest": "sha256:4fb22fc7287e0d293ad1f8e498b0cda8e9e029baa778aa0f63af808afed6c889"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.5",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.5\n\nТестовая версия, versionCode 21. Устанавливайте подписанный APK из релиза поверх beta.4, без удаления приложения. Сделайте резервную копию. **Перед использованием выполнения, переноса и разрешения конфликтов обновите PocketHub до 0.50.0-beta.5 и AppShelf до 2.34.1-beta.6 на всех устройствах.** Прежние версии не понимают дополнительные поля действий: Android beta.4 отклонит обмен, Windows beta.4 пропустит такие действия с предупреждением.\n\n- Действия отдельных срабатываний (откладывание, перенос, выполнение, пропуск, возврат) переносятся между PocketHub и AppShelf. Повторное срабатывание завтра сохраняет исходное время серии.\n- Каждое действие хранит ревизию-основу и время автора. Обмен отличает последовательные изменения от независимых: ответ на известное действие применяется, а две ветки от одной основы или равные счётчики разных устройств дают конфликт, даже если счётчик одной стороны больше. Время устройства не разрешает конфликты.\n- Если одно срабатывание изменили по-разному на двух или трёх устройствах, оба варианта сохраняются. В настройках синхронизации появляется тихий счётчик «Конфликты действий» и кнопка «Разрешить конфликты».\n- Если конфликтов несколько, можно выбрать любой из списка. «Решить позже» оставляет его в списке и позволяет перейти к остальным.\n- Исправлено повторное появление конфликта удаления при одновременной правке на другом устройстве. При смене расписания сохраняется независимая правка названия. Перед применением решения приложение сверяет обе версии с открытой карточкой.\n- В карточке показаны название напоминания, исходное время, оба действия, время их изменения, другое устройство и время обнаружения конфликта. «Оставить мой вариант» отправляет ваше действие другим устройствам. «Принять облачный вариант» применяет действие из облака.\n- Если новое расписание затронет незавершённые срабатывания, можно сохранить своё расписание или принять облачное. При принятии облачного расписания отменяются незавершённые срабатывания вне него. Закрытая история сохраняется.\n- Если запись изменилась, пока окно конфликта было открыто, решение не применяется и показывается актуальный конфликт. Неразрешённый конфликт не блокирует остальные напоминания и сохраняется после перезапуска.\n- Если сети нет, местное действие и конфликт сохраняются. После подключения повторите свой выбор.\n- Для слота, которого нет в текущем расписании, местное действие теперь можно сохранить, если серия осталась с прежним расписанием; ограничение «только облачный вариант» действует лишь при удалённой серии.\n- При удалении серии на другом устройстве можно выбрать «Оставить здесь». Серия и её история останутся на телефоне. Редактирование, восстановление из резервной копии и повторное подключение к облаку не возвращают их в синхронизацию.\n- Остальное без изменений: автоматический обмен, время последнего успеха, последние ошибки, отключение без удаления напоминаний.\n\n## Проверка на телефоне\n\n1. Установите поверх beta.4. Сверьте число записей и настройки. Повторите обмен без изменений — дублей быть не должно.\n2. Отложите на ПК сегодняшнее срабатывание с 08:00 на 21:04. На телефоне выполните обмен: то же дело должно появиться на 21:04, а завтра — снова в 08:00.\n3. Отметьте выполнение на телефоне. На ПК выполните обмен и убедитесь, что дело закрыто только на сегодня.\n4. Без обмена отложите одно и то же срабатывание на двух устройствах на разное время. Повторите с другим напоминанием. После обмена откройте «Разрешить конфликты». Отложите решение по первому и откройте второй. Поочерёдно проверьте оба варианта решения и повторите обмен на третьем устройстве.\n5. Измените расписание серии на телефоне при незавершённом срабатывании на ПК. После обмена ПК должен показать конфликт серии: проверьте «Оставить местное» и «Принять облачное», закрытая история должна сохраниться.\n6. Удалите серию с историей на телефоне. На ПК выберите «Оставить здесь»: напоминание остаётся только на ПК и больше не синхронизируется. На другой серии проверьте «Принять удаление».\n7. Оставьте один конфликт неразрешённым и измените другое напоминание. Проверьте, что оно синхронизируется, а конфликт по-прежнему виден после перезапуска.\n8. В тестовом профиле оставьте удалённую серию только на телефоне и подключитесь заново к той же папке. Проверьте, что серия не блокирует подключение, история осталась на телефоне, а другие напоминания синхронизируются.\n9. Выключите сеть, попробуйте разрешить конфликт — должно появиться сообщение, действие и конфликт сохраняются. Включите сеть и повторите.\n10. Проверьте, что после разрешения конфликта повторный обмен не создаёт новых объектов и не возвращает старое действие.\n\n## Ограничения beta.5\n\n- Разрешение конфликтов требует связи с облаком: решение проверяется по актуальному состоянию и без сети не применяется.\n- Удаление серии окончательно в протоколе: «Оставить здесь» сохраняет её только на этом устройстве, другие устройства её не получат.\n- Время изменения хранится для действий. Для старых записей без времени интерфейс показывает «время не указано»; время используется только для отображения.\n- Первый обмен по-прежнему требует предварительного просмотра и резервной копии; смена папки — новое объединение.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.5.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.5/PocketHub-0.50.0-beta.5.apk",
+          "size": 10062850,
+          "digest": "sha256:26ff3d5653a6e83a895c7468843fd164845e549112cb0c24f30c5c67bbee9965"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.13",
+      "draft": false,
+      "prerelease": true,
+      "body": "Кошелёк и повторяющиеся напоминания\n\n• Поставьте звёздочку рядом с картой в «Кошельке», чтобы она была вверху списка. Внутри каждой группы карты идут по алфавиту.\n\n• При добавлении или редактировании карты можно выбрать для неё значок из изображения. На телефоне сохранится только миниатюра. Без значка видна первая буква названия.\n\n• На главной и в списке напоминаний у повторяющихся записей появился значок повтора. При выборе действия видно расписание серии. Разовые напоминания остаются без значка.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.13.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.13/PocketHub-0.50.0-beta.13.apk",
+          "size": 14171171,
+          "digest": "sha256:41d0a89358a9843ffc014e68eadb3d6a23b3cdb5c327ba501b132914176cb693"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.12",
+      "draft": false,
+      "prerelease": true,
+      "body": "Дневник тренировок: обмен с AppShelf и быстрый ввод подходов\n\n• После «+ Подход» курсор переходит в новую ячейку выбранного упражнения. Поле прокручивается выше клавиатуры.\n\n• Синхронизация дневника по умолчанию выключена. Если хотите обмениваться записями с ПК, нужна версия AppShelf с поддержкой обмена дневника. Подключите одно и то же облако на обоих устройствах и отдельно включите обмен дневника на каждом.\n\n• На телефоне откройте «Дневник» → «Облако» → «Синхронизация дневника». Проверьте количество записей и конфликтов перед объединением. В облаке будут храниться названия упражнений, даты и результаты, включая предыдущие версии.\n\n• В открытом дневнике обмен запускается при входе и после изменений. Можно нажать «Обновить» вручную. Без сети записи сохраняются на телефоне. Если одну тренировку изменили на обоих устройствах, выберите нужную версию или отложите решение.\n\nУдаления передаются между подключёнными устройствами. Отключение обмена само по себе не удаляет записи.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.12.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.12/PocketHub-0.50.0-beta.12.apk",
+          "size": 14154787,
+          "digest": "sha256:33d8c0fce417b141cced966ddbd293056dd3b12c92af68909f8c3c57089137a6"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.11",
+      "draft": false,
+      "prerelease": true,
+      "body": "Кошелёк для карт магазинов и клубов\n\nПо умолчанию модуль выключен. Откройте «Настройки» → «Кошелёк» и включите «Показывать на главной».\n\n• Нажмите «Добавить карту», отсканируйте постоянный код камерой или выберите изображение. Поддерживаются QR, EAN-13, EAN-8, UPC-A и Code 128.\n\n• Назовите карту. Откройте её на кассе, чтобы показать код без интернета. Карту можно переименовать или удалить.\n\n• Распознавание происходит на телефоне. Кошелёк не сохраняет исходное фото. Карты хранятся только в приложении на этом телефоне.\n\nОтключение модуля не стирает карты. После удаления приложения или очистки его данных их придётся добавить заново.\n\nКошелёк не предназначен для оплаты, одноразовых или меняющихся кодов.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.11.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.11/PocketHub-0.50.0-beta.11.apk",
+          "size": 14089251,
+          "digest": "sha256:205d5557d1a2716d77008402f90f4d091fabbe47568fc11aa154d0630e7e891d"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.10",
+      "draft": false,
+      "prerelease": true,
+      "body": "Дневник тренировок\n\nНовый модуль по умолчанию выключен. Чтобы добавить его на главную, откройте «Настройки» → «Дневник тренировок» и включите «Показывать на главной».\n\n• Нажмите «Записать тренировку». Введите упражнения и количество повторов в каждом подходе. Дополнительный вес указывать необязательно.\n\n• Кнопка «Названия из прошлой тренировки» переносит только названия. Готовых программ нет, результаты не засчитываются автоматически.\n\n• В один день можно сохранить несколько тренировок. В истории записи можно открыть, исправить или удалить с подтверждением.\n\nЗаписи хранятся только на этом телефоне. Отключение модуля их не стирает. Облачной синхронизации тренировок нет, в резервную копию напоминаний они не входят. При удалении приложения или очистке его данных дневник будет потерян.\n\nУстановите обновление поверх beta.9, не удаляя приложение.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.10.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.10/PocketHub-0.50.0-beta.10.apk",
+          "size": 10144770,
+          "digest": "sha256:431c6aa24342711b427832216f42530eae0e3ad92001dc992d9c0cc3c7b8a3e4"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.4",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.4\n\nТестовая версия, versionCode 20. Обновляйте поверх beta.3, без удаления приложения. Сделайте резервную копию. **До использования избранного и выполнения обновите все устройства до beta.4.** Старый клиент не понимает расширенные записи.\n\n- На главной над таймерами — «Сегодня» и «Избранные». В списке напоминаний нажмите звезду. Показываются три ближайших срабатывания, остальные раскрываются. В избранном — ближайшая запись каждой включённой серии.\n- Галочка закрывает отдельное срабатывание на сегодня, а не всю серию. Доставка и пропуск не считаются выполнением. Откладывание после наступления срока использует ваши интервалы. Действия отдельных срабатываний не переносятся в AppShelf.\n- Хронологическая сортировка по фактическому времени, с учётом переносов и пропусков. Звезда синхронизируется отдельно от расписания, включения и названия.\n- Переключатель автоматического обмена, время последнего успешного обмена и отдельные фоновые отметки, пять последних ошибок. Повтор при временном сбое и восстановление заданий после перезагрузки. Исправлен счётчик первого объединения.\n- Для смены папки отправьте оставшиеся изменения, отключите облако и заново подтвердите объединение. Локальные напоминания и файлы на сервере сохраняются.\n\n## Проверка на телефоне\n\n1. Установите поверх beta.3. Сверьте число записей и настройки. Проверьте избранное на двух устройствах и повторный обмен без изменений.\n2. Заранее загрузите одно напоминание на телефон. Заблокируйте его. Только затем создайте на ПК второе напоминание со сроком через 30 минут. Убедитесь в отправке с ПК. Не открывайте PocketHub до обоих сроков.\n3. Сопоставьте время уведомлений, отправки и последнего фонового успеха. Время фонового старта без успеха само по себе не подтверждает доставку. Android может отложить проверку; несколько минут до срока не гарантируют получения новой записи.\n4. На тестовой серии проверьте выполнение, повторное срабатывание завтра, откладывание, смену дня и сохранность звезды. Проверяйте смену подключения только в отдельном тестовом профиле.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.4.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.4/PocketHub-0.50.0-beta.4.apk",
+          "size": 9997314,
+          "digest": "sha256:090aa4f066bfdadac8ccfec3e59d00244c46c25ec488403293ebead4194fdf82"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.3",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.3\n\nТестовая версия, versionCode 19. Установка поверх 0.50.0-beta.2 без удаления данных.\n\n- Автоматическая отправка после локального изменения; проверка в открытом приложении раз в минуту и фоновая задача раз в 15 минут при наличии сети. Android может откладывать фоновый запуск.\n- Mail.ru Облако, Nextcloud и произвольный WebDAV; Яндекс Диск сохраняется.\n- Название, расписание и явное включение объединяются независимо, конфликт одного поля разрешается логической ревизией, удаление всегда побеждает.\n- Обновите оба приложения до beta.3 перед обменом. Старые данные не переписываются; клиенты beta.2 не понимают новые ревизии полей.\n\n## Ручная приёмка\n\n1. Обновить оба приложения без удаления и убедиться в сохранности настроек и напоминаний.\n2. В отдельном тестовом пространстве проверить автоматическую отправку, получение и ручной обмен.\n3. Без сети одновременно изменить название и расписание на разных устройствах; после восстановления сети проверить объединение; затем проверить выключение и повторное включение.\n4. Повторить обмен без изменений: не должно быть дублей и новых записей.\n5. Проверить исключения и историю AppShelf; рабочий профиль не использовать для экспериментов.\n\nPlay Protect, реальные личные облачные аккаунты и локальный Obsidian не проверялись.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.3.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.3/PocketHub-0.50.0-beta.3.apk",
+          "size": 9964546,
+          "digest": "sha256:edea379ac7ef91c92a4c6bf367de752271735fd49300007654c254ce9615ded4"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.2\n\n- OAuth-токен Яндекс Диска больше не отправляется на download-ссылку; подписанная ссылка уже авторизована.\n- Учётные данные сохраняются только после успешного preview первого обмена или успешной синхронизации. Неудачная проверка не оставляет пароль в настройках.\n- Поле пароля использует password-клавиатуру; пароль не выводится в интерфейсе и не попадает в логи.\n- Debug-сборка доверяет тестовому CA только через `debug-overrides`; release-сборка сохраняет системные trust anchors.\n- CI дополнительно проверяет разрешённые Gradle-зависимости через OSV; неразрешённые зависимости, неполный граф и пустой ответ OSV считаются ошибкой, известных уязвимостей не найдено.\n- Добавлен UI-тест панели синхронизации; прогон включает 273 unit-теста и 33 Compose UI-теста.\n- UI-тесты панели синхронизации проверяют неудачную авторизацию без сохранения настроек, отмену preview без объединения и восстановление после сетевого сбоя вслед за подтверждением первого объединения.\n- Неопубликованный релизный кандидат проверяется сборкой `assembleRelease`: package `dev.mishakov.pockethub.release`, versionCode 18, versionName `0.50.0-beta.2`, отсутствие debug-only `networkSecurityConfig` и SHA-256. APK остаётся unsigned до шага публикации.\n- Исправлены локальные исключения AppShelf и стандартный WebDAV `propstat/status` на стороне Windows; формат обмена не менялся.\n\n## Установка\n\nУстановите PocketHub-0.50.0-beta.2.apk поверх 0.50.0-beta.1 (без удаления приложения) или включите бета-канал. versionCode увеличивается с 17 до 18.\n\n## Ручная приёмка\n\n- [ ] Обновление с 0.50.0-beta.1: напоминания и настройки сохраняются.\n- [ ] Первый обмен с локальным WebDAV или тестовой папкой: preview, подтверждение, отсутствие дублей.\n- [ ] Неверный пароль: настройки не сохраняются, повторный ввод не требует очистки профиля.\n- [ ] Успешный обмен: пароль сохраняется, повторный запуск использует его без повторного ввода.\n- [ ] Проверить, что в логах нет пароля, токена и тел объектов.\n- [ ] Выключение и удаление напоминаний синхронизируются без путаницы.\n- [ ] Физическое устройство: установить debug APK, `adb reverse`, тестовый CA, выполнить обмен и сохранить фильтрованный лог.\n- [ ] Play Protect: не отключать; при блокировке зафиксировать экран и лог установки на образе/устройстве с Google Play.\n\n## Ограничения\n\n- OAuth/PKCE и шифрование облачного содержимого не входят в эту бету.\n- Действия отдельных срабатываний на Windows по-прежнему не переносятся.\n- Смена облачного пространства без отдельного протокола миграции не поддерживается.\n- Live-проверка Mail.ru, Nextcloud и Яндекс Диска остаётся ручной.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.2/PocketHub-0.50.0-beta.2.apk",
+          "size": 9948162,
+          "digest": "sha256:42daf85e671a31a422ff1f597a3378909f6ba589348f5e377ada1580994d545a"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.50.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.50.0-beta.1\n\n- Личная облачная синхронизация напоминаний с AppShelf через папку WebDAV (Mail.ru Облако, Nextcloud, другой WebDAV) или Яндекс Диск.\n- Перед первым обменом показывается предварительный просмотр: сколько записей добавится на телефоне, сколько уйдёт в облако и есть ли конфликты. Без подтверждения данные не меняются.\n- Пароль приложения или OAuth-токен хранится в Android Keystore и не попадает в экспорт, логи и сообщения об ошибках.\n- Синхронизируются серии напоминаний, их расписание, явное включение/выключение и удаление. Выключенное напоминание остаётся в списке и не удаляется.\n- Повторный обмен без изменений не создаёт дублей. Потеря соединения оставляет неотправленные изменения и повторяется ограниченно.\n- Состояния отдельного срабатывания (отложить, перенести, пропустить), выполнение и история остаются на устройстве. Windows их пока не переносит в свою модель.\n- Синхронизация выполняется вручную и при возврате в приложение с ограничением по частоте; локальная работа без облака сохраняется.\n\n## Установка\n\nУстановите PocketHub-0.50.0-beta.1.apk поверх 0.30.0-beta.1 (без удаления приложения) или включите бета-канал в настройках обновлений. Пакет и подпись сохраняются; versionCode увеличивается с 16 до 17.\n\n## Ручная приёмка\n\nПредусловия: отдельная тестовая папка в облаке, синтетические напоминания, резервная копия AppShelf. Не подключайте реальные пользовательские данные до завершения проверки.\n\n- [ ] Обновление с 0.30.0-beta.1: напоминания, пресеты, параметры таймеров и настройки сохраняются.\n- [ ] Первый обмен с пустым облаком: preview, явное подтверждение, записи загружаются без потерь.\n- [ ] Первый обмен с непустым облаком и непустым AppShelf: объединение без удаления и без дублей.\n- [ ] Отмена preview: локальные данные и облако не изменяются.\n- [ ] Создание и переименование на телефоне и на ПК; повторный обмен переносит изменения в обе стороны.\n- [ ] Выключение напоминания на телефоне и на ПК: второе устройство показывает его выключенным, запись не удалена, уведомлений нет.\n- [ ] Удаление напоминания на одном устройстве: второе удаляет его после обмена.\n- [ ] Повторный обмен без изменений: новых объектов и дублей нет.\n- [ ] Отключение сети во время обмена и повтор: локальные данные сохранены, частичных изменений нет.\n- [ ] Перезапуск приложения и повторный обмен: состояние подключения и данные сохраняются.\n- [ ] Проверить, что действия отдельного срабатывания не появляются на ПК и не теряют локальное состояние на телефоне.\n\n## Ограничения\n\n- Яндекс Диск использует ручной OAuth-токен; пользовательский вход через OAuth/PKCE ещё не реализован.\n- Смена облачного пространства при заполненном журнале пока не поддерживается.\n- Автоматическая синхронизация не является фоновым сервисом и зависит от запуска приложения.\n- Live-проверка Mail.ru, Nextcloud и Яндекс Диска выполняется пользователем отдельно.\n\n[Технические правила](SYNC-DESIGN.md).\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.50.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.50.0-beta.1/PocketHub-0.50.0-beta.1.apk",
+          "size": 9948162,
+          "digest": "sha256:cda9a6e463b3fd95fd3c198bc29646e69baa86a6475e1736fb8716a71556cf98"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.30.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.30.0-beta.1\n\n- Отложить, перенести или пропустить отдельное срабатывание серии, либо пропустить оставшиеся срабатывания сегодня. Расписание серии сохраняется.\n- Интервалы откладывания настраиваются в «Настройки → Напоминания»; по умолчанию 5/10/15/30/60 минут.\n- Действия доступны в уведомлении и карточке активного напоминания. Совпадающие срабатывания одной серии объединяются.\n- Карточка напоминания при свайпе влево сохраняет высоту и ширину содержимого; справа открываются редактирование и удаление.\n- Миграция базы 6→7 и совместимость старых резервных копий. Журнал синхронизации поддерживает отдельные срабатывания, облачный транспорт пока не подключён.\n\n## Установка\n\nУстановите PocketHub-0.30.0-beta.1.apk поверх 0.20.0-beta.1 (без удаления приложения) или включите бета-канал в настройках обновлений. Пакет и подпись сохраняются; versionCode увеличивается с 15 до 16.\n\n## Ручная приёмка\n\n- [ ] Обновление: существующие напоминания, пресеты, параметры таймеров и настройки сохраняются.\n- [ ] Свайп: длинное название и тихие часы не переносятся заново, соседняя карточка не прыгает; обратный свайп, редактирование, отмена удаления и прокрутка работают.\n- [ ] Отложить на стандартный и пользовательский интервал; проверить границы 30 минут перед следующим срабатыванием и концом дня, а также выход из тихих часов.\n- [ ] Перенести одно срабатывание на выбранные дату и время; исходный повтор не меняется.\n- [ ] Пропустить одно срабатывание и остаток текущего дня; следующее по расписанию остаётся.\n- [ ] Проверить действия из уведомления, объединение совпадающих срабатываний, одноразовое напоминание и изменение расписания.\n- [ ] Ручной экспорт и импорт старой резервной копии на тестовом устройстве, без потери расписаний.\n\n[Технические правила](reminder-occurrences.md).\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.30.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.30.0-beta.1/PocketHub-0.30.0-beta.1.apk",
+          "size": 9415499,
+          "digest": "sha256:7f714d558b1f2afa6a90b889c5eeb87b6b24def92f31814627785d2dc932a388"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.20.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.20.0-beta.1\n\n- Напоминания можно повторять по будням (понедельник–пятница), выходным (суббота и воскресенье) или выбранным дням недели. Праздничные переносы рабочих дней не учитываются.\n- Для повтора «Каждые N часов» можно задать тихие часы внутри суток или через полночь. Они исключают отдельные срабатывания, сохраняя исходный интервал.\n- Уже доставленное одноразовое напоминание можно вручную выключить. Переименование не приводит к повторной доставке.\n- Ручной экспорт и импорт сохраняют новые расписания. Облачный обмен пока не подключён.\n\n## Установка поверх 0.12.0-beta.4\n\nПосле публикации на `0.12.0-beta.4` откройте «Настройки → Обновления», включите получение бета-версий и проверьте обновления. Скачайте `0.20.0-beta.1` и подтвердите установку системным установщиком. Можно также установить официальный `PocketHub-0.20.0-beta.1.apk` поверх прежней беты. Не удаляйте установленное приложение: пакет `dev.mishakov.pockethub.release` и подпись сохраняются, `versionCode` меняется с `14` на `15`.\n\n## Ручная приёмка\n\nДля проверок доставки разрешите уведомления и точные напоминания. Для экспериментов с системным временем и восстановления копий используйте отдельное тестовое устройство или профиль.\n\n- [ ] **Обновление и миграция.** На `0.12.0-beta.4` создайте разовое и повторяющееся напоминания, пресет Табаты, измените настройки Помодоро и сделайте экспорт. Встроенное обновление с выключенным бета-каналом не должно предлагать `0.20.0-beta.1`; с включённым — должно. После установки поверх прежней версии проверьте номер версии, сохранность данных и прежнее расписание старых напоминаний. Это переход базы SQLite с версии 3 на 6.\n- [ ] **Будни и выходные.** Создайте «По будням» с датой начала в субботу и «По выходным» с датой начала в пятницу. Список должен показать ближайшие понедельник и субботу соответственно, сохранив исходное время. Проверьте переход с воскресенья на следующую неделю.\n- [ ] **Выбранные дни.** Попробуйте сохранить без выбранных дней: редактор должен попросить выбрать хотя бы один. Оставьте только среду при дате начала в четверг: ближайшее срабатывание должно попасть на следующую среду. Откройте редактор повторно, измените набор дней и проверьте новое время в списке. При выходе с несохранённым набором должно появиться подтверждение.\n- [ ] **Границы тихих часов.** Для повтора каждые 2 часа с исходным временем 08:00 задайте тихий интервал 10:00–14:00: 10:00 и 12:00 исключаются, 14:00 и 16:00 остаются в расписании. Для повтора каждые 5 часов с исходным временем 17:00 и интервалом 22:00–08:00 исключаются 22:00 и 03:00, а 08:00 и 13:00 следующего дня остаются. Проверьте время в списке и фактическую доставку на границе. После отключения тихих часов и сохранения снова действует исходный интервал без исключений.\n- [ ] **Валидация и видимость настроек.** Одинаковые начало и конец тихих часов сохранять нельзя. Повтор каждые 24 часа в 23:00 с тихими часами 22:00–08:00 целиком блокируется и тоже не должен сохраняться. Выбор дней показывается только для выбранных дней, тихие часы — только для почасового повтора.\n- [ ] **Доставка после паузы и смены времени.** Пропустите несколько сроков, затем возобновите работу приложения: из пропущенных должен доставиться только последний разрешённый и ещё не обработанный срок. Сам исключённый срок доставки не образует; позднее уведомление за более ранний разрешённый срок допустимо. Перезапустите приложение, смените часовой пояс и проверьте ближайшее местное время и отсутствие повторной доставки. Отдельно запишите результат после сна/Doze и перезагрузки устройства.\n- [ ] **Перевод часов.** На тестовом устройстве с часовым поясом `America/New_York` проверьте весенний переход: почасовой срок 02:30, смещённый на 03:30, исключается при тихих часах 03:00–04:00. Осенью при двукратном наступлении 01:30 воскресное напоминание должно прийти один раз, в первый 01:30.\n- [ ] **Изменение после доставки.** Дождитесь разового уведомления, переименуйте запись и убедитесь, что оно не пришло повторно. Выключите напоминание вручную и проверьте сохранение переключателя после повторного открытия. Повторное включение без изменения даты не воспроизводит уведомление; новая будущая дата даёт новое срабатывание.\n- [ ] **Резервная копия.** Экспортируйте будни, выходные, выбранные дни и почасовое напоминание с тихими часами. На чистом тестовом профиле после импорта сверьте правила, границы и ближайшие даты. Отдельно проверьте импорт старой копии `0.12.0-beta.4`: прежние повторы и настройки таймеров сохраняются. Используйте отдельный чистый профиль для каждой копии.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.20.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.20.0-beta.1/PocketHub-0.20.0-beta.1.apk",
+          "size": 9333579,
+          "digest": "sha256:57a9fb7a9c72f2cbfe101a9867485980e5eff1c840acc1764c6361534d4ea36d"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.12.0-beta.4",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.12.0-beta.4\n\n- Симметричные вертикальные отступы кольца в альбомной ориентации.\n- Старт на ширину настроек; пауза и продолжение занимают оставшуюся ширину рядом со сбросом прежнего размера.\n- Отступ между управлением и настройками 12 dp.\n- Помодоро и Табата; портретная компоновка сохранена. Синхронизация не входит в релиз.\n\n## Ручная приёмка\n\n- Обновиться с beta.3 через встроенное обновление без удаления приложения; проверить напоминания, пресеты и настройки.\n- Для обоих таймеров проверить кольцо и границы кнопок в альбомной ориентации до запуска, во время работы, на паузе и после сброса.\n- Проверить раскрытие настроек, длинные названия упражнений, поворот экрана и сохранение портретной компоновки.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.12.0-beta.4.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.12.0-beta.4/PocketHub-0.12.0-beta.4.apk",
+          "size": 9300811,
+          "digest": "sha256:022baed9ce0ec353eeda49e3439f7540e6eae030db1e6018019821238ec7fcb2"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.12.0-beta.3",
+      "draft": false,
+      "prerelease": true,
+      "body": "# PocketHub 0.12.0-beta.3\n\n- Единая альбомная компоновка Помодоро и Табаты независимо от состояния: кольцо слева, управление и настройки справа.\n- Вкладки доступны во всех состояниях. Вертикальная компоновка не изменена.\n- Синхронизация не входит в релиз.\n\n## Ручная приёмка\n\n- В beta.2 включить получение бета-версий, проверить обновления, скачать beta.3 и подтвердить системную установку без удаления приложения.\n- Проверить версию, сохранность напоминаний, пресетов и настроек.\n- Для обоих таймеров проверить альбомную ориентацию до запуска, во время работы и отдыха, на паузе, после завершения и сброса. Кольцо не касается кнопок; вкладки и настройки доступны.\n- Проверить поворот экрана в обоих направлениях без сброса таймера или повторного звука.\n- Проверить длинные названия упражнений Табаты во всех трёх размерах.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.12.0-beta.3.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.12.0-beta.3/PocketHub-0.12.0-beta.3.apk",
+          "size": 9300811,
+          "digest": "sha256:9d147d4fe3a7fe735f5232d13d582a404c3ac51a1b3ce61203f4fb1b1be724be"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.12.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 0.12.0-beta.2\n\n- **Обновления:** в настройках отображаются текущая версия, доступное обновление и его описание. Проверка при запуске включена, получение бета-версий по умолчанию выключено. Загрузку APK и установку нужно подтвердить отдельно.\n- **Табата:** в альбомной ориентации во время тренировки и паузы отображается спортивный экран; три размера названий упражнений сохранены.\n- **Звук таймеров:** можно выбрать канал «Будильник» (по умолчанию) или «Мультимедиа». Выбор действует и в фоне.\n\n### Установка\n\nСкачайте `PocketHub-0.12.0-beta.2.apk`. Если установлена beta.1, откройте APK и подтвердите обновление поверх неё, без удаления приложения. Встроенная проверка обновлений появляется начиная с beta.2. Перед обновлением можно сохранить копию через «Настройки → Перенос данных». Если установлена `0.11.0-dev`, применяйте отдельную [инструкцию переноса](https://github.com/mishakov1c/PocketHub/blob/v0.12.0-beta.1/docs/transfer-from-0.11.md).\n\n### Чек-лист ручной приёмки\n\n1. Обновите beta.1 до beta.2 и убедитесь, что напоминания, пресеты и настройки остались на месте. Сделайте ручной экспорт; импорт проверьте на отдельном тестовом профиле.\n2. В «Настройках → Обновления» проверьте версию, значения переключателей по умолчанию и ручную проверку с сетью и без неё. При отсутствии сети запуск проходит без уведомлений об ошибке; ранее полученный каталог явно обозначается как кеш.\n3. Когда появится более новая бета, выключите и включите получение бета-версий. Обновление должно предлагаться только после включения. Проверьте отмену и повторную загрузку, поворот и сворачивание при загрузке, разрешение установки для PocketHub и подтверждение в системном установщике.\n4. На телефоне и планшете запустите Табату с длинными названиями. Проверьте три размера, поворот во время работы и на паузе, отсутствие перекрытий и возврат вкладок после сброса и завершения.\n5. На обоих каналах проверьте слышимость сигналов Помодоро и Табаты при включённом и выключенном экране. Убедитесь, что меняется зависимость от соответствующей системной громкости, а вибрация и уведомления продолжают работать.\n\nСинхронизация выйдет отдельно. Ограничения фоновой доставки напоминаний на HyperOS (PH-001) остаются предметом отдельной приёмки.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.12.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.12.0-beta.2/PocketHub-0.12.0-beta.2.apk",
+          "size": 9300811,
+          "digest": "sha256:3a3a1851f16e261e468ee4644a9136aeaa25029a110c7e2a9f167d2a05e8e8df"
+        }
+      ]
+    },
+    {
+      "tag_name": "v0.12.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "## ╨з╤В╨╛ ╨╕╨╖╨╝╨╡╨╜╨╕╨╗╨╛╤Б╤М\n\n- ╨Т ╨в╨░╨▒╨░╤В╨╡ ╨╝╨╛╨╢╨╜╨╛ ╨▓╤Л╨▒╤А╨░╤В╤М ╨╛╨▒╤Л╤З╨╜╤Л╨╣, ╨║╤А╤Г╨┐╨╜╤Л╨╣ (+25%) ╨╕╨╗╨╕ ╨╝╨░╨║╤Б╨╕╨╝╨░╨╗╤М╨╜╤Л╨╣ (+50%) ╤А╨░╨╖╨╝╨╡╤А ╨╜╨░╨╖╨▓╨░╨╜╨╕╨╣ ╤Г╨┐╤А╨░╨╢╨╜╨╡╨╜╨╕╨╣. ╨Ф╨╗╨╕╨╜╨╜╤Л╨╡ ╨╜╨░╨╖╨▓╨░╨╜╨╕╤П ╨┐╨╛╨╝╨╡╤Й╨░╤О╤В╤Б╤П ╨▓ ╨┤╨▓╨╡ ╤Б╤В╤А╨╛╨║╨╕ ╤Б ╨░╨┤╨░╨┐╤В╨╕╨▓╨╜╤Л╨╝ ╤А╨░╨╖╨╝╨╡╤А╨╛╨╝.\n- ┬л╨Я╨╛╨▓╤В╨╛╤А╨╕╤В╤М ╨┐╨╛╤Б╨╗╨╡╨┤╨╛╨▓╨░╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М┬╗ ╨╖╨░╨┐╨╛╨╗╨╜╤П╨╡╤В ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╜╤Л╨╡ ╨╜╨░╨╖╨▓╨░╨╜╨╕╤П ╤Г╨┐╤А╨░╨╢╨╜╨╡╨╜╨╕╤П╨╝╨╕ ╨╕╨╖ ╨╕╤Б╤Е╨╛╨┤╨╜╨╛╨│╨╛ ╤Б╨┐╨╕╤Б╨║╨░. ╨Ч╨░╨┐╨╛╨╗╨╜╨╡╨╜╨╜╤Л╨╡ ╤А╨░╤Г╨╜╨┤╤Л ╤Б╨╛╤Е╤А╨░╨╜╤П╤О╤В╤Б╤П.\n- ╨Т ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨░╤Е ╨┐╨╛╤П╨▓╨╕╨╗╤Б╤П ╨┐╨╡╤А╨╡╨╜╨╛╤Б ╨┤╨░╨╜╨╜╤Л╤Е ╤З╨╡╤А╨╡╨╖ ╨╗╨╛╨║╨░╨╗╤М╨╜╤Л╨╣ ╤Д╨░╨╣╨╗.\n\n## ╨Я╨╡╤А╨╡╤Е╨╛╨┤ ╤Б 0.11.0-dev\n\n╨г ╨▒╨╡╤В╨░-╨▓╨╡╤А╤Б╨╕╨╕ ╨╛╤В╨┤╨╡╨╗╤М╨╜╤Л╨╣ ╨┐╨░╨║╨╡╤В `dev.mishakov.pockethub.release` ╨╕ ╨┐╨╛╤Б╤В╨╛╤П╨╜╨╜╨░╤П ╨┐╨╛╨┤╨┐╨╕╤Б╤М. ╨г╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╨╡ APK ╤А╤П╨┤╨╛╨╝ ╤Б╨╛ ╤Б╤В╨░╤А╨╛╨╣ ╨▓╨╡╤А╤Б╨╕╨╡╨╣. ╨Ф╨╗╤П ╨┐╨╡╤А╨╡╨╜╨╛╤Б╨░ ╨▓╤Л╨┐╨╛╨╗╨╜╨╕╤В╨╡ [╨╕╨╜╤Б╤В╤А╤Г╨║╤Ж╨╕╤О](https://github.com/mishakov1c/PocketHub/blob/v0.12.0-beta.1/docs/transfer-from-0.11.md). ╨Ю╤Б╤В╨░╨▓╤М╤В╨╡ dev-╨▓╨╡╤А╤Б╨╕╤О ╤Г╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╜╨╛╨╣, ╨┐╨╛╨║╨░ ╤Б╨▓╨╡╤А╤П╨╡╤В╨╡ ╨┤╨░╨╜╨╜╤Л╨╡ ╨╕ ╨┐╤А╨╛╨▓╨╡╤А╤П╨╡╤В╨╡ ╤Г╨▓╨╡╨┤╨╛╨╝╨╗╨╡╨╜╨╕╤П.\n",
+      "assets": [
+        {
+          "name": "PocketHub-0.12.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v0.12.0-beta.1/PocketHub-0.12.0-beta.1.apk",
+          "size": 9247507,
+          "digest": "sha256:db902b2e2bf7cd99dad4fed66d1198959c8017c42e07892437450abf8070edb9"
+        }
+      ]
+    }
+  ]
+}
