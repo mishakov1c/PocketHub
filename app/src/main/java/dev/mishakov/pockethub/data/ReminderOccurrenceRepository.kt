@@ -83,6 +83,7 @@ class ReminderOccurrenceRepository private constructor(
         else ReminderDates.parseStorage(expectedEffective) ?: return null
         val parsed = parsedSlots(slots) ?: return null
         val result = mutableListOf<ResolvedTarget>()
+        val today = now().toLocalDate()
         for (slot in parsed) {
             val occurrenceId = ReminderOccurrenceIdentity.id(series.id, slot)
             val row = occurrences.getById(occurrenceId)
@@ -94,6 +95,10 @@ class ReminderOccurrenceRepository private constructor(
             } else {
                 if (expected != null && expected != slot) return null
                 if (!series.isScheduledSlot(slot)) return null
+                // An absent older slot may already have been compacted.
+                if (series.repeat != "once" && slot.toLocalDate() < today &&
+                    occurrences.closedThrough(series.id, ReminderDates.formatStorage(slot), today.toString())
+                ) return null
             }
             result += ResolvedTarget(slot, row)
         }
@@ -103,28 +108,12 @@ class ReminderOccurrenceRepository private constructor(
     private suspend fun persist(
         rows: List<ReminderOccurrenceEntity>,
         closeOnce: Pair<String, String>? = null,
-        reopenOnce: String? = null,
-        explicitTimingEdit: Boolean = false
+        reopenOnce: String? = null
     ) {
         if (rows.isEmpty() && closeOnce == null && reopenOnce == null) return
         val db = database
         val journal = journal
         val changed = ReminderDates.formatStorage(now().toLocalDateTime())
-        suspend fun auditFor(row: ReminderOccurrenceEntity): String? {
-            val previous = occurrences.getById(row.id)
-            if (explicitTimingEdit) return OccurrenceTimingAudit.append(row, previous, changed)
-            val audit = previous?.let(OccurrenceTimingAudit::read)
-            // Neither closing nor reopening a slot is an explicit move.
-            val retained = when (row.stateValue()) {
-                OccurrenceState.SKIPPED -> audit ?: OccurrenceTimingAudit(
-                    emptyList(), earlierUnknown = previous != null, observed = previous?.effectiveLocal ?: row.originalSlot
-                )
-                OccurrenceState.COMPLETED -> audit
-                OccurrenceState.MOVED -> audit?.copy(reopened = true)
-                else -> null
-            }
-            return retained?.encodeLocal()?.takeIf { OccurrenceTimingAudit.read(row.copy(localAudit = it)) != null }
-        }
         if (db != null && journal != null) {
             db.withTransaction {
                 val localOnly = mutableMapOf<String, Boolean>()
@@ -137,7 +126,7 @@ class ReminderOccurrenceRepository private constructor(
                         baseCounter = base?.counter,
                         baseDevice = base?.deviceId,
                         changedLocal = changed,
-                        localAudit = auditFor(row)
+                        localAudit = null
                     )
                     // A series kept only on this device must not enqueue actions.
                     if (localOnly[row.seriesId] == true) {
@@ -156,7 +145,7 @@ class ReminderOccurrenceRepository private constructor(
             rows.forEach { row ->
                 occurrences.save(row.copy(
                     changedLocal = changed,
-                    localAudit = auditFor(row)
+                    localAudit = null
                 ))
             }
             closeOnce?.let { (id, slot) -> reminders.closeOnce(id, slot) }
@@ -167,7 +156,7 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun pending(seriesId: String): List<ReminderOccurrenceEntity> =
         ReminderRepository.mutationLock.withLock { occurrences.getForSeries(seriesId) }
 
-    fun observeAll() = occurrences.observeAll()
+    fun observeCurrent() = occurrences.observeCurrent(now().toLocalDate().toString())
 
     /** Allowed configured intervals, ordered and filtered by the fixed contract. */
     suspend fun allowedSnoozeMinutes(
@@ -257,7 +246,7 @@ class ReminderOccurrenceRepository private constructor(
                 )
             }
         }
-        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" }, explicitTimingEdit = true)
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
         OccurrenceActionResult.Applied
     }
 
@@ -293,30 +282,9 @@ class ReminderOccurrenceRepository private constructor(
                 )
             }
         }
-        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" }, explicitTimingEdit = true)
+        persist(rows, reopenOnce = series.id.takeIf { series.repeat == "once" })
         OccurrenceActionResult.Applied
     }
-
-    /** Reopen exactly the closed slot shown to the user, never the entire series. */
-    suspend fun restore(expected: ReminderOccurrenceEntity): OccurrenceActionResult =
-        ReminderRepository.mutationLock.withLock {
-            val series = reminders.getById(expected.seriesId)
-                ?: return@withLock OccurrenceActionResult.stale()
-            val slot = expected.originalDateTime() ?: return@withLock OccurrenceActionResult.stale()
-            val time = now().toLocalDateTime()
-            val due = expected.knownDueTime() ?: return@withLock OccurrenceActionResult.stale()
-            if (occurrences.getById(expected.id) != expected || expected.occurrenceIssue() != null ||
-                expected.stateValue()?.isDeliverable != false || !series.explicitlyActive ||
-                !series.isScheduledSlot(slot) || due.toLocalDate() != time.toLocalDate()
-            ) return@withLock OccurrenceActionResult.stale()
-            val reopened = expected.copy(
-                state = OccurrenceState.MOVED.key,
-                effectiveLocal = ReminderDates.formatStorage(due),
-                deliveredLocal = if (due > time) null else ReminderDates.formatStorage(due)
-            )
-            persist(listOf(reopened), reopenOnce = series.id.takeIf { series.repeat == "once" })
-            OccurrenceActionResult.Applied
-        }
 
     suspend fun complete(
         seriesId: String,

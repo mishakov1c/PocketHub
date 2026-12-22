@@ -50,7 +50,7 @@ internal class ReminderCloudSync(
             withContext(NonCancellable) {
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
-                    if (dao.pending(1).isNotEmpty()) return@withTransaction false
+                    if (dao.pending(1).isNotEmpty() || SnapshotSession.unfinished(dao,expected)) return@withTransaction false
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()
@@ -94,13 +94,27 @@ internal class ReminderCloudSync(
         "Cloud synchronization is not configured"
     }
 
+    suspend fun requiresMigration(config: SyncConfig): Boolean {
+        val space = connectionId() ?: return false
+        val store = storeFactory(config)
+        return (store is WebDavObjectStore || store is YandexDiskObjectStore) &&
+            !SnapshotSession.initialized(database.syncDao(), space) && !SnapshotSession.prepared(database.syncDao(), space)
+    }
+
     private fun session(
         config: SyncConfig,
         beforeInventory: () -> Unit = {},
-        validateCredentials: () -> Unit = {}
-    ): BoundReminderSyncSession =
-        BoundReminderSyncSession(database, storeFactory(config), beforeInventory, validateCredentials,
-            java.io.File(context.noBackupFilesDir, "reminder-cache-v1"), ::afterRemoteCommit)
+        validateCredentials: () -> Unit = {},
+        migrate: Boolean = false
+    ): BoundReminderSyncSession {
+        val root = storeFactory(config)
+        val snapshots = if (root is WebDavObjectStore || root is YandexDiskObjectStore)
+            SnapshotSession(database, root, dev.mishakov.pockethub.sync.transport.snapshotDirectory(config),
+                java.io.File(context.noBackupFilesDir, "reminder-cache-v2"), migrate, validateCredentials)
+        else null
+        return BoundReminderSyncSession(database, root, beforeInventory, validateCredentials,
+            java.io.File(context.noBackupFilesDir, "reminder-cache-v1"), snapshots, ::afterRemoteCommit)
+    }
 
     /** Validates provider/URL/credentials without persisting them. */
     fun validate(config: SyncConfig) {
@@ -136,6 +150,7 @@ internal class ReminderCloudSync(
             try {
                 SyncHealth.exchange(context, "first", database) {
                     protectActions()
+                    if (active.usesSnapshots) protectBeforeMigration(context, database)
                     active.confirmFirstSync(preview)
                 }
             } finally {
@@ -145,9 +160,10 @@ internal class ReminderCloudSync(
 
     suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
 
-    suspend fun synchronize(config: SyncConfig, retries: Int = 3, rememberBinding: Boolean = false): SyncPassResult =
+    suspend fun synchronize(config: SyncConfig, retries: Int = 3, rememberBinding: Boolean = false,
+        migrate: Boolean = false): SyncPassResult =
         SyncHealth.exchange(context, "manual", database) {
-            val result = exchange(config, retries)
+            val result = exchange(config, retries, migrate = migrate)
             if (rememberBinding) configSource.save(config)
             result
         }
@@ -273,9 +289,11 @@ internal class ReminderCloudSync(
         }
     }
 
-    private suspend fun exchange(config: SyncConfig, retries: Int, beforeInventory: () -> Unit = {}): SyncPassResult {
+    private suspend fun exchange(config: SyncConfig, retries: Int, beforeInventory: () -> Unit = {},
+        migrate: Boolean = false): SyncPassResult {
         require(database.syncDao().connection() != null) { "Confirm first sync before exchange" }
-        val active = session(config, beforeInventory)
+        val active = session(config, beforeInventory, migrate = migrate)
+        if (migrate && active.usesSnapshots) protectBeforeMigration(context, database)
         protectActions()
         var attempt = 0
         while (true) {

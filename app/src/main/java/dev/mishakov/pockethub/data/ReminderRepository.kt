@@ -1,9 +1,13 @@
 package dev.mishakov.pockethub.data
 
+import androidx.room.withTransaction
+import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.sync.SyncDao
 import dev.mishakov.pockethub.sync.SyncJournal
 import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.sync.ReminderSyncCollections
+import java.security.MessageDigest
+import java.time.LocalDateTime
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -11,11 +15,12 @@ class ReminderRepository private constructor(
     val dao: ReminderDao,
     private val journal: SyncJournal?,
     private val occurrences: ReminderOccurrenceDao?,
-    private val syncDao: SyncDao? = null
+    private val syncDao: SyncDao? = null,
+    private val database: ReminderDatabase? = null
 ) {
     constructor(dao: ReminderDao) : this(dao, null, null)
     constructor(database: ReminderDatabase) : this(
-        database.reminderDao(), SyncJournal(database), database.occurrenceDao(), database.syncDao()
+        database.reminderDao(), SyncJournal(database), database.occurrenceDao(), database.syncDao(), database
     )
 
     private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
@@ -72,18 +77,53 @@ class ReminderRepository private constructor(
     suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) =
         mutationLock.withLock { saveLocked(item, activeChanged) }
 
-    internal suspend fun saveEdit(item: ReminderEntity, activeChanged: Boolean) = mutationLock.withLock {
+    internal suspend fun saveEdit(
+        item: ReminderEntity,
+        activeChanged: Boolean,
+        expected: ReminderEntity? = null,
+        restart: Boolean = false
+    ) = mutationLock.withLock {
         val current = dao.getById(item.id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
-        if (activeChanged || !current.hasSameSchedule(item)) {
-            if (current.hasCompletedSlot(occurrences?.getForSeries(item.id).orEmpty())) {
-                throw ReminderChangeBlocked(COMPLETED_PROTECTION)
-            }
-            if (!current.hasSameSchedule(item) && (current.lastHandledLocal != null ||
-                occurrences?.getForSeries(item.id)?.any { it.deliveredLocal != null } == true)
-            ) throw ReminderChangeBlocked("Чтобы сохранить отметку доставки, создайте напоминание с новым расписанием.")
+        if (expected != null && (expected.title != current.title || !current.hasSameSchedule(expected) ||
+                expected.explicitlyActive != current.explicitlyActive)) {
+            throw ReminderChangeBlocked("Напоминание изменилось. Откройте редактор ещё раз.")
+        }
+        val rows = occurrences?.getForSeries(item.id).orEmpty()
+        val closed = current.hasClosedSlot(rows)
+        val scheduleChanged = !current.hasSameSchedule(item)
+        if (restart || activeChanged || scheduleChanged) {
             if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+            if (restart && !closed) throw ReminderChangeBlocked("Срабатывание изменилось. Откройте редактор ещё раз.")
+            if (closed) {
+                if (!restart || !item.active || item.dueLocal == current.dueLocal ||
+                    ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+                    throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
+                }
+                restartLocked(current, item)
+                return@withLock
+            }
         }
         saveLocked(item, activeChanged)
+    }
+
+    // Both clients derive the same successor ID when rearming the same closed
+    // one-off offline. Late notifications for the old ID cannot affect this run.
+    private suspend fun restartLocked(current: ReminderEntity, item: ReminderEntity) {
+        val db = requireNotNull(database)
+        val nextId = MessageDigest.getInstance("SHA-256")
+            .digest("restart:${current.id}".toByteArray(Charsets.UTF_8))
+            .take(16).joinToString("") { "%02x".format(it) }
+        val next = item.copy(id = nextId, active = true, explicitlyActive = true,
+            lastHandledLocal = null, favorite = current.favorite, syncLocalOnly = current.syncLocalOnly)
+        require(next.scheduleIssue() == null)
+        db.withTransaction {
+            if (dao.getById(next.id) != null ||
+                syncDao?.record(ReminderSyncCollections.REMINDERS, next.id) != null) {
+                throw ReminderChangeBlocked("Новый запуск уже существует. Обновите список.")
+            }
+            deleteLocked(current.id)
+            if (current.syncLocalOnly) dao.save(next) else saveLocked(next, activeChanged = true)
+        }
     }
 
     private suspend fun saveLocked(item: ReminderEntity, activeChanged: Boolean) {
@@ -123,8 +163,8 @@ class ReminderRepository private constructor(
 
     suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {
         val rows = occurrences?.getForSeries(id).orEmpty()
-        if (active && dao.getById(id)?.hasCompletedSlot(rows) == true) {
-            throw ReminderChangeBlocked(COMPLETED_PROTECTION)
+        if (active && dao.getById(id)?.hasClosedSlot(rows) == true) {
+            throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
         }
         if (active && syncDao?.hasReminderConflict(id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
         val hasPendingOccurrence = rows.any { it.stateValue()?.isDeliverable == true }
@@ -134,28 +174,23 @@ class ReminderRepository private constructor(
         }
     }
 
-    // The preview is advisory. Repeat these checks under the same lock used by
-    // sync, occurrence actions and the scheduler when committing the deletion.
-    internal suspend fun deletionBlockReason(id: String): String? {
-        val current = dao.getById(id) ?: return "Напоминание уже удалено."
-        if (syncDao?.hasReminderConflict(id) == true) return CONFLICT_PROTECTION
-        if (hasReminderHistory(current, occurrences?.getForSeries(id).orEmpty())) {
-            return HISTORY_PROTECTION
-        }
-        return null
-    }
-
-    internal suspend fun deleteConfirmed(id: String) = mutationLock.withLock {
-        deletionBlockReason(id)?.let { throw ReminderChangeBlocked(it) }
-        deleteLocked(id)
+    internal suspend fun deleteConfirmed(expected: ReminderEntity) = mutationLock.withLock {
+        val current = dao.getById(expected.id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
+        if (current != expected) throw ReminderChangeBlocked("Напоминание изменилось. Подтвердите удаление заново.")
+        if (syncDao?.hasReminderConflict(expected.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+        deleteLocked(expected.id)
     }
 
     suspend fun delete(id: String) = mutationLock.withLock { deleteLocked(id) }
 
     private suspend fun deleteLocked(id: String) {
-        mutate(id) {
-            deleteOccurrenceRows(id)
-            dao.delete(id)
+        suspend fun remove() {
+            mutate(id) {
+                deleteOccurrenceRows(id)
+                dao.delete(id)
+            }
         }
+        // Local-only series bypass SyncJournal, but must still delete atomically.
+        if (database != null) database.withTransaction { remove() } else remove()
     }
 }

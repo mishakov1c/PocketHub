@@ -149,14 +149,14 @@ class ReminderDeletionSafetyTest {
         connect(phone)
         complete(phone)
         val queue = phone.syncDao().pending(10)
-        ReminderRepository(deleter).deleteConfirmed(item.id)
+        ReminderRepository(deleter).deleteConfirmed(requireNotNull(deleter.reminderDao().getById(item.id)))
         assertEquals(1, session(deleter).synchronize().uploaded)
         repeat(2) {
             assertEquals(0, session(phone).synchronize().uploaded)
             assertEquals(queue, phone.syncDao().pending(10))
         }
         val view = conflict(phone)
-        assertEquals(ConflictOutcome.UNSUPPORTED, resolve(phone, false, view))
+        assertEquals(SeriesConflictCodec.DELETE, view.kind)
         assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, view))
         assertTrue(phone.reminderDao().getById(item.id)!!.syncLocalOnly)
         assertTrue(phone.syncDao().pending(10).isEmpty())
@@ -169,7 +169,7 @@ class ReminderDeletionSafetyTest {
         val source = seed()
         val phone = database()
         connect(phone)
-        ReminderRepository(phone).deleteConfirmed(item.id)
+        ReminderRepository(phone).deleteConfirmed(requireNotNull(phone.reminderDao().getById(item.id)))
         complete(source)
         session(source).synchronize()
         val queue = phone.syncDao().pending(10)
@@ -190,7 +190,7 @@ class ReminderDeletionSafetyTest {
         connect(phone)
         complete(source)
         val completed = source.syncDao().pending(10).single().toEnvelope()
-        ReminderRepository(phone).deleteConfirmed(item.id)
+        ReminderRepository(phone).deleteConfirmed(requireNotNull(phone.reminderDao().getById(item.id)))
         session(phone).synchronize()
         transport.putImmutable(completed)
         repeat(2) { assertEquals(0, session(phone).synchronize().uploaded) }
@@ -205,7 +205,7 @@ class ReminderDeletionSafetyTest {
     @Test fun restoredAlarmStaysPaused() = runBlocking {
         val source = seed()
         val backup = PocketHubBackup(app, source).export().inputStream().use { PocketHubBackup.read(it) }
-        ReminderRepository(source).deleteConfirmed(item.id)
+        ReminderRepository(source).deleteConfirmed(requireNotNull(source.reminderDao().getById(item.id)))
         session(source).synchronize()
         val filename = "test.db"
         val db = database(filename)
@@ -250,7 +250,9 @@ class ReminderDeletionSafetyTest {
         reconcile(phone)
         assertEquals(item.dueLocal, phone.reminderDao().getById(item.id)?.lastHandledLocal)
         val changed = item.copy(dueLocal = "2032-04-11T13:00:00")
-        assertTrue(runCatching { ReminderRepository(phone).saveEdit(changed, false) }.isFailure)
+        // Editing after delivery is allowed. A stale editor must still fail.
+        assertTrue(runCatching { ReminderRepository(phone).saveEdit(changed, false,
+            expected = item.copy(title = "устарело")) }.isFailure)
         ReminderRepository(source).save(changed)
         session(source).synchronize()
         assertEquals(1, session(phone).synchronize().conflicts)
@@ -267,7 +269,7 @@ class ReminderDeletionSafetyTest {
         val source = seed()
         val phone = database()
         connect(phone)
-        ReminderRepository(source).deleteConfirmed(item.id)
+        ReminderRepository(source).deleteConfirmed(requireNotNull(source.reminderDao().getById(item.id)))
         val deletion = source.syncDao().pending(10).single()
         ReminderRepository(phone).save(item.copy(title = "Edited"))
         assertEquals(deletion.counter, phone.syncDao().pending(10).single().counter)
@@ -356,7 +358,7 @@ class ReminderDeletionSafetyTest {
         val phone = database()
         connect(phone)
         ReminderRepository(source).save(item.copy(title = "Source edit"))
-        ReminderRepository(source).deleteConfirmed(item.id)
+        ReminderRepository(source).deleteConfirmed(requireNotNull(source.reminderDao().getById(item.id)))
         val pending = source.syncDao().pending(10)
         ReminderRepository(phone).save(item.copy(title = "Phone edit"))
         val edited = phone.syncDao().pending(10).single()
@@ -380,7 +382,7 @@ class ReminderDeletionSafetyTest {
         val source = seed()
         val phone = database()
         connect(phone)
-        ReminderRepository(phone).deleteConfirmed(item.id)
+        ReminderRepository(phone).deleteConfirmed(requireNotNull(phone.reminderDao().getById(item.id)))
         assertEquals(1, session(phone).synchronize().uploaded)
         repeat(2) {
             assertEquals(0, session(source).synchronize().conflicts)

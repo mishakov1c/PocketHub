@@ -23,7 +23,8 @@ internal data class ReminderLine(
     val overdue: Boolean
 ) {
     val completed get() = state == OccurrenceState.COMPLETED
-    val disabled get() = !item.explicitlyActive || completed
+    val closed get() = completed || state == OccurrenceState.SKIPPED
+    val disabled get() = !item.explicitlyActive || closed
     val repeatLabel get() = item.listRepeatLabel()
 
     fun matches(tab: ReminderTab, term: String = ""): Boolean =
@@ -42,17 +43,11 @@ internal fun reminderLines(
     val item = entry.item
     val once = item.repeat == RepeatRule.ONCE.key
     val current = if (once) bySeries[item.id]?.firstOrNull { it.originalSlot == item.dueLocal } else entry.exception
-    val completed = once && current?.stateValue() == OccurrenceState.COMPLETED
-    val disabled = !item.explicitlyActive || completed
-    val state = when {
-        completed -> OccurrenceState.COMPLETED
-        disabled -> null
-        else -> current?.stateValue()
-    }
+    val closed = once && current?.stateValue()?.isDeliverable == false
+    val disabled = !item.explicitlyActive || closed
+    val state = current?.stateValue()?.takeIf { closed || !disabled }
     val time = when {
-        // changedLocal is the only recorded action timestamp. Never pass a scheduled
-        // or delivered time off as a completion time on older records.
-        completed -> current.changedLocal?.let(ReminderDates::parseStorage)
+        closed -> null
         disabled -> ReminderDates.parseStorage(item.dueLocal)
         once -> current?.effectiveDateTime() ?: entry.shownTime
         else -> entry.shownTime
@@ -70,7 +65,7 @@ private val displayTime = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val displayDate = DateTimeFormatter.ofPattern("dd.MM.uuuu, HH:mm", Locale.ROOT)
 
 internal fun ReminderLine.dateLabel(today: LocalDate): String {
-    if (time == null) return if (completed) "Время выполнения неизвестно" else "Нет ближайшего срабатывания"
+    if (time == null) return if (closed) "Выключено" else "Нет ближайшего срабатывания"
     if (disabled && !completed && item.repeat != RepeatRule.ONCE.key) return time.format(displayTime)
     return if (time.toLocalDate() == today) "Сегодня, " + time.format(displayTime) else time.format(displayDate)
 }

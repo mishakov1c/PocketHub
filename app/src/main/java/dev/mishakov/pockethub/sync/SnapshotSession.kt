@@ -1,0 +1,443 @@
+package dev.mishakov.pockethub.sync
+
+import androidx.room.withTransaction
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.sync.transport.*
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class SnapshotPending : IllegalStateException("Previous publication needs verification")
+internal class SnapshotRemoteConflict : IllegalStateException("Ambiguous reminder state")
+internal class SnapshotMigrationRequired : IllegalStateException("Reminder snapshot migration requires confirmation")
+
+/** Receipt and inventory metadata are local-only Room rows, scoped to the binding.
+ * The file cache is disposable. In particular it never supplies an upload receipt. */
+internal class SnapshotSession(
+    private val database: ReminderDatabase,
+    private val root: ImmutableObjectStore,
+    private val directory: ReminderSnapshotDirectory,
+    private val files: File,
+    private val migrate: Boolean,
+    private val validate: () -> Unit
+) {
+    private val dao = database.syncDao()
+    private var space = ""
+    private var heads = emptyMap<String, SnapshotKey>()
+    private var remote = emptyList<SyncEnvelope>()
+    private var own = emptyList<SyncEnvelope>()
+    private val authors = mutableMapOf<String, List<SyncEnvelope>>()
+    private var competingFields = false
+    private var seen = emptyMap<String, Long>()
+    private var initial = false
+    private var missing = false
+    var importingLegacy = false
+        private set
+    private val fresh = hashSetOf<String>()
+    private val activeOrigins = hashSetOf<String>()
+    private val source = mutableMapOf<SyncRevision, SnapshotKey>()
+
+    companion object {
+        const val LOCAL = "local_snapshot_v2"
+        suspend fun initialized(dao: SyncDao, space: String) = dao.record(LOCAL, space) != null
+        suspend fun prepared(dao: SyncDao, space: String) = dao.record(LOCAL, "prepared:$space") != null
+        suspend fun unfinished(dao: SyncDao, space: String) =
+            dao.record(LOCAL, "plan:$space") != null || dao.record(LOCAL, "cleanup:$space") != null
+    }
+
+    /** Persist the already confirmed transition in the same transaction as
+     * the first merge. A crash before freezing an upload, or an unresolved
+     * conflict, can resume without starting a second import procedure. */
+    suspend fun markPrepared() {
+        if (initial && !prepared(dao,space)) {
+            dao.saveRecord(SyncRecordEntity(LOCAL, "prepared:$space", 1, space,
+                if (importingLegacy) "legacy" else "snapshot", 2))
+        }
+    }
+
+    suspend fun requireUnboundEmpty() {
+        validate()
+        require(directory.listIfPresent().isNullOrEmpty()) { "Missing marker for existing snapshots" }
+    }
+
+    private suspend fun pinned(): Map<String, SnapshotKey> {
+        val raw = dao.record(LOCAL, space)?.payload ?: return emptyMap()
+        val names = JSONArray(raw)
+        return List(names.length()) { SnapshotKey.parse(names.getString(it)) }.associateBy { it.owner }
+    }
+
+    private suspend fun pin(next: Map<String, SnapshotKey>) {
+        require(dao.connection()?.spaceId == space)
+        dao.saveRecord(SyncRecordEntity(LOCAL, space, 1, space,
+            JSONArray(next.values.map { it.name }).toString(), 2))
+    }
+
+    private fun file(key: SnapshotKey) = File(files, key.name)
+    private fun cache(key: SnapshotKey, raw: String) {
+        require(files.isDirectory || files.mkdirs())
+        val target = file(key)
+        val tmp = File.createTempFile("snap", ".tmp", files)
+        try {
+            FileOutputStream(tmp).use { it.write(raw.toByteArray()); it.fd.sync() }
+            check(tmp.renameTo(target))
+        } finally { tmp.delete() }
+    }
+
+    private suspend fun get(key: SnapshotKey, verify: Boolean = false): ReminderSnapshot {
+        val cached = if (verify) null else runCatching {
+            val stored = file(key)
+            require(stored.isFile && stored.length() <= 8L * 1024 * 1024)
+            stored.readText().takeIf { historyDigest(it) == key.hash }
+        }.getOrNull()
+        val bytes = cached ?: directory.readForVerification(key.name)
+        val value = ReminderSnapshot.decode(space, key.name, bytes)
+        if (cached == null) {
+            fresh.add(key.name)
+            transferCount("downloaded")
+            cache(key, bytes)
+        } else transferCount("cached")
+        return value
+    }
+
+    suspend fun read(id: String, preview: Boolean): List<SyncEnvelope> = withContext(Dispatchers.IO) {
+        validate()
+        space = id
+        val old = pinned()
+        initial = !initialized(dao, id)
+        val connected = dao.connection() != null
+        val preparation = dao.record(LOCAL, "prepared:$id")
+        if (connected && initial && !migrate && preparation == null) throw SnapshotMigrationRequired()
+        require(SyncSpaceIdentity.decode(root.readForVerification(SyncSpaceIdentity.OBJECT_NAME)).id == id)
+        val names = directory.listIfPresent()
+        missing = names == null
+        require(!missing || initial) { "Snapshot directory missing" }
+        val candidates = names.orEmpty().map(SnapshotKey::parse)
+        require(candidates.size <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidates.size)
+        heads = candidates.groupBy { it.owner }.mapValues { it.value.maxBy { key -> key.seq } }
+        for ((writer, prior) in old) {
+            val head = requireNotNull(heads[writer]) { "Missing known snapshot" }
+            require(head == prior || head.seq > prior.seq) { "Snapshot rollback or fork" }
+        }
+        val clock = dao.clock()
+        val writer = clock?.deviceId?.let(::historyDigest)
+        // A second installation using the same writer must never take over its stream.
+        val pending = dao.record(LOCAL, "plan:$id")?.payload?.let(::JSONObject)
+        val ownHead = writer?.let(heads::get)
+        val retiring = dao.record(LOCAL, "cleanup:$id") != null
+        if (ownHead != null && ownHead != old[ownHead.owner]) {
+            require(pending?.getString("name") == ownHead.name) { "Unrecognized writer generation" }
+        }
+        fresh.clear()
+        competingFields = false
+        authors.clear()
+        source.clear()
+        own = emptyList()
+        transferCount("found", names.orEmpty().size)
+        val records = linkedMapOf<SyncRevision, SyncEnvelope>()
+        val clocks = mutableMapOf<String, Long>()
+        for (head in heads.values) {
+            val snap = get(head, verify = head == ownHead && (pending != null || retiring))
+            authors[snap.writer] = snap.records
+            if (head == ownHead) own = snap.records
+            for (e in snap.records) {
+                val prev = records.put(e.revision, e)
+                require(prev == null || prev == e)
+                if (head == ownHead || e.revision !in source) source[e.revision] = head
+            }
+            for ((device, counter) in snap.seen) clocks[device] = maxOf(clocks[device] ?: 0, counter)
+        }
+        seen = clocks
+        // Legacy objects are read only at the controlled boundary. An existing
+        // v2 folder is authoritative for a newly connecting installation.
+        importingLegacy = false
+        val includeLegacy = preparation?.let { it.payload == "legacy" } ?: (connected || names.isNullOrEmpty())
+        if (initial && includeLegacy) {
+            val legacy = ImmutableObjectTransport(root, File(files, "legacy")).readListed(
+                SyncSpaceIdentityStore(root).listBound(SyncSpaceIdentity(id)), id)
+            importingLegacy = legacy.isNotEmpty()
+            for (e in legacy) {
+                val prev = records.put(e.revision, e)
+                require(prev == null || prev == e)
+            }
+        }
+        val pendingIds = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.recordId }
+        dao.conflicts().mapTo(pendingIds) { it.recordId }
+        dao.seriesConflicts().mapTo(pendingIds) { it.recordId }
+        // A stale peer can retain an older move under the same author's stamp.
+        // Keep the closing marker through both the read and the publish pass.
+        activeOrigins.clear()
+        for (entry in records.values) {
+            val payload = entry.change.payload ?: continue
+            if (entry.collection == ReminderSyncCollections.OCCURRENCES &&
+                ReminderOccurrenceCodec.decode(entry.change.recordId,payload).stateValue()?.isDeliverable == true
+            ) activeOrigins.add(entry.change.recordId)
+        }
+        remote = compactReminderRecords(records.values, LocalDate.now(), pendingIds + activeOrigins)
+        checkRemoteAuthors(clock?.deviceId)
+        validate()
+        if (!preview && !initial) database.withTransaction {
+            pin(if (pending != null && ownHead != null) heads - ownHead.owner + old.filterKeys { it == ownHead.owner } else heads)
+        }
+        remote
+    }
+
+    suspend fun verify(envelope: SyncEnvelope) = withContext(Dispatchers.IO) {
+        val key = source[envelope.revision]
+        if (key == null) {
+            require(initial)
+            ImmutableObjectTransport(root).verifyExisting(envelope)
+        } else if (key.name !in fresh) {
+            require(envelope in get(key, true).records)
+        }
+    }
+
+    /** Reject unexplained omissions. Replacement by a newer version of the
+     * same key, or retirement of a past slot covered by a newer closed slot,
+     * is normal for state snapshots. Pending collisions are always fatal. */
+    fun covers(row: SyncRecordEntity, inventory: Collection<SyncEnvelope>): Boolean {
+        val same = inventory.filter { it.collection == row.collection && it.change.recordId == row.recordId }
+        val revision = SyncRevision(row.counter, row.deviceId)
+        if (same.any { it.revision > revision || it.change.isDeletion }) return true
+        if (row.collection != ReminderSyncCollections.OCCURRENCES || row.payload == null) return false
+        val slot = ReminderOccurrenceCodec.decode(row.recordId, row.payload)
+        if (inventory.any { it.collection == ReminderSyncCollections.REMINDERS &&
+                it.change.recordId == slot.seriesId && it.change.isDeletion }) return true
+        if (slot.stateValue()?.isDeliverable != false || slot.originalDateTime()!!.toLocalDate() >= LocalDate.now()) return false
+        return inventory.any { e ->
+            e.collection == row.collection && e.change.payload != null &&
+                ReminderOccurrenceCodec.decode(e.change.recordId, e.change.payload).let {
+                    it.seriesId == slot.seriesId && it.stateValue()?.isDeliverable == false &&
+                        it.originalSlot > slot.originalSlot && it.originalDateTime()!!.toLocalDate() < LocalDate.now()
+                }
+        }
+    }
+
+    /** A third device cannot resolve an unseen fork on behalf of its authors.
+     * Keep its data unchanged until one of the editing devices makes a choice. */
+    private fun checkRemoteAuthors(writer: String?) {
+        val signed = remote.filter { row ->
+            row.collection == ReminderSyncCollections.REMINDERS && !row.change.isDeletion &&
+                row.revision.deviceId != writer && row.revision.deviceId in authors
+        }.groupBy { it.change.recordId }
+        for ((id, group) in signed) {
+            if (group.size < 2) continue
+            for (i in group.indices) for (j in 0 until i) {
+                val a = group[i].change
+                val b = group[j].change
+                val ar = SeriesFieldMerge.revisions(a)
+                val br = SeriesFieldMerge.revisions(b)
+                for (index in 0 until minOf(ar.size, br.size)) {
+                    val left = ar[index]
+                    val right = br[index]
+                    if (left.deviceId != a.revision.deviceId || right.deviceId != b.revision.deviceId ||
+                        SeriesFieldMerge.sameField(a,b,index)) continue
+                    if (!knows(id,left.deviceId,right) && !knows(id,right.deviceId,left)) {
+                        throw SnapshotRemoteConflict()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun knows(id: String, author: String, revision: SyncRevision) =
+        authors[author].orEmpty().any { row ->
+            row.collection == ReminderSyncCollections.REMINDERS && row.change.recordId == id &&
+                row.revision.deviceId == revision.deviceId && row.revision.counter >= revision.counter
+        }
+
+    /** Proof of observation is per author and per series. Seeing some other
+     * record at a higher Lamport counter is not evidence of causality. */
+    suspend fun competing(local: SyncChange, changes: List<SyncChange>, pending: Boolean): Pair<SyncChange, Set<Int>>? {
+        if (local.payload == null || changes.any { it.isDeletion }) return null
+        val writer = requireNotNull(dao.clock()).deviceId
+        val others = changes.filter { it.revision.deviceId != writer }
+        if (others.isEmpty()) return null
+        val peer = SeriesFieldMerge.merge(others).change
+        val first = SeriesFieldMerge.revisions(local)
+        val second = SeriesFieldMerge.revisions(peer)
+        val base = if (pending) dao.record(LOCAL, snapshotBaseId(ReminderSyncCollections.REMINDERS, local.recordId))?.let {
+            if (it.payload == null) null else SeriesFieldMerge.revisions(SyncChange(
+                local.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion))
+        } else null
+        val fields = first.indices.filter { index ->
+            val mine = first[index]
+            val theirs = second.getOrNull(index) ?: return@filter false
+            if (mine.deviceId != writer || theirs.deviceId == writer || mine == theirs ||
+                SeriesFieldMerge.sameField(local, peer, index)) return@filter false
+            val origin = base?.getOrNull(index)
+            if (origin != null && (mine == origin || theirs <= origin)) return@filter false
+            !knows(local.recordId, writer, theirs) && !knows(local.recordId, theirs.deviceId, mine)
+        }
+        if (fields.isEmpty()) return null
+        competingFields = true
+        return peer to fields.toSet()
+    }
+
+    private fun verifyCoverage(rows: List<SyncOutboxEntity>, target: ReminderSnapshot) {
+        val published = target.records.groupBy { it.collection to it.change.recordId }
+        val deleted = target.records.filter { it.collection == ReminderSyncCollections.REMINDERS &&
+            it.change.isDeletion }.mapTo(hashSetOf()) { it.change.recordId }
+        for (row in rows) {
+            val versions = published[row.collection to row.recordId].orEmpty()
+            if (versions.any { it == row.toEnvelope() ||
+                    it.revision.deviceId == row.deviceId && it.revision.counter > row.counter }) continue
+            if (row.collection == ReminderSyncCollections.REMINDERS && row.recordId in deleted) continue
+            if (row.collection == ReminderSyncCollections.OCCURRENCES && row.payload != null &&
+                ReminderOccurrenceCodec.decode(row.recordId, row.payload).seriesId in deleted) continue
+            error("Snapshot omits a queued record")
+        }
+    }
+
+    private suspend fun retirePrevious() {
+        val id = "cleanup:$space"
+        val name = dao.record(LOCAL, id)?.payload ?: return
+        val key = SnapshotKey.parse(name)
+        require(key.owner == historyDigest(requireNotNull(dao.clock()).deviceId))
+        require(requireNotNull(heads[key.owner]).seq > key.seq)
+        validate()
+        directory.retire(name)
+        file(key).delete()
+        dao.deleteRecord(LOCAL, id)
+    }
+
+    /** Finish the earlier, already authorized bytes before reconciling a
+     * new inventory. Never let a later conflict decision withdraw a PUT
+     * that could have reached the provider while its reply was lost. */
+    suspend fun recover(
+        authorized: Set<SyncRevision>?,
+        acknowledge: suspend (SyncOutboxEntity) -> Unit
+    ): Boolean {
+        if (dao.record(LOCAL, "plan:$space") == null) return false
+        val rows = dao.pending(Int.MAX_VALUE).filter {
+            authorized == null || SyncRevision(it.counter,it.deviceId) in authorized
+        }
+        publish(rows, emptySet(), authorized != null, acknowledge)
+        return true
+    }
+
+    /** Freeze bytes and the exact outbox boundary before sending. The durable
+     * plan remains if a successful PUT loses its response or Android kills us. */
+    suspend fun publish(
+        rows: List<SyncOutboxEntity>,
+        held: Set<String>,
+        restricted: Boolean,
+        acknowledge: suspend (SyncOutboxEntity) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        validate()
+        retirePrevious()
+        if (competingFields) return@withContext
+        val writer = requireNotNull(dao.clock()).deviceId
+        val owner = historyDigest(writer)
+        val id = "plan:$space"
+        val pending = dao.record(LOCAL, id)?.payload?.let(::JSONObject)
+        val oldHead = heads[owner]
+        val plan: JSONObject
+        val target: SnapshotKey
+        val raw: String
+        val accepted: List<SyncOutboxEntity>
+        if (pending != null) {
+            plan = pending
+            target = SnapshotKey.parse(plan.getString("name"))
+            require(target.owner == owner && (oldHead == null || oldHead.seq <= target.seq))
+            val keys = plan.getJSONArray("keys")
+            val counters = List(keys.length()) { keys.getLong(it) }.toSet()
+            accepted = rows.filter { it.deviceId == writer && it.counter in counters }
+            if (accepted.size != counters.size || restricted && accepted.isEmpty()) throw SnapshotPending()
+            raw = file(target).readText()
+            verifyCoverage(accepted, ReminderSnapshot.decode(space, target.name, raw))
+        } else {
+            val incoming = remote + rows.map { it.toEnvelope() }
+            val protected = held + activeOrigins + rows.map { it.recordId }
+            val frozen = compactReminderRecords(incoming, LocalDate.now(), protected)
+            val versions = frozen.mapTo(hashSetOf()) { it.revision }
+            val obsolete = own.any { e -> e.revision !in versions &&
+                (e.revision.deviceId == writer || e.collection == ReminderSyncCollections.OCCURRENCES) }
+            if (rows.isEmpty() && !initial && !obsolete) {
+                database.withTransaction { pruneClosed(frozen, held) }
+                pruneCache()
+                return@withContext
+            }
+            require(!restricted || !initial)
+            val clocks = seen.toMutableMap()
+            for (e in frozen) {
+                val revision = e.revision
+                clocks[revision.deviceId] = maxOf(clocks[revision.deviceId] ?: 0, revision.counter)
+            }
+            val next = ReminderSnapshot(space, writer, Math.addExact(oldHead?.seq ?: 0L, 1L), frozen, clocks)
+            verifyCoverage(rows, next)
+            raw = next.encode()
+            target = next.key(raw)
+            accepted = rows
+            require(rows.all { it.deviceId == writer })
+            plan = JSONObject().put("name", target.name).put("keys", JSONArray(rows.map { it.counter }))
+            oldHead?.let { plan.put("old", it.name) }
+            cache(target, raw)
+            database.withTransaction {
+                require(dao.connection()?.spaceId == space)
+                dao.saveRecord(SyncRecordEntity(LOCAL, id, target.seq, writer, plan.toString(), 2))
+            }
+        }
+        if (missing) directory.createFolder()
+        validate()
+        if (target != oldHead) {
+            directory.createIfAbsent(target.name, raw)
+            transferCount("verify", 0)
+            require(directory.readForVerification(target.name) == raw) { "Invalid snapshot receipt" }
+        } else require(target.name in fresh)
+        validate()
+        val committed = heads + (target.owner to target)
+        val checked = ReminderSnapshot.decode(space, target.name, raw)
+        database.withTransaction {
+            require(dao.connection()?.spaceId == space)
+            pin(committed)
+            for (row in accepted) acknowledge(row)
+            val stillPending = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.recordId }
+            for (entry in accepted.distinctBy { it.collection to it.recordId }) {
+                if (entry.recordId !in stillPending)
+                    dao.deleteRecord(LOCAL, snapshotBaseId(entry.collection, entry.recordId))
+            }
+            if (plan.has("old")) dao.saveRecord(
+                SyncRecordEntity(LOCAL, "cleanup:$space", target.seq, writer, plan.getString("old"), 2))
+            dao.deleteRecord(LOCAL, id)
+            dao.deleteRecord(LOCAL, "prepared:$space")
+            pruneClosed(checked.records, held)
+        }
+        heads = committed
+        initial = false
+        retirePrevious()
+        pruneCache()
+    }
+
+    // Only terminal slots proven superseded by verified state can disappear
+    // locally. The current window, an open override, or a queued action wins.
+    private suspend fun pruneClosed(verified: List<SyncEnvelope>, held: Set<String>) {
+        val slots = database.occurrenceDao()
+        val today = LocalDate.now().toString()
+        val all = slots.getAll()
+        val keep = slots.currentSlots(today).mapTo(hashSetOf()) { it.id }
+        if (keep.size == all.size) return
+        dao.pending(Int.MAX_VALUE).mapTo(keep) { it.recordId }
+        dao.conflicts().mapTo(keep) { it.recordId }
+        val conflicts = held + dao.seriesConflicts().map { it.recordId }
+        for (row in all) {
+            if (row.id in keep || row.seriesId in conflicts || row.id in conflicts ||
+                row.stateValue()?.isDeliverable != false) continue
+            val record = dao.record(ReminderSyncCollections.OCCURRENCES, row.id) ?: continue
+            if (verified.any { it.change.recordId == row.id } || !covers(record, verified)) continue
+            slots.delete(row.id)
+            dao.deleteRecord(ReminderSyncCollections.OCCURRENCES, row.id)
+            dao.deleteRecord(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.id)
+        }
+    }
+
+    private fun pruneCache() {
+        val keep = heads.values.mapTo(hashSetOf()) { it.name }
+        files.listFiles()?.forEach { f ->
+            if (SnapshotKey.allows(f.name) && f.name !in keep) f.delete()
+        }
+    }
+}

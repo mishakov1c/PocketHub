@@ -356,7 +356,7 @@ class ReminderCloudSyncTest {
             // Unlike the undelivered series above, this device has a local delivery.
             // Keep its notification and history while the deletion is unresolved.
             val conflict = loadSyncConflictViews(phone).single()
-            assertTrue(conflict.deletionBlocked)
+            assertFalse(conflict.deletionBlocked)
             assertEquals(SeriesConflictCodec.DELETE, conflict.series?.kind)
             assertEquals(late.dueLocal, phone.reminderDao().getById(late.id)?.lastHandledLocal)
             assertEquals(1, notifications.activeNotifications.size)

@@ -1,7 +1,6 @@
 package dev.mishakov.pockethub.ui
 
 import dev.mishakov.pockethub.data.ReminderEntity
-import dev.mishakov.pockethub.data.hasReminderHistory
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
@@ -63,27 +62,26 @@ class ReminderFilterTest {
         }
     }
 
-    @Test fun onlyMatchingCompletedOnceIsDisabledAndNeverUsesAScheduledTimeAsCompletion() {
+    @Test fun onlyMatchingClosedOnceIsDisabledWithoutDisplayingHistory() {
         val done = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal, "completed",
             "2026-12-21T09:01:00", changedLocal = "2026-12-21T09:15:00")
         fun line(action: ReminderOccurrenceEntity) =
             reminderLines(listOf(delivered), mapOf(delivered.id to listOf(action)), now).single()
-        assertEquals("Сегодня, 09:15", line(done).dateLabel(now.toLocalDate()))
+        assertEquals("Выключено", line(done).dateLabel(now.toLocalDate()))
         assertTrue(line(done).disabled)
         assertFalse(line(done).overdue)
-        assertEquals("Время выполнения неизвестно", line(done.copy(changedLocal = null)).dateLabel(now.toLocalDate()))
+        assertEquals("Выключено", line(done.copy(changedLocal = null)).dateLabel(now.toLocalDate()))
         assertFalse(line(done.copy(originalSlot = "2026-12-20T09:00:00")).disabled)
         assertFalse(line(done.copy(state = "skipped")).overdue)
         assertFalse(line(done.copy(state = "skipped")).completed)
     }
 
-    @Test fun futureMoveAloneIsNotPastHistoryButDeliveryOrPastSlotProtectsIt() {
-        val row = ReminderOccurrenceEntity("id", other.id, other.dueLocal, "moved", "2026-12-21T12:30:00")
-        fun guarded(action: ReminderOccurrenceEntity) = hasReminderHistory(other, listOf(action), now.toLocalDateTime())
-        assertFalse(guarded(row))
-        assertTrue(guarded(row.copy(state = "skipped")))
-        assertTrue(guarded(row.copy(deliveredLocal = normal.dueLocal)))
-        assertTrue(guarded(row.copy(originalSlot = normal.dueLocal)))
-        assertTrue(guarded(row.copy(effectiveLocal = normal.dueLocal)))
+    @Test fun skippedOnceOnlyAppearsAsDisabledAndCannotShowOldTime() {
+        val skip = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal, "skipped")
+        val row = reminderLines(listOf(delivered), mapOf(delivered.id to listOf(skip)), now).single()
+        assertTrue(row.closed)
+        assertTrue(row.matches(ReminderTab.DISABLED))
+        assertEquals(null, row.time)
+        assertEquals("Выключено", row.dateLabel(now.toLocalDate()))
     }
 }

@@ -1,7 +1,6 @@
 package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
-import dev.mishakov.pockethub.data.hasReminderHistory
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.Instant
@@ -192,53 +191,56 @@ private suspend fun conflictViews(
         }
         val rows = occurrences.getForSeries(snapshot.recordId)
         val open = rows.count { it.stateValue()?.isDeliverable == true }
-        val closed = rows.size - open
         val queuedDeletion = snapshot.kind == SeriesConflictCodec.QUEUED_DELETE
         val deletion = snapshot.kind == SeriesConflictCodec.DELETE
+        val fields = snapshot.kind == SeriesConflictCodec.FIELDS
+        fun description(item: dev.mishakov.pockethub.data.ReminderEntity?): String =
+            if (item == null) "нет данных" else listOf(item.title, scheduleText(item),
+                if (item.explicitlyActive) "включено" else "выключено",
+                if (item.favorite) "в избранном" else "без звезды").joinToString(", ")
         val current = reminders.getById(row.recordId)
-        val deletionBlocked = deletion && hasReminderHistory(current, rows)
         val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE &&
             (current?.lastHandledLocal != null || rows.any { it.deliveredLocal != null })
-        val localText = if (queuedDeletion) "удаление приостановлено"
+        val localText = if (fields) description(local) else if (queuedDeletion) "удаление приостановлено"
         else if (deletion)
-            "напоминание${historySuffix(open, closed)}"
+            "напоминание${occurrenceSuffix(open)}"
         else
-            "расписание ${scheduleText(local)}${historySuffix(open, closed)}"
+            "расписание ${scheduleText(local)}${occurrenceSuffix(open)}"
         SyncConflictView(
             kind = ConflictKind.SERIES,
             recordId = snapshot.recordId,
             snapshot = null,
             series = snapshot,
             title = local?.title ?: remote?.title ?: "Напоминание",
-            original = if (queuedDeletion) "Неотправленное удаление"
+            original = if (fields) "Одновременные правки" else if (queuedDeletion) "Неотправленное удаление"
                 else if (deletion) "Удаление напоминания" else "Изменение расписания",
             local = localText,
-            remote = if (deletion) "удалено на другом устройстве" else "расписание ${scheduleText(remote)}",
+            remote = if (fields) description(remote) else if (deletion) "удалено на другом устройстве" else "расписание ${scheduleText(remote)}",
             localChanged = describeChanged(null),
             remoteChanged = describeChanged(null),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            deletionBlocked = deletionBlocked || scheduleBlocked,
-            consequence = if (queuedDeletion)
-                "Удаление приостановлено для защиты истории. Можно отменить его и восстановить напоминание со срабатываниями из облака."
+            deletionBlocked = scheduleBlocked,
+            consequence = if (fields)
+                "Выберите вариант для совпадающих полей. Независимые правки сохранятся."
+            else if (queuedDeletion)
+                "Удаление приостановлено из-за расхождения версий. Можно отменить его и восстановить напоминание со срабатываниями из облака."
             else if (scheduleBlocked)
                 "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание."
-            else if (deletionBlocked)
-                "Принять удаление нельзя, чтобы не потерять историю срабатываний. Можно оставить напоминание только на этом устройстве без синхронизации."
             else if (deletion)
                 "При принятии удаления напоминание будет удалено на всех устройствах. " +
                     "Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться."
             else
                 "Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, " +
-                    "закрытая история сохранится. Оставить местное: расписание и история останутся, изменение уйдёт на другие устройства."
+                    "местное расписание будет заменено. Если оставить местное расписание, оно появится на других устройствах."
         )
     }
     return occurrenceViews + seriesViews
 }
 
-private fun historySuffix(open: Int, closed: Int): String {
-    if (open == 0 && closed == 0) return ""
-    return "; срабатываний: открытых $open, закрытых $closed"
+private fun occurrenceSuffix(open: Int): String {
+    if (open == 0) return ""
+    return ", открытых срабатываний $open"
 }
 
 private fun scheduleText(item: dev.mishakov.pockethub.data.ReminderEntity?): String {

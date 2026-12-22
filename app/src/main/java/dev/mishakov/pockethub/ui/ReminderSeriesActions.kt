@@ -16,9 +16,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.hasSameSchedule
@@ -52,8 +51,9 @@ internal fun rememberReminderSeriesActions(
     val scope = rememberCoroutineScope()
     val editorOpenState = rememberSaveable { mutableStateOf(false) }
     val editingIdState = rememberSaveable { mutableStateOf<String?>(null) }
+    val restartState = rememberSaveable { mutableStateOf(false) }
     return remember(context, repository, scheduler, scope) {
-        ReminderSeriesActions(context, repository, scheduler, scope, editorOpenState, editingIdState)
+        ReminderSeriesActions(context, repository, scheduler, scope, editorOpenState, editingIdState, restartState)
     }
 }
 
@@ -64,15 +64,18 @@ internal class ReminderSeriesActions(
     private val scheduler: ReminderScheduler,
     private val scope: CoroutineScope,
     editorOpenState: MutableState<Boolean>,
-    editingIdState: MutableState<String?>
+    editingIdState: MutableState<String?>,
+    restartState: MutableState<Boolean>
 ) {
     val snackbar = SnackbarHostState()
     var editorOpen by editorOpenState
         private set
     private var editingId by editingIdState
+    private var restartRequested by restartState
     private var deleting by mutableStateOf<ReminderEntity?>(null)
 
-    fun edit(id: String? = null) {
+    fun edit(id: String? = null, restart: Boolean = false) {
+        restartRequested = restart
         editingId = id
         editorOpen = true
     }
@@ -85,7 +88,9 @@ internal class ReminderSeriesActions(
         warnIfNotScheduled(changeAndReschedule { repository.setActive(id, active) })
     }
 
-    private suspend fun changeAndReschedule(change: suspend () -> Unit): Boolean =
+    private suspend fun changeAndReschedule(
+        cancelSeries: String? = null, change: suspend () -> Unit
+    ): Boolean =
         withContext(Dispatchers.IO + NonCancellable) {
             // Database transactions and scheduler work must not inherit Compose's
             // frame dispatcher. Finish a committed edit even if the editor closes.
@@ -93,9 +98,18 @@ internal class ReminderSeriesActions(
             ReminderDiagnostics.record(context, "UI_MUTATION_START")
             change()
             ReminderDiagnostics.record(context, "UI_MUTATION_COMMITTED")
+            // A notification-service failure after a successful transaction
+            // must still let the scheduler re-evaluate the next alarm.
+            val dismissed = try {
+                cancelSeries?.let { ReminderNotifications.cancelSeries(context, it) }
+                true
+            } catch (error: RuntimeException) {
+                Log.e("PocketHubReminder", "Unable to dismiss reminder", error)
+                false
+            }
             try {
                 scheduler.reconcile("ui-change")
-                true
+                dismissed
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -111,20 +125,25 @@ internal class ReminderSeriesActions(
     }
 
     @Composable
-    fun Editor(rows: List<ReminderEntity>?, completedIds: Set<String> = emptySet()) {
+    fun Editor(rows: List<ReminderEntity>?, closedIds: Set<String>) {
         val id = editingId
         val initial = rows?.firstOrNull { it.id == id }
         if (id == null || initial != null) {
+            // Freeze the edited definition for stale-form detection. A
+            // background sync must not silently replace the editing base.
+            val expected = remember(id) { initial }
+            val closed = remember(id) { id in closedIds }
             ReminderEditorScreen(
-                initial = initial,
-                completed = id in completedIds,
+                initial = expected,
+                completed = closed,
+                restart = restartRequested,
                 onClose = { editorOpen = false },
                 onSave = { item, activityChanged ->
-                    val scheduleChanged = initial == null || !initial.hasSameSchedule(item)
-                    val scheduled = changeAndReschedule {
+                    val scheduleChanged = expected == null || !expected.hasSameSchedule(item)
+                    val restart = restartRequested || (closed && (activityChanged || scheduleChanged))
+                    val scheduled = changeAndReschedule(id?.takeIf { scheduleChanged || restart }) {
                         if (id == null) repository.save(item, activeChanged = activityChanged)
-                        else repository.saveEdit(item, activityChanged)
-                        if (scheduleChanged) ReminderNotifications.cancelSeries(context, item.id)
+                        else repository.saveEdit(item, activityChanged, expected, restart)
                     }
                     editorOpen = false
                     warnIfNotScheduled(scheduled)
@@ -146,51 +165,33 @@ internal class ReminderSeriesActions(
         val item = deleting ?: return
         var deleteInProgress by remember(item.id) { mutableStateOf(false) }
         var deleteError by remember(item.id) { mutableStateOf<String?>(null) }
-        var checking by remember(item.id) { mutableStateOf(true) }
-        var reason by remember(item.id) { mutableStateOf<String?>(null) }
-        LaunchedEffect(item.id) {
-            reason = try {
-                withContext(Dispatchers.IO) { repository.deletionBlockReason(item.id) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                "Невозможно проверить историю. Попробуйте ещё раз."
-            }
-            checking = false
-        }
         AlertDialog(
             onDismissRequest = { if (!deleteInProgress) deleting = null },
             title = { Text("Удалить напоминание?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("«${item.title}»")
-                    when {
-                        checking -> Text("Проверяем историю…")
-                        reason != null -> Text(reason.orEmpty(), color = MaterialTheme.colorScheme.error)
-                        else -> {
-                            Text(if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
-                                else "Напоминание будет удалено со всех синхронизируемых устройств.")
-                            Text("Истории срабатываний на этом устройстве нет.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    Text(if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
+                        else "Напоминание будет удалено со всех синхронизируемых устройств.")
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(enabled = !deleteInProgress && !checking && reason == null, onClick = {
+                TextButton(enabled = !deleteInProgress, onClick = {
                     if (deleteInProgress) return@TextButton
                     deleteInProgress = true
                     deleteError = null
                     scope.launch {
                         try {
-                            val scheduled = changeAndReschedule { repository.deleteConfirmed(item.id) }
-                            ReminderNotifications.cancelSeries(context, item.id)
+                            val scheduled = changeAndReschedule(item.id) {
+                                repository.deleteConfirmed(item)
+                            }
                             deleting = null
                             warnIfNotScheduled(scheduled)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (blocked: ReminderChangeBlocked) {
-                            reason = blocked.reason
+                            deleteError = blocked.reason
                         } catch (_: Exception) {
                             deleteError = "Не удалось удалить напоминание. Попробуйте ещё раз."
                         } finally {

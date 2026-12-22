@@ -100,7 +100,7 @@ fun RemindersScreen(
 ) {
     val rows by repository.reminders.collectAsState(initial = null)
     val reminders = rows.orEmpty()
-    val occurrenceFlow = remember(occurrenceController) { occurrenceController.observeAll() }
+    val occurrenceFlow = remember(occurrenceController) { occurrenceController.observeCurrent() }
     val occurrenceRows by occurrenceFlow.collectAsState(initial = null)
     val occurrencesBySeries = remember(occurrenceRows) { occurrenceRows.orEmpty().groupBy { it.seriesId } }
     val context = LocalContext.current
@@ -180,7 +180,8 @@ fun RemindersScreen(
         reminderLines(reminders, occurrencesBySeries, now)
     }
     if (series.editorOpen) {
-        series.Editor(rows, lines.filter { it.completed }.map { it.item.id }.toSet())
+        if (occurrenceRows == null) return
+        series.Editor(rows, lines.filter { it.closed }.map { it.item.id }.toSet())
         return
     }
     val counts = remember(lines) { ReminderTab.entries.associateWith { t -> lines.count { it.matches(t) } } }
@@ -194,6 +195,11 @@ fun RemindersScreen(
         series.edit(line.item.id)
     }
     fun toggle(line: ReminderLine) {
+        if (line.closed) {
+            savePosition()
+            series.edit(line.item.id, restart = true)
+            return
+        }
         scope.launch {
             try {
                 series.setActive(line.item.id, line.disabled)
@@ -435,7 +441,6 @@ private fun ReminderRow(
                     color = if (line.disabled) muted else colors.onSurface)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     when (line.state) {
-                        OccurrenceState.COMPLETED -> OutlineIcon(HubIcon.CHECK, "Выполнено", muted, 15.dp)
                         OccurrenceState.MOVED -> OutlineIcon(HubIcon.CALENDAR_CLOCK, "Перенесено", muted, 15.dp)
                         OccurrenceState.SNOOZED -> OutlineIcon(HubIcon.ALARM, "Отложено", muted, 15.dp)
                         else -> Unit
@@ -445,7 +450,6 @@ private fun ReminderRow(
                             append(line.dateLabel(today))
                         }
                         line.repeatLabel?.let { append(" · $it") }
-                        if (line.state == OccurrenceState.SKIPPED) append(" · Пропущено")
                     }, style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             }

@@ -23,31 +23,40 @@ internal data class DeletionReview(
 // to its series. A tombstone alone contains only the occurrence ID.
 internal suspend fun SyncDao.reviewDeletions(
     inventory: Map<SyncRevision, SyncEnvelope>,
-    pending: List<SyncOutboxEntity>
+    pending: List<SyncOutboxEntity>,
+    checkBase: Boolean = false
 ): DeletionReview {
     val deletes = pending.filter { it.payload == null }
     if (deletes.isEmpty()) return DeletionReview()
     val series = mutableSetOf<String>()
     val actions = mutableSetOf<String>()
     val parents = mutableMapOf<String, String>()
-    val closed = mutableSetOf<String>()
+    val latestAction = mutableMapOf<String, SyncRevision>()
     for ((id, events) in inventory.values.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
         .groupBy { it.change.recordId }) {
         val latest = events.winningEnvelope().change
         val payload = latest.payload ?: events.firstNotNullOfOrNull { it.change.payload } ?: continue
         val child = ReminderOccurrenceCodec.decode(id, payload)
         parents[id] = child.seriesId
-        if (latest.payload != null && child.stateValue()?.isDeliverable == false) closed.add(id)
+        if (latest.payload != null) latestAction[id] = latest.revision
     }
     for (row in pending) {
         if (row.collection == ReminderSyncCollections.OCCURRENCES && row.payload != null) {
             parents[row.recordId] = ReminderOccurrenceCodec.decode(row.recordId, row.payload).seriesId
         }
     }
-    val protectedSeries = closed.mapNotNullTo(mutableSetOf()) { parents[it] }
     val latestLive = inventory.values.filter {
         it.collection == ReminderSyncCollections.REMINDERS && !it.change.isDeletion
-    }.groupBy { it.change.recordId }.mapValues { (_, values) -> values.maxOf { it.revision.counter } }
+    }.groupBy { it.change.recordId }.mapValues { (_, values) -> values.maxOf { it.revision } }
+    suspend fun changed(row: SyncOutboxEntity, collection: String, id: String, latest: SyncRevision?): Boolean {
+        if (latest == null) return false
+        if (latest.counter >= row.counter) return true
+        if (!checkBase || latest.deviceId == row.deviceId) return false
+        // A device can advance its Lamport clock on unrelated records. The
+        // exact per-key base is required even when this deletion sorts later.
+        val base = record(SnapshotSession.LOCAL, snapshotBaseId(collection,id))
+        return base?.counter != latest.counter || base.deviceId != latest.deviceId
+    }
     for (row in deletes) {
         val envelope = row.toEnvelope()
         if (inventory[envelope.revision] == envelope) continue
@@ -55,11 +64,12 @@ internal suspend fun SyncDao.reviewDeletions(
         val unverified = record(proof.collection, proof.recordId) != proof
         when (row.collection) {
             ReminderSyncCollections.REMINDERS ->
-                if (unverified || row.recordId in protectedSeries ||
-                    (latestLive[row.recordId] ?: 0L) >= row.counter
+                if (unverified || changed(row,row.collection,row.recordId,latestLive[row.recordId]) ||
+                    latestAction.any { (id, revision) -> parents[id] == row.recordId &&
+                        changed(row, ReminderSyncCollections.OCCURRENCES,id,revision) }
                 ) series.add(row.recordId)
             ReminderSyncCollections.OCCURRENCES ->
-                if (unverified || row.recordId in closed) actions.add(row.recordId)
+                if (unverified || changed(row,row.collection,row.recordId,latestAction[row.recordId])) actions.add(row.recordId)
         }
     }
     return DeletionReview(series, actions, parents)

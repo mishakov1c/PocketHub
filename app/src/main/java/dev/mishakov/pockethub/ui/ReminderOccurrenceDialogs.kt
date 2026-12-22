@@ -22,8 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.OccurrenceTarget
-import dev.mishakov.pockethub.data.OccurrenceTimingAudit
-import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import java.time.LocalDateTime
@@ -35,10 +33,7 @@ internal data class ReminderOccurrenceDetails(
     val type: String,
     val original: LocalDateTime,
     val current: LocalDateTime?,
-    val lastChange: String?,
-    val changedLocal: String?,
-    val audit: OccurrenceTimingAudit? = null,
-    val closedState: OccurrenceState? = null
+    val lastChange: String?
 )
 
 private sealed interface OccurrenceStage {
@@ -345,36 +340,7 @@ internal fun ReminderOccurrenceDetailsContent(details: ReminderOccurrenceDetails
         Text(details.type)
         Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
         val time = details.current?.let { ReminderDates.formatDisplay(ReminderDates.formatStorage(it)) }
-        when (details.closedState) {
-            OccurrenceState.SKIPPED -> {
-                Text("Пропущено")
-                Text(time?.let { "Время до пропуска: $it" } ?: "Время до пропуска неизвестно.")
-            }
-            OccurrenceState.COMPLETED -> {
-                Text("Выполнено")
-                time?.let { Text("Время срабатывания: $it") }
-            }
-            else -> time?.let { Text("Текущее: $it") }
-        }
-        val audit = details.audit
-        if (audit != null && audit.edits.isNotEmpty()) {
-            Text("История изменений", style = MaterialTheme.typography.titleSmall)
-            if (audit.earlierUnknown) Text("Более ранние изменения неизвестны.")
-            for (edit in audit.edits) {
-                val action = if (edit.state == OccurrenceState.MOVED) "Перенос" else "Откладывание"
-                Text(action + ": " + ReminderDates.formatDisplay(edit.from) +
-                    " → " + ReminderDates.formatDisplay(edit.to))
-                Text("Изменено: " + ReminderDates.formatDisplay(edit.at),
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        } else if (details.lastChange != null) {
-            Text("Последнее известное изменение", style = MaterialTheme.typography.titleSmall)
-            Text(details.lastChange)
-            details.changedLocal?.let { Text("Изменено: " + ReminderDates.formatDisplay(it)) }
-            Text("Более ранние изменения не сохранены.", style = MaterialTheme.typography.bodySmall)
-        } else {
-            Text("Нет сохранённых сведений о переносах и откладываниях.",
-                style = MaterialTheme.typography.bodySmall)
-        }
+        time?.let { Text("Текущее: $it") }
+        details.lastChange?.let { Text(it) }
     }
 }

@@ -5,7 +5,6 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
-import dev.mishakov.pockethub.data.OccurrenceTimingAudit
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
@@ -181,7 +180,7 @@ class SyncConflictResolutionTest {
         }
     }
 
-    @Test fun conflictKeepsOnlyVerifiedLocalEditsAndDoesNotInventRemoteHistoryOnReplay() = runBlocking {
+    @Test fun conflictKeepsCurrentDeadlineWithoutLocalHistoryOnReplay() = runBlocking {
         database().useDatabase { a ->
             database().useDatabase { b ->
                 val cloud = Cloud()
@@ -197,7 +196,7 @@ class SyncConflictResolutionTest {
                 val second = "2026-12-14T08:00:00"
                 assertTrue(repository.move(series.id, slots, series.dueLocal, LocalDateTime.parse(first)).applied)
                 assertTrue(repository.move(series.id, slots, first, LocalDateTime.parse(second)).applied)
-                val history = requireNotNull(b.occurrenceDao().getById(id)?.localAudit)
+                assertNull(requireNotNull(b.occurrenceDao().getById(id)).localAudit)
                 assertEquals(1, left.synchronize().uploaded)
                 assertEquals(1, right.synchronize().conflicts)
                 val expected = requireNotNull(b.conflictViews().single().snapshot).expectation
@@ -208,8 +207,8 @@ class SyncConflictResolutionTest {
                     assertEquals(SyncPassResult(0, 0, false), right.synchronize())
                 }
                 val kept = b.occurrenceDao().getAll().single()
-                assertEquals(history, kept.localAudit)
-                assertEquals(listOf(first, second), requireNotNull(OccurrenceTimingAudit.read(kept)).edits.map { it.to })
+                assertNull(kept.localAudit)
+                assertEquals(second, kept.effectiveLocal)
                 val received = a.occurrenceDao().getAll().single()
                 assertEquals(second, received.effectiveLocal)
                 assertNull(received.localAudit)

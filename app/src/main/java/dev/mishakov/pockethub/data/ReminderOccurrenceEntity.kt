@@ -26,7 +26,7 @@ data class ReminderOccurrenceEntity(
     val baseDevice: String? = null,
     /** Author's local time, display only; never used to resolve conflicts. */
     val changedLocal: String? = null,
-    /** Only known explicit local edits of this exact state. Not an occurrence wire field. */
+    /** Legacy Room v11 column. Never populate or export the old timing audit. */
     val localAudit: String? = null
 ) {
     fun stateValue(): OccurrenceState? = OccurrenceState.fromKey(state)

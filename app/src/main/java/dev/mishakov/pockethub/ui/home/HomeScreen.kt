@@ -23,6 +23,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LongState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.hasClosedSlot
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
@@ -86,7 +88,10 @@ internal fun HomeScreen(
     val scroll = rememberScrollState()
     val reminderState = rememberSaveableStateHolder()
     if (series.editorOpen) {
-        series.Editor(rows)
+        val actions = remember(occurrenceController) { occurrenceController.observeCurrent() }
+            .collectAsState(initial = null).value ?: return
+        val bySeries = actions.groupBy { it.seriesId }
+        series.Editor(rows, rows.orEmpty().filter { it.hasClosedSlot(bySeries[it.id].orEmpty()) }.map { it.id }.toSet())
         return
     }
     series.DeleteDialog()

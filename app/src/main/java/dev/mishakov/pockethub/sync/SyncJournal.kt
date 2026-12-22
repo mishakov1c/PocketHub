@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
 import java.util.UUID
 
+internal fun snapshotBaseId(collection: String, id: String) = "base:$collection:$id"
+
 internal class SyncJournal(private val database: ReminderDatabase) {
     /** Apply a remote revision without echoing it into the local outbox. */
     suspend fun applyRemote(
@@ -57,6 +59,14 @@ internal class SyncJournal(private val database: ReminderDatabase) {
             previous != null && previous.deviceId != clock.deviceId
         ) {
             dao.saveRecord(previous.copy(collection = ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, payload = null))
+        }
+        // Freeze the base of the first unacknowledged edit. It survives a
+        // restart and never becomes a cloud revision.
+        if (previous != null && dao.connection() != null) {
+            val base = snapshotBaseId(collection, recordId)
+            if (dao.record(SnapshotSession.LOCAL, base) == null) {
+                dao.saveRecord(previous.copy(collection = SnapshotSession.LOCAL, recordId = base))
+            }
         }
         val revision = SyncRevision.next(clock.counter, previous?.counter ?: 0, clock.deviceId)
         // Reserve this revision before the mutation so derived local changes

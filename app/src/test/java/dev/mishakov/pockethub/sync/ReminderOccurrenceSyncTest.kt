@@ -89,19 +89,19 @@ class ReminderOccurrenceSyncTest {
         assertFalse(pending[1].payload!!.contains("deliveredLocal"))
     }
 
-    @Test fun undoCompletionKeepsOriginalSlotAndDoesNotRingAgain() = runBlocking {
+    @Test fun completionKeepsOriginalSlotClosedAndRejectsStaleMove() = runBlocking {
         ReminderRepository(database).save(item)
         val repository = ReminderOccurrenceRepository(database, clock)
         assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
         val closed = database.occurrenceDao().getAll().single()
-        assertTrue(repository.restore(closed).applied)
-        assertTrue(repository.restore(closed).stale)
-        val restored = database.occurrenceDao().getAll().single()
-        assertEquals(OccurrenceState.MOVED, restored.stateValue())
-        assertEquals(item.dueLocal, restored.originalSlot)
-        assertEquals(item.dueLocal, restored.deliveredLocal)
+        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal,
+            java.time.LocalDateTime.parse(item.dueLocal).plusHours(2)).stale)
+        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 5).stale)
+        assertEquals(closed, database.occurrenceDao().getAll().single())
+        assertEquals(OccurrenceState.COMPLETED, closed.stateValue())
+        assertEquals(item.dueLocal, closed.originalSlot)
         val pending = database.syncDao().pending(10).last()
-        assertEquals(restored.copy(deliveredLocal = null), ReminderOccurrenceCodec.decode(restored.id, pending.payload!!))
+        assertEquals(closed, ReminderOccurrenceCodec.decode(closed.id, pending.payload!!))
     }
 
     @Test fun remoteOccurrenceApplyIsIdempotentAndNeverEchoes() = runBlocking {

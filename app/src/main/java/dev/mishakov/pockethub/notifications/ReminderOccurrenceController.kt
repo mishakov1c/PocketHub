@@ -24,7 +24,7 @@ class ReminderOccurrenceController(
     suspend fun pending(seriesId: String): List<ReminderOccurrenceEntity> =
         repository.pending(seriesId)
 
-    fun observeAll() = repository.observeAll()
+    fun observeCurrent() = repository.observeCurrent()
 
     suspend fun nextTarget(seriesId: String): OccurrenceTarget? =
         repository.nextTarget(seriesId)
@@ -59,9 +59,6 @@ class ReminderOccurrenceController(
     ): OccurrenceActionResult = apply(seriesId) {
         repository.move(seriesId, slots, expectedEffective, target)
     }
-
-    suspend fun restore(expected: ReminderOccurrenceEntity): OccurrenceActionResult =
-        apply(expected.seriesId) { repository.restore(expected) }
 
     suspend fun complete(seriesId: String, slots: List<String>, expected: String): OccurrenceActionResult =
         apply(seriesId) { repository.complete(seriesId, slots, expected) }

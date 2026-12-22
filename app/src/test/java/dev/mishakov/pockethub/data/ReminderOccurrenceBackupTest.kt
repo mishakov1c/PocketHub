@@ -63,22 +63,23 @@ class ReminderOccurrenceBackupTest {
         }
     }
 
-    @Test fun skippedTimingHistorySurvivesBackupButNeverEntersTheSyncPayload() = runBlocking {
+    @Test fun legacyAuditIsIgnoredAndSkipProtectionSurvivesWithoutHistory() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val source = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
         val target = Room.inMemoryDatabaseBuilder(context, ReminderDatabase::class.java).build()
         try {
-            val edited = occurrence.copy(localAudit = OccurrenceTimingAudit.append(
-                occurrence, null, requireNotNull(occurrence.changedLocal)
-            ))
+            val edited = occurrence.copy(localAudit = "legacy timeline")
             val skipped = edited.copy(state = OccurrenceState.SKIPPED.key, effectiveLocal = null, deliveredLocal = null)
             source.reminderDao().save(item)
             source.occurrenceDao().save(skipped)
-            val backup = PocketHubBackup(context, source).export().inputStream().use { PocketHubBackup.read(it) }
+            val bytes = PocketHubBackup(context, source).export()
+            assertTrue("localAudit" !in bytes.decodeToString())
+            val legacy = JSONObject(bytes.decodeToString())
+            legacy.getJSONArray("reminder_occurrences").getJSONObject(0).put("localAudit", "legacy timeline")
+            val backup = legacy.toString().byteInputStream().use { PocketHubBackup.read(it) }
             PocketHubBackup(context, target).restore(backup)
             val restored = requireNotNull(target.occurrenceDao().getById(skipped.id))
-            assertEquals(skipped, restored)
-            assertEquals(occurrence.effectiveDateTime(), restored.knownDueTime())
+            assertEquals(skipped.copy(localAudit = null), restored)
             val pending = target.syncDao().pending(10).single { it.collection == ReminderSyncCollections.OCCURRENCES }
             val payload = requireNotNull(pending.payload)
             assertTrue("localAudit" !in payload)
@@ -87,6 +88,30 @@ class ReminderOccurrenceBackupTest {
         } finally {
             target.close()
             source.close()
+        }
+    }
+
+    @Test fun currentViewAndBackupRetainLiveMovesAndOnlyLatestPastClosure() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(app, ReminderDatabase::class.java).build()
+        try {
+            val today = java.time.LocalDate.now()
+            fun slot(days: Long) = today.plusDays(days).atTime(9, 0)
+            fun row(days: Long): ReminderOccurrenceEntity {
+                val time = slot(days)
+                return ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id, time), item.id,
+                    dev.mishakov.pockethub.model.ReminderDates.formatStorage(time), OccurrenceState.SKIPPED.key)
+            }
+            db.reminderDao().save(item.copy(dueLocal = row(-5).originalSlot, lastHandledLocal = null))
+            val kept = listOf(row(-5).copy(state = OccurrenceState.MOVED.key, effectiveLocal = row(1).originalSlot),
+                row(-1), row(0), row(1))
+            (kept + row(-4) + row(-2)).forEach { db.occurrenceDao().save(it) }
+            assertEquals(kept, db.occurrenceDao().currentSlots(today.toString()))
+            val backup = PocketHubBackup(app, db).export().inputStream().use { PocketHubBackup.read(it) }
+            assertEquals(kept, backup.occurrences)
+            assertEquals(6, db.occurrenceDao().getAll().size)
+        } finally {
+            db.close()
         }
     }
 

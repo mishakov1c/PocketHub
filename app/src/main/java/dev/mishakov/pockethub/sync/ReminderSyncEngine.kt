@@ -35,9 +35,10 @@ internal class ReminderSyncEngine(
     private val database: ReminderDatabase,
     private val transport: SyncTransport,
     private val uploadLimit: Int = 100,
+    private val snapshots: SnapshotSession? = null,
     private val onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
-    private val store = ReminderSyncStore(database)
+    private val store = ReminderSyncStore(database, snapshots)
     private val dao = database.syncDao()
 
     init {
@@ -102,6 +103,7 @@ internal class ReminderSyncEngine(
         handoff: (List<String>) -> Boolean,
         decide: suspend (Map<SyncRevision, SyncEnvelope>) -> LocalConflictCommit
     ): ConflictResolutionResult = sessionLock.withLock {
+        if (snapshots != null && spaceId != null && SnapshotSession.unfinished(dao,spaceId)) throw SnapshotPending()
         val inventory = readInventory()
         verifyPendingReceipts(inventory)
         currentCoroutineContext().ensureActive()
@@ -220,6 +222,22 @@ internal class ReminderSyncEngine(
     ): SyncPassResult {
         verifyPendingReceipts(inventory)
         val progress = currentCoroutineContext()[ExchangeProgress]
+        var sent = 0
+        suspend fun acknowledge(row: SyncOutboxEntity) {
+            dao.acknowledge(row.deviceId, row.counter)
+            if (row.payload == null) {
+                dao.deleteRecord(ReminderSyncCollections.LOCAL_DELETE_ORIGIN, row.deletionOrigin().recordId)
+            }
+            dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey())?.let {
+                dao.setDeliveryState(it, ConflictDeliveryState.SENT)
+            }
+            sent++
+        }
+        if (snapshots != null && expectedFirstSyncState == null && snapshots.recover(authorized, ::acknowledge)) {
+            progress?.let { it.sent += sent }
+            val fresh = exchange(readInventory(), spaceId = spaceId, authorized = authorized)
+            return fresh.copy(uploaded = sent + fresh.uploaded)
+        }
         val (applied, throughCounter) = applyInventory(inventory, expectedFirstSyncState, spaceId)
         progress?.stage = DeliveryStage.QUEUE
         currentCoroutineContext().ensureActive()
@@ -236,10 +254,15 @@ internal class ReminderSyncEngine(
         val unfiltered = authorized == null && applied.conflicts.isEmpty()
         // A local edit (including a deletion) may have committed during alarm
         // reconciliation. Leave it for a fresh inventory and deletion review.
-        val pending = if (unfiltered) dao.pending(uploadLimit).takeWhile { it.counter <= throughCounter }
+        // One complete state per snapshot, even after a long offline period.
+        val limit = if (snapshots == null) uploadLimit else Int.MAX_VALUE
+        val pending = if (unfiltered) dao.pending(limit).takeWhile { it.counter <= throughCounter }
             else dao.pending(Int.MAX_VALUE).asSequence().takeWhile { it.counter <= throughCounter }
-                .filter { mayUpload(it) && !blocked(it) }.take(uploadLimit).toList()
-        for (row in pending) {
+                .filter { mayUpload(it) && !blocked(it) }.take(limit).toList()
+        if (snapshots != null) {
+            progress?.stage = DeliveryStage.UPLOAD
+            snapshots.publish(pending, applied.conflicts + applied.heldChildren, authorized != null, ::acknowledge)
+        } else for (row in pending) {
             progress?.stage = DeliveryStage.UPLOAD
             val envelope = row.toEnvelope()
             // An earlier attempt may have persisted the exact immutable change
@@ -250,20 +273,12 @@ internal class ReminderSyncEngine(
                 transport.verifyExisting(envelope)
             }
             progress?.stage = DeliveryStage.QUEUE
-            database.withTransaction {
-                dao.acknowledge(row.deviceId, row.counter)
-                if (row.payload == null) {
-                    dao.deleteRecord(ReminderSyncCollections.LOCAL_DELETE_ORIGIN, row.deletionOrigin().recordId)
-                }
-                dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey())?.let {
-                    dao.setDeliveryState(it, ConflictDeliveryState.SENT)
-                }
-            }
-            progress?.let { it.sent++ }
+            database.withTransaction { acknowledge(row) }
         }
+        progress?.let { it.sent += sent }
         val more = if (unfiltered) dao.pending(1).isNotEmpty()
             else dao.pending(Int.MAX_VALUE).any { mayUpload(it) && !blocked(it) }
-        return SyncPassResult(applied.count, pending.size, more, applied.conflicts.size)
+        return SyncPassResult(applied.count, sent, more, applied.conflicts.size)
     }
 
     // Incoming chains may supersede queued local actions. Verify exact retry

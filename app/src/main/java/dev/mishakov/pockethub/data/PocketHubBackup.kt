@@ -20,6 +20,7 @@ import dev.mishakov.pockethub.model.timers.TimerConfigCodec
 import dev.mishakov.pockethub.notifications.ReminderDeliveryMechanism
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
@@ -34,7 +35,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
         database.withTransaction {
             val timers = database.timerDao()
             val reminderRows = database.reminderDao().getAllForBackup()
-            val occurrenceRows = database.occurrenceDao().getAll()
+            val occurrenceRows = database.occurrenceDao().currentSlots(LocalDate.now().toString())
             val presets = timers.getTabataPresetsForBackup()
             val preferenceJson = JSONObject()
             preferenceKeys.forEach { (file, keys) ->
@@ -85,7 +86,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                         }
                     }
                     backup.occurrences.forEach {
-                        val existing = occurrenceDao.getById(it.id)
+                        val existing = occurrenceDao.getById(it.id)?.copy(localAudit = null)
                         if (existing != null && existing != it) throw BackupConflict()
                         if (existing == null) {
                             if (database.syncDao().record(ReminderSyncCollections.OCCURRENCES, it.id) != null) {
@@ -185,7 +186,25 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                     entries.get(key).also { validatePreference(key, it) }
                 }
             }
-            return BackupContents(reminders, presets, pomodoro, settings, occurrences)
+            return BackupContents(reminders, presets, pomodoro, settings, currentSlots(reminders, occurrences))
+        }
+
+        // Closed slots still suppress duplicate notifications. Keep every
+        // active exception and current/future closure, but only the latest
+        // past closure for each repeat schedule, matching snapshot retention.
+        private fun currentSlots(
+            reminders: List<ReminderEntity>, rows: List<ReminderOccurrenceEntity>
+        ): List<ReminderOccurrenceEntity> {
+            val today = LocalDate.now()
+            val repeats = reminders.filter { it.repeat != "once" }.mapTo(hashSetOf()) { it.id }
+            val closed = rows.filter {
+                it.seriesId in repeats && it.stateValue()?.isDeliverable == false &&
+                    it.originalDateTime()?.toLocalDate()?.isBefore(today) == true &&
+                    (it.effectiveDateTime()?.toLocalDate() ?: LocalDate.MIN) < today
+            }
+            val last = closed.groupBy { it.seriesId }.mapValues { (_, slots) -> slots.maxOf { it.originalSlot } }
+            val redundant = closed.filter { it.originalSlot != last[it.seriesId] }.mapTo(hashSetOf()) { it.id }
+            return rows.filterNot { it.id in redundant }
         }
 
         private fun readReminder(row: JSONObject) = ReminderEntity(
@@ -221,13 +240,11 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?,
             baseCounter = if (row.has("baseCounter")) (row.get("baseCounter") as Number).toLong() else null,
             baseDevice = if (row.has("baseDevice")) row.get("baseDevice") as String else null,
-            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null,
-            localAudit = if (row.has("localAudit")) row.get("localAudit") as String else null
+            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null
         ).also(::validateOccurrence)
 
         private fun validateOccurrence(item: ReminderOccurrenceEntity) {
             require(item.occurrenceIssue() == null) { "Invalid occurrence exception" }
-            require(item.localAudit == null || OccurrenceTimingAudit.read(item) != null) { "Invalid local occurrence history" }
         }
 
         private fun readPreset(row: JSONObject) = TabataPresetEntity(
@@ -301,7 +318,6 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             }
             .apply {
                 changedLocal?.let { put("changedLocal", it) }
-                localAudit?.let { put("localAudit", it) }
             }
 
         private fun TabataPresetEntity.toJson() = JSONObject()

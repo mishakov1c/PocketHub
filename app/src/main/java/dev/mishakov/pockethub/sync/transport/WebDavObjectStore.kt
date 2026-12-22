@@ -23,8 +23,9 @@ internal class WebDavObjectStore(
     private val wallet: WalletArea? = null,
     private val aliases: Boolean = false,
     private val shopping: ShoppingObjectPolicy? = null,
-    private val shoppingMail: Boolean = false
-) : WalletConditionalDirectory, ValidatedInventoryStore {
+    private val shoppingMail: Boolean = false,
+    private val snapshots: Boolean = false
+) : WalletConditionalDirectory, ValidatedInventoryStore, ReminderSnapshotDirectory {
     private val history = journal.not() && wallet == null && !aliases && shopping == null
     private val versions = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val login = username
@@ -50,7 +51,7 @@ internal class WebDavObjectStore(
     private var mailStageReady = false
 
     init {
-        require(listOf(journal, wallet != null, aliases, shopping != null).count { it } <= 1)
+        require(listOf(journal, wallet != null, aliases, shopping != null, snapshots).count { it } <= 1)
         require(username.isNotBlank() && !username.contains(':') && password.isNotBlank())
         require(!shoppingMail || shopping != null && folder.host == "webdav.cloud.mail.ru" && folder.port == 443)
     }
@@ -58,24 +59,29 @@ internal class WebDavObjectStore(
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal || wallet != null || aliases || shopping != null)
+        require(journal || wallet != null || aliases || shopping != null || snapshots)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal || wallet != null || aliases || shopping != null)
+        require(journal || wallet != null || aliases || shopping != null || snapshots)
         http.trackedRequest("MKCOL", folder, auth).expect(201, 405)
     }
 
     private suspend fun inventory(allowMissing: Boolean): List<String>? {
         if (history) versions.clear()
         val response = http.trackedRequest(
-            "PROPFIND", folder, auth, mapOf("Depth" to "1"),
+            "PROPFIND", folder, auth, if (snapshots) mapOf("Depth" to "1", "Cache-Control" to "no-cache") else mapOf("Depth" to "1"),
             """<?xml version="1.0" encoding="UTF-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>${if (history) "<d:getetag/>" else ""}</d:prop></d:propfind>""",
             "application/xml"
         )
         if (allowMissing && response.status == 404) return null
         return parseInventory(response.expect(207).body)
+    }
+
+    override suspend fun retire(name: String) {
+        require(snapshots && SnapshotKey.allows(name))
+        http.trackedRequest("DELETE", objectUrl(name), auth).expect(204, 200, 404)
     }
 
     override suspend fun read(name: String): String =
@@ -130,7 +136,7 @@ internal class WebDavObjectStore(
     }
 
     private fun objectUrl(name: String): HttpUrl {
-        require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))
+        require(if (snapshots) SnapshotKey.allows(name) else wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))
         return folder.newBuilder().addPathSegment(name).build()
     }
 
@@ -227,7 +233,8 @@ internal class WebDavObjectStore(
                     } else {
                         if (wallet != null) require(wallet.allowsFile(name))
                         if (shopping != null) require(shopping.accepts(name))
-                        if (wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
+                        if (snapshots) require(SnapshotKey.allows(name)) { "Unknown snapshot object" }
+                        if (snapshots || wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
                             require(!collection)
                             if (history) tag?.let { versions[name] = it }
                             names += name

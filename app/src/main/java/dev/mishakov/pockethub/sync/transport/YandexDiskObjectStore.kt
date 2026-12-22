@@ -7,8 +7,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 
 /**
- * One pre-created folder in a Yandex Disk account. No automatic folder creation
- * or destructive operations: connection/account binding is a separate step.
+ * A dedicated folder in a Yandex Disk account. Reminder snapshot retirement
+ * is available only on a v2 child directory, after verified publication.
  */
 internal class YandexDiskObjectStore(
     private val folder: String,
@@ -17,8 +17,9 @@ internal class YandexDiskObjectStore(
     private val journal: Boolean = false,
     private val wallet: WalletArea? = null,
     private val aliases: Boolean = false,
-    private val shopping: ShoppingObjectPolicy? = null
-) : WalletConditionalDirectory, ValidatedInventoryStore {
+    private val shopping: ShoppingObjectPolicy? = null,
+    private val snapshots: Boolean = false
+) : WalletConditionalDirectory, ValidatedInventoryStore, ReminderSnapshotDirectory {
     private val history = !journal && wallet == null && !aliases && shopping == null
     private val versions = hashMapOf<String, String>()
     override val cacheScope: String get() = folder
@@ -32,7 +33,7 @@ internal class YandexDiskObjectStore(
     private val base = "https://cloud-api.yandex.net/v1/disk/resources".toHttpUrl()
 
     init {
-        require(listOf(journal, wallet != null, aliases, shopping != null).count { it } <= 1)
+        require(listOf(journal, wallet != null, aliases, shopping != null, snapshots).count { it } <= 1)
         require(folder.startsWith("disk:/") && !folder.endsWith("/") && folder.length > 6)
         require(token.isNotBlank() && token.none { it.isWhitespace() })
     }
@@ -40,12 +41,12 @@ internal class YandexDiskObjectStore(
     override suspend fun listNames(): List<String> = requireNotNull(inventory(false))
 
     override suspend fun listIfPresent(): List<String>? {
-        require(journal || wallet != null || aliases || shopping != null)
+        require(journal || wallet != null || aliases || shopping != null || snapshots)
         return inventory(true)
     }
 
     override suspend fun createFolder() {
-        require(journal || wallet != null || aliases || shopping != null)
+        require(journal || wallet != null || aliases || shopping != null || snapshots)
         val url = base.newBuilder().addQueryParameter("path", folder).build()
         http.trackedRequest("PUT", url, auth, body = "").expect(201, 409)
     }
@@ -61,7 +62,8 @@ internal class YandexDiskObjectStore(
                 .addQueryParameter("limit", "100")
                 .addQueryParameter("offset", offset.toString())
                 .addQueryParameter("sort", "name").build()
-            val response = http.trackedRequest("GET", url, auth)
+            val response = http.trackedRequest("GET", url, auth,
+                if (snapshots) mapOf("Cache-Control" to "no-cache") else emptyMap())
             if (allowMissing && offset == 0 && response.status == 404) return null
             val root = JSONObject(response.expect(200).body)
             require(root.getString("type") == "dir")
@@ -86,7 +88,8 @@ internal class YandexDiskObjectStore(
                 }
                 if (wallet != null) require(wallet.allowsFile(name))
                 if (shopping != null) require(shopping.accepts(name))
-                if (wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
+                if (snapshots) require(SnapshotKey.allows(name)) { "Unknown snapshot object" }
+                if (snapshots || wallet != null || shopping != null || inventoryObject(name, journal, aliases)) {
                     require(item.getString("type") == "file")
                     names.add(name)
                 }
@@ -96,6 +99,12 @@ internal class YandexDiskObjectStore(
             if (items.length() == 0) throw IOException("Incomplete cloud inventory")
         }
         return names.toList()
+    }
+
+    override suspend fun retire(name: String) {
+        require(snapshots && SnapshotKey.allows(name))
+        val url = base.newBuilder().addQueryParameter("path", "$folder/$name").build()
+        http.trackedRequest("DELETE", url, auth).expect(204, 404)
     }
 
     override suspend fun read(name: String): String = download(name)
@@ -127,7 +136,7 @@ internal class YandexDiskObjectStore(
     }
 
     private fun linkRequest(operation: String, name: String): HttpUrl {
-        require(wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))
+        require(if (snapshots) SnapshotKey.allows(name) else wallet?.allowsFile(name) ?: shopping?.accepts?.invoke(name) ?: acceptsCloudObject(name, journal, aliases))
         return base.newBuilder().addPathSegment(operation)
             .addQueryParameter("path", "$folder/$name").build()
     }

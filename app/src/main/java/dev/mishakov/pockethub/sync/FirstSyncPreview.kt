@@ -130,7 +130,8 @@ internal class FirstSyncPreview private constructor(
 internal fun knownHistoryConflicts(
     records: List<SyncRecordEntity>,
     pending: List<SyncOutboxEntity>,
-    inventory: Map<SyncRevision, SyncEnvelope>
+    inventory: Map<SyncRevision, SyncEnvelope>,
+    snapshots: SnapshotSession? = null
 ): Set<Pair<String, String>> {
     val conflicts = mutableSetOf<Pair<String, String>>()
     val pendingRevisions = pending.associateBy { SyncRevision(it.counter, it.deviceId) }
@@ -144,7 +145,8 @@ internal fun knownHistoryConflicts(
         val expected = SyncEnvelope(record.collection,
             SyncChange(record.recordId, revision, record.payload, record.schemaVersion))
         val found = inventory[revision]
-        if ((found == null && revision !in pendingRevisions) ||
+        if ((found == null && revision !in pendingRevisions &&
+                snapshots?.covers(record, inventory.values) != true) ||
             (found != null && found != expected)) {
             conflicts.add(record.collection to record.recordId)
         }

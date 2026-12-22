@@ -2,12 +2,12 @@ package dev.mishakov.pockethub
 
 import android.Manifest
 import android.content.Context
+import android.graphics.Bitmap
+import java.io.File
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
-import dev.mishakov.pockethub.data.HISTORY_PROTECTION
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -57,6 +57,21 @@ class ReminderOccurrenceUiTest {
     private val fixtureIds = listOf("ui-occ-move", "ui-occ-skip", "ui-occ-undo", "ui-home-star", "ui-home-slots")
     private val homePrefs get() = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
     private var originalStars = false
+    private val restartId = "ui-once-" + java.util.UUID.randomUUID()
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
+        compose.waitForIdle()
+        val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
+            File(directory, "$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally {
+            image.recycle()
+        }
+    }
 
     @Before
     fun prepare() {
@@ -83,7 +98,7 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
-    fun undoClosedTaskFromTodayDoesNotChangeTheDailySchedule() {
+    fun closedTaskIsHiddenWithoutHistoryAndDailyScheduleIsIntact() {
         val due = LocalDate.now().atTime(12, 0)
         val time = ReminderDates.formatStorage(due)
         val id = "ui-occ-undo"
@@ -94,18 +109,66 @@ class ReminderOccurrenceUiTest {
             database.occurrenceDao().getForSeries(id).single()
         }
         activity = ActivityScenario.launch(MainActivity::class.java)
-        fun click(tag: String) {
-            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag(tag).performScrollTo().performClick()
-        }
-        click("home-tab-0")
-        click("home-closed")
-        click("home-restore-${action.id}")
-        compose.waitUntil(5_000) {
-            !ReminderRepository.mutationLock.isLocked &&
-                compose.onAllNodes(hasTestTag("home-done-$id-$due")).fetchSemanticsNodes().isNotEmpty()
-        }
+        tap("home-tab-0")
+        compose.onNodeWithTag("home-closed").assertDoesNotExist()
+        compose.onNodeWithTag("home-restore-${action.id}").assertDoesNotExist()
+        compose.onNodeWithTag("home-done-$id-$due").assertDoesNotExist()
+        compose.onNodeWithText("Выполнено", substring = true).assertDoesNotExist()
+        assertEquals(action, runBlocking { database.occurrenceDao().getForSeries(id).single() })
         assertEquals(time, runBlocking { database.reminderDao().getById(id)?.dueLocal })
+    }
+
+    @Test
+    fun completedOnceNeedsDifferentFutureDeadlineAndKeepsFavorite() {
+        val today = LocalDate.now()
+        val due = ReminderDates.formatStorage(today.atTime(12, 0))
+        val title = "Забрать заказ"
+        val nextId = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("restart:$restartId".toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+        try {
+            seed(ReminderEntity(restartId, title, due, "once", true, null, null, favorite = true))
+            val planned = today.atTime(17, 30)
+            seed(ReminderEntity("ui-occ-move", "Позвонить в мастерскую",
+                ReminderDates.formatStorage(planned), "daily", true, null, null))
+            runBlocking {
+                val repository = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(database)
+                assertTrue(repository.complete(restartId, listOf(due), due).applied)
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            tap("home-tab-0")
+            awaitTag("home-actions-ui-occ-move-$planned")
+            compose.onNodeWithText(title).assertDoesNotExist()
+            capture("PocketHub-Today")
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            awaitTag("reminder-list")
+            compose.onNodeWithTag("reminder-list").performScrollToNode(hasText(title))
+            compose.onNodeWithText("Выключено").assertIsDisplayed()
+            capture("PocketHub-List")
+            compose.onNodeWithTag("reminder-menu-$restartId", useUnmergedTree = true).performClick()
+            compose.onNodeWithText("Включить").performClick()
+            awaitTag("reminder-title")
+            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithText(dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED).assertExists()
+            assertNotNull(runBlocking { reminders.dao.getById(restartId) })
+            tap("setting-Дата")
+            compose.onNodeWithTag("date-tomorrow").performClick()
+            compose.onNodeWithText("Готово").performClick()
+            compose.onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed()
+            capture("PocketHub-Restart")
+            compose.onNodeWithText("Сохранить").performClick()
+            awaitTag("reminder-list")
+            val saved = runBlocking { requireNotNull(reminders.dao.getById(nextId)) }
+            assertEquals(title, saved.title)
+            assertEquals(ReminderDates.formatStorage(today.plusDays(1).atTime(12, 0)), saved.dueLocal)
+            assertTrue(saved.favorite && saved.active)
+            assertNull(runBlocking { reminders.dao.getById(restartId) })
+            assertTrue(runBlocking { database.occurrenceDao().getForSeries(restartId).isEmpty() })
+        } finally {
+            runBlocking {
+                reminders.delete(restartId)
+                reminders.delete(nextId)
+            }
+        }
     }
 
     @Test
@@ -173,11 +236,11 @@ class ReminderOccurrenceUiTest {
         assertNotNull(runBlocking { database.reminderDao().getById(id) })
         tap("home-actions-$id-series")
         tap("home-delete")
-        compose.waitUntil(5_000) { compose.onAllNodes(hasText(HISTORY_PROTECTION)).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Удалить").assertIsNotEnabled()
-        compose.onNodeWithText("Отмена").performClick()
-        assertNotNull(runBlocking { database.reminderDao().getById(id) })
-        assertEquals(exception, runBlocking { database.occurrenceDao().getForSeries(id).single() })
+        compose.onNodeWithText("Удалить").performClick()
+        compose.waitUntil(5_000) {
+            runBlocking { database.reminderDao().getById(id) == null }
+        }
+        assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
     }
 
     @Test

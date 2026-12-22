@@ -35,6 +35,11 @@ internal object SeriesFieldMerge {
         else -> a.favorite == b.favorite
     }
 
+    fun sameField(a: SyncChange, b: SyncChange, field: Int) = equal(
+        ReminderSyncCodec.decode(a.recordId, requireNotNull(a.payload)),
+        ReminderSyncCodec.decode(b.recordId, requireNotNull(b.payload)), field
+    )
+
     private fun withRevisions(item: ReminderEntity, revisions: List<SyncRevision>): String =
         JSONObject(ReminderSyncCodec.encode(item))
             .put("fieldRevisions", revisions.joinToString(";") { encode(it) }).toString()
@@ -57,7 +62,7 @@ internal object SeriesFieldMerge {
     fun winner(changes: List<SyncChange>): SyncChange =
         changes.maxWith(compareBy<SyncChange> { it.isDeletion }.thenBy { it.revision })
 
-    fun merge(changes: List<SyncChange>): Selection {
+    fun merge(changes: List<SyncChange>, selected: Map<Int, Int> = emptyMap()): Selection {
         val latest = winner(changes)
         if (latest.isDeletion) return Selection(latest, false)
         val items = changes.map { ReminderSyncCodec.decode(it.recordId, requireNotNull(it.payload)) }
@@ -66,7 +71,7 @@ internal object SeriesFieldMerge {
         val winners = List(fields) { field ->
             // Absence of the fourth clock in a legacy record is not an unstar.
             val candidates = changes.indices.filter { field < stamps[it].size }
-            candidates.maxBy { stamps[it][field] }.also { winner ->
+            (selected[field] ?: candidates.maxBy { stamps[it][field] }).also { winner ->
                 require(candidates.all {
                     stamps[it][field] != stamps[winner][field] || equal(items[it], items[winner], field)
                 }) { "Inconsistent field revision" }

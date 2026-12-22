@@ -15,8 +15,10 @@ internal class BoundReminderSyncSession(
     private val beforeInventory: () -> Unit = {},
     private val validateCredentials: () -> Unit = {},
     cacheDirectory: java.io.File? = null,
+    private val snapshots: SnapshotSession? = null,
     onCommitted: suspend (SyncAppliedBatch) -> Unit = {}
 ) {
+    val usesSnapshots get() = snapshots != null
     private val identityStore = SyncSpaceIdentityStore(objects)
     private val transport = ImmutableObjectTransport(objects, cacheDirectory)
     private val reusableListing = objects is dev.mishakov.pockethub.sync.transport.ValidatedInventoryStore
@@ -28,6 +30,10 @@ internal class BoundReminderSyncSession(
         override suspend fun readAll(): List<SyncEnvelope> {
             validateCredentials()
             val identity = active
+            if (snapshots != null && identity != null) {
+                beforeInventory()
+                return snapshots.read(identity.id, database.syncDao().connection() == null)
+            }
             if (useVerifiedListing) {
                 beforeInventory()
                 val listing = identityStore.listBound(requireNotNull(identity))
@@ -47,6 +53,7 @@ internal class BoundReminderSyncSession(
         }
 
         override suspend fun verifyExisting(envelope: SyncEnvelope) {
+            if (snapshots != null) return snapshots.verify(envelope)
             val identity = requireNotNull(active) { "Cloud connection not confirmed" }
             validateCredentials()
             identityStore.requireBound(identity)
@@ -56,13 +63,14 @@ internal class BoundReminderSyncSession(
         }
     }
 
-    private val engine = ReminderSyncEngine(database, guardedTransport, onCommitted = onCommitted)
+    private val engine = ReminderSyncEngine(database, guardedTransport, snapshots = snapshots, onCommitted = onCommitted)
 
     internal class Preview internal constructor(
         internal val owner: BoundReminderSyncSession,
         internal val observedSpace: SyncSpaceIdentity?,
         val merge: FirstSyncPreview
     ) {
+        val importingLegacy = owner.snapshots?.importingLegacy == true
         internal var confirmedSpaceId: String? = null
             private set
         internal fun confirmed(identity: SyncSpaceIdentity) { confirmedSpaceId = identity.id }
@@ -71,9 +79,10 @@ internal class BoundReminderSyncSession(
     suspend fun prepareFirstSync(): Preview = lock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
         val before = identityStore.inspect()
+        if (before == null) snapshots?.requireUnboundEmpty()
         // A preview can reuse validated history only when the real marker
         // already exists. Never invent an identity for an empty space.
-        val merge = if (before == null || !reusableListing) engine.prepareFirstSync() else {
+        val merge = if (before == null || (!reusableListing && snapshots == null)) engine.prepareFirstSync() else {
             active = before
             useVerifiedListing = true
             try { engine.prepareFirstSync() } finally {
@@ -88,6 +97,7 @@ internal class BoundReminderSyncSession(
     suspend fun confirmFirstSync(preview: Preview): SyncPassResult = lock.withLock {
         require(preview.owner === this && preview.merge.conflicts.isEmpty()) { "First sync requires an unambiguous preview" }
         require(database.syncDao().connection() == null) { "Database already connected" }
+        if (preview.observedSpace == null) snapshots?.requireUnboundEmpty()
         val identity = identityStore.confirm(preview.observedSpace)
         preview.confirmed(identity)
         active = identity
@@ -105,7 +115,7 @@ internal class BoundReminderSyncSession(
     suspend fun synchronize(): SyncPassResult = lock.withLock {
         val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
         val identity = SyncSpaceIdentity(connection.spaceId)
-        if (!reusableListing) identityStore.requireBound(identity)
+        if (!reusableListing && snapshots == null) identityStore.requireBound(identity)
         active = identity
         useVerifiedListing = reusableListing
         try {

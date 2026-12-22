@@ -100,6 +100,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
     }
     var preview by remember { mutableStateOf<BoundReminderSyncSession.Preview?>(null) }
     var previewConfig by remember { mutableStateOf<SyncConfig?>(null) }
+    var migration by remember { mutableStateOf<SyncConfig?>(null) }
     var detachSpace by remember { mutableStateOf<String?>(null) }
     var providerDialog by remember { mutableStateOf(false) }
 
@@ -131,6 +132,47 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
         result
     }.onFailure { success = false; message = if (provider == SyncProvider.MAIL && folder.contains("://")) "Укажите только имя папки Mail.ru" else "Проверьте параметры подключения." }.getOrNull()
 
+    fun synchronizeNow(config: SyncConfig, confirmed: Boolean = false) {
+        busy = true
+        success = false; message = null; messageAttempt = null
+        scope.launch {
+            try {
+                if (!confirmed && cloud.requiresMigration(config)) {
+                    migration = config
+                    return@launch
+                }
+                val result = cloud.synchronize(config, rememberBinding = true, migrate = confirmed)
+                activateBoundSync()
+                existing = config
+                password = ""
+                if (result.morePending) ReminderSyncJob.schedulePending(context)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Exchange errors are already reflected above the button.
+                if (health.getString(SyncHealth.LAST_RESULT, "") != "error")
+                    message = dev.mishakov.pockethub.sync.syncErrorMessage(error)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    migration?.let { config ->
+        AlertDialog(
+            onDismissRequest = { migration = null },
+            title = { Text("Перейти на новый формат синхронизации?") },
+            text = { Text("Сначала сохраните резервные копии на всех устройствах и остановите синхронизацию в старых версиях. " +
+                "PocketHub прочитает прежние данные и создаст новую папку reminders-v2. Старые файлы останутся в облаке. " +
+                "После перехода используйте только обновлённые версии AppShelf и PocketHub.") },
+            confirmButton = { TextButton(onClick = {
+                migration = null
+                synchronizeNow(config, confirmed = true)
+            }) { Text("Готово, перейти") } },
+            dismissButton = { TextButton(onClick = { migration = null }) { Text("Отмена") } }
+        )
+    }
+
     HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
         Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
             Text("Синхронизация напоминаний", style = MaterialTheme.typography.titleMedium)
@@ -149,25 +191,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                     modifier = Modifier.fillMaxWidth().testTag("sync-now"),
                     onClick = {
                         val config = configOrNull() ?: return@Button
-                        busy = true
-                        success = false; message = null; messageAttempt = null
-                        scope.launch {
-                            try {
-                                val result = cloud.synchronize(config, rememberBinding = true)
-                                activateBoundSync()
-                                existing = config
-                                password = ""
-                                if (result.morePending) ReminderSyncJob.schedulePending(context)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                // Exchange errors are already reflected above the button.
-                                if (health.getString(SyncHealth.LAST_RESULT, "") != "error")
-                                    message = dev.mishakov.pockethub.sync.syncErrorMessage(error)
-                            } finally {
-                                busy = false
-                            }
-                        }
+                        synchronizeNow(config)
                     }
                 ) { Text("Синхронизировать сейчас") }
                 if (messageAttempt == null || messageAttempt == (healthData[SyncHealth.ATTEMPT] ?: 0L)) {
@@ -400,6 +424,10 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                     Text("Будет добавлено на этом устройстве: ${prepared.merge.remindersToDownload}")
                     Text("Будет отправлено в облако: ${prepared.merge.remindersToUpload}")
                     Text("Конфликтов: ${prepared.merge.conflicts.size}")
+                    if (prepared.importingLegacy) {
+                        Text("В облаке есть данные прежней версии. Перед объединением сохраните копии на всех устройствах " +
+                            "и остановите обмен в старых версиях. Прежние файлы останутся в облаке.")
+                    }
                     if (prepared.merge.heldDeletionCount > 0) {
                         Text("Приостановлено удалений: ${prepared.merge.heldDeletionCount}. Они останутся на телефоне для проверки.")
                     }

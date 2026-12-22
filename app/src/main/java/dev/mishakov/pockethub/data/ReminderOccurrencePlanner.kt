@@ -82,6 +82,12 @@ internal fun ReminderEntity.latestUnseenScheduled(
 ): LocalDateTime? {
     val latest = recurrenceRange(now).latestDue ?: return null
     if (latest in exceptions.excludedSlots()) return null
+    // After compaction, changing the schedule must not revive an older
+    // slot whose individual terminal marker has already been discarded.
+    if (repeat != "once" && latest.toLocalDate() < now.toLocalDate() && exceptions.any { row ->
+            row.stateValue()?.isDeliverable == false &&
+                row.originalDateTime()?.let { it >= latest && it.toLocalDate() < now.toLocalDate() } == true
+        }) return null
     if (!ReminderRecurrence.isUnseen(lastHandledLocal, latest)) return null
     return latest
 }
@@ -308,7 +314,7 @@ internal fun reminderListEntries(
     }
     // Sorting also accounts for delivered one-off reminders.
     val once = RepeatRule.fromKey(item.repeat) == RepeatRule.ONCE
-    val completed = once && exceptions.any { it.stateValue() == OccurrenceState.COMPLETED }
+    val completed = item.hasClosedSlot(exceptions)
     val attention = if (!item.explicitlyActive || completed) null else buildList {
         target?.effectiveLocal?.let(::add)
         val handled = item.lastHandledLocal?.let(ReminderDates::parseStorage)

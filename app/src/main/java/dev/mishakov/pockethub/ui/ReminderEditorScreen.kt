@@ -45,7 +45,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
-import dev.mishakov.pockethub.data.COMPLETED_PROTECTION
+import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.data.ScheduleIssue
 import dev.mishakov.pockethub.data.scheduleIssue
@@ -78,6 +78,7 @@ internal fun quietHourLabel(hour: Int) = "${hour.toString().padStart(2, '0')}:00
 internal fun ReminderEditorScreen(
     initial: ReminderEntity?,
     completed: Boolean = false,
+    restart: Boolean = false,
     onClose: () -> Unit,
     onSave: suspend (ReminderEntity, Boolean) -> Unit
 ) {
@@ -93,7 +94,7 @@ internal fun ReminderEditorScreen(
     }
     val initialRepeat by rememberSaveable(initial?.id) { mutableStateOf(RepeatRule.fromKey(initial?.repeat.orEmpty()).key) }
     val initialHours by rememberSaveable(initial?.id) { mutableStateOf((initial?.hourInterval ?: 2).toString()) }
-    val initialActive by rememberSaveable(initial?.id) { mutableStateOf(initial?.explicitlyActive ?: true) }
+    val initialActive by rememberSaveable(initial?.id) { mutableStateOf(!completed && (initial?.explicitlyActive ?: true)) }
     val initialWeekdays by rememberSaveable(initial?.id) { mutableStateOf(initial?.repeatWeekdays ?: 0) }
     val initialQuietStart by rememberSaveable(initial?.id) { mutableStateOf(initial?.quietStartHour) }
     val initialQuietEnd by rememberSaveable(initial?.id) { mutableStateOf(initial?.quietEndHour) }
@@ -103,7 +104,7 @@ internal fun ReminderEditorScreen(
     var dueLocal by rememberSaveable(initial?.id) { mutableStateOf(initialDue) }
     var repeatKey by rememberSaveable(initial?.id) { mutableStateOf(initialRepeat) }
     var hourlyText by rememberSaveable(initial?.id) { mutableStateOf(initialHours) }
-    var active by rememberSaveable(initial?.id) { mutableStateOf(initialActive) }
+    var active by rememberSaveable(initial?.id) { mutableStateOf(restart || initialActive) }
     var weekdays by rememberSaveable(initial?.id) { mutableStateOf(initialWeekdays) }
     var quietEnabled by rememberSaveable(initial?.id) { mutableStateOf(initialQuietStart != null && initialQuietEnd != null) }
     var quietStart by rememberSaveable(initial?.id) { mutableStateOf(initialQuietStart ?: 22) }
@@ -154,6 +155,9 @@ internal fun ReminderEditorScreen(
         )
         error = when {
             normalizedTitle.isEmpty() -> "Введите название"
+            completed && !active && (restart || !sameAnchorAndRule) -> "Для нового срока включите напоминание"
+            completed && (active || !sameAnchorAndRule) &&
+                (!due.isAfter(LocalDateTime.now()) || dueLocal == initialDue) -> NEW_DEADLINE_REQUIRED
             requiresFuture && !due.isAfter(LocalDateTime.now()) -> "Выберите будущую дату и время"
             else -> when (item.scheduleIssue()) {
                 null -> null
@@ -315,25 +319,27 @@ internal fun ReminderEditorScreen(
                 }
 
                 HubCard(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Активно", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        HubSwitch(active && !completed, { active = it }, Modifier.semantics { contentDescription = "Активно" }, enabled = !saving && !completed)
-                    }
-                    if (completed) {
-                        Text(COMPLETED_PROTECTION, Modifier.padding(horizontal = HubSpacing.card, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    } else if (repeat == RepeatRule.ONCE && initial?.lastHandledLocal != null &&
-                        initial.repeat == repeat.key && dueLocal == initial.dueLocal
-                    ) {
-                        Text(
-                            "Уведомление уже доставлено на этом устройстве.",
-                            Modifier.padding(start = HubSpacing.card, end = HubSpacing.card, bottom = 12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Активно", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            HubSwitch(active, { active = it; error = null }, Modifier.semantics { contentDescription = "Активно" }, enabled = !saving)
+                        }
+                        if (completed) {
+                            Text("Для нового запуска назначьте дату и время в будущем.", Modifier.padding(horizontal = HubSpacing.card, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        } else if (repeat == RepeatRule.ONCE && initial?.lastHandledLocal != null &&
+                            initial.repeat == repeat.key && dueLocal == initial.dueLocal
+                        ) {
+                            Text(
+                                "Уведомление уже доставлено на этом устройстве.",
+                                Modifier.padding(start = HubSpacing.card, end = HubSpacing.card, bottom = 12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }

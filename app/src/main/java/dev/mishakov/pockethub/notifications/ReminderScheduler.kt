@@ -77,9 +77,11 @@ class ReminderScheduler(
                         val canPost = canNotify()
 
                         val active = dao.getActive()
+                        val current = occurrenceDao?.currentSlots(now.toLocalDate().toString()).orEmpty()
+                            .groupBy { it.seriesId }
                         ReminderDiagnostics.record(context, "ACTIVE_ROWS count=${active.size}")
                         for (item in active) {
-                            val exceptions = occurrenceDao?.getForSeries(item.id).orEmpty()
+                            val exceptions = current[item.id].orEmpty()
                             val latest = item.latestUnseenScheduled(now, exceptions)
                             ReminderDiagnostics.record(
                                 context,
@@ -156,9 +158,11 @@ class ReminderScheduler(
                         // Query again: once-only reminders may have become inactive above.
                         val remainingRows = dao.getActive()
                         val planningNow = clock.instant().atZone(ZoneId.systemDefault())
+                        val remaining = occurrenceDao?.currentSlots(planningNow.toLocalDate().toString()).orEmpty()
+                            .groupBy { it.seriesId }
                         var blocked = false
                         next = remainingRows.mapNotNull { item ->
-                            val exceptions = occurrenceDao?.getForSeries(item.id).orEmpty()
+                            val exceptions = remaining[item.id].orEmpty()
                             val pending = item.deliveryGroups(planningNow, exceptions).isNotEmpty()
                             if (!canPost && pending) blocked = true
                             val scheduled = item.nextScheduledUnseen(planningNow, exceptions)

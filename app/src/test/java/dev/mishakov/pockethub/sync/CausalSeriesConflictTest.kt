@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -300,19 +301,17 @@ class CausalSeriesConflictTest {
                 engine.synchronize()
                 val snapshot = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
                 assertEquals(deletion, snapshot.remoteRevision)
-                assertTrue(db.conflictViews().single { it.kind == ConflictKind.SERIES }.deletionBlocked)
-                if (!keep) {
-                    assertEquals(ConflictOutcome.UNSUPPORTED,
-                        engine.resolveSeriesConflict(book.id, false, snapshot).outcome)
-                    assertNotNull(db.reminderDao().getById(book.id))
-                    assertNotNull(db.occurrenceDao().getById(history))
-                    assertEquals(1, engine.synchronize().conflicts)
-                }
+                assertFalse(db.conflictViews().single { it.kind == ConflictKind.SERIES }.deletionBlocked)
                 assertEquals(ConflictOutcome.RESOLVED,
-                    engine.resolveSeriesConflict(book.id, true, snapshot).outcome)
+                    engine.resolveSeriesConflict(book.id, keep, snapshot).outcome)
                 assertEquals(0, engine.synchronize().conflicts)
-                assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
-                assertNotNull(db.occurrenceDao().getById(history))
+                if (keep) {
+                    assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+                    assertNotNull(db.occurrenceDao().getById(history))
+                } else {
+                    assertNull(db.reminderDao().getById(book.id))
+                    assertNull(db.occurrenceDao().getById(history))
+                }
             }
         }
     }
@@ -336,18 +335,21 @@ class CausalSeriesConflictTest {
                 val pending = old.syncDao().pending(Int.MAX_VALUE)
                 assertEquals(listOf(book.id, id), pending.map { it.recordId })
                 assertTrue(pending.all { it.payload == null })
+                // Legacy v1 did not mark an explicit confirmation.
+                for (row in pending) {
+                    val proof = row.deletionOrigin()
+                    assertEquals(1, old.syncDao().deleteRecord(proof.collection, proof.recordId))
+                }
                 assertEquals(0, sender.synchronize().uploaded)
                 assertEquals(pending, old.syncDao().pending(Int.MAX_VALUE))
                 // The legacy sender did publish these exact two objects.
                 pending.forEach { cloud.putImmutable(it.toEnvelope()) }
                 assertTrue(receiver.synchronize().conflicts >= 1)
                 val view = phone.conflictViews().single { it.kind == ConflictKind.SERIES }
-                assertTrue(view.deletionBlocked)
-                assertEquals(ConflictOutcome.UNSUPPORTED,
-                    receiver.resolveSeriesConflict(book.id, false, view.series!!).outcome)
+                assertFalse(view.deletionBlocked)
                 assertEquals(completion, phone.occurrenceDao().getById(id))
                 assertEquals(ConflictOutcome.RESOLVED,
-                    receiver.resolveSeriesConflict(book.id, true, view.series).outcome)
+                    receiver.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
                 repeat(2) {
                     val replay = receiver.synchronize()
                     assertEquals(0, replay.uploaded)
@@ -373,10 +375,9 @@ class CausalSeriesConflictTest {
                 SyncChange(book.id, SyncRevision(100, "pc"), null)))
             assertEquals(1, engine.synchronize().conflicts)
             val view = db.conflictViews().single()
-            assertTrue(view.deletionBlocked)
-            assertEquals(ConflictOutcome.UNSUPPORTED, engine.resolveSeriesConflict(book.id, false, view.series!!).outcome)
+            assertFalse(view.deletionBlocked)
             assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.lastHandledLocal)
-            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, view.series).outcome)
+            assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
             assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
         }
     }

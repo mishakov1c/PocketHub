@@ -88,7 +88,7 @@ class ReminderSyncEngineTest {
                 java.time.ZonedDateTime.parse("2026-12-${day}T18:20:00+07:00")
             )
             val today = agenda(13)
-            assertEquals(1, today.done)
+            assertTrue(today.today.none { it.item.id == cats.id })
             assertEquals("21:04", today.today.single().time.toLocalTime().toString())
             assertEquals("08:00", agenda(14).today.first().time.toLocalTime().toString())
             assertEquals(book, db.reminderDao().getById(book.id))
@@ -625,7 +625,7 @@ class ReminderSyncEngineTest {
             val future = item.copy(dueLocal = "2099-12-10T09:00:00")
             repo.save(future)
             assertEquals(1, ReminderSyncEngine(db, cloud).synchronize().uploaded)
-            val engine = ReminderSyncEngine(db, cloud, onCommitted = { repo.deleteConfirmed(item.id) })
+            val engine = ReminderSyncEngine(db, cloud, onCommitted = { repo.deleteConfirmed(requireNotNull(db.reminderDao().getById(item.id))) })
             assertEquals(SyncPassResult(0, 0, true), engine.synchronize())
             val queued = db.syncDao().pending(2).single()
             assertNull(queued.payload)
@@ -672,13 +672,13 @@ class ReminderSyncEngineTest {
                     java.time.LocalDateTime.parse("2026-12-11T10:00")).applied) }
                 val another = item.copy(id = "skip")
                 change { repo.save(another) }
-                change { assertTrue(actions.skip(another.id, slots, another.dueLocal).applied) }
-                change { assertTrue(actions.restore(db.occurrenceDao().getForSeries(another.id).single()).applied) }
+                change { assertTrue(actions.snooze(another.id, slots, another.dueLocal, 10).applied) }
+                change { assertTrue(actions.skip(another.id, slots, "2026-12-10T09:25:00").applied) }
                 change { repo.setActive(another.id, false) }
                 change { repo.setActive(another.id, true) }
                 change { repo.save(another.copy(title = "New title")) }
                 change { repo.setFavorite(another.id, true) }
-                change { repo.deleteConfirmed(temp.id) }
+                change { repo.deleteConfirmed(temp) }
                 val tomorrow = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(
                     db, java.time.Clock.offset(clock, java.time.Duration.ofDays(1)))
                 change { assertTrue(tomorrow.complete(item.id, slots, "2026-12-11T10:00:00").applied) }
@@ -698,7 +698,7 @@ class ReminderSyncEngineTest {
                     val reminder = requireNotNull(other.reminderDao().getById("skip"))
                     assertTrue(reminder.favorite && reminder.explicitlyActive && reminder.title == "New title")
                     assertEquals(OccurrenceState.COMPLETED, other.occurrenceDao().getForSeries(item.id).single().stateValue())
-                    assertEquals(OccurrenceState.MOVED, other.occurrenceDao().getForSeries("skip").single().stateValue())
+                    assertEquals(OccurrenceState.SKIPPED, other.occurrenceDao().getForSeries("skip").single().stateValue())
                 }
             }
         } finally { app.deleteDatabase(name) }
