@@ -20,10 +20,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrElse
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -2141,7 +2141,7 @@ class PocketHubUiTest {
                 val outcome = stats.getString(SyncHealth.LAST_RESULT, "")
                 val step = stats.getString(SyncHealth.ERROR_STAGE, "")
                 val safeFeedback = compose.onAllNodes(hasTestTag("sync-message"), useUnmergedTree = true)
-                    .fetchSemanticsNodes().map { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+                    .fetchSemanticsNodes().map { if (it.config.contains(SemanticsProperties.Text)) it.config[SemanticsProperties.Text] else emptyList() }
                 throw AssertionError("First exchange: marker=${fake.markerCreated}, refused=${fake.refusedUploads}, " +
                     "binding=${syncConnectionCount()}, result=$outcome, stage=$step, feedback=$safeFeedback", timeout)
             }
