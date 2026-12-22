@@ -87,20 +87,26 @@ internal class SnapshotSession(
         } finally { tmp.delete() }
     }
 
-    private suspend fun get(key: SnapshotKey, verify: Boolean = false): ReminderSnapshot {
-        val cached = if (verify) null else runCatching {
-            val stored = file(key)
-            require(stored.isFile && stored.length() <= 8L * 1024 * 1024)
-            stored.readText().takeIf { historyDigest(it) == key.hash }
-        }.getOrNull()
-        val bytes = cached ?: directory.readForVerification(key.name)
-        val value = ReminderSnapshot.decode(space, key.name, bytes)
-        if (cached == null) {
-            fresh.add(key.name)
-            transferCount("downloaded")
-            cache(key, bytes)
-        } else transferCount("cached")
-        return value
+    private suspend fun readHead(key: SnapshotKey, recoverPlan: Boolean = false): ReminderSnapshot {
+        val raw = directory.readForVerification(key.name)
+        val snapshot = ReminderSnapshot.decode(space, key.name, raw)
+        fresh.add(key.name)
+        transferCount("downloaded")
+        // Only an interrupted PUT needs durable bytes. An ordinary read must
+        // not depend on local storage or rewrite every head on every poll.
+        if (recoverPlan) cache(key, raw)
+        return snapshot
+    }
+
+    /** A v1 directory can predate the marker. Preview its current state
+     * with the same retry policy and compaction as the confirmed read. */
+    suspend fun previewUnbound(): List<SyncEnvelope> = withContext(Dispatchers.IO) {
+        requireUnboundEmpty()
+        val rows = ImmutableObjectTransport(root).readListed(root.listNames(), migration = true)
+        importingLegacy = rows.isNotEmpty()
+        val compact = currentRecords(rows)
+        validate()
+        compact
     }
 
     suspend fun read(id: String, preview: Boolean): List<SyncEnvelope> = withContext(Dispatchers.IO) {
@@ -143,7 +149,7 @@ internal class SnapshotSession(
             // attest that these bytes are still stored at that path. No adapter
             // currently attests the body with reliable metadata, so read each
             // current head afresh (bounded by the device count).
-            val snap = get(head, verify = true)
+            val snap = readHead(head, recoverPlan = pending?.getString("name") == head.name)
             authors[snap.writer] = snap.records
             if (head == ownHead) own = snap.records
             for (e in snap.records) {
@@ -158,7 +164,10 @@ internal class SnapshotSession(
         // v2 folder is authoritative for a newly connecting installation.
         importingLegacy = false
         val includeLegacy = preparation?.let { it.payload == "legacy" } ?: (connected || names.isNullOrEmpty())
-        if (initial && includeLegacy) {
+        // Once a verified import has been frozen, recovery must finish those
+        // exact bytes. A later failure or change in v1 must not block the
+        // receipt of an already published v2 snapshot.
+        if (initial && includeLegacy && pending == null) {
             val legacy = ImmutableObjectTransport(root, File(files, "legacy")).readListed(
                 SyncSpaceIdentityStore(root).listBound(SyncSpaceIdentity(id)), id, migration = true)
             importingLegacy = legacy.isNotEmpty()
@@ -167,19 +176,7 @@ internal class SnapshotSession(
                 require(prev == null || prev == e)
             }
         }
-        val pendingIds = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.recordId }
-        dao.conflicts().mapTo(pendingIds) { it.recordId }
-        dao.seriesConflicts().mapTo(pendingIds) { it.recordId }
-        // A stale peer can retain an older move under the same author's stamp.
-        // Keep the closing marker through both the read and the publish pass.
-        activeOrigins.clear()
-        for (entry in records.values) {
-            val payload = entry.change.payload ?: continue
-            if (entry.collection == ReminderSyncCollections.OCCURRENCES &&
-                ReminderOccurrenceCodec.decode(entry.change.recordId,payload).stateValue()?.isDeliverable == true
-            ) activeOrigins.add(entry.change.recordId)
-        }
-        remote = compactReminderRecords(records.values, LocalDate.now(), pendingIds + activeOrigins)
+        remote = currentRecords(records.values)
         checkRemoteAuthors(clock?.deviceId)
         validate()
         if (!preview && !initial) database.withTransaction {
@@ -188,13 +185,29 @@ internal class SnapshotSession(
         remote
     }
 
+    private suspend fun currentRecords(records: Collection<SyncEnvelope>): List<SyncEnvelope> {
+        val pendingIds = dao.pending(Int.MAX_VALUE).mapTo(hashSetOf()) { it.recordId }
+        dao.conflicts().mapTo(pendingIds) { it.recordId }
+        dao.seriesConflicts().mapTo(pendingIds) { it.recordId }
+        // A stale peer can retain an older move under the same author's stamp.
+        // Keep the closing marker through both the read and the publish pass.
+        activeOrigins.clear()
+        for (entry in records) {
+            val payload = entry.change.payload ?: continue
+            if (entry.collection == ReminderSyncCollections.OCCURRENCES &&
+                ReminderOccurrenceCodec.decode(entry.change.recordId,payload).stateValue()?.isDeliverable == true
+            ) activeOrigins.add(entry.change.recordId)
+        }
+        return compactReminderRecords(records, LocalDate.now(), pendingIds + activeOrigins)
+    }
+
     suspend fun verify(envelope: SyncEnvelope) = withContext(Dispatchers.IO) {
         val key = source[envelope.revision]
         if (key == null) {
-            require(initial)
-            ImmutableObjectTransport(root).verifyExisting(envelope)
+            require(initial && importingLegacy)
+            readLegacyObject { ImmutableObjectTransport(root).verifyExisting(envelope) }
         } else if (key.name !in fresh) {
-            require(envelope in get(key, true).records)
+            require(envelope in readHead(key).records)
         }
     }
 

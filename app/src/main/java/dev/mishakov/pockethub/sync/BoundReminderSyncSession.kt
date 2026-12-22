@@ -26,14 +26,26 @@ internal class BoundReminderSyncSession(
     private var active: SyncSpaceIdentity? = null
     private var useVerifiedListing = false
 
+    private suspend fun requireLegacyAllowed(space: String) {
+        if (snapshots != null) return
+        val dao = database.syncDao()
+        check(!SnapshotSession.initialized(dao, space) && !SnapshotSession.prepared(dao, space) &&
+            !SnapshotSession.unfinished(dao, space)) { "Legacy reminder exchange disabled for this binding" }
+    }
+
     private val guardedTransport = object : SyncTransport {
         override suspend fun readAll(): List<SyncEnvelope> {
             validateCredentials()
             val identity = active
-            if (snapshots != null && identity != null) {
+            if (snapshots != null) {
                 beforeInventory()
+                if (identity == null) {
+                    require(database.syncDao().connection() == null)
+                    return snapshots.previewUnbound()
+                }
                 return snapshots.read(identity.id, database.syncDao().connection() == null)
             }
+            identity?.let { requireLegacyAllowed(it.id) }
             if (useVerifiedListing) {
                 beforeInventory()
                 val listing = identityStore.listBound(requireNotNull(identity))
@@ -79,7 +91,6 @@ internal class BoundReminderSyncSession(
     suspend fun prepareFirstSync(): Preview = lock.withLock {
         require(database.syncDao().connection() == null) { "Database already connected" }
         val before = identityStore.inspect()
-        if (before == null) snapshots?.requireUnboundEmpty()
         // A preview can reuse validated history only when the real marker
         // already exists. Never invent an identity for an empty space.
         val merge = if (before == null || (!reusableListing && snapshots == null)) engine.prepareFirstSync() else {
@@ -115,7 +126,10 @@ internal class BoundReminderSyncSession(
     suspend fun synchronize(): SyncPassResult = lock.withLock {
         val connection = requireNotNull(database.syncDao().connection()) { "Confirm first sync before exchange" }
         val identity = SyncSpaceIdentity(connection.spaceId)
-        if (!reusableListing && snapshots == null) identityStore.requireBound(identity)
+        if (!reusableListing && snapshots == null) {
+            requireLegacyAllowed(identity.id)
+            identityStore.requireBound(identity)
+        }
         active = identity
         useVerifiedListing = reusableListing
         try {

@@ -13,7 +13,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
+import dev.mishakov.pockethub.sync.transport.LegacyReadFailure
 import dev.mishakov.pockethub.sync.transport.WebDavObjectStore
+import dev.mishakov.pockethub.sync.transport.ReminderSnapshotDirectory
+import dev.mishakov.pockethub.sync.transport.snapshotDirectory
 import dev.mishakov.pockethub.sync.transport.YandexDiskObjectStore
 import java.io.IOException
 import java.time.Clock
@@ -32,6 +35,7 @@ internal class ReminderCloudSync(
     private val database: ReminderDatabase,
     private val configSource: SyncConfigSource = AndroidSyncConfigSource(context),
     private val scheduleDelivery: (Context) -> Boolean = ReminderSyncJob::scheduleConflictDelivery,
+    private val snapshotFactory: (SyncConfig) -> ReminderSnapshotDirectory = { snapshotDirectory(it) },
     private val storeFactory: (SyncConfig) -> ImmutableObjectStore = ::defaultStore
 ) {
     private val firstSyncLock = Mutex()
@@ -109,7 +113,7 @@ internal class ReminderCloudSync(
     ): BoundReminderSyncSession {
         val root = storeFactory(config)
         val snapshots = if (root is WebDavObjectStore || root is YandexDiskObjectStore)
-            SnapshotSession(database, root, dev.mishakov.pockethub.sync.transport.snapshotDirectory(config),
+            SnapshotSession(database, root, snapshotFactory(config),
                 java.io.File(context.noBackupFilesDir, "reminder-cache-v2"), migrate, validateCredentials)
         else null
         return BoundReminderSyncSession(database, root, beforeInventory, validateCredentials,
@@ -304,7 +308,9 @@ internal class ReminderCloudSync(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: IOException) {
-                if (attempt >= retries || !SyncHealth.retryable(error)) throw error
+                // A v1 object has exhausted its own budget. Leave the next
+                // session to normal backoff instead of replaying the prefix.
+                if (error is LegacyReadFailure || attempt >= retries || !SyncHealth.retryable(error)) throw error
                 // Visible only through the caller's status; never log credentials.
                 currentCoroutineContext()[ExchangeProgress]?.let { it.retries++ }
                 delay(2_000L * attempt)

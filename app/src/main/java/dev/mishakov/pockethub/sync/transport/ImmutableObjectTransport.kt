@@ -5,6 +5,8 @@ import dev.mishakov.pockethub.sync.SyncEnvelope
 import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.SyncTransport
 import dev.mishakov.pockethub.sync.validateWireFields
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -70,6 +72,26 @@ internal object SyncWire {
     }
 }
 
+/** Prevent a failed object from triggering a second, whole-inventory retry. */
+internal class LegacyReadFailure(val original: IOException) : IOException(original.message, original)
+
+internal suspend fun <T> readLegacyObject(read: suspend () -> T): T {
+    var retries = 0
+    while (true) {
+        try {
+            return read()
+        } catch (error: IOException) {
+            val transient = error is SocketTimeoutException ||
+                error.message == "Cloud request failed" ||
+                error is SyncHttpStatusException &&
+                (error.status == 408 || error.status == 429 || error.status in 500..599)
+            if (!transient || retries >= 2) throw LegacyReadFailure(error)
+            delay(500L * ++retries)
+            transferCount("legacyRetries")
+        }
+    }
+}
+
 /** A successful upload requires exact read-back, even after an existing-object response. */
 internal class ImmutableObjectTransport(private val store: ImmutableObjectStore, private val cacheDirectory: java.io.File? = null) : SyncTransport {
     override suspend fun readAll(): List<SyncEnvelope> = readListed(store.listNames())
@@ -99,23 +121,7 @@ internal class ImmutableObjectTransport(private val store: ImmutableObjectStore,
                                 transferCount("downloaded")
                                 SyncWire.decode(name, body)
                             }
-                            // One-time migration can read hundreds of legacy files with no
-                            // validators. Retry the failed object, never replay the successful
-                            // prefix. Do not retry malformed bodies or changed strong validators.
-                            var attempt = 1
-                            while (true) {
-                                try { return@async readOne() }
-                                catch (error: java.io.IOException) {
-                                    val transient = error is java.net.SocketTimeoutException ||
-                                        error.message == "Cloud request failed" ||
-                                        error is SyncHttpStatusException &&
-                                            (error.status == 408 || error.status == 429 || error.status in 500..599)
-                                    if (!migration || !transient || attempt >= 3) throw error
-                                    delay(500L * attempt++)
-                                }
-                            }
-                            @Suppress("UNREACHABLE_CODE")
-                            error("Unreachable retry state")
+                            if (migration) readLegacyObject { readOne() } else readOne()
                         }
                     }.awaitAll()
                 }

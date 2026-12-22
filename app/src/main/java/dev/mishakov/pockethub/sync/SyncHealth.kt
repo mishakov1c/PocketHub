@@ -51,7 +51,8 @@ internal class ExchangeProgress(private val context: Context, private val origin
         val code = error?.let { Regex("HTTP ([1-5][0-9]{2})").find(it.message.orEmpty())?.groupValues?.get(1)?.toInt() }
         return synchronized(metrics) {
             ExchangeSummary(reason, started, duration, metrics["found"] ?: 0, metrics["downloaded"] ?: 0,
-                metrics["cached"] ?: 0, applied, sent, pending, count, metrics["requests"] ?: 0, retries, code)
+                metrics["cached"] ?: 0, applied, sent, pending, count, metrics["requests"] ?: 0,
+                retries + (metrics["legacyRetries"] ?: 0), code)
         }
     }
     // One entry per phase, not two entries for every item in a large upload.

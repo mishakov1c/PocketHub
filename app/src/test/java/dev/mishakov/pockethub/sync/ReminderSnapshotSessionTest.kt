@@ -2,6 +2,8 @@ package dev.mishakov.pockethub.sync
 
 import androidx.room.Room
 import androidx.room.withTransaction
+import dev.mishakov.pockethub.data.BackupConflict
+import dev.mishakov.pockethub.data.PocketHubBackup
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -25,6 +27,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class ReminderSnapshotSessionTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    private val legacyIdentity = SyncSpaceIdentity("11111111-1111-4111-8111-111111111111")
     private val item = ReminderEntity("book", "Книга", "2032-04-10T09:00:00", "daily", true, null, null)
     private val databases = mutableMapOf<ReminderDatabase, File>()
     private fun database(file: String? = null) = (
@@ -38,7 +41,11 @@ class ReminderSnapshotSessionTest {
     private inner class Cloud(provider: SyncProvider = SyncProvider.WEBDAV) : SyncHttp {
         val files = linkedMapOf<String,String>()
         val snapshots get() = files.filterKeys(SnapshotKey::allows)
-        val calls = mutableListOf<String>()
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val timeouts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        var receiptTimeout: String? = null
+        var permanentTimeout: String? = null
+        var forbidLegacy = false
         var loseReceipt = false
         var failBeforePut = false
         var failRetire = false
@@ -52,12 +59,45 @@ class ReminderSnapshotSessionTest {
             else -> "https://dav.example.org/test/"
         }, "tester", "test-value")
 
+        private fun root(): ImmutableObjectStore = if (config.provider == SyncProvider.YANDEX)
+            YandexDiskObjectStore(config.folder, config.password, this)
+        else WebDavObjectStore(config.provider.folderUrl(config.folder), config.username, config.password, this)
+
         fun session(db: ReminderDatabase, migrate: Boolean = false, legacy: Boolean = false): BoundReminderSyncSession {
-            val root = if (config.provider == SyncProvider.YANDEX)
-                YandexDiskObjectStore(config.folder, config.password, this)
-            else WebDavObjectStore(config.provider.folderUrl(config.folder), config.username, config.password, this)
+            val root = root()
             return BoundReminderSyncSession(db, root, snapshots = if (legacy) null else
                 SnapshotSession(db, root, snapshotDirectory(config, this), databases.getValue(db), migrate, {}))
+        }
+
+        suspend fun migrateWithProductionRetries(db: ReminderDatabase) =
+            ReminderCloudSync(app, db, snapshotFactory = { snapshotDirectory(it, this) },
+                storeFactory = { root() }).synchronize(config, migrate = true)
+
+        fun oldSpace(marker: Boolean = true, duplicate: SyncEnvelope? = null): List<String> {
+            if (marker) files[SyncSpaceIdentity.OBJECT_NAME] = legacyIdentity.encode()
+            return (1..505).map { number ->
+                val row = if (number == 505 && duplicate != null) duplicate else
+                    SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                        SyncChange(item.id, SyncRevision(number.toLong(), "old"),
+                            ReminderSyncCodec.encode(item.copy(title = "Книга $number"))))
+                SyncWire.name(row.revision).also { files[it] = SyncWire.encode(row) }
+            }
+        }
+
+        fun interruptEvery101(names: List<String>) {
+            calls.clear()
+            names.forEachIndexed { index, name -> if ((index + 1) % 101 == 0) timeouts.add(name) }
+        }
+
+        fun assertSinglePass(names: List<String>, verified: String? = null) {
+            val reads = calls.groupingBy { it }.eachCount()
+            assertTrue(timeouts.isEmpty())
+            names.forEachIndexed { index, name ->
+                val inventoryReads = if ((index + 1) % 101 == 0) 2 else 1
+                val receiptReads = if (name == verified) 2 else 0
+                assertEquals("GET #${index + 1}", inventoryReads + receiptReads, reads["GET $name"])
+            }
+            assertFalse(calls.any { "ph1-" in it && !it.startsWith("GET ") })
         }
 
         suspend fun connect(db: ReminderDatabase, legacy: Boolean = false) {
@@ -75,6 +115,7 @@ class ReminderSnapshotSessionTest {
             val folder = child || name == "test"
             val yandex = url.host == "cloud-api.yandex.net"
             calls.add("$method $name")
+            if (forbidLegacy && SyncWire.isChangeName(name)) error("v1 access after cutover")
             if (url.host == "mock.yandex.net") assertNull(authorization)
             if (yandex && !folder && method == "GET") {
                 val verb = if (url.encodedPath.endsWith("upload")) "PUT" else "GET"
@@ -109,6 +150,12 @@ class ReminderSnapshotSessionTest {
                     SyncHttpResponse(201,"")
                 }
                 "GET" -> {
+                    if (name == permanentTimeout || timeouts.remove(name))
+                        throw java.net.SocketTimeoutException("Cloud request timed out")
+                    if (name == receiptTimeout && headers["Cache-Control"] == "no-cache") {
+                        receiptTimeout = null
+                        throw java.net.SocketTimeoutException("Receipt timed out")
+                    }
                     if (name == transientLegacyName) {
                         transientLegacyName = null
                         throw java.net.SocketTimeoutException("Cloud request timed out")
@@ -254,8 +301,19 @@ class ReminderSnapshotSessionTest {
             ReminderRepository(b).setFavorite(item.id, true)
             val queue = b.syncDao().pending(10)
             assertTrue(queue.isNotEmpty())
+            val before = b.reminderDao().getAllForBackup()
+            val records = b.syncDao().records()
+            val heads = cloud.files.toMap()
+            cloud.calls.clear()
             assertTrue(runCatching { cloud.session(b).synchronize() }.isFailure)
+            assertTrue(cloud.calls.any { it == "GET $name" })
+            assertEquals(heads,cloud.files)
+            assertEquals(before,b.reminderDao().getAllForBackup())
+            assertEquals(records,b.syncDao().records())
             assertEquals(queue, b.syncDao().pending(10))
+            cloud.files[name] = cloud.files.getValue(name).dropLast(1)
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(b.syncDao().pending(10).isEmpty())
         }
     }
 
@@ -484,10 +542,180 @@ class ReminderSnapshotSessionTest {
         val cloud = Cloud()
         cloud.connect(database())
         cloud.files.remove(SyncSpaceIdentity.OBJECT_NAME)
+        cloud.oldSpace(marker = false)
+        cloud.calls.clear()
         val original = cloud.files.toMap()
         val newcomer = database()
         assertTrue(runCatching { cloud.connect(newcomer) }.isFailure)
+        assertTrue(cloud.calls.none { "ph1-" in it })
         assertNull(newcomer.syncDao().connection())
         assertEquals(original,cloud.files)
+    }
+
+    @Test fun mailPreviewAndConfirmationRetryOnlyFailedObjects() = runBlocking<Unit> {
+        for (marker in listOf(true, false)) {
+            val cloud = Cloud(SyncProvider.MAIL)
+            val names = cloud.oldSpace(marker)
+            val original = cloud.files.toMap()
+            val db = database()
+            val client = cloud.session(db)
+            cloud.interruptEvery101(names)
+            val preview = client.prepareFirstSync()
+            cloud.assertSinglePass(names)
+            assertTrue(preview.importingLegacy)
+            assertEquals(1, preview.merge.remindersToDownload)
+            assertTrue(preview.merge.conflicts.isEmpty())
+            assertEquals(original, cloud.files)
+            assertNull(db.syncDao().connection())
+            assertTrue(db.reminderDao().getAllForBackup().isEmpty())
+            // Confirmation is an independent read because there are no ETags.
+            cloud.interruptEvery101(names)
+            assertTrue(client.confirmFirstSync(preview).complete)
+            cloud.assertSinglePass(names)
+            assertEquals("Книга 505", db.reminderDao().getById(item.id)?.title)
+            assertEquals(1, cloud.snapshots.size)
+            assertEquals(original, cloud.files.filterKeys { it in original })
+            cloud.forbidLegacy = true
+            cloud.calls.clear()
+            assertTrue(cloud.session(db).synchronize().complete)
+            assertTrue(cloud.calls.none { "ph1-" in it || it == "PROPFIND test" })
+        }
+    }
+
+    @Test fun mailMigrationRechecksPendingReceiptWithoutRestarting505Reads() = runBlocking<Unit> {
+        val cloud = Cloud(SyncProvider.MAIL)
+        val db = database()
+        db.syncDao().bindConnection(SyncConnectionEntity(spaceId = legacyIdentity.id))
+        val local = item.copy(id = "offline")
+        ReminderRepository(db).save(local)
+        val pending = db.syncDao().pending(10).single().toEnvelope()
+        val names = cloud.oldSpace(duplicate = pending)
+        val original = cloud.files.toMap()
+        cloud.interruptEvery101(names)
+        cloud.receiptTimeout = names.last()
+        val result = cloud.session(db, migrate = true).synchronize()
+        assertTrue(result.complete)
+        assertEquals(1, result.uploaded)
+        assertNull(cloud.receiptTimeout)
+        cloud.assertSinglePass(names, names.last())
+        assertEquals(local, db.reminderDao().getById(local.id))
+        assertEquals("Книга 504", db.reminderDao().getById(item.id)?.title)
+        assertTrue(db.syncDao().pending(10).isEmpty())
+        assertEquals(original,cloud.files.filterKeys { it in original })
+        val (name, body) = cloud.snapshots.entries.single()
+        val snapshot = ReminderSnapshot.decode(legacyIdentity.id, name, body)
+        assertEquals(2,snapshot.records.size)
+        assertTrue(pending in snapshot.records)
+        cloud.forbidLegacy = true
+        cloud.calls.clear()
+        val stale = runCatching { cloud.session(db, legacy = true).synchronize() }.exceptionOrNull()
+        assertTrue(stale is IllegalStateException)
+        assertTrue(cloud.calls.isEmpty())
+        assertTrue(cloud.session(db).synchronize().complete)
+        val third = database()
+        cloud.connect(third)
+        assertEquals("Книга 504", third.reminderDao().getById(item.id)?.title)
+        assertEquals(local, third.reminderDao().getById(local.id))
+        assertTrue(cloud.calls.none { "ph1-" in it })
+    }
+
+    @Test fun permanentTimeoutStopsAtThreeAttempts() = runBlocking<Unit> {
+        val cloud = Cloud(SyncProvider.MAIL)
+        val names = cloud.oldSpace()
+        val original = cloud.files.toMap()
+        val db = database("offline.db")
+        val dao = db.syncDao()
+        val binding = SyncConnectionEntity(spaceId = legacyIdentity.id)
+        dao.bindConnection(binding)
+        val local = item.copy(id = "local")
+        ReminderRepository(db).save(local)
+        val queue = dao.pending(10)
+        val records = dao.records()
+        val clock = dao.clock()
+        cloud.permanentTimeout = names.last()
+        val failure = runCatching { cloud.migrateWithProductionRetries(db) }.exceptionOrNull()
+        assertTrue(failure.toString(), failure is LegacyReadFailure)
+        assertTrue(failure?.cause is java.net.SocketTimeoutException)
+        assertEquals(3,cloud.calls.count { it == "GET ${names.last()}" })
+        val reads = cloud.calls.groupingBy { it }.eachCount()
+        for (name in names.dropLast(1)) assertEquals(1,reads["GET $name"])
+        assertEquals(original,cloud.files)
+        assertFalse(cloud.hasChild)
+        assertEquals(binding,dao.connection())
+        assertEquals(clock,dao.clock())
+        assertEquals(records,dao.records())
+        assertEquals(queue,dao.pending(10))
+        assertEquals(listOf(local),db.reminderDao().getAllForBackup())
+        assertFalse(SnapshotSession.prepared(dao,legacyIdentity.id))
+        assertFalse(SnapshotSession.initialized(dao,legacyIdentity.id))
+        cloud.permanentTimeout = null
+        assertTrue(cloud.session(db,migrate = true).synchronize().complete)
+        assertTrue(dao.pending(10).isEmpty())
+        assertEquals("Книга 505",db.reminderDao().getById(item.id)?.title)
+    }
+
+    @Test fun deletedSeriesStaysDeletedAfterRestoringDatabaseAndManualBackup() = runBlocking<Unit> {
+        val cloud = Cloud(SyncProvider.MAIL)
+        val names = cloud.oldSpace()
+        val original = cloud.files.toMap()
+        val a = database()
+        val b = database("before.db")
+        cloud.connect(a)
+        cloud.forbidLegacy = true
+        cloud.connect(b)
+        val archive = PocketHubBackup(app,b).export().inputStream().use { PocketHubBackup.read(it) }
+        protectBeforeMigration(app,b)
+        val copy = File(app.noBackupFilesDir,requireNotNull(SyncHealth.prefs(app).getString("before_reminders_v2", null)))
+        ReminderRepository(a).deleteConfirmed(requireNotNull(a.reminderDao().getById(item.id)))
+        assertTrue(cloud.session(a).synchronize().complete)
+        b.close()
+        copy.copyTo(app.getDatabasePath("restored.db"))
+        val restored = database("restored.db")
+        assertEquals("Книга 505",restored.reminderDao().getById(item.id)?.title)
+        assertTrue(cloud.session(restored).synchronize().complete)
+        assertNull(restored.reminderDao().getById(item.id))
+        val tombstone = restored.syncDao().record(ReminderSyncCollections.REMINDERS,item.id)
+        assertNotNull(tombstone)
+        assertNull(tombstone?.payload)
+        assertTrue(runCatching { PocketHubBackup(app,restored).restore(archive) }.exceptionOrNull() is BackupConflict)
+        val fresh = database()
+        PocketHubBackup(app,fresh).restore(archive)
+        val session = cloud.session(fresh)
+        val preview = session.prepareFirstSync()
+        assertTrue(preview.merge.conflicts.contains(ReminderSyncCollections.REMINDERS to item.id))
+        assertTrue(runCatching { session.confirmFirstSync(preview) }.isFailure)
+        assertNull(fresh.syncDao().connection())
+        assertTrue(item.id in fresh.syncDao().unverifiedRestores())
+        assertTrue(cloud.session(a).synchronize().complete)
+        assertNull(a.reminderDao().getById(item.id))
+        for (name in names) assertEquals(original[name],cloud.files[name])
+    }
+
+    @Test fun lostMigrationReceiptResumesV2WithoutDependingOnV1() = runBlocking<Unit> {
+        val db = database()
+        val cloud = Cloud(SyncProvider.MAIL)
+        cloud.oldSpace()
+        db.syncDao().bindConnection(SyncConnectionEntity(spaceId = legacyIdentity.id))
+        val local = item.copy(id = "pending")
+        ReminderRepository(db).save(local)
+        val queue = db.syncDao().pending(10)
+        cloud.loseReceipt = true
+        assertTrue(runCatching { cloud.session(db, migrate = true).synchronize() }.isFailure)
+        assertTrue(SnapshotSession.unfinished(db.syncDao(),legacyIdentity.id))
+        assertEquals(queue,db.syncDao().pending(10))
+        val name = cloud.snapshots.keys.single()
+        cloud.loseReceipt = false
+        cloud.forbidLegacy = true
+        cloud.calls.clear()
+        assertTrue(runCatching { cloud.session(db, legacy = true).synchronize() }.isFailure)
+        assertTrue(cloud.calls.isEmpty())
+        assertEquals(queue, db.syncDao().pending(10))
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertTrue(cloud.calls.none { "ph1-" in it || it == "PROPFIND test" || it.startsWith("PUT ") })
+        assertTrue(cloud.calls.any { it == "GET $name" })
+        assertTrue(db.syncDao().pending(10).isEmpty())
+        assertEquals(name,cloud.snapshots.keys.single())
+        assertEquals("Книга 505",db.reminderDao().getById(item.id)?.title)
+        assertEquals(local,db.reminderDao().getById(local.id))
     }
 }
