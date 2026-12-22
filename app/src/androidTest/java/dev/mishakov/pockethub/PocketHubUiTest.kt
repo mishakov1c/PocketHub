@@ -2129,7 +2129,7 @@ class PocketHubUiTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasText("Первая синхронизация")).fetchSemanticsNodes().isNotEmpty()
             }
-            fake.failAfterMarker = true
+            fake.failUploadsAfterBinding = true
             compose.onNodeWithTag("sync-confirm").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(
@@ -2138,6 +2138,7 @@ class PocketHubUiTest {
             }
             assertEquals(1, syncConnectionCount())
             assertTrue(fake.markerCreated)
+            assertTrue("The confirmed outgoing write must fail", fake.refusedUploads > 0)
             compose.onNodeWithTag("sync-now").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("sync-times").assertExists()
             compose.onNodeWithTag("sync-status").performScrollTo().assertIsDisplayed()
@@ -2158,7 +2159,7 @@ class PocketHubUiTest {
             compose.onNodeWithTag("sync-diagnostics-toggle").performScrollTo().performClick()
             compose.onNodeWithTag("sync-background-times").performScrollTo().assertIsDisplayed()
 
-            fake.failAfterMarker = false
+            fake.failUploadsAfterBinding = false
             compose.onNodeWithTag("sync-now").performScrollTo().performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodes(
@@ -2401,9 +2402,9 @@ class PocketHubUiTest {
     private class FakeSyncStore : ImmutableObjectStore {
         val files = linkedMapOf<String, String>()
         var failNextList = false
-        var failAfterMarker = false
+        @Volatile var failUploadsAfterBinding = false
+        @Volatile var refusedUploads = 0
         var markerCreated = false
-        private var postMarkerLists = 0
         var beforeList: suspend () -> Unit = {}
         var beforeWrite: suspend () -> Unit = {}
 
@@ -2413,10 +2414,7 @@ class PocketHubUiTest {
                 failNextList = false
                 throw IOException("Unauthorized")
             }
-            if (markerCreated) {
-                postMarkerLists++
-                if (failAfterMarker && postMarkerLists > 2) throw IOException("Network down")
-            }
+
             return files.keys.toList()
         }
 
@@ -2425,12 +2423,17 @@ class PocketHubUiTest {
 
         override suspend fun createIfAbsent(name: String, content: String) {
             beforeWrite()
+            // Fail exactly at the queued object write, after confirmation.
+            // The number of inventory requests is not a sync contract.
+            if (failUploadsAfterBinding && markerCreated && name != "ph-space-v1.json") {
+                refusedUploads++
+                throw IOException("Network down")
+            }
             val previous = files[name]
             require(previous == null || previous == content)
             files[name] = content
             if (name == "ph-space-v1.json") {
                 markerCreated = true
-                postMarkerLists = 0
             }
         }
     }
