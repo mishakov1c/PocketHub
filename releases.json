@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.0.1-beta.5",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.0.1-beta.5\n\n- В разделе «Сегодня» показаны все незакрытые срабатывания текущего дня, включая просроченные. Повторы прошлых дней не накапливаются; перенесённые и отложенные задачи остаются самостоятельными.\n- Доставка уведомлений, действия с отдельными срабатываниями и формат обмена сохранены.\n\nСовместимая версия: AppShelf 2.37.0-beta.9.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.0.1-beta.5.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.0.1-beta.5/PocketHub-1.0.1-beta.5.apk",
+          "size": 15460507,
+          "digest": "sha256:e5b077aeb8b85c2eca4adbb15d7a475ae071196916212262ae89e6b25f2a3535"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.0.1-beta.4",
       "draft": false,
       "prerelease": true,
