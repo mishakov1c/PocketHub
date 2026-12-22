@@ -78,7 +78,12 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
         if (handled != null && slots.none { it.slot == handled }) {
             slots += HomeSlot(item, handled, handled)
         }
-        today += slots
+        val allToday = item.remainingToday(now, exceptions, includeDelivered = true, allScheduledToday = true)
+            .map { HomeSlot(item, it.originalSlot, it.effectiveLocal, byId[it.occurrenceId]) }.toMutableList()
+        if (handled != null && allToday.none { it.slot == handled }) {
+            allToday += HomeSlot(item, handled, handled)
+        }
+        today += allToday
         if (item.favorite) {
             val first = slots.minWithOrNull(order) ?: item.nextManageableTarget(now, exceptions)?.let {
                 HomeSlot(item, it.slot, it.effectiveLocal, exceptions.firstOrNull { row -> row.originalDateTime() == it.slot })
@@ -90,7 +95,7 @@ internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurr
 }
 
 private data class HomeEntry(
-    val item: ReminderEntity, val occurrence: HomeSlot? = null
+    val item: ReminderEntity, val occurrence: HomeSlot? = null, val allScheduledToday: Boolean = false
 )
 
 @Composable
@@ -133,7 +138,7 @@ internal fun HomeReminders(
     }
     val visible = remember(agenda, stars, rows) {
         val slots = if (stars) agenda.favorites else agenda.today
-        val entries = slots.map { HomeEntry(it.item, it) }
+        val entries = slots.map { HomeEntry(it.item, it, allScheduledToday = !stars) }
         if (!stars) entries else {
             // A disabled or completed favorite can still be edited, but never invent a slot for it.
             val scheduled = slots.mapTo(hashSetOf()) { it.item.id }
@@ -252,6 +257,7 @@ private fun HomeReminderMenu(
         listTarget = OccurrenceTarget(item.id, row.slots, row.expected, item.title),
         scheduleSummary = item.scheduleSummary(),
         notificationRequest = null,
+        allScheduledToday = entry.allScheduledToday,
         intervals = if (row.isDue(now)) SnoozeIntervalStore.get(LocalContext.current).intervals() else emptyList(),
         seriesActions = seriesActions,
         details = ReminderOccurrenceDetails(

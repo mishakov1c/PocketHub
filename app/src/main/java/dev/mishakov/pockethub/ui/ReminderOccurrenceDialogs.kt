@@ -63,6 +63,7 @@ internal fun ReminderOccurrenceDialogs(
     scheduleSummary: String? = null,
     seriesActions: (@Composable () -> Unit)? = null,
     details: ReminderOccurrenceDetails? = null,
+    allScheduledToday: Boolean = false,
     onFinished: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -124,7 +125,7 @@ internal fun ReminderOccurrenceDialogs(
         val hasOther = try {
             withContext(Dispatchers.IO) {
                 controller.hasOtherRemainingToday(
-                    target.seriesId, target.slots, target.expectedEffective
+                    target.seriesId, target.slots, target.expectedEffective, allScheduledToday
                 )
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -315,7 +316,8 @@ internal fun ReminderOccurrenceDialogs(
                                 controller.skipRemainingToday(
                                     current.target.seriesId,
                                     current.target.slots,
-                                    current.target.expectedEffective
+                                    current.target.expectedEffective,
+                                    allScheduledToday
                                 )
                             }
                         }

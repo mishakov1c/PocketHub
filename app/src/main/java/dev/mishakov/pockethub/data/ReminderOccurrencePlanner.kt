@@ -175,7 +175,8 @@ internal fun ReminderEntity.deliveryGroups(
 internal fun ReminderEntity.remainingToday(
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>,
-    includeDelivered: Boolean = false
+    includeDelivered: Boolean = false,
+    allScheduledToday: Boolean = false
 ): List<RemainingOccurrence> {
     val today = now.toLocalDate()
     val excluded = exceptions.excludedSlots()
@@ -190,17 +191,29 @@ internal fun ReminderEntity.remainingToday(
         )
     }
 
-    recurrenceRange(now).latestDue?.let { latest ->
-        if (latest.toLocalDate() == today && latest !in excluded &&
-            ReminderRecurrence.isUnseen(lastHandledLocal, latest)
-        ) addPlanned(latest)
-    }
+    if (allScheduledToday && RepeatRule.fromKey(repeat) != RepeatRule.ONCE) {
+        // Presentation of open tasks is independent of delivery's latestDue
+        // coalescing and lastHandledLocal (a delivery marker, not completion).
+        // Walk only today's schedule, respecting its anchor and quiet hours.
+        var candidate = recurrenceRange(today.atStartOfDay(now.zone).minusNanos(1)).nextDue
+        var count = 0
+        while (candidate != null && candidate.toLocalDate() == today && count++ < 24) {
+            if (candidate !in excluded) addPlanned(candidate)
+            candidate = recurrenceRange(candidate.atZone(now.zone)).nextDue
+        }
+    } else {
+        recurrenceRange(now).latestDue?.let { latest ->
+            if (latest.toLocalDate() == today && latest !in excluded &&
+                ReminderRecurrence.isUnseen(lastHandledLocal, latest)
+            ) addPlanned(latest)
+        }
 
-    var next = nextScheduledUnseen(now, exceptions)
-    var steps = 0
-    while (next != null && next.toLocalDate() == today && steps++ < 24) {
-        addPlanned(next)
-        next = nextScheduledUnseen(next.atZone(now.zone), exceptions)
+        var next = nextScheduledUnseen(now, exceptions)
+        var steps = 0
+        while (next != null && next.toLocalDate() == today && steps++ < 24) {
+            addPlanned(next)
+            next = nextScheduledUnseen(next.atZone(now.zone), exceptions)
+        }
     }
 
     for (exception in exceptions) {
