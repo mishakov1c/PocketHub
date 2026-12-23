@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'release/rem001-today-beta1']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.1.0'
-  BETA_VERSION_CODE: '58'
-  PREVIOUS_VERSION: '1.1.0-beta.1'
-  PREVIOUS_VERSION_CODE: '57'
-  PREVIOUS_APK_SHA256: '1aaec2b553800ffbb3398f4b7e77779c0c93718703f147a2dcc552427fe976bd'
+  BETA_VERSION: '1.2.0-beta.1'
+  BETA_VERSION_CODE: '59'
+  PREVIOUS_VERSION: '1.1.0'
+  PREVIOUS_VERSION_CODE: '58'
+  PREVIOUS_APK_SHA256: 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac'
 
 jobs:
   debug-build:
@@ -36,7 +36,7 @@ jobs:
       contents: read
     steps:
       - name: Validate the selected release channel
-        if: inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))
+        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] ')))
         env:
           STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
           OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
@@ -343,13 +343,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: inputs.release_candidate && !inputs.publish_beta
+        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -361,7 +361,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -493,7 +493,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: github.repository == 'mishakov1c/PocketHub' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/sync-integration' && inputs.publish_stable && !inputs.publish_beta && !inputs.release_candidate && !inputs.verify_signing
+    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -506,14 +506,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Validate coordinated stable version and branch
+      - name: Validate coordinated Today beta version and branch
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/feature/sync-integration
-          test "$BETA_VERSION" = 1.1.0
-          test "$BETA_VERSION_CODE" = 58
-          test "$PREVIOUS_VERSION" = 1.1.0-beta.1
-          test "$PREVIOUS_VERSION_CODE" = 57
+          test "$GITHUB_REF" = refs/heads/release/rem001-today-beta1
+          test "$BETA_VERSION" = 1.2.0-beta.1
+          test "$BETA_VERSION_CODE" = 59
+          test "$PREVIOUS_VERSION" = 1.1.0
+          test "$PREVIOUS_VERSION_CODE" = 58
       - name: Set release asset names
         run: |
           {
@@ -563,6 +563,7 @@ jobs:
           previous_certificate=$(certificate_of "$PREVIOUS_APK")
           test "$previous_certificate" = "$EXPECTED_CERT"
           "$tools/aapt" dump badging "$PREVIOUS_APK" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_VERSION_CODE' versionName='$PREVIOUS_VERSION'"
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
           "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
             --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
@@ -640,7 +641,7 @@ jobs:
           if [ "$TAG" = v1.1.0 ]; then
             test "$prerelease" = false
             test -z "$existing_tag"
-          elif [ "$TAG" = v1.1.0-beta.1 ]; then
+          elif [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
             test "$prerelease" = true
             test -z "$existing_tag"
           fi
@@ -656,21 +657,21 @@ jobs:
               test "$prerelease" = false
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
               sha256sum "$APK"
-            elif [ "$TAG" = v1.1.0-beta.1 ]; then
+            elif [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
               test "$prerelease" = true
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
               sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.1.0 ] || [ "$TAG" = v1.1.0-beta.1 ]; then
+          elif [ "$TAG" = v1.1.0 ] || [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
       - name: Wait for coordinated publication with AppShelf
-        if: env.TAG == 'v1.1.0'
-        timeout-minutes: 30
+        if: env.TAG == 'v1.2.0-beta.1'
+        timeout-minutes: 45
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -712,14 +713,14 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
           python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
           python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
-      - name: Verify public updater from the accepted signed beta on a fresh Android 35
-        if: env.TAG == 'v1.1.0'
+      - name: Verify public beta updater from 1.1.0 stable on a fresh Android 35
+        if: env.TAG == 'v1.2.0-beta.1'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          avd-name: rem001-stable-public-from-beta
+          avd-name: rem001-today-beta-public-from-stable
           force-avd-creation: true
           script: >-
             python3 tools/ci_verify_public_update.py
