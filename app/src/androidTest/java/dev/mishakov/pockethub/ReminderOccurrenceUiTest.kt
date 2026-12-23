@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasTestTag
@@ -66,7 +67,8 @@ class ReminderOccurrenceUiTest {
         compose.waitForIdle()
         val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
-            val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
+            val folder = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+            val directory = requireNotNull(context.getExternalFilesDir(folder))
             File(directory, "$name.png").outputStream().use {
                 check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
@@ -454,6 +456,29 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("move-save").assertIsNotEnabled()
         compose.onNodeWithTag("move-error").assertExists()
         capture("move-dialog$suffix")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            tap("date-calendar")
+            compose.waitForIdle()
+            val other = due.toLocalDate().plusDays(8)
+            activity.onActivity {
+                fun findPicker(view: android.view.View): android.widget.DatePicker? {
+                    if (view is android.widget.DatePicker) return view
+                    if (view is android.view.ViewGroup) {
+                        for (index in 0 until view.childCount) findPicker(view.getChildAt(index))?.let { return it }
+                    }
+                    return null
+                }
+                val picker = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .mapNotNull { findPicker(it) }.single()
+                picker.updateDate(other.year, other.monthValue - 1, other.dayOfMonth)
+                requireNotNull(picker.rootView.findViewById<android.view.View>(android.R.id.button1)).performClick()
+            }
+            val dateFormat = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.forLanguageTag("ru-RU"))
+            compose.onNodeWithTag("picked-date").assertTextEquals(other.format(dateFormat))
+            compose.onNodeWithTag("move-save").assertIsEnabled()
+            tap("date-today")
+            compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        }
         tap("time-manual-toggle")
         capture("move-manual$suffix")
         val hour = compose.onNodeWithTag("manual-hour")
@@ -468,8 +493,12 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("move-save").assertIsNotEnabled()
         minute.performTextClearance()
         minute.performTextInput("20")
-        minute.performImeAction()
+        // Numeric fields use ImeAction.Default. Return via the real form control.
+        compose.onNodeWithTag("time-manual-toggle").assertIsEnabled().performClick()
+        compose.onNodeWithTag("hour-wheel-item-15").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-20").assertIsSelected()
         tap("date-tomorrow")
+        compose.onNodeWithTag("date-tomorrow").assertIsSelected()
         compose.onNodeWithTag("move-save").assertIsEnabled()
         compose.onNodeWithText("Отмена").performClick()
         compose.onNodeWithTag("move-save").assertDoesNotExist()
