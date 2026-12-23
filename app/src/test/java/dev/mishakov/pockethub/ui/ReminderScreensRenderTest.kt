@@ -91,12 +91,11 @@ class ReminderScreensRenderTest {
             if (name == "PocketHub-Restart") {
                 val tree = root.semanticsOwner.rootSemanticsNode
                 val active = requireNotNull(tree.withText("Активно"))
-                val hint = requireNotNull(tree.withText("Для нового запуска"))
-                assertTrue("Hint overlaps the switch", hint.boundsInRoot.top >= active.boundsInRoot.bottom)
+                val hint = requireNotNull(tree.withText(NEW_DEADLINE_REQUIRED))
+                assertTrue("Hint overlaps the switch", hint.boundsInRoot.bottom <= active.boundsInRoot.top)
                 val save = requireNotNull(tree.withText("Сохранить"))
-                assertTrue(save.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true)
-                main.idleFor(250, TimeUnit.MILLISECONDS)
-                assertTrue(NEW_DEADLINE_REQUIRED in root.semanticsOwner.rootSemanticsNode.labels())
+                assertTrue(save.config.contains(SemanticsProperties.Disabled))
+                assertTrue(tree.labels().count { it == NEW_DEADLINE_REQUIRED } == 1)
             }
             return labels
         } finally {
@@ -133,7 +132,7 @@ class ReminderScreensRenderTest {
                 RemindersScreen(repository, controller, scheduler, 0, null, {}, null, {}, {})
             }
             assertTrue(order.title in managed)
-            render("PocketHub-Restart", "Для нового запуска") {
+            render("PocketHub-Restart", NEW_DEADLINE_REQUIRED) {
                 ReminderEditorScreen(rows.single { it.id == order.id }, completed = true, restart = true,
                     onClose = {}, onSave = { _, _ -> error("A new deadline is required") })
             }

@@ -69,7 +69,7 @@ internal fun ReminderDateDialog(
         DisposableEffect(context) {
             val dialog = DatePickerDialog(
                 context,
-                { _, year, month, day -> picked = LocalDate.of(year, month + 1, day) },
+                { _, year, month, day -> onConfirm(LocalDate.of(year, month + 1, day).atTime(initial.hour, initial.minute)) },
                 picked.year, picked.monthValue - 1, picked.dayOfMonth
             )
             dialog.setOnDismissListener { calendarOpen = false }
@@ -131,6 +131,7 @@ internal fun ReminderTimeDialog(
     initialHour: Int,
     initialMinute: Int,
     hoursOnly: Boolean = false,
+    title: String = "Время",
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
@@ -144,7 +145,7 @@ internal fun ReminderTimeDialog(
     val validManual = typedHour in 0..23 && typedMinute in 0..59
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Время") },
+        title = { Text(title) },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (manual) {
@@ -185,6 +186,10 @@ internal fun ReminderTimeDialog(
                         }
                     }
                 }
+                if (manual && !validManual) {
+                    Text(if (hoursOnly) "Укажите час от 0 до 23" else "Укажите время от 00:00 до 23:59",
+                        color = MaterialTheme.colorScheme.error)
+                }
                 TextButton(onClick = {
                     if (manual) {
                         if (validManual && typedHour != null && typedMinute != null) {
@@ -196,7 +201,7 @@ internal fun ReminderTimeDialog(
                         minuteText = "%02d".format(minute)
                     }
                     manual = !manual
-                }, Modifier.testTag("time-manual-toggle")) {
+                }, Modifier.testTag("time-manual-toggle"), enabled = !manual || validManual) {
                     Text(if (manual) "Прокруткой" else "Ввести вручную")
                 }
             }

@@ -42,6 +42,19 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val editorBaseSaver = androidx.compose.runtime.saveable.listSaver<ReminderEntity, Any?>(
+    save = { row ->
+        listOf(row.id, row.title, row.dueLocal, row.repeat,
+            row.active, row.repeatDay, row.repeatMonth, row.hourInterval, row.lastHandledLocal,
+            row.explicitlyActive, row.repeatWeekdays, row.quietStartHour, row.quietEndHour)
+    },
+    restore = { values ->
+        ReminderEntity(values[0] as String, values[1] as String, values[2] as String, values[3] as String,
+            values[4] as Boolean, values[5] as Int?, values[6] as Int?, values[7] as Int?,
+            values[8] as String?, values[9] as Boolean, values[10] as Int?, values[11] as Int?, values[12] as Int?)
+    }
+)
+
 @Composable
 internal fun rememberReminderSeriesActions(
     repository: ReminderRepository,
@@ -85,7 +98,7 @@ internal class ReminderSeriesActions(
     }
 
     suspend fun setActive(id: String, active: Boolean) {
-        warnIfNotScheduled(changeAndReschedule { repository.setActive(id, active) })
+        warnIfNotScheduled(changeAndReschedule { repository.setActive(id, active, checkDeadline = true) })
     }
 
     private suspend fun changeAndReschedule(
@@ -128,11 +141,21 @@ internal class ReminderSeriesActions(
     fun Editor(rows: List<ReminderEntity>?, closedIds: Set<String>) {
         val id = editingId
         val initial = rows?.firstOrNull { it.id == id }
-        if (id == null || initial != null) {
-            // Freeze the edited definition for stale-form detection. A
-            // background sync must not silently replace the editing base.
-            val expected = remember(id) { initial }
-            val closed = remember(id) { id in closedIds }
+        if (id != null && rows == null) {
+            Text("Загрузка напоминания…", Modifier.padding(HubSpacing.page))
+            return
+        }
+        // Hold the base even after a remote deletion. Restoring the draft after
+        // rotation must also restore its original version, never the latest row.
+        val expected = if (id == null) null else {
+            // Restore the saved row even when it disappeared while the activity was recreated.
+            val snapshot = rememberSaveable(id, saver = editorBaseSaver) {
+                initial ?: ReminderEntity("", "", "", "", false, null, null)
+            }
+            snapshot.takeIf { it.id == id }
+        }
+        val closed = rememberSaveable(id) { id in closedIds }
+        if (id == null || expected != null) {
             ReminderEditorScreen(
                 initial = expected,
                 completed = closed,
@@ -140,7 +163,7 @@ internal class ReminderSeriesActions(
                 onClose = { editorOpen = false },
                 onSave = { item, activityChanged ->
                     val scheduleChanged = expected == null || !expected.hasSameSchedule(item)
-                    val restart = restartRequested || (closed && (activityChanged || scheduleChanged))
+                    val restart = closed && (restartRequested || activityChanged || scheduleChanged)
                     val scheduled = changeAndReschedule(id?.takeIf { scheduleChanged || restart }) {
                         if (id == null) repository.save(item, activeChanged = activityChanged)
                         else repository.saveEdit(item, activityChanged, expected, restart)

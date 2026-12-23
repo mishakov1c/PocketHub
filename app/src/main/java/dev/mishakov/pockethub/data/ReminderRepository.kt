@@ -91,8 +91,12 @@ class ReminderRepository private constructor(
         val rows = occurrences?.getForSeries(item.id).orEmpty()
         val closed = current.hasClosedSlot(rows)
         val scheduleChanged = !current.hasSameSchedule(item)
+        if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+        if (activeChanged && item.active && !current.explicitlyActive && current.repeat == "once" &&
+            ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+            throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
+        }
         if (restart || activeChanged || scheduleChanged) {
-            if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
             if (restart && !closed) throw ReminderChangeBlocked("Срабатывание изменилось. Откройте редактор ещё раз.")
             if (closed) {
                 if (!restart || !item.active || item.dueLocal == current.dueLocal ||
@@ -161,7 +165,14 @@ class ReminderRepository private constructor(
         if (current.favorite != favorite) mutate(id) { dao.save(current.copy(favorite = favorite)) }
     }
 
-    suspend fun setActive(id: String, active: Boolean) = mutationLock.withLock {
+    suspend fun setActive(id: String, active: Boolean, checkDeadline: Boolean = false) = mutationLock.withLock {
+        if (active && checkDeadline) {
+            val current = dao.getById(id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
+            if (!current.explicitlyActive && current.repeat == "once" &&
+                ReminderDates.parseStorage(current.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+                throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
+            }
+        }
         val rows = occurrences?.getForSeries(id).orEmpty()
         if (active && dao.getById(id)?.hasClosedSlot(rows) == true) {
             throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)

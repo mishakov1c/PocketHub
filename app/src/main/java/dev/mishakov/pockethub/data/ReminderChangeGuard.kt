@@ -6,7 +6,7 @@ import dev.mishakov.pockethub.sync.SyncDao
 
 internal class ReminderChangeBlocked(val reason: String) : IllegalStateException(reason)
 
-internal const val NEW_DEADLINE_REQUIRED = "Выберите новый срок в будущем, чтобы снова включить напоминание."
+internal const val NEW_DEADLINE_REQUIRED = "Для включения укажите новый срок"
 internal const val CONFLICT_PROTECTION =
     "Сначала разрешите конфликт синхронизации этого напоминания."
 

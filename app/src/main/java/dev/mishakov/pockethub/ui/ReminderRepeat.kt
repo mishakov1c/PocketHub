@@ -30,7 +30,7 @@ internal fun ReminderEntity.repeatLabel(): ReminderRepeat? {
     return when (rule) {
         RepeatRule.ONCE -> null
         RepeatRule.HOURLY -> {
-            val label = hourInterval?.let { "Каждые $it ч" } ?: rule.title
+            val label = hourInterval?.let { if (it == 1) "Каждый час" else "Каждые $it ч" } ?: rule.title
             val full = if (quietStartHour != null && quietEndHour != null) {
                 "$label · Тихие часы ${quietHourLabel(quietStartHour)}–${quietHourLabel(quietEndHour)}"
             } else label

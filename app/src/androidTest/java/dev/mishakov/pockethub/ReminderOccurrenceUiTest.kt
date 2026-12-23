@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import java.io.File
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
@@ -159,13 +160,14 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithTag("reminder-menu-$restartId", useUnmergedTree = true).performClick()
             compose.onNodeWithText("Включить").performClick()
             awaitTag("reminder-title")
-            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithText("Назначить новый срок").assertIsDisplayed()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().assertIsNotEnabled()
             compose.onNodeWithText(dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED).assertExists()
             assertNotNull(runBlocking { reminders.dao.getById(restartId) })
             tap("setting-Дата")
             compose.onNodeWithTag("date-tomorrow").performClick()
             compose.onNodeWithText("Готово").performClick()
-            compose.onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed()
             capture("PocketHub-Restart")
             compose.onNodeWithText("Сохранить").performClick()
             awaitTag("reminder-list")
@@ -195,7 +197,7 @@ class ReminderOccurrenceUiTest {
             tap("setting-Дата")
             compose.onNodeWithTag("date-tomorrow").performClick()
             compose.onNodeWithText("Готово").performClick()
-            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
             awaitTag("home-add")
             compose.onNodeWithTag("reminder-list").assertDoesNotExist()
             val item = runBlocking { reminders.dao.getAllForBackup().single { it.title == title } }
@@ -222,7 +224,7 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("reminder-title").performTextClearance()
         compose.onNodeWithTag("reminder-title").performTextInput("UI новое название")
         compose.onNodeWithTag("reminder-title").performImeAction()
-        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
         awaitTag("home-actions-$id-$due")
         val edited = runBlocking { database.reminderDao().getById(id)!! }
         assertEquals("UI новое название", edited.title)

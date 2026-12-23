@@ -1,6 +1,20 @@
 package dev.mishakov.pockethub.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.error as fieldError
+import androidx.compose.foundation.layout.sizeIn
+import dev.mishakov.pockethub.data.hasSameSchedule
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,8 +59,6 @@ import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
-import dev.mishakov.pockethub.data.ScheduleIssue
-import dev.mishakov.pockethub.data.scheduleIssue
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.ui.theme.HubActionButton
@@ -56,7 +66,6 @@ import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubDivider
 import dev.mishakov.pockethub.ui.theme.HubHeader
 import dev.mishakov.pockethub.ui.theme.HubIcon
-import dev.mishakov.pockethub.ui.theme.HubPreferenceRow
 import dev.mishakov.pockethub.ui.theme.HubSpacing
 import dev.mishakov.pockethub.ui.theme.HubSwitch
 import java.time.LocalDateTime
@@ -79,21 +88,25 @@ internal fun ReminderEditorScreen(
     initial: ReminderEntity?,
     completed: Boolean = false,
     restart: Boolean = false,
+    creationDay: java.time.LocalDate? = null,
     onClose: () -> Unit,
     onSave: suspend (ReminderEntity, Boolean) -> Unit
 ) {
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
+    val opened = rememberSaveable(initial?.id) { ReminderDates.formatStorage(LocalDateTime.now()) }
+    val openedAt = checkNotNull(ReminderDates.parseStorage(opened))
+    val proposed = creationTime(openedAt, creationDay)
     val initialTitle by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
     val initialDue by rememberSaveable(initial?.id) {
         mutableStateOf(
             initial?.dueLocal?.takeIf { ReminderDates.parseStorage(it) != null }
-                ?: ReminderDates.formatStorage(LocalDateTime.now().plusHours(1).withMinute(0))
+                ?: ReminderDates.formatStorage(proposed ?: openedAt)
         )
     }
     val initialRepeat by rememberSaveable(initial?.id) { mutableStateOf(RepeatRule.fromKey(initial?.repeat.orEmpty()).key) }
-    val initialHours by rememberSaveable(initial?.id) { mutableStateOf((initial?.hourInterval ?: 2).toString()) }
+    val initialHours by rememberSaveable(initial?.id) { mutableStateOf((initial?.hourInterval?.takeIf { initial.repeat == RepeatRule.HOURLY.key } ?: 1).toString()) }
     val initialActive by rememberSaveable(initial?.id) { mutableStateOf(!completed && (initial?.explicitlyActive ?: true)) }
     val initialWeekdays by rememberSaveable(initial?.id) { mutableStateOf(initial?.repeatWeekdays ?: 0) }
     val initialQuietStart by rememberSaveable(initial?.id) { mutableStateOf(initial?.quietStartHour) }
@@ -106,6 +119,7 @@ internal fun ReminderEditorScreen(
     var hourlyText by rememberSaveable(initial?.id) { mutableStateOf(initialHours) }
     var active by rememberSaveable(initial?.id) { mutableStateOf(restart || initialActive) }
     var weekdays by rememberSaveable(initial?.id) { mutableStateOf(initialWeekdays) }
+    var daysInitialized by rememberSaveable(initial?.id) { mutableStateOf(initialRepeat == RepeatRule.CUSTOM_WEEKDAYS.key) }
     var quietEnabled by rememberSaveable(initial?.id) { mutableStateOf(initialQuietStart != null && initialQuietEnd != null) }
     var quietStart by rememberSaveable(initial?.id) { mutableStateOf(initialQuietStart ?: 22) }
     var quietEnd by rememberSaveable(initial?.id) { mutableStateOf(initialQuietEnd ?: 9) }
@@ -115,6 +129,16 @@ internal fun ReminderEditorScreen(
     var dateDialogOpen by remember { mutableStateOf(false) }
     var timeDialogOpen by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    val prefs = LocalContext.current.getSharedPreferences("reminder_editor", Context.MODE_PRIVATE)
+    var choices by remember { mutableStateOf(QuickTime.decode(prefs.getString("times", null))) }
+    var settings by remember { mutableStateOf(false) }
+    var intervalPicker by remember { mutableStateOf(false) }
+    var attempted by rememberSaveable { mutableStateOf(false) }
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(now) {
+        kotlinx.coroutines.delay((60 - now.second) * 1000L)
+        now = LocalDateTime.now()
+    }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     val due = checkNotNull(ReminderDates.parseStorage(dueLocal))
@@ -132,43 +156,38 @@ internal fun ReminderEditorScreen(
     }
     BackHandler { requestClose() }
 
+    val draft = EditorDraft(title, due, repeat, active, hourlyText.toIntOrNull(), weekdays, startHour, endHour)
+    val item = draft.item(id, initial)
+    val heading = when {
+        initial == null -> "Новое напоминание"
+        restart || active && (completed || initial.needsNewDeadline(now)) -> "Назначить новый срок"
+        initial.repeat != RepeatRule.ONCE.key -> "Редактирование серии"
+        else -> "Редактирование"
+    }
+    val preview = if (initial != null && initial.hasSameSchedule(item)) initial else item
+    val next = remember(preview, now) { preview.nextPlan(now) }
+    val problem = draft.problem(item, initial, completed, restart, now)
+    val needsDeadline = draft.deadlineProblem(item, initial, completed, restart, now) == NEW_DEADLINE_REQUIRED
+    val deadlineError = when {
+        needsDeadline -> NEW_DEADLINE_REQUIRED
+        initial == null && proposed == null && dueLocal == initialDue -> "Сегодня не осталось времени. Выберите другую дату"
+        else -> problem?.takeIf { it.field == EditorField.DEADLINE && attempted }?.message
+    }
+    val showProblem = attempted || title.length > 200 || problem?.field == EditorField.DAYS || problem?.field == EditorField.QUIET
+    val focusTargets = remember { EditorField.entries.associateWith { FocusRequester() } }
+    val scrollTargets = remember { EditorField.entries.associateWith { BringIntoViewRequester() } }
+    fun Modifier.target(field: EditorField) = focusRequester(focusTargets.getValue(field))
+        .bringIntoViewRequester(scrollTargets.getValue(field))
+    fun message(field: EditorField) = problem?.takeIf { showProblem && it.field == field }?.message
     fun save() {
-        val normalizedTitle = title.trim()
-        val sameAnchorAndRule = initial != null && dueLocal == initial.dueLocal && repeat.key == initial.repeat
-        val requiresFuture = initial == null || dueLocal != initial.dueLocal || (repeat == RepeatRule.ONCE && !sameAnchorAndRule)
-        val item = ReminderEntity(
-            id = id,
-            title = normalizedTitle,
-            dueLocal = dueLocal,
-            repeat = repeat.key,
-            active = active,
-            repeatDay = if (sameAnchorAndRule) initial.repeatDay else ReminderDates.repeatDay(repeat, due),
-            repeatMonth = if (sameAnchorAndRule) initial.repeatMonth else ReminderDates.repeatMonth(repeat, due),
-            hourInterval = when {
-                repeat == RepeatRule.HOURLY -> hourlyText.toIntOrNull()
-                sameAnchorAndRule -> initial.hourInterval
-                else -> null
-            },
-            repeatWeekdays = weekdays.takeIf { repeat == RepeatRule.CUSTOM_WEEKDAYS },
-            quietStartHour = startHour,
-            quietEndHour = endHour
-        )
-        error = when {
-            normalizedTitle.isEmpty() -> "Введите название"
-            completed && !active && (restart || !sameAnchorAndRule) -> "Для нового срока включите напоминание"
-            completed && (active || !sameAnchorAndRule) &&
-                (!due.isAfter(LocalDateTime.now()) || dueLocal == initialDue) -> NEW_DEADLINE_REQUIRED
-            requiresFuture && !due.isAfter(LocalDateTime.now()) -> "Выберите будущую дату и время"
-            else -> when (item.scheduleIssue()) {
-                null -> null
-                ScheduleIssue.INVALID_INTERVAL -> "Укажите интервал от 1 до 24 часов"
-                ScheduleIssue.INVALID_WEEKDAYS -> "Выберите хотя бы один день недели"
-                ScheduleIssue.INVALID_QUIET_HOURS -> "Начало и конец тихих часов должны различаться"
-                ScheduleIssue.NO_ALLOWED_HOURLY_SLOT -> "Тихие часы исключают все срабатывания. Измените интервал или тихие часы."
-                else -> "Проверьте параметры расписания"
-            }
+        if (saving) return
+        attempted = true
+        now = LocalDateTime.now()
+        draft.problem(item, initial, completed, restart, now)?.let { issue ->
+            focusTargets.getValue(issue.field).requestFocus()
+            scope.launch { scrollTargets.getValue(issue.field).bringIntoView() }
+            return
         }
-        if (error != null) return
         saving = true
         scope.launch {
             try {
@@ -186,13 +205,18 @@ internal fun ReminderEditorScreen(
     }
 
     Scaffold { insets ->
-        Column(Modifier.fillMaxSize().padding(insets)) {
-            HubHeader(if (initial == null) "Новое напоминание" else "Редактирование", onBack = ::requestClose)
+        Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+            HubHeader(heading, onBack = ::requestClose, action = {
+                IconButton(onClick = { focus.clearFocus(); settings = true }, enabled = !saving) {
+                    OutlineIcon(HubIcon.SETTINGS, "Настроить быстрый выбор времени")
+                }
+            })
             Column(
-                Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                     .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (needsDeadline) EditorError(NEW_DEADLINE_REQUIRED)
                 HubCard(Modifier.fillMaxWidth(), bordered = true) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -201,7 +225,7 @@ internal fun ReminderEditorScreen(
                         Text("Название", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         BasicTextField(
                             value = title,
-                            onValueChange = { if (it.length <= 120) { title = it; error = null } },
+                            onValueChange = { title = it; error = null },
                             enabled = !saving,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
@@ -211,89 +235,89 @@ internal fun ReminderEditorScreen(
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag("reminder-title")
-                                .semantics { contentDescription = "Название" },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).target(EditorField.TITLE).testTag("reminder-title")
+                                .semantics { contentDescription = "Название"; message(EditorField.TITLE)?.let { fieldError(it) } },
                             decorationBox = { field ->
                                 Box(contentAlignment = Alignment.CenterStart) {
-                                    if (title.isEmpty()) {
+                                    if (title.isEmpty() && message(EditorField.TITLE) == null) {
                                         Text("Введите название", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                                     }
                                     field()
                                 }
                             }
                         )
+                        message(EditorField.TITLE)?.let { EditorError(it) }
+                    }
+                }
+
+                HubCard(Modifier.fillMaxWidth(), bordered = deadlineError != null, borderColor = colors.error) {
+                    Column {
+                        val date = weekdayLabels[due.dayOfWeek.value - 1] + ", " +
+                            due.format(if (due.year == now.year) dayMonth else dayMonthYear)
+                        EditorRow(HubIcon.CALENDAR, "Дата", date, !saving,
+                            Modifier.target(EditorField.DEADLINE).testTag("setting-Дата")
+                                .semantics { deadlineError?.let { fieldError(it) } }
+                        ) { focus.clearFocus(); dateDialogOpen = true }
+                        HubDivider()
+                        EditorRow(HubIcon.CLOCK, "Время", due.format(hoursMinutes), !saving,
+                            Modifier.testTag("setting-Время").semantics { deadlineError?.let { fieldError(it) } }
+                        ) { focus.clearFocus(); timeDialogOpen = true }
+                    }
+                }
+                if (!needsDeadline && deadlineError != null) EditorError(deadlineError)
+                QuickTimeButtons(choices, !saving) { choice ->
+                    focus.clearFocus()
+                    now = LocalDateTime.now()
+                    val resolved = choice.resolve(due, now)
+                    if (resolved == null) error = "Слишком большой интервал" else {
+                        dueLocal = ReminderDates.formatStorage(resolved)
+                        error = null
                     }
                 }
 
                 HubCard(Modifier.fillMaxWidth()) {
                     Column {
-                        HubPreferenceRow(
-                            HubIcon.CALENDAR, "Дата",
-                            due.format(if (due.year == LocalDateTime.now().year) dayMonth else dayMonthYear),
-                            enabled = !saving,
-                            onClick = { focus.clearFocus(); dateDialogOpen = true },
-                            modifier = Modifier.testTag("setting-Дата")
-                        )
-                        HubDivider()
-                        HubPreferenceRow(
-                            HubIcon.CLOCK, "Время", due.format(hoursMinutes),
-                            enabled = !saving,
-                            onClick = { focus.clearFocus(); timeDialogOpen = true },
-                            modifier = Modifier.testTag("setting-Время")
-                        )
-                        HubDivider()
                         Box {
-                            HubPreferenceRow(
-                                HubIcon.REPEAT, "Повтор", repeat.title,
-                                enabled = !saving,
-                                onClick = { focus.clearFocus(); dropdownOpen = true }
-                            )
+                            val repeatLabel = if (repeat == RepeatRule.HOURLY && hourlyText != "1")
+                                "Каждые $hourlyText ч" else repeat.editorLabel()
+                            EditorRow(HubIcon.REPEAT, "Повтор", repeatLabel, !saving) {
+                                focus.clearFocus(); dropdownOpen = true
+                            }
                             DropdownMenu(expanded = dropdownOpen, onDismissRequest = { dropdownOpen = false }) {
                                 RepeatRule.entries.forEach { rule ->
                                     DropdownMenuItem(
-                                        text = { Text(rule.title) },
-                                        onClick = { repeatKey = rule.key; dropdownOpen = false; error = null }
+                                        text = { Text(rule.editorLabel()) },
+                                        onClick = {
+                                            if (rule == RepeatRule.CUSTOM_WEEKDAYS && !daysInitialized) {
+                                                weekdays = 1 shl (due.dayOfWeek.value - 1)
+                                                daysInitialized = true
+                                            }
+                                            repeatKey = rule.key
+                                            dropdownOpen = false
+                                            error = null
+                                        }
                                     )
-                                }
-                            }
-                        }
-                        if (repeat == RepeatRule.CUSTOM_WEEKDAYS) {
-                            HubDivider()
-                            Column(Modifier.padding(horizontal = HubSpacing.card, vertical = 8.dp)) {
-                                Text("Дни недели", style = MaterialTheme.typography.bodyMedium)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    weekdayLabels.forEachIndexed { index, label ->
-                                        val bit = 1 shl index
-                                        FilterChip(
-                                            selected = (weekdays and bit) != 0,
-                                            enabled = !saving,
-                                            onClick = { weekdays = weekdays xor bit; error = null },
-                                            label = { Text(label) },
-                                            modifier = Modifier.semantics { contentDescription = weekdayNames[index] }
-                                        )
-                                    }
                                 }
                             }
                         }
                         if (repeat == RepeatRule.HOURLY) {
                             HubDivider()
-                            OutlinedTextField(
-                                enabled = !saving,
-                                value = hourlyText,
-                                onValueChange = {
-                                    if (it.length <= 2 && it.all(Char::isDigit)) {
-                                        hourlyText = it
-                                        error = null
+                            Box {
+                                EditorRow(null, "Интервал", if (hourlyText == "1") "1 час" else "$hourlyText ч",
+                                    !saving, Modifier.target(EditorField.INTERVAL)) { intervalPicker = true }
+                                DropdownMenu(expanded = intervalPicker, onDismissRequest = { intervalPicker = false }) {
+                                    (1..24).forEach { hours ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (hours == 1) "1 час" else "$hours ч") },
+                                            onClick = { hourlyText = hours.toString(); intervalPicker = false; error = null }
+                                        )
                                     }
-                                },
-                                label = { Text("Интервал (от 1 до 24 часов)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.card, vertical = 8.dp),
-                                singleLine = true
-                            )
+                                }
+                            }
+                            message(EditorField.INTERVAL)?.let { EditorError(it) }
                             HubDivider()
                             Row(
-                                Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = HubSpacing.card),
+                                Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = HubSpacing.card),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Тихие часы", modifier = Modifier.weight(1f))
@@ -304,56 +328,95 @@ internal fun ReminderEditorScreen(
                             }
                             if (hasQuietHours) {
                                 HubDivider()
-                                HubPreferenceRow(
-                                    HubIcon.CLOCK, "Начало тихих часов", quietHourLabel(quietStart),
-                                    enabled = !saving, onClick = { focus.clearFocus(); quietPicker = "start" }
-                                )
-                                HubDivider()
-                                HubPreferenceRow(
-                                    HubIcon.CLOCK, "Конец тихих часов", quietHourLabel(quietEnd),
-                                    enabled = !saving, onClick = { focus.clearFocus(); quietPicker = "end" }
-                                )
+                                Row(Modifier.fillMaxWidth()) {
+                                    QuietBoundary("Начало", quietStart, !saving, Modifier.weight(1f).target(EditorField.QUIET)) {
+                                        focus.clearFocus(); quietPicker = "start"
+                                    }
+                                    QuietBoundary(if (quietEnd < quietStart) "Конец (след. день)" else "Конец",
+                                        quietEnd, !saving, Modifier.weight(1f)) {
+                                        focus.clearFocus(); quietPicker = "end"
+                                    }
+                                }
+                                message(EditorField.QUIET)?.let { EditorError(it) }
                             }
                         }
                     }
                 }
-
-                HubCard(Modifier.fillMaxWidth()) {
+                if (repeat == RepeatRule.CUSTOM_WEEKDAYS) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Дни недели", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(1.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            weekdayLabels.forEachIndexed { index, label ->
+                                val bit = 1 shl index
+                                val selected = (weekdays and bit) != 0
+                                Surface(
+                                    selected = selected, enabled = !saving,
+                                    color = if (selected) colors.primary else colors.surfaceVariant,
+                                    contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                                    shape = MaterialTheme.shapes.medium,
+                                    onClick = { weekdays = weekdays xor bit; error = null },
+                                    modifier = (if (index == 0) Modifier.target(EditorField.DAYS) else Modifier)
+                                        .semantics { contentDescription = weekdayNames[index] }
+                                ) {
+                                    Box(Modifier.sizeIn(minWidth = 46.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, Modifier.padding(horizontal = 5.dp))
+                                    }
+                                }
+                            }
+                        }
+                        message(EditorField.DAYS)?.let { EditorError(it) }
+                    }
+                }
+                item.calendarDescription(due, next)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                if (next != null && next != due && deadlineError == null) {
+                    val label = if (due.isAfter(now)) "Первое срабатывание" else "Ближайшее срабатывание"
+                    val pattern = if (next.year == now.year) "dd.MM, HH:mm" else "dd.MM.yyyy, HH:mm"
+                    Text("$label: ${weekdayLabels[next.dayOfWeek.value - 1].lowercase()}, ${next.format(DateTimeFormatter.ofPattern(pattern))}",
+                        color = colors.primary, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (initial != null) HubCard(Modifier.fillMaxWidth()) {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 16.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Активно", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                            HubSwitch(active, { active = it; error = null }, Modifier.semantics { contentDescription = "Активно" }, enabled = !saving)
+                            HubSwitch(active, { active = it; error = null },
+                                Modifier.target(EditorField.ACTIVE).semantics { contentDescription = "Активно" }, enabled = !saving)
                         }
-                        if (completed) {
-                            Text("Для нового запуска назначьте дату и время в будущем.", Modifier.padding(horizontal = HubSpacing.card, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        } else if (repeat == RepeatRule.ONCE && initial?.lastHandledLocal != null &&
-                            initial.repeat == repeat.key && dueLocal == initial.dueLocal
-                        ) {
-                            Text(
-                                "Уведомление уже доставлено на этом устройстве.",
-                                Modifier.padding(start = HubSpacing.card, end = HubSpacing.card, bottom = 12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant
-                            )
+                        val state = when {
+                            !active && completed -> "Завершено"
+                            !active && !initialActive -> "Выключено"
+                            active && !completed && repeat == RepeatRule.ONCE && initial.lastHandledLocal != null &&
+                                initial.repeat == repeat.key && dueLocal == initial.dueLocal ->
+                                "Уведомление уже доставлено на этом устройстве."
+                            else -> null
                         }
+                        if (state != null) Text(state, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        message(EditorField.ACTIVE)?.let { EditorError(it) }
                     }
                 }
-                error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
-                HubActionButton(
-                    label = if (saving) "Сохранение…" else "Сохранить",
-                    onClick = ::save,
-                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp),
-                    enabled = !saving,
-                    shape = RoundedCornerShape(28.dp)
-                )
             }
+            HubDivider()
+            error?.let { EditorError(it) }
+            HubActionButton(
+                label = if (saving) "Сохранение…" else "Сохранить",
+                onClick = ::save,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page, vertical = 12.dp),
+                enabled = !saving && !needsDeadline,
+                shape = RoundedCornerShape(28.dp)
+            )
         }
     }
 
+    if (settings) QuickTimesSettings(choices, dismiss = { settings = false }) { updated ->
+        prefs.edit().putString("times", QuickTime.encode(updated)).apply()
+        choices = updated
+        settings = false
+    }
     if (dateDialogOpen) {
         ReminderDateDialog(
             initial = due,
@@ -385,6 +448,7 @@ internal fun ReminderEditorScreen(
             initialHour = if (pickingStart) quietStart else quietEnd,
             initialMinute = 0,
             hoursOnly = true,
+            title = if (pickingStart) "Начало тихих часов" else "Конец тихих часов",
             onDismiss = { quietPicker = null },
             onConfirm = { hour, _ ->
                 if (pickingStart) quietStart = hour else quietEnd = hour

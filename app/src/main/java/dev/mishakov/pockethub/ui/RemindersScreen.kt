@@ -195,7 +195,7 @@ fun RemindersScreen(
         series.edit(line.item.id)
     }
     fun toggle(line: ReminderLine) {
-        if (line.closed) {
+        if (line.closed || line.disabled && line.item.needsNewDeadline(java.time.LocalDateTime.now())) {
             savePosition()
             series.edit(line.item.id, restart = true)
             return

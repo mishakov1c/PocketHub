@@ -433,8 +433,8 @@ class PocketHubUiTest {
         assertUnchanged()
         row(title).performClick()
         compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
-        compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
-        compose.onNode(hasText("Конец тихих часов") and hasText("09:00")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Начало") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Конец (след. день)") and hasText("09:00")).performScrollTo().assertIsDisplayed()
         assertEquals(fixture, runBlocking { remindersDaoRow(title) })
     }
 
@@ -1227,6 +1227,7 @@ class PocketHubUiTest {
         hourField.performTextClearance()
         hourField.performTextInput("24")
         compose.onNodeWithText("Готово").assertIsNotEnabled()
+        compose.onNodeWithTag("time-manual-toggle").assertIsNotEnabled()
         hourField.performTextClearance()
         hourField.performTextInput("9")
         val minuteField = compose.onNodeWithTag("manual-minute")
@@ -1246,7 +1247,7 @@ class PocketHubUiTest {
         compose.onNodeWithTag("date-today").performClick()
         val today = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.forLanguageTag("ru-RU")))
         compose.onNodeWithText("Готово").performClick()
-        compose.onNodeWithText(today).assertExists()
+        compose.onNode(hasTestTag("setting-Дата") and hasText(today, substring = true)).assertExists()
         capture("16-reminder-pickers")
 
         compose.onNodeWithContentDescription("Назад").performClick()
@@ -1517,24 +1518,27 @@ class PocketHubUiTest {
             compose.onNodeWithTag("reminder-title").performTextClearance()
             compose.onNodeWithTag("reminder-title").performTextInput(title)
             compose.onNodeWithTag("reminder-title").performImeAction()
-            val active = compose.onNodeWithContentDescription("Активно")
-            active.performScrollTo().assertIsDisplayed().assertIsOn().performClick()
-            active.assertIsOff()
+            compose.onNodeWithContentDescription("Активно").assertDoesNotExist()
             activity.recreate()
             compose.onNodeWithTag("reminder-title").assertTextEquals(title)
-            compose.onNodeWithContentDescription("Активно").assertIsOff()
-            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Активно").assertDoesNotExist()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
             val savedCard = hasText(title) and reminderCard
             compose.waitUntil(5_000) { compose.onAllNodes(savedCard).fetchSemanticsNodes().isNotEmpty() }
             val saved = runBlocking { remindersDaoRow(title) }
             assertEquals("daily", saved?.repeat)
-            assertEquals(false, saved?.active)
+            assertEquals(true, saved?.active)
 
             val card = compose.onNode(savedCard)
             val edit = card.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Изменить" }
             compose.runOnIdle { assertTrue(edit.action()) }
-            compose.onNodeWithText("Редактирование").assertIsDisplayed()
-            compose.onNodeWithTag("reminder-title").performTextClearance()
+            compose.onNodeWithText("Редактирование серии").assertIsDisplayed()
+            val active = compose.onNodeWithContentDescription("Активно")
+            active.performScrollTo().assertIsDisplayed().assertIsOn().performClick()
+            active.assertIsOff()
+            activity.recreate()
+            compose.onNodeWithContentDescription("Активно").assertIsOff()
+            compose.onNodeWithTag("reminder-title").performScrollTo().performTextClearance()
             compose.onNodeWithTag("reminder-title").performTextInput(edited)
             compose.onNodeWithTag("reminder-title").performImeAction()
             compose.onNodeWithContentDescription("Назад").performClick()
@@ -1542,7 +1546,7 @@ class PocketHubUiTest {
             compose.onNodeWithText("Продолжить редактирование").performClick()
             compose.onNodeWithTag("reminder-title").assertTextEquals(edited)
             compose.onNodeWithContentDescription("Активно").assertIsOff().performScrollTo().performClick()
-            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
             val editedCard = hasText(edited) and reminderCard
             compose.waitUntil(5_000) { compose.onAllNodes(editedCard).fetchSemanticsNodes().isNotEmpty() }
             val changed = runBlocking { remindersDaoRow(edited) }
@@ -1573,7 +1577,7 @@ class PocketHubUiTest {
         }
 
         fun repeatMenu() = compose.onNodeWithText("Повтор").performScrollTo().performClick()
-        fun save() = compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        fun save() = compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
         fun awaitCard(title: String) {
             compose.waitUntil(5_000) {
                 compose.onAllNodes(hasTestTag("reminder-list")).fetchSemanticsNodes().isNotEmpty() &&
@@ -1594,7 +1598,10 @@ class PocketHubUiTest {
             repeatMenu()
             compose.onNodeWithText("По будням").assertExists()
             compose.onNodeWithText("По выходным").assertExists()
-            compose.onNodeWithText("Выбранные дни недели").performClick()
+            compose.onNodeWithText("По выбранным дням недели").performClick()
+            val names = listOf("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
+            val tomorrow = names[LocalDate.now().plusDays(1).dayOfWeek.value - 1]
+            compose.onNodeWithContentDescription(tomorrow).performScrollTo().assertIsSelected().performClick()
             save()
             compose.onNodeWithText("Выберите хотя бы один день недели").assertExists()
             compose.onNodeWithContentDescription("Понедельник").performScrollTo().performClick()
@@ -1610,12 +1617,14 @@ class PocketHubUiTest {
 
             create(hourly)
             repeatMenu()
-            compose.onNodeWithText("Каждые N часов").performClick()
+            compose.onNodeWithText("Каждый час").performClick()
+            compose.onNodeWithText("1 час").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Тихие часы").assertIsOff()
             compose.onNodeWithContentDescription("Тихие часы").performScrollTo().performClick()
             save()
             edit(hourly)
             compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
-            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithText("Конец", substring = true).performScrollTo().performClick()
             compose.onNodeWithTag("time-manual-toggle").performClick()
             compose.onNodeWithTag("manual-minute").assertDoesNotExist()
             compose.onNodeWithTag("manual-hour").performTextClearance()
@@ -1623,7 +1632,7 @@ class PocketHubUiTest {
             compose.onNodeWithText("Готово").performClick()
             save()
             compose.onNodeWithText("Начало и конец тихих часов должны различаться").assertExists()
-            compose.onNodeWithText("Конец тихих часов").performScrollTo().performClick()
+            compose.onNodeWithText("Конец", substring = true).performScrollTo().performClick()
             compose.onNodeWithTag("time-manual-toggle").performClick()
             compose.onNodeWithTag("manual-hour").performTextClearance()
             compose.onNodeWithTag("manual-hour").performTextInput("7")
@@ -1634,11 +1643,12 @@ class PocketHubUiTest {
             assertEquals(22, saved?.quietStartHour)
             assertEquals(7, saved?.quietEndHour)
             compose.onNodeWithText("Тихие часы 22:00–07:00", substring = true).assertDoesNotExist()
-            compose.onNodeWithText("Каждые 2 ч", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(1, saved?.hourInterval)
+            compose.onNodeWithText("Каждый час", substring = true, useUnmergedTree = true).assertIsDisplayed()
             edit(hourly)
             compose.onNodeWithContentDescription("Тихие часы").performScrollTo().assertIsOn()
-            compose.onNode(hasText("Начало тихих часов") and hasText("22:00")).performScrollTo().assertIsDisplayed()
-            compose.onNode(hasText("Конец тихих часов") and hasText("07:00")).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Начало") and hasText("22:00")).performScrollTo().assertIsDisplayed()
+            compose.onNode(hasText("Конец (след. день)") and hasText("07:00")).performScrollTo().assertIsDisplayed()
             compose.onNodeWithContentDescription("Назад").performClick()
         } finally {
             runBlocking {
@@ -1671,7 +1681,7 @@ class PocketHubUiTest {
             val active = compose.onNodeWithContentDescription("Активно")
             active.performScrollTo().assertIsOn().performClick()
             active.assertIsOff()
-            compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
             android.util.Log.i("OccurrenceUiTrace", "clicked save")
             // Wait for the actual UI save to finish, letting Compose advance frames.
             // Do not block the UI polling predicate on database work.
