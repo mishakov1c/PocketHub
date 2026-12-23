@@ -175,12 +175,17 @@ class ReminderOccurrenceRepository private constructor(
         if (target.expectedSeries != null &&
             (target.expectedSeries != series || targets.singleOrNull()?.row != target.expectedException)) return@withLock null
         val time = targets.first().let { it.row?.effectiveDateTime() ?: it.slot }
+        // A menu held over midnight must not recreate an ordinary past repeat.
+        if (series.repeat != "once" && time.toLocalDate() < now().toLocalDate() &&
+            targets.any { it.row == null }) return@withLock null
         OccurrencePlan(target, series, occurrences.getForSeries(series.id), now(), time, targets.mapTo(hashSetOf()) { it.slot })
     }
 
     private suspend fun unchanged(series: ReminderEntity, expected: OccurrencePlan?): Boolean =
         expected == null || (expected.series == series && expected.exceptions == occurrences.getForSeries(series.id) &&
-            expected.now.zone == now().zone)
+            expected.now.zone == now().zone &&
+            (series.repeat == "once" || expected.selected.toLocalDate() >= now().toLocalDate() ||
+                expected.slots.all { slot -> expected.exceptions.any { it.originalDateTime() == slot } }))
 
 
     /** Allowed configured intervals, ordered and filtered by the fixed contract. */

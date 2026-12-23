@@ -430,13 +430,11 @@ internal fun ReminderEditorScreen(
             initial = due,
             onDismiss = { dateDialogOpen = false },
             onConfirm = { picked ->
-                // Only a still-untouched default can be adjusted when +30 crosses
-                // midnight. A manually selected clock always survives date changes.
+                // Only a directly selected day receives the calendar default.
+                // A manually selected clock always survives date changes.
                 val selected = picked.toLocalDate()
                 now = LocalDateTime.now()
-                val lateToday = !timeChosen && selected == now.toLocalDate() &&
-                    now.plusMinutes(30).toLocalDate() != selected
-                val suggestion = if (lateToday) creationTime(now, selected) else picked
+                val suggestion = if (!timeChosen && initial == null) creationTime(now, selected) else picked
                 noTimeToday = suggestion == null
                 dueLocal = ReminderDates.formatStorage(suggestion ?: picked)
                 error = null

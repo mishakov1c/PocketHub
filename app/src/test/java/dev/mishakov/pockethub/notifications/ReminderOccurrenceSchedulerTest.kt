@@ -125,6 +125,41 @@ class ReminderOccurrenceSchedulerTest {
         assertEquals("2026-12-11T10:00:00", database.reminderDao().getById(item.id)?.lastHandledLocal)
     }
 
+    @Test fun futureActionAndStaleTapKeepPushAndPartialGroupRefreshIsSilent() = runBlocking {
+        val time = "2026-12-11T10:00:00"
+        val future = "2026-12-11T12:00:00"
+        database.reminderDao().save(item)
+        database.occurrenceDao().save(occurrence(item.dueLocal, OccurrenceState.MOVED, time))
+        scheduler().reconcile("merged")
+        val actions = ReminderOccurrenceRepository(database, clock)
+        assertTrue(actions.complete(item.id, listOf(future), future).applied)
+        scheduler().reconcile("future")
+        assertTrue(ReminderOccurrenceController(app, database).skip(item.id, listOf(future), future).stale)
+        fun visible() = notifications.activeNotifications.single().notification
+        assertEquals(listOf(item.dueLocal, time), visible().extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+        assertTrue(actions.skip(item.id, listOf(item.dueLocal), time).applied)
+        scheduler().reconcile("partial")
+        assertEquals(listOf(time), visible().extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+        assertTrue(visible().flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertTrue(actions.complete(item.id, listOf(time), time).applied)
+        scheduler().reconcile("closed")
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
+    @Test fun laterSignalDoesNotReplaceEarlierOpenNotification() = runBlocking {
+        database.reminderDao().save(item)
+        scheduler().reconcile("first")
+        clock.value = Instant.parse("2026-12-11T11:00:00Z")
+        scheduler().reconcile("second")
+        scheduler().reconcile("repeat")
+        assertEquals(listOf("2026-12-11T10:00:00", "2026-12-11T11:00:00"),
+            notifications.activeNotifications.mapNotNull {
+                it.notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT)
+            }.sorted())
+        ReminderNotifications.cancelSeries(app, item.id)
+        assertTrue(notifications.activeNotifications.isEmpty())
+    }
+
     @Test fun skippedOccurrenceIsNotDeliveredAndOriginalIsSuppressed() = runBlocking {
         database.reminderDao().save(item)
         database.occurrenceDao().save(occurrence(

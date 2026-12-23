@@ -50,7 +50,7 @@ object ReminderNotifications {
 
     fun tag(seriesId: String): String = "reminder:" + seriesId
 
-    fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery, refresh: Boolean = false) {
+    fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery, refreshId: Int? = null) {
         if (!isAllowed(context)) {
             ReminderDiagnostics.record(context, "NOTIFY_BLOCKED id=${item.id}")
             throw SecurityException("Reminder notifications are disabled")
@@ -61,7 +61,7 @@ object ReminderNotifications {
         val originalSlots = delivery.originalSlots.map(ReminderDates::formatStorage).distinct()
         // A successful post followed by a failed SQLite write must not alert
         // again while this very occurrence is still in the notification tray.
-        if (!refresh && manager.activeNotifications.any {
+        if (refreshId == null && manager.activeNotifications.any {
                 it.tag == tag &&
                     it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot &&
                     it.notification.extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS) == originalSlots
@@ -71,7 +71,13 @@ object ReminderNotifications {
             ReminderDiagnostics.record(context, "NOTIFY_ALREADY_VISIBLE id=${item.id} slot=$slot")
             return
         }
-        // The same item tag replaces any existing visible notification from that reminder.
+        // Keep the legacy series tag. Each simultaneous effective minute owns a separate
+        // notification; rebuilding a reduced coincidence group updates its original ID.
+        val visible = manager.activeNotifications.filter { it.tag == tag }
+        val notificationId = refreshId ?: visible.firstOrNull {
+            it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot
+        }?.id ?: if (visible.none { it.id == 0 }) 0 else
+            generateSequence(1) { it + 1 }.first { candidate -> visible.none { it.id == candidate } }
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
@@ -116,7 +122,7 @@ object ReminderNotifications {
             .setContentText(text)
             .setContentIntent(pending)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(refresh)
+            .setOnlyAlertOnce(refreshId != null)
             .setCategory(Notification.CATEGORY_REMINDER)
             .addExtras(Bundle().apply {
                 putString(EXTRA_OCCURRENCE, slot)
@@ -129,8 +135,8 @@ object ReminderNotifications {
         actions.forEach { builder.addAction(it) }
         val notification = builder.build()
         ReminderDiagnostics.record(context, "NOTIFY_REQUEST id=${item.id} slot=$slot channel=$CHANNEL_ID")
-        manager.notify(tag, 0, notification)
-        if (refresh) return
+        manager.notify(tag, notificationId, notification)
+        if (refreshId != null) return
         DeliveryJournal.record(context, DeliverySource.delivery(delivery.source), DeliveryStep.POST,
             delivery.effectiveLocal.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
         ReminderDiagnostics.record(context, "NOTIFY_RETURNED id=${item.id} slot=$slot")
@@ -177,14 +183,15 @@ object ReminderNotifications {
             else if (remaining != slots) {
                 val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
                 val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
-                show(context, item, ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals), refresh = true)
+                show(context, item, ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals), refreshId = visible.id)
             }
         }
     }
 
-    /** Cancels the single visible notification of one series. */
+    /** Explicit disable or deletion cancels every visible delivery of the series. */
     fun cancelSeries(context: Context, seriesId: String) {
-        context.getSystemService(NotificationManager::class.java).cancel(tag(seriesId), 0)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications.filter { it.tag == tag(seriesId) }.forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** Used when a series tombstone arrives: no visible reminder may survive it. */

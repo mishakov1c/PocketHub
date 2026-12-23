@@ -170,6 +170,52 @@ class ReminderOccurrenceRepositoryTest {
             setOf(LocalDateTime.parse("2026-12-11T23:31:00")), listOf(5,30)).isEmpty())
     }
 
+    @Test fun reenableKeepsFutureSnoozeAndMoveButRetiresExpiredExplicitAndOrdinary() = runBlocking {
+        val day = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).toLocalDate()
+        val reminders = ReminderRepository(database, clock)
+        val anchor = day.minusDays(5).atTime(0, 0)
+        val series = series(due = ReminderDates.formatStorage(anchor))
+        seed(series)
+        val rows = listOf("moved","snoozed","moved").mapIndexed { index, state ->
+            val slot = anchor.plusDays(index.toLong())
+            val effective = day.plusDays(if (index == 0) -1L else index.toLong()).atTime(15, 0)
+            ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(series.id, slot), series.id,
+                ReminderDates.formatStorage(slot), state, ReminderDates.formatStorage(effective))
+        }
+        rows.forEach { database.occurrenceDao().save(it) }
+        reminders.setActive(series.id, false, expected = series)
+        val disabled = requireNotNull(database.reminderDao().getById(series.id))
+        assertTrue(disabled.openForDay(clock.instant().atZone(ZoneOffset.UTC), rows).isEmpty())
+        reminders.setActive(series.id, true, checkDeadline = true)
+        val enabled = requireNotNull(database.reminderDao().getById(series.id))
+        assertTrue(enabled.active && enabled.explicitlyActive)
+        val after = repository.pending(series.id)
+        assertEquals("skipped", after.first { it.id == rows.first().id }.state)
+        assertTrue(after.containsAll(rows.drop(1)))
+        assertTrue(enabled.openForDay(clock.instant().atZone(ZoneOffset.UTC), after).isEmpty())
+        assertTrue(enabled.deliveryGroups(clock.instant().atZone(ZoneOffset.UTC), after).isEmpty())
+    }
+
+    @Test fun thursdayToFridayKeepsTheFridayOccurrenceAndRejectsStaleConfirmations() = runBlocking {
+        clock.value = Instant.parse("2026-12-21T09:00:00Z")
+        val item = series(due = "2026-12-21T11:00:00")
+        seed(item)
+        val original = "2026-12-24T11:00:00"
+        val target = LocalDateTime.parse("2026-12-25T14:00:00")
+        val plan = requireNotNull(repository.plan(OccurrenceTarget(item.id, listOf(original), original, item.title)))
+        assertTrue(plan.warnings(target).isNotEmpty())
+        assertFalse(repository.move(item.id, listOf(original), original, target, plan).applied)
+        assertTrue(database.syncDao().pending(20).isEmpty())
+        val tuesday = "2026-12-22T11:00:00"
+        assertTrue(repository.complete(item.id, listOf(tuesday), tuesday).applied)
+        assertTrue(repository.move(item.id, listOf(original), original, target, plan, true).stale)
+        assertTrue(confirmedMove(item.id, listOf(original), original, target).applied)
+        val current = repository.pending(item.id)
+        assertEquals(listOf(11,14), item.openForDay(plan.now, current, target.toLocalDate(), false).map { it.effectiveLocal.hour })
+        assertEquals(item, database.reminderDao().getById(item.id))
+        assertEquals(LocalDateTime.parse(item.dueLocal), item.nextScheduledUnseen(plan.now, current))
+    }
+
     @Test fun completeClosesOnlyOneSlotAndRejectsLateActions() = runBlocking {
         val item = series(repeat = "hourly", hourInterval = 2, lastHandled = "2026-12-11T09:00:00").copy(favorite = true)
         seed(item)

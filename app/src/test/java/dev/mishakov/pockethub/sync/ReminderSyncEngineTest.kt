@@ -651,7 +651,7 @@ class ReminderSyncEngineTest {
         val queued = mutableListOf<SyncOutboxEntity>()
         try {
             open().useDatabase { db ->
-                val repo = ReminderRepository(db)
+                val repo = ReminderRepository(db, clock)
                 val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(db, clock)
                 val slots = listOf(item.dueLocal)
                 val temp = item.copy(id = "later", dueLocal = "2099-01-01T10:00:00")
@@ -669,8 +669,12 @@ class ReminderSyncEngineTest {
                     assertEquals(queued, db.syncDao().pending(100))
                 }
                 change { assertTrue(actions.snooze(item.id, slots, item.dueLocal, 10).applied) }
+                val plan = requireNotNull(actions.plan(dev.mishakov.pockethub.data.OccurrenceTarget(
+                    item.id, slots, "2026-12-10T09:25:00", item.title)))
+                val deadline = java.time.LocalDateTime.parse("2026-12-11T10:00")
+                assertTrue(plan.warnings(deadline).isNotEmpty())
                 change { assertTrue(actions.move(item.id, slots, "2026-12-10T09:25:00",
-                    java.time.LocalDateTime.parse("2026-12-11T10:00")).applied) }
+                    deadline, plan, confirmed = true).applied) }
                 val another = item.copy(id = "skip")
                 change { repo.save(another) }
                 change { assertTrue(actions.snooze(another.id, slots, another.dueLocal, 10).applied) }

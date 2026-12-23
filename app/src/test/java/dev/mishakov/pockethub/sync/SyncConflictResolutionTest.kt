@@ -195,7 +195,10 @@ class SyncConflictResolutionTest {
                 val first = "2026-12-13T18:00:00"
                 val second = "2026-12-14T08:00:00"
                 assertTrue(repository.move(series.id, slots, series.dueLocal, LocalDateTime.parse(first)).applied)
-                assertTrue(repository.move(series.id, slots, first, LocalDateTime.parse(second)).applied)
+                val plan = requireNotNull(repository.plan(dev.mishakov.pockethub.data.OccurrenceTarget(
+                    series.id, slots, first, series.title)))
+                assertTrue(plan.warnings(LocalDateTime.parse(second)).isNotEmpty())
+                assertTrue(repository.move(series.id, slots, first, LocalDateTime.parse(second), plan, confirmed = true).applied)
                 assertNull(requireNotNull(b.occurrenceDao().getById(id)).localAudit)
                 assertEquals(1, left.synchronize().uploaded)
                 assertEquals(1, right.synchronize().conflicts)

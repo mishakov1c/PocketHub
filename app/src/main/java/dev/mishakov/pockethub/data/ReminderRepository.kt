@@ -16,12 +16,15 @@ class ReminderRepository private constructor(
     private val journal: SyncJournal?,
     private val occurrences: ReminderOccurrenceDao?,
     private val syncDao: SyncDao? = null,
-    private val database: ReminderDatabase? = null
+    private val database: ReminderDatabase? = null,
+    private val clock: java.time.Clock = java.time.Clock.systemUTC()
 ) {
     constructor(dao: ReminderDao) : this(dao, null, null)
-    constructor(database: ReminderDatabase) : this(
-        database.reminderDao(), SyncJournal(database), database.occurrenceDao(), database.syncDao(), database
+    constructor(database: ReminderDatabase, clock: java.time.Clock = java.time.Clock.systemUTC()) : this(
+        database.reminderDao(), SyncJournal(database), database.occurrenceDao(), database.syncDao(), database, clock
     )
+
+    private fun now() = LocalDateTime.ofInstant(clock.instant(), java.time.ZoneId.systemDefault())
 
     private suspend fun mutate(id: String, allowCreate: Boolean = false, mutation: suspend () -> Unit) {
         val current = dao.getById(id)
@@ -93,15 +96,15 @@ class ReminderRepository private constructor(
         val scheduleChanged = !current.hasSameSchedule(item)
         if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
         if (activeChanged && item.active && !current.explicitlyActive && current.repeat == "once" &&
-            ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true &&
-            !(current.hasSameSchedule(item) && current.hasFutureException(rows, LocalDateTime.now()))) {
+            ReminderDates.parseStorage(item.dueLocal)?.isAfter(now()) != true &&
+            !(current.hasSameSchedule(item) && current.hasFutureException(rows, now()))) {
             throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
         }
         if (restart || activeChanged || scheduleChanged) {
             if (restart && !closed) throw ReminderChangeBlocked("Срабатывание изменилось. Откройте редактор ещё раз.")
             if (closed) {
                 if (!restart || !item.active || item.dueLocal == current.dueLocal ||
-                    ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+                    ReminderDates.parseStorage(item.dueLocal)?.isAfter(now()) != true) {
                     throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
                 }
                 restartLocked(current, item)
@@ -160,7 +163,7 @@ class ReminderRepository private constructor(
                 dao.save(saved)
                 if (scheduleChanged) deleteOccurrenceRows(item.id, keepValidFor = saved)
                 if (database != null && current?.explicitlyActive == false && saved.explicitlyActive) {
-                    ReminderOccurrenceRepository(database).closeExpiredOnEnable(saved)
+                    ReminderOccurrenceRepository(database, clock).closeExpiredOnEnable(saved)
                 }
             }
         }
@@ -189,8 +192,8 @@ class ReminderRepository private constructor(
         if (active && checkDeadline) {
             val current = dao.getById(id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
             if (!current.explicitlyActive && current.repeat == "once" &&
-                ReminderDates.parseStorage(current.dueLocal)?.isAfter(LocalDateTime.now()) != true &&
-                !current.hasFutureException(rows, LocalDateTime.now())) {
+                ReminderDates.parseStorage(current.dueLocal)?.isAfter(now()) != true &&
+                !current.hasFutureException(rows, now())) {
                 throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
             }
         }
@@ -201,9 +204,9 @@ class ReminderRepository private constructor(
         suspend fun toggle() {
             mutate(id) {
                 dao.setActive(id, active)
-                if (active && current?.hasFutureException(rows, LocalDateTime.now()) == true) dao.reopenOnce(id)
+                if (active && current?.hasFutureException(rows, now()) == true) dao.reopenOnce(id)
                 if (database != null && active && current?.explicitlyActive == false) {
-                    ReminderOccurrenceRepository(database).closeExpiredOnEnable(current)
+                    ReminderOccurrenceRepository(database, clock).closeExpiredOnEnable(current)
                 }
             }
         }

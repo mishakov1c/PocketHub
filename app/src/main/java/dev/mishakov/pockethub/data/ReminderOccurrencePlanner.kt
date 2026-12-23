@@ -40,6 +40,7 @@ data class OccurrenceTarget(
     val expectedException: ReminderOccurrenceEntity? = null
 )
 
+@ConsistentCopyVisibility
 data class OccurrencePlan internal constructor(
     val target: OccurrenceTarget,
     val series: ReminderEntity,
@@ -58,7 +59,7 @@ data class OccurrencePlan internal constructor(
 
     fun warnings(targetTime: LocalDateTime): List<String> = buildList {
         if (series.isQuietTime(targetTime)) add("Вы выбрали тихие часы.")
-        val start = minOf(selected, targetTime)
+        val start = maxOf(minOf(selected, targetTime), now.toLocalDate().atStartOfDay())
         val end = maxOf(selected, targetTime)
         val crossed = series.nextOpen((if (selected < targetTime) start else start.minusNanos(1)).atZone(now.zone), exceptions, slots)
         if (crossed != null && crossed <= end) {

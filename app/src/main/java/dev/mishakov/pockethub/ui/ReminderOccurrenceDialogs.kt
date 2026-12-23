@@ -1,5 +1,11 @@
 package dev.mishakov.pockethub.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import dev.mishakov.pockethub.ui.theme.HubIcon
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +47,20 @@ internal data class ReminderOccurrenceDetails(
     val current: LocalDateTime?,
     val lastChange: String?
 )
+
+@Composable
+internal fun AgendaCommand(icon: HubIcon, tag: String, label: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val deleting = icon == HubIcon.DELETE
+    Row(
+        Modifier.fillMaxWidth().testTag(tag).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        OutlineIcon(icon, color = if (deleting) colors.error else colors.primary, size = 21.dp)
+        Text(label, color = if (deleting) colors.error else colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+    }
+}
 
 private enum class Stage { MENU, SNOOZE, DATE, TIME, CONFIRM_MOVE, SKIP, DETAILS }
 
@@ -104,7 +124,8 @@ internal fun ReminderOccurrenceDialogs(
     }
     val plan = snapshot ?: return
     val now = rememberReminderTime()
-    val choices = remember(plan, intervals, now) { plan.copy(now = now).choices(intervals) }
+    val current = remember(plan, now) { plan.copy(now = now) }
+    val choices = remember(current, intervals) { current.choices(intervals) }
     val selected = plan.selected
     fun format(time: LocalDateTime) = ReminderDates.formatDisplay(ReminderDates.formatStorage(time))
     val close = { if (!busy) onFinished() }
@@ -113,30 +134,29 @@ internal fun ReminderOccurrenceDialogs(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                 Row(Modifier.fillMaxWidth()) {
-                    Text(plan.series.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text(plan.series.title + " · " + selected.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
+                        style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     TextButton(onClick = close) { Text("Закрыть") }
                 }
-                Text("Срабатывание · ${format(selected)}", style = MaterialTheme.typography.titleSmall)
+                Text(format(selected), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (scheduleSummary != null) Text(scheduleSummary, modifier = Modifier.testTag("occurrence-schedule"),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (choices.isNotEmpty()) TextButton(
-                    modifier = Modifier.fillMaxWidth().testTag("occurrence-snooze"),
-                    onClick = { stage = Stage.SNOOZE }
-                ) { Text("Отложить") }
-                if (plan.canMoveWithinDay) TextButton(
-                    modifier = Modifier.fillMaxWidth().testTag("occurrence-move-day"),
-                    onClick = { picked = plan.day.atTime(selected.toLocalTime()); stage = Stage.TIME }
-                ) { Text(if (plan.day == now.toLocalDate()) "Перенести сегодня" else "Перенести в пределах дня") }
-                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-move"),
-                    onClick = { stage = Stage.DATE }) { Text("Перенести на другую дату") }
-                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-complete"),
-                    onClick = { apply { controller.complete(plan) } }) { Text("Выполнить") }
-                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-skip"),
-                    onClick = { apply { controller.skip(plan) } }) { Text("Пропустить срабатывание") }
-                if (plan.canSkipRemaining) TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-day"),
-                    onClick = { stage = Stage.SKIP }) { Text("Пропустить оставшиеся до конца дня") }
-                if (details != null) TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-details"),
-                    onClick = { stage = Stage.DETAILS }) { Text("Сведения о напоминании") }
+                Text("СРАБАТЫВАНИЕ", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
+                AgendaCommand(HubIcon.CHECK, "occurrence-complete", "Выполнить") { apply { controller.complete(plan) } }
+                if (choices.isNotEmpty()) AgendaCommand(HubIcon.ALARM, "occurrence-snooze", "Отложить") { stage = Stage.SNOOZE }
+                if (current.canMoveWithinDay) AgendaCommand(HubIcon.CALENDAR_CLOCK, "occurrence-move-day",
+                    if (current.day == now.toLocalDate()) "Перенести сегодня" else "Перенести в пределах дня") {
+                    picked = current.day.atTime(selected.toLocalTime())
+                    stage = Stage.TIME
+                }
+                AgendaCommand(HubIcon.CALENDAR_CLOCK, "occurrence-move", "Перенести на другую дату") { stage = Stage.DATE }
+                AgendaCommand(HubIcon.CHEVRON, "occurrence-skip", "Пропустить срабатывание") { apply { controller.skip(plan) } }
+                if (plan.canSkipRemaining) AgendaCommand(HubIcon.LIST, "occurrence-day",
+                    "Пропустить оставшиеся до конца дня") { stage = Stage.SKIP }
+                if (details != null) AgendaCommand(HubIcon.INFO, "occurrence-details",
+                    "Сведения о напоминании") { stage = Stage.DETAILS }
                 HorizontalDivider()
                 seriesActions?.invoke(plan)
             }

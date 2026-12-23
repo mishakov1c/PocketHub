@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -21,6 +24,7 @@ import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
+import dev.mishakov.pockethub.ui.AgendaCommand
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDialogs
 import dev.mishakov.pockethub.ui.ReminderOccurrenceDetails
 import dev.mishakov.pockethub.ui.ReminderSeriesActions
@@ -149,24 +153,32 @@ internal fun HomeReminders(
         }
     }
     val enabled = !busy && menu == null
+    var keyboardTarget by remember { mutableStateOf<Pair<String, LocalDateTime?>?>(null) }
+    var keyboardIndex by remember { mutableIntStateOf(0) }
+    val shown = if (stars && !expanded) visible.take(3) else visible
+    val keys = shown.map { it.item.id to it.occurrence?.slot }
+    val fallback = keyboardTarget?.takeIf { it !in keys }?.let { keys.getOrNull(minOf(keys.lastIndex, keyboardIndex)) }
     HubCard(Modifier.fillMaxWidth().testTag("home-reminders")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Сегодня ${agenda.today.size}", "Избранные").forEachIndexed { index, label ->
+                listOf("Сегодня · ${agenda.today.size}", "Избранные").forEachIndexed { index, label ->
                     FilterChip(selected = stars == (index == 1), onClick = {
                         stars = index == 1
                         prefs.edit().putBoolean("stars", stars).apply()
                         message = null
+                        keyboardTarget = null
                     }, label = { Text(label) }, modifier = Modifier.testTag("home-tab-$index"))
                 }
             }
+            if (!stars) Text(now.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", java.util.Locale.forLanguageTag("ru-RU"))),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             if (visible.isEmpty()) Text(if (stars) "Отметьте напоминание звёздочкой в списке" else "На сегодня дел нет",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
             val overdue = if (stars) 0 else agenda.today.count { it.isDue(now) }
             if (!stars && visible.isNotEmpty()) Text("Просроченные $overdue",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
-            visible.take(if (expanded || !stars) visible.size else 3).forEachIndexed { index, entry ->
+            shown.forEachIndexed { index, entry ->
                 if (!stars && index == overdue) Text("Предстоящие ${visible.size - overdue}",
                     style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp))
                 val row = entry.occurrence
@@ -177,30 +189,43 @@ internal fun HomeReminders(
                     else -> "Нет предстоящих срабатываний"
                 }
                 key(entry.item.id, row?.slot) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HomeActionLabel(
-                        entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
-                        enabled, highlighted = row != null,
-                        origin = row?.takeIf { it.slot != it.time && it.exception != null }?.let {
-                            val reason = if (it.exception?.stateValue() == OccurrenceState.MOVED) "Перенесено" else "Отложено"
-                            "$reason с ${ReminderDates.formatDisplay(it.slots.single())}"
-                        },
-                        overdueColor = row?.overdueColor(now, LocalHubDark.current)
-                    ) { open(entry) }
-                    if (row != null && (!stars || isToday)) {
-                        IconButton(enabled = enabled, onClick = { runAction {
-                            val plan = controller.plan(row.target())
-                            message = if (plan == null) "Срабатывание уже изменилось. Обновите список."
-                                else controller.complete(plan).message
-                        } }, modifier = Modifier.testTag("home-done-${row.item.id}-${row.slot}")) {
-                            OutlineIcon(HubIcon.CHECK, "Выполнить: ${row.item.title}", color = MaterialTheme.colorScheme.primary)
+                    val focus = remember { FocusRequester() }
+                    val identity = keys[index]
+                    LaunchedEffect(fallback, enabled) {
+                        if (enabled && fallback == identity) focus.requestFocus()
+                    }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).onFocusChanged {
+                        if (it.hasFocus) {
+                            keyboardTarget = identity
+                            keyboardIndex = index
+                        }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        HomeActionLabel(
+                            entry.item, subtitle, "home-actions-${entry.item.id}-${row?.slot ?: "series"}",
+                            enabled, highlighted = row != null, focus = focus,
+                            origin = row?.takeIf { it.slot != it.time && it.exception != null }?.let {
+                                val reason = if (it.exception?.stateValue() == OccurrenceState.MOVED) "Перенесено" else "Отложено"
+                                val from = if (it.slot.toLocalDate() == it.time.toLocalDate())
+                                    it.slot.format(DateTimeFormatter.ofPattern("HH:mm")) else ReminderDates.formatDisplay(it.slots.single())
+                                "$reason с $from"
+                            },
+                            overdueColor = row?.overdueColor(now, LocalHubDark.current)
+                        ) { open(entry) }
+                        if (row != null && (!stars || isToday)) {
+                            IconButton(enabled = enabled, onClick = { runAction {
+                                val plan = controller.plan(row.target())
+                                message = if (plan == null) "Срабатывание уже изменилось. Обновите список."
+                                    else controller.complete(plan).message
+                            } }, modifier = Modifier.testTag("home-done-${row.item.id}-${row.slot}")) {
+                                OutlineIcon(HubIcon.CHECK, "Выполнить: ${row.item.title}", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        IconButton(enabled = enabled, onClick = { open(entry) },
+                            modifier = Modifier.testTag("home-more-${entry.item.id}-${row?.slot}")) {
+                            OutlineIcon(HubIcon.MORE_VERTICAL, "Действия с напоминанием ${entry.item.title}")
                         }
                     }
-                    IconButton(enabled = enabled, onClick = { open(entry) },
-                        modifier = Modifier.testTag("home-more-${entry.item.id}-${row?.slot}")) {
-                        OutlineIcon(HubIcon.MORE_VERTICAL, "Действия с напоминанием ${entry.item.title}")
-                    }
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
             if (!stars && visible.isNotEmpty() && overdue == visible.size)
@@ -216,11 +241,11 @@ internal fun HomeReminders(
 @Composable
 private fun RowScope.HomeActionLabel(
     item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean,
-    origin: String? = null, overdueColor: Color? = null, onClick: () -> Unit
+    focus: FocusRequester, origin: String? = null, overdueColor: Color? = null, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.weight(1f).testTag(tag)
+        Modifier.weight(1f).testTag(tag).focusRequester(focus)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Действия с напоминанием", onClick = onClick)
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -249,23 +274,25 @@ private fun HomeReminderMenu(
     val row = entry.occurrence
     val repeating = RepeatRule.fromKey(item.repeat) != RepeatRule.ONCE
     val seriesActions: @Composable (OccurrencePlan?) -> Unit = { plan ->
-        Text(if (repeating) "Серия" else "Напоминание", style = MaterialTheme.typography.titleSmall)
-        TextButton(
-            modifier = Modifier.fillMaxWidth().testTag("home-edit"),
-            onClick = { onDismiss(); series.edit(item.id) }
-        ) { Text(if (repeating) "Изменить серию" else "Изменить напоминание") }
-        TextButton(modifier = Modifier.fillMaxWidth().testTag("home-favorite"),
-            onClick = { series.changeFromHome { onSeriesChange { series.favorite(item, plan) } } }
-        ) { Text(if (item.favorite) "Убрать из избранного" else "Добавить в избранное") }
-        if (item.explicitlyActive && row != null) TextButton(
-            modifier = Modifier.fillMaxWidth().testTag("home-disable"),
-            onClick = { series.changeFromHome { onSeriesChange { series.disable(item, plan) } } }
-        ) { Text(if (repeating) "Выключить серию" else "Выключить напоминание") }
+        Text(if (repeating) "СЕРИЯ" else "НАПОМИНАНИЕ", style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
+        AgendaCommand(HubIcon.EDIT, "home-edit", if (repeating) "Изменить серию" else "Изменить напоминание") {
+            onDismiss()
+            series.edit(item.id)
+        }
+        AgendaCommand(HubIcon.STAR, "home-favorite",
+            if (item.favorite) "Убрать из избранного" else "Добавить в избранное") {
+            series.changeFromHome { onSeriesChange { series.favorite(item, plan) } }
+        }
+        if (item.explicitlyActive && row != null) AgendaCommand(HubIcon.PAUSE, "home-disable",
+            if (repeating) "Выключить серию" else "Выключить напоминание") {
+            series.changeFromHome { onSeriesChange { series.disable(item, plan) } }
+        }
         HorizontalDivider()
-        TextButton(
-            modifier = Modifier.fillMaxWidth().testTag("home-delete"),
-            onClick = { onDismiss(); series.requestDelete(item, plan) }
-        ) { Text(if (repeating) "Удалить всю серию" else "Удалить напоминание", color = MaterialTheme.colorScheme.error) }
+        AgendaCommand(HubIcon.DELETE, "home-delete", if (repeating) "Удалить всю серию" else "Удалить напоминание") {
+            onDismiss()
+            series.requestDelete(item, plan)
+        }
     }
     if (row == null) {
         AlertDialog(

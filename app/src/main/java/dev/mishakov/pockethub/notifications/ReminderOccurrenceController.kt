@@ -89,7 +89,7 @@ class ReminderOccurrenceController(
             try {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     ReminderScheduler(
-                    appContext, database.reminderDao(), database.occurrenceDao()
+                        appContext, database.reminderDao(), database.occurrenceDao()
                     ).reconcile("occurrence-action")
                 }
             } catch (cancelled: CancellationException) {
