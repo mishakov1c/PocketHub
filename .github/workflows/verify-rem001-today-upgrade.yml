@@ -41,13 +41,13 @@ jobs:
           t = p.read_text()
           assert t.count("versionCode = 58") == 1
           assert t.count('versionName = "1.1.0"') == 1
-          p.write_text(t.replace("versionCode = 58", "versionCode = 59").replace('versionName = "1.1.0"', 'versionName = "1.1.1-rehearsal"'))
+          p.write_text(t.replace("versionCode = 58", "versionCode = 59").replace('versionName = "1.1.0"', 'versionName = "1.2.0-beta.1"'))
           PY
           test "$(git diff --name-only)" = app/build.gradle.kts
           git diff -- app/build.gradle.kts
           gradle :app:assembleRelease --no-daemon
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          "$tools/aapt" dump badging "$apk" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='59' versionName='1.1.1-rehearsal'"
+          "$tools/aapt" dump badging "$apk" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='59' versionName='1.2.0-beta.1'"
           python3 tools/ci_verify_no_push_runtime.py "$apk"
           sha256sum "$apk"
           bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
@@ -92,4 +92,4 @@ jobs:
           script: |
             adb shell svc wifi disable
             adb shell svc data disable
-            python3 tools/ci_verify_beta_upgrade.py rehearsal-before.apk rehearsal-after.apk 1.1.0 58 1.1.1-rehearsal 59 rehearsal-probe.apk
+            python3 tools/ci_verify_beta_upgrade.py rehearsal-before.apk rehearsal-after.apk 1.1.0 58 1.2.0-beta.1 59 rehearsal-probe.apk
