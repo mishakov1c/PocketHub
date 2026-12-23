@@ -7,6 +7,10 @@ import dev.mishakov.pockethub.data.PocketHubBackup
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.hasSameSchedule
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.RepeatRule
+import dev.mishakov.pockethub.ui.EditorDraft
 import dev.mishakov.pockethub.sync.transport.*
 import java.io.File
 import java.io.IOException
@@ -435,8 +439,19 @@ class ReminderSnapshotSessionTest {
         val slots = db.occurrenceDao().getForSeries(id)
         assertEquals(listOf("moved", "snoozed", "skipped"), slots.map { it.state })
         assertEquals("2032-04-11T20:00:00",slots.first().effectiveLocal)
-        ReminderRepository(db).save(imported.copy(title = "Обмен PocketHub"))
-        ReminderRepository(db).setFavorite(id, true)
+        val editor = EditorDraft(
+            "Обмен PocketHub", requireNotNull(ReminderDates.parseStorage(imported.dueLocal)),
+            RepeatRule.fromKey(imported.repeat), imported.explicitlyActive, imported.hourInterval,
+            imported.repeatWeekdays ?: 0, imported.quietStartHour, imported.quietEndHour
+        )
+        val renamed = editor.item(id, imported)
+        assertNull(editor.problem(renamed, imported, false, false, java.time.LocalDateTime.now()))
+        assertTrue(renamed.hasSameSchedule(imported))
+        val repository = ReminderRepository(db)
+        repository.saveEdit(renamed, activeChanged = false, expected = imported)
+        assertEquals(imported.copy(title = "Обмен PocketHub"), db.reminderDao().getById(id))
+        assertEquals(slots, db.occurrenceDao().getForSeries(id))
+        repository.setFavorite(id, true)
         assertEquals(2,cloud.session(db).synchronize().uploaded)
         assertEquals(2,cloud.snapshots.size)
         assertEquals(raw,cloud.files[input.name])

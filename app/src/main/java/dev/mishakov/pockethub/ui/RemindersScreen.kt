@@ -181,7 +181,7 @@ fun RemindersScreen(
     }
     if (series.editorOpen) {
         if (occurrenceRows == null) return
-        series.Editor(rows, lines.filter { it.closed }.map { it.item.id }.toSet())
+        series.Editor(rows, occurrencesBySeries)
         return
     }
     val counts = remember(lines) { ReminderTab.entries.associateWith { t -> lines.count { it.matches(t) } } }

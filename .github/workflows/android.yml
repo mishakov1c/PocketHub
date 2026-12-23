@@ -99,7 +99,7 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          required = {"ReminderEditorModelTest": 7, "DeliveryJournalTest": 9, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
+          required = {"ReminderEditorModelTest": 8, "DeliveryJournalTest": 9, "ReminderConflictDeliveryTest": 6, "WalletPrivateCloudTest": 17, "WalletPrivateDirectoryTest": 8,
                       "WorkoutStoreTest": 10, "WorkoutCloudTest": 20}
           cases = [case for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
                    for case in ET.parse(p).iter("testcase")]

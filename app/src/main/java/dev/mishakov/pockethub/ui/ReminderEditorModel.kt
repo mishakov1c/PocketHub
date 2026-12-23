@@ -4,7 +4,8 @@ import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ScheduleIssue
 import dev.mishakov.pockethub.data.hasSameSchedule
-import dev.mishakov.pockethub.data.pendingOccurrences
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.nextScheduledUnseen
 import dev.mishakov.pockethub.data.scheduleIssue
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
@@ -164,9 +165,13 @@ internal data class EditorDraft(
     }
 }
 
-internal fun ReminderEntity.nextPlan(now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): LocalDateTime? {
+internal fun ReminderEntity.nextPlan(
+    now: LocalDateTime, zone: ZoneId = ZoneId.systemDefault(), exceptions: List<ReminderOccurrenceEntity> = emptyList()
+): LocalDateTime? {
     if (repeat == RepeatRule.ONCE.key || scheduleIssue() != null) return null
-    return pendingOccurrences(now.atZone(zone)).nextDue?.atZone(zone)?.toLocalDateTime()
+    // Show the next planned slot of the series, excluding slots already
+    // skipped, moved or completed. Individual actions keep their own deadlines.
+    return nextScheduledUnseen(now.atZone(zone), exceptions)?.atZone(zone)?.toLocalDateTime()
 }
 
 internal fun ReminderEntity.calendarDescription(due: LocalDateTime, next: LocalDateTime?): String? {

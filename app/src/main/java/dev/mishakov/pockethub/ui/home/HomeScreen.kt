@@ -42,7 +42,6 @@ import dev.mishakov.pockethub.R
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
-import dev.mishakov.pockethub.data.hasClosedSlot
 import dev.mishakov.pockethub.model.timers.TabataConfig
 import dev.mishakov.pockethub.model.timers.TimerConfig
 import dev.mishakov.pockethub.model.timers.TimerKind
@@ -91,7 +90,7 @@ internal fun HomeScreen(
         val actions = remember(occurrenceController) { occurrenceController.observeCurrent() }
             .collectAsState(initial = null).value ?: return
         val bySeries = actions.groupBy { it.seriesId }
-        series.Editor(rows, rows.orEmpty().filter { it.hasClosedSlot(bySeries[it.id].orEmpty()) }.map { it.id }.toSet())
+        series.Editor(rows, bySeries)
         return
     }
     series.DeleteDialog()

@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.model.ReminderDates
@@ -88,6 +89,7 @@ internal fun ReminderEditorScreen(
     completed: Boolean = false,
     restart: Boolean = false,
     creationDay: java.time.LocalDate? = null,
+    exceptions: List<ReminderOccurrenceEntity> = emptyList(),
     onClose: () -> Unit,
     onSave: suspend (ReminderEntity, Boolean) -> Unit
 ) {
@@ -166,7 +168,7 @@ internal fun ReminderEditorScreen(
         else -> "Редактирование"
     }
     val preview = if (initial != null && initial.hasSameSchedule(item)) initial else item
-    val next = remember(preview, now) { preview.nextPlan(now) }
+    val next = remember(preview, now, exceptions) { preview.nextPlan(now, exceptions = exceptions) }
     val problem = draft.problem(item, initial, completed, restart, now)
     val needsDeadline = draft.deadlineProblem(item, initial, completed, restart, now) == NEW_DEADLINE_REQUIRED
     val deadlineError = when {

@@ -95,6 +95,13 @@ class ReminderEditorModelTest {
         }
     }
 
+    @Test fun previewSkipsExcludedSlotsOfAnExistingSeries() {
+        val item = once.copy(rule = RepeatRule.DAILY).item("id", null)
+        val skipped = dev.mishakov.pockethub.data.ReminderOccurrenceEntity("slot", item.id, item.dueLocal, "skipped")
+        assertEquals(once.due, item.nextPlan(now, ZoneOffset.UTC))
+        assertEquals(once.due.plusDays(1), item.nextPlan(now, ZoneOffset.UTC, listOf(skipped)))
+    }
+
     @Test fun calendarAnchorSurvivesTimeChangeOnClampedDate() {
         val february = LocalDateTime.of(2027, 2, 28, 8, 0)
         for ((rule, anchorDay) in listOf(RepeatRule.MONTHLY to 31, RepeatRule.YEARLY to 29)) {

@@ -30,6 +30,8 @@ import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.hasSameSchedule
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.hasClosedSlot
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
 import dev.mishakov.pockethub.notifications.ReminderNotifications
 import dev.mishakov.pockethub.notifications.ReminderScheduler
@@ -138,7 +140,7 @@ internal class ReminderSeriesActions(
     }
 
     @Composable
-    fun Editor(rows: List<ReminderEntity>?, closedIds: Set<String>) {
+    fun Editor(rows: List<ReminderEntity>?, bySeries: Map<String, List<ReminderOccurrenceEntity>>) {
         val id = editingId
         val initial = rows?.firstOrNull { it.id == id }
         if (id != null && rows == null) {
@@ -154,10 +156,12 @@ internal class ReminderSeriesActions(
             }
             snapshot.takeIf { it.id == id }
         }
-        val closed = rememberSaveable(id) { id in closedIds }
+        val exceptions = id?.let { bySeries[it] }.orEmpty()
+        val closed = rememberSaveable(id) { expected?.hasClosedSlot(exceptions) == true }
         if (id == null || expected != null) {
             ReminderEditorScreen(
                 initial = expected,
+                exceptions = exceptions,
                 completed = closed,
                 restart = restartRequested,
                 onClose = { editorOpen = false },
