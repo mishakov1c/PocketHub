@@ -96,8 +96,8 @@ class ReminderRepository private constructor(
         val scheduleChanged = !current.hasSameSchedule(item)
         if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
         if (activeChanged && item.active && !current.explicitlyActive && current.repeat == "once" &&
-            ReminderDates.parseStorage(item.dueLocal)?.isAfter(now()) != true &&
-            !(current.hasSameSchedule(item) && current.hasFutureException(rows, now()))) {
+            (if (current.hasSameSchedule(item)) current.requiresFreshDeadline(rows, now())
+                else ReminderDates.parseStorage(item.dueLocal)?.isAfter(now()) != true)) {
             throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
         }
         if (restart || activeChanged || scheduleChanged) {
@@ -191,9 +191,7 @@ class ReminderRepository private constructor(
         val rows = occurrences?.getForSeries(id).orEmpty()
         if (active && checkDeadline) {
             val current = dao.getById(id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
-            if (!current.explicitlyActive && current.repeat == "once" &&
-                ReminderDates.parseStorage(current.dueLocal)?.isAfter(now()) != true &&
-                !current.hasFutureException(rows, now())) {
+            if (current.requiresFreshDeadline(rows, now())) {
                 throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
             }
         }

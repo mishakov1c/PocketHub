@@ -133,10 +133,11 @@ internal data class EditorDraft(
     }
 
     fun deadlineProblem(
-        item: ReminderEntity, initial: ReminderEntity?, completed: Boolean, restart: Boolean, now: LocalDateTime
+        item: ReminderEntity, initial: ReminderEntity?, completed: Boolean, restart: Boolean, now: LocalDateTime,
+        needsFreshDeadline: Boolean = initial?.needsNewDeadline(now) == true
     ): String? {
         val changed = initial == null || !initial.hasSameSchedule(item)
-        val rearming = active && (completed || restart || initial?.needsNewDeadline(now) == true)
+        val rearming = active && (completed || restart || needsFreshDeadline)
         return when {
             rearming && (!due.isAfter(now) || item.dueLocal == initial?.dueLocal) -> NEW_DEADLINE_REQUIRED
             changed && !due.isAfter(now) -> "Выберите будущую дату и время"
@@ -144,12 +145,13 @@ internal data class EditorDraft(
         }
     }
 
-    fun problem(item: ReminderEntity, initial: ReminderEntity?, completed: Boolean, restart: Boolean, now: LocalDateTime): EditorProblem? {
+    fun problem(item: ReminderEntity, initial: ReminderEntity?, completed: Boolean, restart: Boolean,
+        now: LocalDateTime, needsFreshDeadline: Boolean = initial?.needsNewDeadline(now) == true): EditorProblem? {
         if (title.isBlank()) return EditorProblem(EditorField.TITLE, "Введите название")
         if (item.title.length > 200 && title != initial?.title) {
             return EditorProblem(EditorField.TITLE, "Название должно содержать не более 200 символов")
         }
-        deadlineProblem(item, initial, completed, restart, now)?.let { return EditorProblem(EditorField.DEADLINE, it) }
+        deadlineProblem(item, initial, completed, restart, now, needsFreshDeadline)?.let { return EditorProblem(EditorField.DEADLINE, it) }
         if (completed && !active && (restart || initial?.hasSameSchedule(item) != true)) {
             return EditorProblem(EditorField.ACTIVE, "Для нового срока включите напоминание")
         }

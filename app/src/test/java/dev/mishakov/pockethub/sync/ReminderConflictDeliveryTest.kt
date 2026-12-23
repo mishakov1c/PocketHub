@@ -115,6 +115,25 @@ class ReminderConflictDeliveryTest {
         }
     }
 
+    @Test fun todayCannotMutateAnotherSlotOrTheParentDuringConflict() = runBlocking<Unit> {
+        fixture { f ->
+            val before = f.right.syncDao().pending(20)
+            val reminder = requireNotNull(f.right.reminderDao().getById(item.id))
+            val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(f.right)
+            val other = "2099-12-14T08:00:00"
+            val blocked = actions.complete(item.id, listOf(other), other)
+            assertFalse(blocked.applied)
+            assertEquals(dev.mishakov.pockethub.data.CONFLICT_PROTECTION, blocked.message)
+            val series = dev.mishakov.pockethub.data.ReminderRepository(f.right)
+            assertTrue(runCatching { series.setFavorite(item.id, true, reminder) }.isFailure)
+            assertTrue(runCatching { series.setActive(item.id, false, expected = reminder) }.isFailure)
+            assertTrue(runCatching { series.deleteConfirmed(reminder) }.isFailure)
+            assertEquals(reminder, f.right.reminderDao().getById(item.id))
+            assertEquals(before, f.right.syncDao().pending(20))
+            assertEquals(1, loadSyncConflictViews(f.right).size)
+        }
+    }
+
     @Test fun queuedChoiceReturnsBeforeSlowWriteAndSurvivesWorkerCancellationWithAutoOff() = runBlocking<Unit> {
         fixture(realJob = true) { f ->
             val before = f.folder.rows.toMap()

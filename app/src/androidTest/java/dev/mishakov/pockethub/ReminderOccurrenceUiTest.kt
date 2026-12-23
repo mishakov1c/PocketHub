@@ -99,6 +99,40 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun todayShowsCarriedAndUpcomingTasksAndOneAddButton() {
+        val today = LocalDate.now()
+        val labels = listOf("Позвонить в сервис", "Книга 10 мин", "Зарядка", "Чай", "Купить молоко", "Книга 10 мин")
+        val slots = listOf(today.minusDays(1).atTime(17, 0), today.atStartOfDay(), today.atTime(15, 0),
+            today.atTime(12, 0), today.atTime(18, 0), today.minusDays(1).atTime(18, 0))
+        val ids = labels.indices.map { "today-plan-$it" }
+        try {
+            labels.forEachIndexed { index, title ->
+                val stamp = ReminderDates.formatStorage(slots[index])
+                val item = ReminderEntity(ids[index], title, stamp, if (index == 2) "daily" else "once",
+                    active = true, repeatDay = null, repeatMonth = null)
+                seed(item)
+                if (index == 3 || index == 5) runBlocking {
+                    val effective = today.atTime(if (index == 3) 15 else 19, if (index == 3) 30 else 0)
+                    database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id, slots[index]),
+                        item.id, stamp, if (index == 3) "snoozed" else "moved", ReminderDates.formatStorage(effective)))
+                }
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            tap("home-tab-0")
+            compose.onNodeWithTag("home-add").assertExists()
+            ids.forEachIndexed { index, id -> awaitTag("home-done-$id-${slots[index]}") }
+            compose.onNodeWithTag("home-done-${ids.last()}-${slots.last()}").performScrollTo()
+            capture("today-plan")
+            tap("home-more-${ids[2]}-${slots[2]}")
+            awaitTag("home-delete")
+            compose.onNodeWithTag("occurrence-day").assertDoesNotExist()
+            capture("today-menu")
+        } finally {
+            runBlocking { ids.forEach { reminders.delete(it) } }
+        }
+    }
+
+    @Test
     fun closedTaskIsHiddenWithoutHistoryAndDailyScheduleIsIntact() {
         val due = LocalDate.now().atTime(12, 0)
         val time = ReminderDates.formatStorage(due)
@@ -202,6 +236,7 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithTag("reminder-list").assertDoesNotExist()
             val item = runBlocking { reminders.dao.getAllForBackup().single { it.title == title } }
             assertTrue(item.active)
+            assertEquals(ReminderDates.formatStorage(LocalDate.now().plusDays(1).atTime(9, 0)), item.dueLocal)
         } finally {
             runBlocking {
                 reminders.dao.getAllForBackup().filter { it.title == title }.forEach { reminders.delete(it.id) }
@@ -309,7 +344,7 @@ class ReminderOccurrenceUiTest {
         awaitTag("home-done-$id-$second")
         compose.onNodeWithTag("home-snooze-$id-$second").assertDoesNotExist()
         compose.onNodeWithTag("home-actions-$id-$second").performScrollTo()
-        capture("today-plan")
+        capture("today-coincidence")
         tap("home-actions-$id-$second")
         awaitTag("occurrence-move")
         if (java.time.LocalDateTime.now().plusMinutes(31).toLocalDate() == day) {
@@ -318,7 +353,7 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("home-favorite").assertExists()
         compose.onNodeWithTag("home-disable").assertExists()
         compose.onNodeWithTag("occurrence-day").assertExists()
-        capture("today-menu")
+        capture("today-coincidence-menu")
         tap("occurrence-details")
         compose.onNodeWithText("Сведения о напоминании").assertIsDisplayed()
         compose.onNodeWithText("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(second)))

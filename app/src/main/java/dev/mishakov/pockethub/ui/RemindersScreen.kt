@@ -75,7 +75,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.mishakov.pockethub.data.hasFutureException
+import dev.mishakov.pockethub.data.requiresFreshDeadline
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.OccurrenceState
@@ -197,8 +197,8 @@ fun RemindersScreen(
         series.edit(line.item.id)
     }
     fun toggle(line: ReminderLine) {
-        if (line.closed || line.disabled && line.item.needsNewDeadline(java.time.LocalDateTime.now()) &&
-            !line.item.hasFutureException(occurrencesBySeries[line.item.id].orEmpty(), java.time.LocalDateTime.now())) {
+        if (line.closed || line.item.requiresFreshDeadline(
+                occurrencesBySeries[line.item.id].orEmpty(), java.time.LocalDateTime.now())) {
             savePosition()
             series.edit(line.item.id, restart = true)
             return
