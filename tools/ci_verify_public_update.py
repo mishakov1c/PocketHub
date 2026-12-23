@@ -1,4 +1,4 @@
-"""Confirm the previous signed stable can check and validate the public beta APK on a disposable CI AVD."""
+"""Confirm a previous signed APK can check and validate the selected public release on a disposable CI AVD."""
 import re
 import sys
 
@@ -40,7 +40,10 @@ def visible(find, pages=4):
 
 
 def main():
-    previous, previous_version, previous_code, candidate_version = sys.argv[1:]
+    previous, previous_version, previous_code, candidate_version = sys.argv[1:5]
+    channel_name, = sys.argv[5:] or ["beta"]
+    assert channel_name in ("stable", "beta")
+    desired_checked = "true" if channel_name == "beta" else "false"
     assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "Requires a disposable AVD"
     print(adb("install", previous).strip())
     check_version(previous_version, previous_code)
@@ -48,10 +51,10 @@ def main():
     tap(visible(lambda nodes: section(nodes, "О приложении")))
     wait_for_ui(lambda nodes: label(nodes, f"Текущая версия: {previous_version}"))
     channel = wait_for_ui(channel_switch)
-    if channel.get("checked") == "false":
+    if channel.get("checked") != desired_checked:
         tap(channel)
         wait_for_ui(lambda nodes: channel_switch(nodes)
-                    if channel_switch(nodes) is not None and channel_switch(nodes).get("checked") == "true"
+                    if channel_switch(nodes) is not None and channel_switch(nodes).get("checked") == desired_checked
                     else None)
     # Request an explicit check after the channel switch's own check, if needed.
     tap(wait_for_ui(lambda nodes: label(nodes, "Проверить обновления")
@@ -60,7 +63,7 @@ def main():
                     else None))
     wait_for_ui(lambda nodes: label(nodes, f"Доступная версия: {candidate_version}")
                 if label(nodes, "Сохранённые данные. Актуальность не подтверждена.") is None else None)
-    print(f"PASS: {previous_version} found the current public beta {candidate_version}")
+    print(f"PASS: {previous_version} found the current public {channel_name} channel release {candidate_version}")
     tap(visible(lambda nodes: label(nodes, "Скачать APK")))
     # Ready is displayed only after ApkDownloader/ApkIdentity validated the
     # size, digest, package, version and signer. Do not open the system installer.

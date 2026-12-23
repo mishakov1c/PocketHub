@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.1.0-beta.1'
-  BETA_VERSION_CODE: '57'
-  PREVIOUS_VERSION: '1.0.1'
-  PREVIOUS_VERSION_CODE: '56'
-  PREVIOUS_APK_SHA256: '16908572a769c328bffc367fa73984fdd898347f0d5707e8377e6daeff0a4717'
+  BETA_VERSION: '1.1.0'
+  BETA_VERSION_CODE: '58'
+  PREVIOUS_VERSION: '1.1.0-beta.1'
+  PREVIOUS_VERSION_CODE: '57'
+  PREVIOUS_APK_SHA256: '1aaec2b553800ffbb3398f4b7e77779c0c93718703f147a2dcc552427fe976bd'
 
 jobs:
   debug-build:
@@ -493,7 +493,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: github.repository == 'mishakov1c/PocketHub' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/sync-integration' && inputs.publish_beta && !inputs.publish_stable && !inputs.release_candidate && !inputs.verify_signing
+    if: github.repository == 'mishakov1c/PocketHub' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/sync-integration' && inputs.publish_stable && !inputs.publish_beta && !inputs.release_candidate && !inputs.verify_signing
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -506,14 +506,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Validate coordinated beta version and branch
+      - name: Validate coordinated stable version and branch
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/feature/sync-integration
-          test "$BETA_VERSION" = 1.1.0-beta.1
-          test "$BETA_VERSION_CODE" = 57
-          test "$PREVIOUS_VERSION" = 1.0.1
-          test "$PREVIOUS_VERSION_CODE" = 56
+          test "$BETA_VERSION" = 1.1.0
+          test "$BETA_VERSION_CODE" = 58
+          test "$PREVIOUS_VERSION" = 1.1.0-beta.1
+          test "$PREVIOUS_VERSION_CODE" = 57
       - name: Set release asset names
         run: |
           {
@@ -599,31 +599,31 @@ jobs:
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
       - name: Verify previous stable APK for the coordinated stable release
-        if: inputs.publish_stable && env.TAG == 'v1.0.1'
+        if: inputs.publish_stable && env.TAG == 'v1.1.0'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.0.0.apk
-          echo 'ed0e2aab9128b0535569eaa533dc78b5842ed34d69e6104d2f100e637222abb4  PocketHub-1.0.0.apk' | sha256sum --check
+          gh release download v1.0.1 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.0.1.apk
+          echo '16908572a769c328bffc367fa73984fdd898347f0d5707e8377e6daeff0a4717  PocketHub-1.0.1.apk' | sha256sum --check
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          test "$("$tools/apksigner" verify --print-certs PocketHub-1.0.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
-          "$tools/aapt" dump badging PocketHub-1.0.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='50' versionName='1.0.0'"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.0.1.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.0.1.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='56' versionName='1.0.1'"
 
       - name: Verify previous stable in-place upgrade and offline preservation on stock Android 35
-        if: inputs.publish_stable && env.TAG == 'v1.0.1'
+        if: inputs.publish_stable && env.TAG == 'v1.1.0'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          avd-name: stable101-from100
+          avd-name: stable110-from101
           force-avd-creation: true
           script: >-
             python3 tools/ci_verify_beta_upgrade.py
-            PocketHub-1.0.0.apk "$APK"
-            1.0.0 50 "$BETA_VERSION" "$BETA_VERSION_CODE"
+            PocketHub-1.0.1.apk "$APK"
+            1.0.1 56 "$BETA_VERSION" "$BETA_VERSION_CODE"
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
       - name: Publish and verify the selected GitHub release channel
@@ -637,7 +637,7 @@ jobs:
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
-          if [ "$TAG" = v1.0.1 ]; then
+          if [ "$TAG" = v1.1.0 ]; then
             test "$prerelease" = false
             test -z "$existing_tag"
           elif [ "$TAG" = v1.1.0-beta.1 ]; then
@@ -652,7 +652,7 @@ jobs:
             test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             gh release download "$TAG" --pattern "$APK" --dir draft-download
             cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.0.1 ]; then
+            if [ "$TAG" = v1.1.0 ]; then
               test "$prerelease" = false
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
               sha256sum "$APK"
@@ -663,13 +663,13 @@ jobs:
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1 ] || [ "$TAG" = v1.1.0-beta.1 ]; then
+          elif [ "$TAG" = v1.1.0 ] || [ "$TAG" = v1.1.0-beta.1 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
       - name: Wait for coordinated publication with AppShelf
-        if: env.TAG == 'v1.0.1' || env.TAG == 'v1.1.0-beta.1'
+        if: env.TAG == 'v1.1.0'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
@@ -712,18 +712,31 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
           python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
           python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
-      - name: Verify public updater from the previous signed stable on a fresh Android 35
-        if: env.TAG == 'v1.1.0-beta.1'
+      - name: Verify public updater from the accepted signed beta on a fresh Android 35
+        if: env.TAG == 'v1.1.0'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
-          avd-name: rem001-public-update-smoke
+          avd-name: rem001-stable-public-from-beta
           force-avd-creation: true
           script: >-
             python3 tools/ci_verify_public_update.py
-            "$PREVIOUS_APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION"
+            "$PREVIOUS_APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" beta
+
+      - name: Verify public stable channel from the previous signed stable on a fresh Android 35
+        if: env.TAG == 'v1.1.0'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: rem001-stable-public-from-stable
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.0.1.apk 1.0.1 56 "$BETA_VERSION" stable
 
 
   verify-release-signing:
