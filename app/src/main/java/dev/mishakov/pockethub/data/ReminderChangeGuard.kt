@@ -20,3 +20,7 @@ internal fun ReminderEntity.hasClosedSlot(rows: List<ReminderOccurrenceEntity>):
     repeat == "once" && rows.any {
         it.seriesId == id && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == false
     }
+
+internal fun ReminderEntity.hasFutureException(rows: List<ReminderOccurrenceEntity>, now: java.time.LocalDateTime) =
+    rows.any { it.seriesId == id && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == true &&
+        it.effectiveDateTime()?.isAfter(now) == true && it.deliveredLocal == null }

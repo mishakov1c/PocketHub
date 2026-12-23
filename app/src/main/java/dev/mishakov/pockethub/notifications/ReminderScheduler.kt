@@ -75,6 +75,7 @@ class ReminderScheduler(
                         ReminderNotifications.createChannel(context)
                         val now = clock.instant().atZone(ZoneId.systemDefault())
                         val canPost = canNotify()
+                        if (occurrenceDao != null) ReminderNotifications.reconcileVisible(context, dao, occurrenceDao, now)
 
                         val active = dao.getActive()
                         val current = occurrenceDao?.currentSlots(now.toLocalDate().toString()).orEmpty()

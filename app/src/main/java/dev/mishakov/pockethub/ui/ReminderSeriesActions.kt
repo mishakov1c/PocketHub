@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.data.OccurrencePlan
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -95,12 +96,26 @@ internal class ReminderSeriesActions(
         editorOpen = true
     }
 
-    fun requestDelete(item: ReminderEntity) {
+    private var deletePlan: OccurrencePlan? = null
+
+    fun changeFromHome(action: suspend () -> Unit) { scope.launch { action() } }
+
+    suspend fun favorite(item: ReminderEntity, plan: OccurrencePlan?) =
+        repository.setFavorite(item.id, !item.favorite, item, plan)
+
+    suspend fun disable(item: ReminderEntity, plan: OccurrencePlan?) {
+        warnIfNotScheduled(changeAndReschedule(item.id) {
+            repository.setActive(item.id, false, expected = item, plan = plan)
+        })
+    }
+
+    fun requestDelete(item: ReminderEntity, plan: OccurrencePlan? = null) {
+        deletePlan = plan
         deleting = item
     }
 
     suspend fun setActive(id: String, active: Boolean) {
-        warnIfNotScheduled(changeAndReschedule { repository.setActive(id, active, checkDeadline = true) })
+        warnIfNotScheduled(changeAndReschedule(id.takeUnless { active }) { repository.setActive(id, active, checkDeadline = true) })
     }
 
     private suspend fun changeAndReschedule(
@@ -168,7 +183,7 @@ internal class ReminderSeriesActions(
                 onSave = { item, activityChanged ->
                     val scheduleChanged = expected == null || !expected.hasSameSchedule(item)
                     val restart = closed && (restartRequested || activityChanged || scheduleChanged)
-                    val scheduled = changeAndReschedule(id?.takeIf { scheduleChanged || restart }) {
+                    val scheduled = changeAndReschedule(id?.takeIf { scheduleChanged || restart || !item.active }) {
                         if (id == null) repository.save(item, activeChanged = activityChanged)
                         else repository.saveEdit(item, activityChanged, expected, restart)
                     }
@@ -194,11 +209,12 @@ internal class ReminderSeriesActions(
         var deleteError by remember(item.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { if (!deleteInProgress) deleting = null },
-            title = { Text("Удалить напоминание?") },
+            title = { Text(if (item.repeat == "once") "Удалить напоминание?" else "Удалить всю серию?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("«${item.title}»")
                     Text(if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
+                        else if (item.repeat != "once") "Все её срабатывания на всех устройствах будут удалены."
                         else "Напоминание будет удалено со всех синхронизируемых устройств.")
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -211,7 +227,7 @@ internal class ReminderSeriesActions(
                     scope.launch {
                         try {
                             val scheduled = changeAndReschedule(item.id) {
-                                repository.deleteConfirmed(item)
+                                repository.deleteConfirmed(item, deletePlan)
                             }
                             deleting = null
                             warnIfNotScheduled(scheduled)

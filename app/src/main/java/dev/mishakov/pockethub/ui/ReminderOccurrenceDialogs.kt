@@ -3,6 +3,12 @@ package dev.mishakov.pockethub.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import dev.mishakov.pockethub.data.OccurrencePlan
+import dev.mishakov.pockethub.data.OccurrenceActionResult
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -36,24 +42,9 @@ internal data class ReminderOccurrenceDetails(
     val lastChange: String?
 )
 
-private sealed interface OccurrenceStage {
-    data class Menu(
-        val target: OccurrenceTarget,
-        val intervals: List<Int>,
-        val hasOtherToday: Boolean
-    ) : OccurrenceStage
-    data class Details(val menu: Menu) : OccurrenceStage
-    data class Snooze(val target: OccurrenceTarget, val intervals: List<Int>) : OccurrenceStage
-    data class Move(val target: OccurrenceTarget) : OccurrenceStage
-    data class SkipChoice(val target: OccurrenceTarget) : OccurrenceStage
-    data class Message(val text: String) : OccurrenceStage
-}
+private enum class Stage { MENU, SNOOZE, DATE, TIME, CONFIRM_MOVE, SKIP, DETAILS }
 
-/**
- * One place for the occurrence action dialogs used on Home, in the reminder list
- * and from notification actions. All availability checks are repeated against
- * the current database state, not against stale notification data.
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReminderOccurrenceDialogs(
     controller: ReminderOccurrenceController,
@@ -61,286 +52,158 @@ internal fun ReminderOccurrenceDialogs(
     notificationRequest: ReminderActionRequest?,
     intervals: List<Int>,
     scheduleSummary: String? = null,
-    seriesActions: (@Composable () -> Unit)? = null,
+    seriesActions: (@Composable (OccurrencePlan?) -> Unit)? = null,
     details: ReminderOccurrenceDetails? = null,
-    allScheduledToday: Boolean = false,
     onFinished: () -> Unit
 ) {
+    val target = listTarget ?: notificationRequest?.let {
+        OccurrenceTarget(it.seriesId, it.slots, it.expectedEffective, "")
+    } ?: return
     val scope = rememberCoroutineScope()
-    val key = listTarget?.let { "list:${it.seriesId}:${it.slots}:${it.expectedEffective}" }
-        ?: notificationRequest?.let {
-            "notification:${it.kind}:${it.seriesId}:${it.slots}:${it.expectedEffective}"
-        }
-    var stage by remember(key) { mutableStateOf<OccurrenceStage?>(null) }
-
-    fun targetFor(source: OccurrenceTarget?, request: ReminderActionRequest?): OccurrenceTarget? =
-        source ?: request?.let {
-            OccurrenceTarget(
-                seriesId = it.seriesId,
-                slots = it.slots,
-                expectedEffective = it.expectedEffective,
-                title = ""
-            )
-        }
-
-    fun apply(
-        action: suspend () -> dev.mishakov.pockethub.data.OccurrenceActionResult
-    ) {
+    var stage by remember(target) { mutableStateOf(Stage.MENU) }
+    var snapshot by remember(target) { mutableStateOf<OccurrencePlan?>(null) }
+    var message by remember(target) { mutableStateOf<String?>(null) }
+    var busy by remember(target) { mutableStateOf(false) }
+    var picked by remember(target) { mutableStateOf<LocalDateTime?>(null) }
+    fun apply(action: suspend () -> OccurrenceActionResult) {
+        if (busy) return
+        busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { action() }
-            if (result.applied || result.stale) {
-                onFinished()
-            } else {
-                stage = OccurrenceStage.Message(result.message ?: "Не удалось изменить срабатывание.")
-            }
+            try {
+                val result = withContext(Dispatchers.IO) { action() }
+                if (result.applied && result.message == null) onFinished()
+                else message = result.message ?: "Не удалось изменить срабатывание."
+            } finally { busy = false }
         }
     }
-
-    LaunchedEffect(key) {
-        if (key == null) return@LaunchedEffect
-        val target = targetFor(listTarget, notificationRequest) ?: return@LaunchedEffect
-        val requestKind = notificationRequest?.kind
-        val allowed = try {
-            withContext(Dispatchers.IO) {
-                controller.allowedSnoozeMinutes(target.seriesId, target.slots, intervals, target.expectedEffective)
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            stage = OccurrenceStage.Message("Не удалось прочитать состояние напоминания.")
+    LaunchedEffect(target) {
+        val current = try { withContext(Dispatchers.IO) { controller.plan(target) } }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            message = "Не удалось прочитать состояние напоминания."
             return@LaunchedEffect
         }
-        if (requestKind == ReminderActionRequest.Kind.SNOOZE) {
-            stage = if (allowed.isEmpty()) {
-                OccurrenceStage.Message(
-                    "Отложить это срабатывание сейчас нельзя. Проверьте его время и состояние в напоминаниях."
-                )
-            } else OccurrenceStage.Snooze(target, allowed)
+        if (current == null) {
+            message = "Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации."
             return@LaunchedEffect
         }
-        if (requestKind == ReminderActionRequest.Kind.MOVE) {
-            stage = OccurrenceStage.Move(target)
-            return@LaunchedEffect
+        snapshot = current
+        when (notificationRequest?.kind) {
+            ReminderActionRequest.Kind.SNOOZE -> stage = Stage.SNOOZE
+            ReminderActionRequest.Kind.MOVE -> stage = Stage.DATE
+            ReminderActionRequest.Kind.SKIP -> if (current.canSkipRemaining) stage = Stage.SKIP
+                else apply { controller.skip(current) }
+            null -> Unit
         }
-        val hasOther = try {
-            withContext(Dispatchers.IO) {
-                controller.hasOtherRemainingToday(
-                    target.seriesId, target.slots, target.expectedEffective, allScheduledToday
-                )
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            stage = OccurrenceStage.Message("Не удалось прочитать состояние напоминания.")
-            return@LaunchedEffect
-        }
-        if (requestKind == ReminderActionRequest.Kind.SKIP) {
-            if (hasOther) {
-                stage = OccurrenceStage.SkipChoice(target)
-            } else {
-                val result = withContext(Dispatchers.IO) {
-                    controller.skip(target.seriesId, target.slots, target.expectedEffective)
+    }
+    if (message != null) {
+        AlertDialog(onDismissRequest = onFinished, title = { Text("Напоминание") },
+            text = { Text(message.orEmpty()) },
+            confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } })
+        return
+    }
+    val plan = snapshot ?: return
+    val now = rememberReminderTime()
+    val choices = remember(plan, intervals, now) { plan.copy(now = now).choices(intervals) }
+    val selected = plan.selected
+    fun format(time: LocalDateTime) = ReminderDates.formatDisplay(ReminderDates.formatStorage(time))
+    val close = { if (!busy) onFinished() }
+    when (stage) {
+        Stage.MENU -> ModalBottomSheet(onDismissRequest = close,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text(plan.series.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = close) { Text("Закрыть") }
                 }
-                if (result.applied || result.stale) onFinished()
-                else stage = OccurrenceStage.Message(result.message ?: "Не удалось пропустить срабатывание.")
+                Text("Срабатывание · ${format(selected)}", style = MaterialTheme.typography.titleSmall)
+                if (scheduleSummary != null) Text(scheduleSummary, modifier = Modifier.testTag("occurrence-schedule"),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (choices.isNotEmpty()) TextButton(
+                    modifier = Modifier.fillMaxWidth().testTag("occurrence-snooze"),
+                    onClick = { stage = Stage.SNOOZE }
+                ) { Text("Отложить") }
+                if (plan.canMoveWithinDay) TextButton(
+                    modifier = Modifier.fillMaxWidth().testTag("occurrence-move-day"),
+                    onClick = { picked = plan.day.atTime(selected.toLocalTime()); stage = Stage.TIME }
+                ) { Text(if (plan.day == now.toLocalDate()) "Перенести сегодня" else "Перенести в пределах дня") }
+                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-move"),
+                    onClick = { stage = Stage.DATE }) { Text("Перенести на другую дату") }
+                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-complete"),
+                    onClick = { apply { controller.complete(plan) } }) { Text("Выполнить") }
+                TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-skip"),
+                    onClick = { apply { controller.skip(plan) } }) { Text("Пропустить срабатывание") }
+                if (plan.canSkipRemaining) TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-day"),
+                    onClick = { stage = Stage.SKIP }) { Text("Пропустить оставшиеся до конца дня") }
+                if (details != null) TextButton(modifier = Modifier.fillMaxWidth().testTag("occurrence-details"),
+                    onClick = { stage = Stage.DETAILS }) { Text("Сведения о напоминании") }
+                HorizontalDivider()
+                seriesActions?.invoke(plan)
             }
-            return@LaunchedEffect
         }
-        stage = OccurrenceStage.Menu(target, allowed, hasOther)
-    }
-
-    when (val current = stage) {
-        null -> Unit
-
-        is OccurrenceStage.Details -> if (details != null) AlertDialog(
-            onDismissRequest = { stage = current.menu },
+        Stage.DETAILS -> AlertDialog(
+            onDismissRequest = { stage = Stage.MENU },
             title = { Text("Сведения о напоминании") },
-            text = {
-                ReminderOccurrenceDetailsContent(details)
-            },
-            confirmButton = { TextButton(onClick = { stage = current.menu }) { Text("Назад") } }
+            text = { if (details != null) ReminderOccurrenceDetailsContent(details, plan.series.title) },
+            confirmButton = { TextButton(onClick = { stage = Stage.MENU }) { Text("Назад") } }
         )
-
-        is OccurrenceStage.Menu -> AlertDialog(
-            onDismissRequest = onFinished,
-            title = { Text("Срабатывание напоминания") },
+        Stage.SNOOZE -> AlertDialog(
+            onDismissRequest = close, title = { Text("Отложить на") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        current.target.title.ifBlank { "Ближайшее срабатывание" },
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        current.target.expectedEffective?.let { ReminderDates.formatDisplay(it) }
-                            ?: "Ближайшее время",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (scheduleSummary != null) {
-                        Text(scheduleSummary, modifier = Modifier.testTag("occurrence-schedule"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (current.intervals.isNotEmpty()) {
-                        TextButton(
-                            modifier = Modifier.testTag("occurrence-snooze").fillMaxWidth(),
-                            onClick = {
-                                stage = OccurrenceStage.Snooze(current.target, current.intervals)
-                            }
-                        ) { Text("Отложить") }
-                    }
-                    TextButton(
-                        modifier = Modifier.testTag("occurrence-move").fillMaxWidth(),
-                        onClick = { stage = OccurrenceStage.Move(current.target) }
-                    ) { Text("Перенести") }
-                    TextButton(
-                        modifier = Modifier.testTag("occurrence-skip").fillMaxWidth(),
-                        onClick = {
-                            if (current.hasOtherToday) {
-                                stage = OccurrenceStage.SkipChoice(current.target)
-                            } else {
-                                apply {
-                                    controller.skip(
-                                        current.target.seriesId,
-                                        current.target.slots,
-                                        current.target.expectedEffective
-                                    )
-                                }
-                            }
-                        }
-                    ) { Text("Пропустить") }
-                    if (details != null) TextButton(
-                        modifier = Modifier.testTag("occurrence-details").fillMaxWidth(),
-                        onClick = { stage = OccurrenceStage.Details(current) }
-                    ) { Text("Сведения о напоминании") }
-                    if (seriesActions != null) {
-                        HorizontalDivider()
-                        seriesActions()
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } }
-        )
-
-        is OccurrenceStage.Snooze -> AlertDialog(
-            onDismissRequest = onFinished,
-            title = { Text("Отложить на") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Показаны только интервалы, допустимые для этого срабатывания.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    current.intervals.forEach { minutes ->
-                        TextButton(
-                            modifier = Modifier.fillMaxWidth().testTag("snooze-choice-$minutes"),
-                            onClick = {
-                                apply {
-                                    controller.snooze(
-                                        current.target.seriesId,
-                                        current.target.slots,
-                                        current.target.expectedEffective,
-                                        minutes
-                                    )
-                                }
-                            }
-                        ) { Text("$minutes мин") }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = onFinished) { Text("Отмена") } }
-        )
-
-        is OccurrenceStage.Move -> {
-            val initial = current.target.expectedEffective
-                ?.let(ReminderDates::parseStorage)
-                ?: LocalDateTime.now().plusMinutes(10)
-            var pickedDate by remember(current.target) { mutableStateOf<LocalDateTime?>(null) }
-            val date = pickedDate
-            if (date == null) {
-                ReminderDateDialog(
-                    initial = initial,
-                    onDismiss = onFinished,
-                    onConfirm = { pickedDate = it }
-                )
-            } else {
-                ReminderTimeDialog(
-                    initialHour = date.hour,
-                    initialMinute = date.minute,
-                    onDismiss = onFinished,
-                    onConfirm = { hour, minute ->
-                        val target = date.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
-                        apply {
-                            controller.move(
-                                current.target.seriesId,
-                                current.target.slots,
-                                current.target.expectedEffective,
-                                target
-                            )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (choices.isEmpty()) Text("Допустимых интервалов нет. Выберите перенос.")
+                    choices.forEach { (minutes, result) ->
+                        TextButton(modifier = Modifier.fillMaxWidth().testTag("snooze-choice-$minutes"),
+                            onClick = { apply { controller.snooze(plan, minutes, result) } }) {
+                            Text("$minutes мин → ${format(result)}")
                         }
                     }
-                )
+                }
+            }, confirmButton = { TextButton(onClick = close) { Text("Отмена") } }
+        )
+        Stage.DATE -> ReminderDateDialog(
+            initial = maxOf(selected, now.toLocalDate().atTime(selected.toLocalTime())),
+            onDismiss = close,
+            onConfirm = {
+                if (notificationRequest == null && it.toLocalDate() == plan.day) message = "Выберите другую дату."
+                else { picked = it; stage = Stage.TIME }
             }
+        )
+        Stage.TIME -> {
+            val date = requireNotNull(picked)
+            ReminderTimeDialog(initialHour = date.hour, initialMinute = date.minute,
+                onDismiss = close, onConfirm = { hour, minute ->
+                    val time = date.toLocalDate().atTime(hour, minute)
+                    if (plan.warnings(time).isEmpty()) apply { controller.move(plan, time, false) }
+                    else { picked = time; stage = Stage.CONFIRM_MOVE }
+                })
         }
-
-        is OccurrenceStage.SkipChoice -> AlertDialog(
-            onDismissRequest = onFinished,
-            title = { Text("Пропустить") },
-            text = {
-                Text(
-                    "Сегодня у этой серии есть другие срабатывания. Пропустить только это " +
-                        "или все оставшиеся до конца дня?"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    modifier = Modifier.testTag("skip-one"),
-                    onClick = {
-                        apply {
-                            controller.skip(
-                                current.target.seriesId,
-                                current.target.slots,
-                                current.target.expectedEffective
-                            )
-                        }
-                    }
-                ) { Text("Только это") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        modifier = Modifier.testTag("skip-day"),
-                        onClick = {
-                            apply {
-                                controller.skipRemainingToday(
-                                    current.target.seriesId,
-                                    current.target.slots,
-                                    current.target.expectedEffective,
-                                    allScheduledToday
-                                )
-                            }
-                        }
-                    ) { Text("До конца дня") }
-                    TextButton(onClick = onFinished) { Text("Отмена") }
-                }
-            }
-        )
-
-        is OccurrenceStage.Message -> AlertDialog(
-            onDismissRequest = onFinished,
-            title = { Text("Напоминание") },
-            text = { Text(current.text) },
-            confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } }
-        )
+        Stage.CONFIRM_MOVE -> {
+            val time = requireNotNull(picked)
+            AlertDialog(onDismissRequest = close, title = { Text("Перенести на ${format(time)}?") },
+                text = { Text(plan.warnings(time).joinToString(" ")) },
+                confirmButton = { TextButton(modifier = Modifier.testTag("move-confirm"),
+                    onClick = { apply { controller.move(plan, time, true) } }) { Text("Перенести") } },
+                dismissButton = { TextButton(onClick = close) { Text("Отмена") } })
+        }
+        Stage.SKIP -> AlertDialog(onDismissRequest = close, title = { Text("Пропустить до конца дня?") },
+            text = { Text("Начиная с ${format(selected)}. Количество дел — ${plan.remaining.size}.") },
+            confirmButton = { TextButton(modifier = Modifier.testTag("skip-day"),
+                onClick = { apply { controller.skipRemainingToday(plan) } }) { Text("До конца дня") } },
+            dismissButton = { Row {
+                if (notificationRequest != null) TextButton(modifier = Modifier.testTag("skip-one"),
+                    onClick = { apply { controller.skip(plan) } }) { Text("Только это") }
+                TextButton(onClick = close) { Text("Отмена") }
+            } })
     }
 }
 
 @Composable
-internal fun ReminderOccurrenceDetailsContent(details: ReminderOccurrenceDetails) {
+internal fun ReminderOccurrenceDetailsContent(details: ReminderOccurrenceDetails, title: String? = null) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (title != null) Text(title)
         Text(details.type)
-        Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
+        if (details.original != details.current) Text("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(details.original)))
         val time = details.current?.let { ReminderDates.formatDisplay(ReminderDates.formatStorage(it)) }
         time?.let { Text("Текущее: $it") }
         details.lastChange?.let { Text(it) }

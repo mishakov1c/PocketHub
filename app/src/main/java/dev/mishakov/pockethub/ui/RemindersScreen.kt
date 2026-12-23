@@ -75,6 +75,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.data.hasFutureException
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.OccurrenceState
@@ -100,7 +101,8 @@ fun RemindersScreen(
 ) {
     val rows by repository.reminders.collectAsState(initial = null)
     val reminders = rows.orEmpty()
-    val occurrenceFlow = remember(occurrenceController) { occurrenceController.observeCurrent() }
+    val day = rememberReminderTime(permissionRevision).toLocalDate()
+    val occurrenceFlow = remember(occurrenceController, day) { occurrenceController.observeCurrent(day) }
     val occurrenceRows by occurrenceFlow.collectAsState(initial = null)
     val occurrencesBySeries = remember(occurrenceRows) { occurrenceRows.orEmpty().groupBy { it.seriesId } }
     val context = LocalContext.current
@@ -195,7 +197,8 @@ fun RemindersScreen(
         series.edit(line.item.id)
     }
     fun toggle(line: ReminderLine) {
-        if (line.closed || line.disabled && line.item.needsNewDeadline(java.time.LocalDateTime.now())) {
+        if (line.closed || line.disabled && line.item.needsNewDeadline(java.time.LocalDateTime.now()) &&
+            !line.item.hasFutureException(occurrencesBySeries[line.item.id].orEmpty(), java.time.LocalDateTime.now())) {
             savePosition()
             series.edit(line.item.id, restart = true)
             return

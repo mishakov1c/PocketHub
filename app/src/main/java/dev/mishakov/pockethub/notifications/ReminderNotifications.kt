@@ -11,7 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import dev.mishakov.pockethub.MainActivity
-import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.*
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.LocalDateTime
 import java.util.Locale
@@ -50,7 +50,7 @@ object ReminderNotifications {
 
     fun tag(seriesId: String): String = "reminder:" + seriesId
 
-    fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery) {
+    fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery, refresh: Boolean = false) {
         if (!isAllowed(context)) {
             ReminderDiagnostics.record(context, "NOTIFY_BLOCKED id=${item.id}")
             throw SecurityException("Reminder notifications are disabled")
@@ -61,7 +61,7 @@ object ReminderNotifications {
         val originalSlots = delivery.originalSlots.map(ReminderDates::formatStorage).distinct()
         // A successful post followed by a failed SQLite write must not alert
         // again while this very occurrence is still in the notification tray.
-        if (manager.activeNotifications.any {
+        if (!refresh && manager.activeNotifications.any {
                 it.tag == tag &&
                     it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot &&
                     it.notification.extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS) == originalSlots
@@ -116,6 +116,7 @@ object ReminderNotifications {
             .setContentText(text)
             .setContentIntent(pending)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(refresh)
             .setCategory(Notification.CATEGORY_REMINDER)
             .addExtras(Bundle().apply {
                 putString(EXTRA_OCCURRENCE, slot)
@@ -129,6 +130,7 @@ object ReminderNotifications {
         val notification = builder.build()
         ReminderDiagnostics.record(context, "NOTIFY_REQUEST id=${item.id} slot=$slot channel=$CHANNEL_ID")
         manager.notify(tag, 0, notification)
+        if (refresh) return
         DeliveryJournal.record(context, DeliverySource.delivery(delivery.source), DeliveryStep.POST,
             delivery.effectiveLocal.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
         ReminderDiagnostics.record(context, "NOTIFY_RETURNED id=${item.id} slot=$slot")
@@ -147,6 +149,37 @@ object ReminderNotifications {
                 snoozeIntervals = emptyList()
             )
         )
+    }
+
+    /** Called under the scheduler lock after local writes and incoming merges. */
+    internal suspend fun reconcileVisible(
+        context: Context, dao: ReminderDao, actions: ReminderOccurrenceDao, now: java.time.ZonedDateTime
+    ) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (visible in manager.activeNotifications) {
+            val extras = visible.notification.extras
+            val id = extras.getString(EXTRA_SERIES_ID) ?: continue
+            if (visible.tag != tag(id)) continue
+            val item = dao.getById(id)
+            if (item == null || !item.explicitlyActive) {
+                manager.cancel(visible.tag, visible.id)
+                continue
+            }
+            val effective = extras.getString(EXTRA_EFFECTIVE_SLOT)?.let(ReminderDates::parseStorage) ?: continue
+            val slots = extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS)?.mapNotNull(ReminderDates::parseStorage) ?: continue
+            val rows = actions.getForSeries(id)
+            val remaining = slots.filter { slot ->
+                val row = rows.firstOrNull { it.originalDateTime() == slot }
+                if (row == null) slot == effective && item.isScheduledSlot(slot)
+                else row.stateValue()?.isDeliverable == true && row.effectiveDateTime() == effective
+            }
+            if (remaining.isEmpty()) manager.cancel(visible.tag, visible.id)
+            else if (remaining != slots) {
+                val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
+                val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
+                show(context, item, ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals), refresh = true)
+            }
+        }
     }
 
     /** Cancels the single visible notification of one series. */

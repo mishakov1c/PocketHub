@@ -118,7 +118,7 @@ internal fun HomeScreen(
             ) {
                 ModuleTile(
                     "Напоминания", HubIcon.BELL,
-                    activeReminderCount?.let { "Активных: $it" } ?: "Расписание и уведомления",
+                    activeReminderCount?.let { "Активных напоминаний: $it" } ?: "Расписание и уведомления",
                     highlighted = (activeReminderCount ?: 0) > 0,
                     onClick = onOpenReminders,
                     trailing = {

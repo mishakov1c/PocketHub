@@ -126,11 +126,6 @@ internal class ReminderCloudSync(
     }
 
     private suspend fun afterRemoteCommit(batch: SyncAppliedBatch) {
-        if (batch.unknownSeries) {
-            ReminderNotifications.cancelAll(context)
-        } else {
-            for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
-        }
         ReminderDiagnostics.record(context, "SYNC_COMMIT applied=${batch.count}")
         ReminderScheduler(
             context, database.reminderDao(), database.occurrenceDao(), Clock.systemUTC()

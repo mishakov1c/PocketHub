@@ -181,9 +181,9 @@ class ReminderOccurrenceSyncTest {
             it.collection == ReminderSyncCollections.OCCURRENCES && it.payload == null
         })
 
-        assertFalse(repository.snooze(item.id, listOf("2026-12-11T11:00:00"), "2026-12-11T11:00:00", 10).applied)
-        clock.value = Instant.parse("2026-12-11T11:00:00Z")
         assertTrue(repository.snooze(item.id, listOf("2026-12-11T11:00:00"), "2026-12-11T11:00:00", 10).applied)
+        clock.value = Instant.parse("2026-12-11T11:00:00Z")
+        assertTrue(repository.snooze(item.id, listOf("2026-12-11T11:00:00"), "2026-12-11T11:00:00", 10).stale)
         assertEquals(1, database.occurrenceDao().getForSeries(item.id).size)
         store.applyRemote(SyncChange(item.id, SyncRevision(400, "remote"), null))
         assertNull(database.reminderDao().getById(item.id))

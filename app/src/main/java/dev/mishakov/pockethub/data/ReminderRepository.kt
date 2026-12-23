@@ -93,7 +93,8 @@ class ReminderRepository private constructor(
         val scheduleChanged = !current.hasSameSchedule(item)
         if (syncDao?.hasReminderConflict(item.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
         if (activeChanged && item.active && !current.explicitlyActive && current.repeat == "once" &&
-            ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+            ReminderDates.parseStorage(item.dueLocal)?.isAfter(LocalDateTime.now()) != true &&
+            !(current.hasSameSchedule(item) && current.hasFutureException(rows, LocalDateTime.now()))) {
             throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
         }
         if (restart || activeChanged || scheduleChanged) {
@@ -154,38 +155,63 @@ class ReminderRepository private constructor(
         // Occurrence exceptions describe slots of the previous schedule. Keep an
         // exception only while its original slot still exists in the new schedule.
         val scheduleChanged = current != null && !current.hasSameSchedule(item)
-        mutate(item.id, allowCreate = true) {
-            dao.save(saved)
-            if (scheduleChanged) deleteOccurrenceRows(item.id, keepValidFor = saved)
+        suspend fun saveSeries() {
+            mutate(item.id, allowCreate = true) {
+                dao.save(saved)
+                if (scheduleChanged) deleteOccurrenceRows(item.id, keepValidFor = saved)
+                if (database != null && current?.explicitlyActive == false && saved.explicitlyActive) {
+                    ReminderOccurrenceRepository(database).closeExpiredOnEnable(saved)
+                }
+            }
+        }
+        if (database != null) database.withTransaction { saveSeries() } else saveSeries()
+    }
+
+    private suspend fun verify(id: String, expected: ReminderEntity?, plan: OccurrencePlan?) {
+        if (syncDao?.hasReminderConflict(id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
+        if (expected != null && dao.getById(id) != expected ||
+            plan != null && (plan.series.id != id || occurrences?.getForSeries(id) != plan.exceptions)) {
+            throw ReminderChangeBlocked("Срабатывание уже изменилось. Обновите список.")
         }
     }
 
-    suspend fun setFavorite(id: String, favorite: Boolean) = mutationLock.withLock {
+    suspend fun setFavorite(id: String, favorite: Boolean, expected: ReminderEntity? = null,
+        plan: OccurrencePlan? = null) = mutationLock.withLock {
+        verify(id, expected, plan)
         val current = dao.getById(id) ?: return@withLock
         if (current.favorite != favorite) mutate(id) { dao.save(current.copy(favorite = favorite)) }
     }
 
-    suspend fun setActive(id: String, active: Boolean, checkDeadline: Boolean = false) = mutationLock.withLock {
+    suspend fun setActive(id: String, active: Boolean, checkDeadline: Boolean = false,
+        expected: ReminderEntity? = null, plan: OccurrencePlan? = null) = mutationLock.withLock {
+        verify(id, expected, plan)
+        val rows = occurrences?.getForSeries(id).orEmpty()
         if (active && checkDeadline) {
             val current = dao.getById(id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
             if (!current.explicitlyActive && current.repeat == "once" &&
-                ReminderDates.parseStorage(current.dueLocal)?.isAfter(LocalDateTime.now()) != true) {
+                ReminderDates.parseStorage(current.dueLocal)?.isAfter(LocalDateTime.now()) != true &&
+                !current.hasFutureException(rows, LocalDateTime.now())) {
                 throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
             }
         }
-        val rows = occurrences?.getForSeries(id).orEmpty()
         if (active && dao.getById(id)?.hasClosedSlot(rows) == true) {
             throw ReminderChangeBlocked(NEW_DEADLINE_REQUIRED)
         }
-        if (active && syncDao?.hasReminderConflict(id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)
-        val hasPendingOccurrence = rows.any { it.stateValue()?.isDeliverable == true }
-        mutate(id) {
-            dao.setActive(id, active)
-            if (active && hasPendingOccurrence) dao.reopenOnce(id)
+        val current = dao.getById(id)
+        suspend fun toggle() {
+            mutate(id) {
+                dao.setActive(id, active)
+                if (active && current?.hasFutureException(rows, LocalDateTime.now()) == true) dao.reopenOnce(id)
+                if (database != null && active && current?.explicitlyActive == false) {
+                    ReminderOccurrenceRepository(database).closeExpiredOnEnable(current)
+                }
+            }
         }
+        if (database != null) database.withTransaction { toggle() } else toggle()
     }
 
-    internal suspend fun deleteConfirmed(expected: ReminderEntity) = mutationLock.withLock {
+    internal suspend fun deleteConfirmed(expected: ReminderEntity, plan: OccurrencePlan? = null) = mutationLock.withLock {
+        if (plan != null) verify(expected.id, expected, plan)
         val current = dao.getById(expected.id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
         if (current != expected) throw ReminderChangeBlocked("Напоминание изменилось. Подтвердите удаление заново.")
         if (syncDao?.hasReminderConflict(expected.id) == true) throw ReminderChangeBlocked(CONFLICT_PROTECTION)

@@ -17,9 +17,7 @@ import kotlinx.coroutines.launch
 class ReminderActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        if (action != ReminderNotifications.ACTION_SKIP &&
-            action != ReminderNotifications.ACTION_SKIP_DAY
-        ) return
+        if (action != ReminderNotifications.ACTION_SKIP) return
         val seriesId = intent.getStringExtra(ReminderNotifications.EXTRA_SERIES_ID).orEmpty()
         val slots = intent.getStringArrayListExtra(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS)
             ?.filter { it.isNotBlank() }
@@ -32,12 +30,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
             try {
                 val database = ReminderDatabase.getInstance(appContext)
                 val controller = ReminderOccurrenceController(appContext, database)
-                when (action) {
-                    ReminderNotifications.ACTION_SKIP ->
-                        controller.skip(seriesId, slots, effective)
-                    ReminderNotifications.ACTION_SKIP_DAY ->
-                        controller.skipRemainingToday(seriesId, slots, effective)
-                }
+                controller.skip(seriesId, slots, effective)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

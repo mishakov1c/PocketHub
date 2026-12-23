@@ -22,11 +22,6 @@ internal class ReminderSyncCoordinator(
     /** Prepared for the future confirmed-account UI; no automatic opt-in. */
     fun engine(transport: SyncTransport): ReminderSyncEngine =
         ReminderSyncEngine(database, transport, onCommitted = { batch ->
-            if (batch.unknownSeries) {
-                ReminderNotifications.cancelAll(context)
-            } else {
-                for (series in batch.affectedSeries) ReminderNotifications.cancelSeries(context, series)
-            }
             ReminderScheduler(
                 context, database.reminderDao(), database.occurrenceDao(), clock
             ).reconcile("sync-batch")
@@ -34,18 +29,12 @@ internal class ReminderSyncCoordinator(
 
     suspend fun applyRemote(change: SyncChange, occurrenceCollection: Boolean = false): ChangeRelation {
         val store = ReminderSyncStore(database)
-        val affectedSeries = store.affectedSeriesId(change, occurrenceCollection)
         val relation = if (occurrenceCollection) {
             store.applyOccurrenceRemote(change)
         } else {
             store.applyRemote(change)
         }
         if (relation == ChangeRelation.NEWER) {
-            if (affectedSeries != null) {
-                ReminderNotifications.cancelSeries(context, affectedSeries)
-            } else {
-                ReminderNotifications.cancelAll(context)
-            }
             ReminderScheduler(
                 context, database.reminderDao(), database.occurrenceDao(), clock
             ).reconcile("sync-remote")

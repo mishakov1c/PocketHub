@@ -35,8 +35,38 @@ data class OccurrenceTarget(
     val seriesId: String,
     val slots: List<String>,
     val expectedEffective: String?,
-    val title: String
+    val title: String,
+    val expectedSeries: ReminderEntity? = null,
+    val expectedException: ReminderOccurrenceEntity? = null
 )
+
+data class OccurrencePlan internal constructor(
+    val target: OccurrenceTarget,
+    val series: ReminderEntity,
+    val exceptions: List<ReminderOccurrenceEntity>,
+    val now: ZonedDateTime,
+    val selected: LocalDateTime,
+    val slots: Set<LocalDateTime>
+) {
+    val day = maxOf(now.toLocalDate(), selected.toLocalDate())
+    val canMoveWithinDay = now.toLocalDateTime().plusMinutes(1).toLocalDate() <= day
+    internal val remaining = series.remainingFrom(now, exceptions, selected)
+    val canSkipRemaining = remaining.any { it.originalSlot !in slots }
+    fun choices(intervals: Iterable<Int>) = SnoozeIntervals.normalize(intervals).mapNotNull { minutes ->
+        series.snoozeTarget(now, exceptions, slots, minutes)?.let { minutes to it }
+    }.toMap()
+
+    fun warnings(targetTime: LocalDateTime): List<String> = buildList {
+        if (series.isQuietTime(targetTime)) add("Вы выбрали тихие часы.")
+        val start = minOf(selected, targetTime)
+        val end = maxOf(selected, targetTime)
+        val crossed = series.nextOpen((if (selected < targetTime) start else start.minusNanos(1)).atZone(now.zone), exceptions, slots)
+        if (crossed != null && crossed <= end) {
+            add("Другой срок серии — " + ReminderDates.formatDisplay(ReminderDates.formatStorage(crossed)) +
+                ". Оба срабатывания сохранятся.")
+        }
+    }
+}
 
 internal data class PlannedTarget(val slot: LocalDateTime, val effectiveLocal: LocalDateTime)
 
@@ -150,7 +180,6 @@ internal fun ReminderEntity.deliveryGroups(
         exception.originalDateTime()?.let(group.originalSlots::add)
     }
 
-    val remaining = remainingToday(now, exceptions)
     return groups.values.map { group ->
         val targetIds = buildSet {
             group.plannedSlot?.let { add(ReminderOccurrenceIdentity.id(id, it)) }
@@ -162,7 +191,7 @@ internal fun ReminderEntity.deliveryGroups(
             plannedSlot = group.plannedSlot,
             exceptionIds = group.exceptionIds.distinct(),
             originalSlots = group.originalSlots.distinct().sorted(),
-            skipHasChoice = remaining.any { it.occurrenceId !in targetIds }
+            skipHasChoice = remainingFrom(now, exceptions, group.effectiveLocal).any { it.occurrenceId !in targetIds }
         )
     }.sortedBy { it.effectiveLocal }
 }
@@ -231,19 +260,63 @@ internal fun ReminderEntity.remainingToday(
     return result.values.toList()
 }
 
+/** Open tasks use the effective day. Only explicit exceptions and one-offs carry over. */
+internal fun ReminderEntity.openForDay(
+    now: ZonedDateTime,
+    exceptions: List<ReminderOccurrenceEntity>,
+    day: java.time.LocalDate = now.toLocalDate(),
+    carry: Boolean = true
+): List<RemainingOccurrence> {
+    if (!explicitlyActive || hasClosedSlot(exceptions)) return emptyList()
+    val result = mutableListOf<RemainingOccurrence>()
+    fun matches(time: LocalDateTime) = time.toLocalDate() == day || (carry && time.toLocalDate() < day)
+    if (repeat == "once") {
+        val slot = ReminderDates.parseStorage(dueLocal)
+        if (slot != null && matches(slot) && slot !in exceptions.excludedSlots()) {
+            result += RemainingOccurrence(ReminderOccurrenceIdentity.id(id, slot), id, slot, slot, true)
+        }
+    } else if (day >= now.toLocalDate()) {
+        result += remainingToday(day.atStartOfDay(now.zone), exceptions, true, true).filter { it.planned }
+    }
+    for (row in exceptions) {
+        if (row.stateValue()?.isDeliverable != true || row.seriesId != id) continue
+        val time = row.effectiveDateTime() ?: continue
+        val slot = row.originalDateTime() ?: continue
+        if (matches(time)) result += RemainingOccurrence(row.id, id, slot, time, false)
+    }
+    return result.sortedWith(compareBy({ it.effectiveLocal }, { it.originalSlot }))
+}
+
+internal fun ReminderEntity.remainingFrom(
+    now: ZonedDateTime, exceptions: List<ReminderOccurrenceEntity>, selected: LocalDateTime
+) = if (repeat == "once") emptyList() else
+    openForDay(now, exceptions, selected.toLocalDate(), carry = false).filter { it.effectiveLocal >= selected }
+
+private fun ReminderEntity.nextOpen(
+    after: ZonedDateTime,
+    exceptions: List<ReminderOccurrenceEntity>,
+    targetSlots: Set<LocalDateTime>
+): LocalDateTime? {
+    if (repeat == "once") return null
+    val excluded = exceptions.excludedSlots() + targetSlots
+    var scheduled = recurrenceRange(after).nextDue
+    var steps = 0
+    while (scheduled != null && scheduled in excluded && steps++ < excluded.size) {
+        scheduled = recurrenceRange(scheduled.atZone(after.zone)).nextDue
+    }
+    val explicit = exceptions.asSequence()
+        .filter { it.stateValue()?.isDeliverable == true && it.originalDateTime() !in targetSlots }
+        .mapNotNull { it.effectiveDateTime() }.filter { it > after.toLocalDateTime() }.minOrNull()
+    return listOfNotNull(scheduled, explicit).minOrNull()
+}
+
 internal fun ReminderEntity.allowedSnoozeMinutes(
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>,
     targetSlots: Set<LocalDateTime>,
     intervals: Iterable<Int>
-): List<Int> {
-    val nowLocal = now.toLocalDateTime()
-    val endOfDay = now.toLocalDate().plusDays(1).atStartOfDay()
-    val nextPlanned = if (RepeatRule.fromKey(repeat) == RepeatRule.ONCE) null
-    else nextScheduledUnseen(now, exceptions, extraExcluded = targetSlots)
-    return SnoozeIntervals.normalize(intervals).filter { minutes ->
-        ReminderSnoozeRules.snoozeTime(nowLocal, minutes, endOfDay, nextPlanned) { isQuietTime(it) } != null
-    }
+): List<Int> = SnoozeIntervals.normalize(intervals).filter {
+    snoozeTarget(now, exceptions, targetSlots, it) != null
 }
 
 internal fun ReminderEntity.snoozeTarget(
@@ -252,11 +325,14 @@ internal fun ReminderEntity.snoozeTarget(
     targetSlots: Set<LocalDateTime>,
     minutes: Int
 ): LocalDateTime? {
-    val nowLocal = now.toLocalDateTime()
-    val endOfDay = now.toLocalDate().plusDays(1).atStartOfDay()
-    val nextPlanned = if (RepeatRule.fromKey(repeat) == RepeatRule.ONCE) null
-    else nextScheduledUnseen(now, exceptions, extraExcluded = targetSlots)
-    return ReminderSnoozeRules.snoozeTime(nowLocal, minutes, endOfDay, nextPlanned) { isQuietTime(it) }
+    val effective = if (targetSlots.isEmpty()) now.toLocalDateTime() else targetSlots.map { slot ->
+        exceptions.firstOrNull { it.originalDateTime() == slot }?.effectiveDateTime() ?: slot
+    }.distinct().singleOrNull() ?: return null
+    val base = maxOf(now.toLocalDateTime(), effective).withSecond(0).withNano(0)
+    val next = nextOpen(base.atZone(now.zone), exceptions, targetSlots)
+    return ReminderSnoozeRules.snoozeTime(base, minutes, base.toLocalDate().plusDays(1).atStartOfDay(), next) {
+        isQuietTime(it)
+    }?.takeIf { now.zone.rules.getValidOffsets(it).isNotEmpty() }
 }
 
 /** True when [slot] belongs to the current series schedule. */

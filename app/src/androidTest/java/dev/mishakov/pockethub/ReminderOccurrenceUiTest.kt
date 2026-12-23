@@ -219,7 +219,7 @@ class ReminderOccurrenceUiTest {
         tap("home-tab-1")
         tap("home-actions-$id-$due")
         awaitTag("home-edit")
-        compose.onNodeWithTag("occurrence-snooze").assertDoesNotExist()
+        compose.onNodeWithTag("occurrence-snooze").assertExists()
         tap("home-edit")
         compose.onNodeWithTag("reminder-title").performTextClearance()
         compose.onNodeWithTag("reminder-title").performTextInput("UI новое название")
@@ -308,11 +308,17 @@ class ReminderOccurrenceUiTest {
         awaitTag("home-done-$id-$first")
         awaitTag("home-done-$id-$second")
         compose.onNodeWithTag("home-snooze-$id-$second").assertDoesNotExist()
+        compose.onNodeWithTag("home-actions-$id-$second").performScrollTo()
+        capture("today-plan")
         tap("home-actions-$id-$second")
         awaitTag("occurrence-move")
         if (java.time.LocalDateTime.now().plusMinutes(31).toLocalDate() == day) {
             awaitTag("occurrence-snooze")
         }
+        compose.onNodeWithTag("home-favorite").assertExists()
+        compose.onNodeWithTag("home-disable").assertExists()
+        compose.onNodeWithTag("occurrence-day").assertExists()
+        capture("today-menu")
         tap("occurrence-details")
         compose.onNodeWithText("Сведения о напоминании").assertIsDisplayed()
         compose.onNodeWithText("Исходное: " + ReminderDates.formatDisplay(ReminderDates.formatStorage(second)))
@@ -323,6 +329,8 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("date-tomorrow").performClick()
         compose.onNodeWithText("Готово").performClick()
         compose.onNodeWithText("Готово").performClick()
+        awaitTag("move-confirm")
+        compose.onNodeWithTag("move-confirm").performClick()
         val target = ReminderDates.formatStorage(day.plusDays(1).atStartOfDay())
         compose.waitUntil(5_000) {
             !ReminderRepository.mutationLock.isLocked &&
@@ -401,6 +409,8 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("date-tomorrow").performClick()
         compose.onNodeWithText("Готово").performClick()
         compose.onNodeWithText("Готово").performClick()
+        awaitTag("move-confirm")
+        compose.onNodeWithTag("move-confirm").performClick()
 
         compose.waitUntil(5_000) {
             runBlocking { database.occurrenceDao().getForSeries("ui-occ-move").isNotEmpty() }
@@ -433,7 +443,7 @@ class ReminderOccurrenceUiTest {
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("occurrence-skip")).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("occurrence-snooze").assertDoesNotExist()
+        compose.onNodeWithTag("occurrence-snooze").assertExists()
         compose.onNodeWithTag("occurrence-move").assertExists()
         compose.onNodeWithTag("occurrence-skip").performClick()
 

@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.data.hasFutureException
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
@@ -161,16 +162,19 @@ internal fun ReminderEditorScreen(
 
     val draft = EditorDraft(title, due, repeat, active, hourlyText.toIntOrNull(), weekdays, startHour, endHour)
     val item = draft.item(id, initial)
+    val validationBase = initial?.let {
+        if (it.hasFutureException(exceptions, now) && it.hasSameSchedule(item)) it.copy(explicitlyActive = true) else it
+    }
     val heading = when {
         initial == null -> "Новое напоминание"
-        restart || active && (completed || initial.needsNewDeadline(now)) -> "Назначить новый срок"
+        restart || active && (completed || validationBase?.needsNewDeadline(now) == true) -> "Назначить новый срок"
         initial.repeat != RepeatRule.ONCE.key -> "Редактирование серии"
         else -> "Редактирование"
     }
     val preview = if (initial != null && initial.hasSameSchedule(item)) initial else item
     val next = remember(preview, now, exceptions) { preview.nextPlan(now, exceptions = exceptions) }
-    val problem = draft.problem(item, initial, completed, restart, now)
-    val needsDeadline = draft.deadlineProblem(item, initial, completed, restart, now) == NEW_DEADLINE_REQUIRED
+    val problem = draft.problem(item, validationBase, completed, restart, now)
+    val needsDeadline = draft.deadlineProblem(item, validationBase, completed, restart, now) == NEW_DEADLINE_REQUIRED
     val deadlineError = when {
         needsDeadline -> NEW_DEADLINE_REQUIRED
         noTimeToday -> "Сегодня не осталось времени. Выберите другую дату"
@@ -186,7 +190,7 @@ internal fun ReminderEditorScreen(
         if (saving) return
         attempted = true
         now = LocalDateTime.now()
-        draft.problem(item, initial, completed, restart, now)?.let { issue ->
+        draft.problem(item, validationBase, completed, restart, now)?.let { issue ->
             focusTargets.getValue(issue.field).requestFocus()
             scope.launch { scrollTargets.getValue(issue.field).bringIntoView() }
             return
