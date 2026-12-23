@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.0.1'
-  BETA_VERSION_CODE: '56'
-  PREVIOUS_VERSION: '1.0.1-beta.5'
-  PREVIOUS_VERSION_CODE: '55'
-  PREVIOUS_APK_SHA256: 'e5b077aeb8b85c2eca4adbb15d7a475ae071196916212262ae89e6b25f2a3535'
+  BETA_VERSION: '1.1.0-beta.1'
+  BETA_VERSION_CODE: '57'
+  PREVIOUS_VERSION: '1.0.1'
+  PREVIOUS_VERSION_CODE: '56'
+  PREVIOUS_APK_SHA256: '16908572a769c328bffc367fa73984fdd898347f0d5707e8377e6daeff0a4717'
 
 jobs:
   debug-build:
@@ -493,7 +493,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: (inputs.publish_stable || inputs.publish_beta || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] '))) && github.repository == 'mishakov1c/PocketHub' && (github.ref == 'refs/heads/feature/sync-integration' || github.ref == 'refs/heads/codex/reminders-current-v2')
+    if: github.repository == 'mishakov1c/PocketHub' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/sync-integration' && inputs.publish_beta && !inputs.publish_stable && !inputs.release_candidate && !inputs.verify_signing
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -506,6 +506,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Validate coordinated beta version and branch
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/feature/sync-integration
+          test "$BETA_VERSION" = 1.1.0-beta.1
+          test "$BETA_VERSION_CODE" = 57
+          test "$PREVIOUS_VERSION" = 1.0.1
+          test "$PREVIOUS_VERSION_CODE" = 56
       - name: Set release asset names
         run: |
           {
@@ -554,6 +562,7 @@ jobs:
           }
           previous_certificate=$(certificate_of "$PREVIOUS_APK")
           test "$previous_certificate" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$PREVIOUS_APK" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_VERSION_CODE' versionName='$PREVIOUS_VERSION'"
           "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
             --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
@@ -631,6 +640,9 @@ jobs:
           if [ "$TAG" = v1.0.1 ]; then
             test "$prerelease" = false
             test -z "$existing_tag"
+          elif [ "$TAG" = v1.1.0-beta.1 ]; then
+            test "$prerelease" = true
+            test -z "$existing_tag"
           fi
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
@@ -644,16 +656,20 @@ jobs:
               test "$prerelease" = false
               test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
               sha256sum "$APK"
+            elif [ "$TAG" = v1.1.0-beta.1 ]; then
+              test "$prerelease" = true
+              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+              sha256sum "$APK"
             else
               gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
             fi
-          elif [ "$TAG" = v1.0.1 ]; then
+          elif [ "$TAG" = v1.0.1 ] || [ "$TAG" = v1.1.0-beta.1 ]; then
             echo 'Expected an unpublished coordinated draft' >&2
             exit 1
           fi
 
-      - name: Wait for coordinated publication with AppShelf 2.37.0
-        if: env.TAG == 'v1.0.1'
+      - name: Wait for coordinated publication with AppShelf
+        if: env.TAG == 'v1.0.1' || env.TAG == 'v1.1.0-beta.1'
         timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
@@ -696,6 +712,19 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
           python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
           python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
+      - name: Verify public updater from the previous signed stable on a fresh Android 35
+        if: env.TAG == 'v1.1.0-beta.1'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: rem001-public-update-smoke
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_public_update.py
+            "$PREVIOUS_APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION"
+
 
   verify-release-signing:
     if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && (github.ref == 'refs/heads/feature/sync-integration' || github.ref == 'refs/heads/codex/reminders-current-v2')
