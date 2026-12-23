@@ -246,12 +246,12 @@ jobs:
             cat build/compact-move.txt
             grep -F 'OK (1 test)' build/compact-move.txt
             adb shell cmd uimode night yes
-            for state in menu dialog manual; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
+            for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
             python3 tools/ci_collect_compact_screenshots.py
-            python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect("move-" + state + "-320") for state in ("menu", "dialog", "manual")]'
+            python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect("move-" + state + "-320") for state in ("menu", "dialog", "manual", "ready")]'
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#repeatMarkersKeepHomeAndListActionsOnCompactScreens' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-reminder-repeat.txt
             cat build/compact-reminder-repeat.txt
             grep -F 'OK (1 test)' build/compact-reminder-repeat.txt

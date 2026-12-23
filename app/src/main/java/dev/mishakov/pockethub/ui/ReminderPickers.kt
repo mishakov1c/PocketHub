@@ -226,7 +226,8 @@ internal fun ReminderTimeDialog(
                     ) {
                         WheelColumn("hour-wheel", 24, hour, Modifier.weight(1f)) { hour = it }
                         if (!hoursOnly) {
-                            Text(":", style = MaterialTheme.typography.headlineMedium)
+                            Text(":", style = MaterialTheme.typography.headlineMedium,
+                                modifier = if (moving) Modifier.align(Alignment.CenterVertically) else Modifier)
                             WheelColumn("minute-wheel", 60, minute, Modifier.weight(1f)) { minute = it }
                         }
                     }

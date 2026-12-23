@@ -500,6 +500,24 @@ class ReminderOccurrenceUiTest {
         tap("date-tomorrow")
         compose.onNodeWithTag("date-tomorrow").assertIsSelected()
         compose.onNodeWithTag("move-save").assertIsEnabled()
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val ime = android.view.WindowInsets.Type.ime()
+            activity.onActivity {
+                android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .filter { root -> root.hasWindowFocus() }
+                    .forEach { root -> root.windowInsetsController?.hide(ime) }
+            }
+            compose.waitUntil(10_000) {
+                var hidden = false
+                activity.onActivity {
+                    hidden = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                        .none { root -> root.rootWindowInsets?.isVisible(ime) == true }
+                }
+                hidden
+            }
+        }
+        compose.onNodeWithTag("move-save").assertIsDisplayed()
+        capture("move-ready$suffix")
         compose.onNodeWithText("Отмена").performClick()
         compose.onNodeWithTag("move-save").assertDoesNotExist()
         assertEquals(original, runBlocking { database.reminderDao().getById(id) })
