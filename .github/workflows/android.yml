@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.2.0-beta.2'
-  BETA_VERSION_CODE: '60'
-  PREVIOUS_VERSION: '1.2.0-beta.1'
-  PREVIOUS_VERSION_CODE: '59'
-  PREVIOUS_APK_SHA256: '173593786b8fbabf32628fb9da03708ed344de740a0f40aedc70f6f7f18d1a82'
+  BETA_VERSION: '1.2.0'
+  BETA_VERSION_CODE: '61'
+  PREVIOUS_VERSION: '1.2.0-beta.2'
+  PREVIOUS_VERSION_CODE: '60'
+  PREVIOUS_APK_SHA256: 'b210ef9c72291f70d405021823c1b0b62ee4220f190f1573ce39dd54fc2ecf74'
 
 jobs:
   debug-build:
@@ -36,9 +36,9 @@ jobs:
       contents: read
     steps:
       - name: Validate the selected release channel
-        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] ')))
+        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] ')))
         env:
-          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
+          STABLE: ${{ (inputs.publish_stable || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))) && 'true' || 'false' }}
           OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
         run: |
           set -euo pipefail
@@ -354,13 +354,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))
+        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -372,7 +372,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -503,8 +503,8 @@ jobs:
 
 
   publish-beta:
-    name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))
+    name: prepare-stable
+    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -517,14 +517,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Validate coordinated Today beta version and branch
+      - name: Validate coordinated Today stable version and branch
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/feature/sync-integration
-          test "$BETA_VERSION" = 1.2.0-beta.2
-          test "$BETA_VERSION_CODE" = 60
-          test "$PREVIOUS_VERSION" = 1.2.0-beta.1
-          test "$PREVIOUS_VERSION_CODE" = 59
+          test "$BETA_VERSION" = 1.2.0
+          test "$BETA_VERSION_CODE" = 61
+          test "$PREVIOUS_VERSION" = 1.2.0-beta.2
+          test "$PREVIOUS_VERSION_CODE" = 60
       - name: Set release asset names
         run: |
           {
@@ -610,22 +610,48 @@ jobs:
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
-      - name: Stage verified private beta draft (never publish in this job)
+      - name: Verify previous stable APK for the coordinated stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          gh release download v1.1.0 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.1.0.apk
+          echo 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac  PocketHub-1.1.0.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.1.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.1.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='58' versionName='1.1.0'"
+
+      - name: Verify signed 1.1.0 stable to 1.2.0 upgrade on independent stock Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: rem001-stable120-from110
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_beta_upgrade.py
+            PocketHub-1.1.0.apk "$APK"
+            1.1.0 58 "$BETA_VERSION" "$BETA_VERSION_CODE"
+            "$RUNNER_TEMP/ph-offline-probe.apk"
+
+      - name: Stage verified private stable draft (never publish in this job)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$TAG" = v1.2.0-beta.2
+          test "$TAG" = v1.2.0
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease --latest=false --notes-file "docs/release-$BETA_VERSION.md"
+              --draft --prerelease=false --latest=false --notes-file "docs/release-$BETA_VERSION.md"
           fi
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
           test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
           test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
           gh release download "$TAG" --pattern "$APK" --dir draft-download
