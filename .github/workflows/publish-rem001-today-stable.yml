@@ -1,0 +1,126 @@
+name: Publish verified coordinated Today stable
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/publish-rem001-today-stable.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-verified-draft:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-rem001-today-stable] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.2.0
+      TARGET_SHA: 0c288907cd1d3dee540c187192a4c7ee95a6f9c9
+      APK: PocketHub-1.2.0.apk
+      APK_SHA256: 'df3c6e3c3d05966dc1dd2ada5634bc49bc4e94b9fc05c2ca239225bae09d6516'
+      APK_BYTES: '15542427'
+      EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+      PREPUB_RUN: '51387726561'
+      PAIR_RUN: '51387927255'
+      PAIR_SHA: '3f9b4f6c7aaff5f57a9436f50ee619f34e92cc8b'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Confirm exact green protected prepublication run and coordinated pair
+        run: |
+          set -euo pipefail
+          [[ "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$APK_BYTES" =~ ^[0-9]+$ ]]
+          [[ "$PAIR_RUN" =~ ^[0-9]+$ ]]
+          [[ "$PAIR_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select(.name == "debug-build" or .name == "prepare-stable")] | length')" = 2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select((.name == "debug-build" or .name == "prepare-stable") and .conclusion == "success")] | length')" = 2
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/$PAIR_RUN" --jq '.head_sha + " " + .conclusion')" = "$PAIR_SHA success"
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51387927093" --jq '.head_sha + " " + .conclusion')" = "$PAIR_SHA success"
+      - name: Verify exact draft identity and signed APK
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
+          gh release download "$TAG" --pattern "$APK"
+          test "$(stat -c %s "$APK")" = "$APK_BYTES"
+          echo "$APK_SHA256  $APK" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$APK" > apk-badging.txt
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='61' versionName='1.2.0'" apk-badging.txt
+          ! grep -q '^application-debuggable' apk-badging.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
+          existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          test -z "$existing_tag" || test "$existing_tag" = "$TARGET_SHA"
+      - name: Publish only the already verified draft as stable
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest=true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL \
+            --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          cmp "$APK" "downloaded/$APK"
+          sha256sum "downloaded/$APK"
+      - name: Update only public static release feed, verify exact APK digest
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
+          python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
+          python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
+      - name: Download and verify previous published stable for actual updater
+        run: |
+          set -euo pipefail
+          gh release download v1.1.0 --pattern PocketHub-1.1.0.apk
+          echo 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac  PocketHub-1.1.0.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.1.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.1.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='58' versionName='1.1.0'"
+      - name: Enable KVM for real built-in updater test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify actual 1.1.0 stable updater finds and validates 1.2.0 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: rem001-today-stable120-public-from110
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.1.0.apk 1.1.0 58 1.2.0 stable
+
+      - name: Download and verify the accepted beta.2 APK for public beta-channel updater
+        run: |
+          set -euo pipefail
+          gh release download v1.2.0-beta.2 --pattern PocketHub-1.2.0-beta.2.apk
+          echo 'b210ef9c72291f70d405021823c1b0b62ee4220f190f1573ce39dd54fc2ecf74  PocketHub-1.2.0-beta.2.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.2.0-beta.2.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.2.0-beta.2.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='60' versionName='1.2.0-beta.2'"
+      - name: Verify actual beta.2 updater offers and validates the newer stable on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: rem001-today-stable120-public-from-beta2
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.2.0-beta.2.apk 1.2.0-beta.2 60 1.2.0 beta
