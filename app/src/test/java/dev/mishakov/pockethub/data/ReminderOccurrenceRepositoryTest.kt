@@ -405,8 +405,14 @@ class ReminderOccurrenceRepositoryTest {
         val kept = "2026-12-09T09:00:00"
         val closed = "2026-12-10T09:00:00"
         val moved = "2026-12-11T11:00:00"
+        // Create the live exception while its original day is still open.
+        // After midnight an ordinary repeat cannot be recreated from a stale menu.
+        clock.value = Instant.parse("2026-12-09T10:00:00Z")
         assertTrue(confirmedMove(item.id, listOf(kept), kept, LocalDateTime.parse(moved)).applied)
+        clock.value = Instant.parse("2026-12-10T10:00:00Z")
         assertTrue(repository.skip(item.id, listOf(closed), closed).applied)
+        clock.value = Instant.parse("2026-12-11T10:00:00Z")
+        assertNull(repository.plan(OccurrenceTarget(item.id, listOf(item.dueLocal), item.dueLocal, item.title)))
         assertTrue(repository.skip(item.id, listOf(item.dueLocal), item.dueLocal).stale)
         assertNull(row(item, item.dueLocal))
         assertTrue(repository.complete(item.id, listOf(kept), moved).applied)
