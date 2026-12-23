@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.data.moveTimeProblem
 import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
@@ -62,7 +63,7 @@ internal fun AgendaCommand(icon: HubIcon, tag: String, label: String, onClick: (
     }
 }
 
-private enum class Stage { MENU, SNOOZE, DATE, TIME, CONFIRM_MOVE, SKIP, DETAILS }
+private enum class Stage { MENU, SNOOZE, MOVE, CONFIRM_MOVE, SKIP, DETAILS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,7 +111,7 @@ internal fun ReminderOccurrenceDialogs(
         snapshot = current
         when (notificationRequest?.kind) {
             ReminderActionRequest.Kind.SNOOZE -> stage = Stage.SNOOZE
-            ReminderActionRequest.Kind.MOVE -> stage = Stage.DATE
+            ReminderActionRequest.Kind.MOVE -> stage = Stage.MOVE
             ReminderActionRequest.Kind.SKIP -> if (current.canSkipRemaining) stage = Stage.SKIP
                 else apply { controller.skip(current) }
             null -> Unit
@@ -146,12 +147,7 @@ internal fun ReminderOccurrenceDialogs(
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
                 AgendaCommand(HubIcon.CHECK, "occurrence-complete", "Выполнить") { apply { controller.complete(plan) } }
                 if (choices.isNotEmpty()) AgendaCommand(HubIcon.ALARM, "occurrence-snooze", "Отложить") { stage = Stage.SNOOZE }
-                if (current.canMoveWithinDay) AgendaCommand(HubIcon.CALENDAR_CLOCK, "occurrence-move-day",
-                    if (current.day == now.toLocalDate()) "Перенести сегодня" else "Перенести в пределах дня") {
-                    picked = current.day.atTime(selected.toLocalTime())
-                    stage = Stage.TIME
-                }
-                AgendaCommand(HubIcon.CALENDAR_CLOCK, "occurrence-move", "Перенести на другую дату") { stage = Stage.DATE }
+                AgendaCommand(HubIcon.CALENDAR_CLOCK, "occurrence-move", "Перенести…") { stage = Stage.MOVE }
                 AgendaCommand(HubIcon.CHEVRON, "occurrence-skip", "Пропустить срабатывание") { apply { controller.skip(plan) } }
                 if (plan.canSkipRemaining) AgendaCommand(HubIcon.LIST, "occurrence-day",
                     "Пропустить оставшиеся до конца дня") { stage = Stage.SKIP }
@@ -181,22 +177,20 @@ internal fun ReminderOccurrenceDialogs(
                 }
             }, confirmButton = { TextButton(onClick = close) { Text("Отмена") } }
         )
-        Stage.DATE -> ReminderDateDialog(
-            initial = maxOf(selected, now.toLocalDate().atTime(selected.toLocalTime())),
-            onDismiss = close,
-            onConfirm = {
-                if (notificationRequest == null && it.toLocalDate() == plan.day) message = "Выберите другую дату."
-                else { picked = it; stage = Stage.TIME }
-            }
-        )
-        Stage.TIME -> {
-            val date = requireNotNull(picked)
-            ReminderTimeDialog(initialHour = date.hour, initialMinute = date.minute,
-                onDismiss = close, onConfirm = { hour, minute ->
-                    val time = date.toLocalDate().atTime(hour, minute)
+        Stage.MOVE -> {
+            // The date is chosen once when the form opens. A clock tick never moves the draft.
+            var date by remember(target) { mutableStateOf(now.toLocalDate()) }
+            ReminderTimeDialog(
+                initialHour = selected.hour, initialMinute = selected.minute, title = "Перенести",
+                dateControls = { MoveDateControls(date, now.toLocalDate()) { date = it } },
+                validate = { hour, minute -> moveTimeProblem(date.atTime(hour, minute), selected, now) },
+                onDismiss = close,
+                onConfirm = { hour, minute ->
+                    val time = date.atTime(hour, minute)
                     if (plan.warnings(time).isEmpty()) apply { controller.move(plan, time, false) }
                     else { picked = time; stage = Stage.CONFIRM_MOVE }
-                })
+                }
+            )
         }
         Stage.CONFIRM_MOVE -> {
             val time = requireNotNull(picked)

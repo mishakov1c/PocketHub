@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'codex/rem001-beta2']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.2.0-beta.1'
-  BETA_VERSION_CODE: '59'
-  PREVIOUS_VERSION: '1.1.0'
-  PREVIOUS_VERSION_CODE: '58'
-  PREVIOUS_APK_SHA256: 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac'
+  BETA_VERSION: '1.2.0-beta.2'
+  BETA_VERSION_CODE: '60'
+  PREVIOUS_VERSION: '1.2.0-beta.1'
+  PREVIOUS_VERSION_CODE: '59'
+  PREVIOUS_APK_SHA256: '173593786b8fbabf32628fb9da03708ed344de740a0f40aedc70f6f7f18d1a82'
 
 jobs:
   debug-build:
@@ -134,38 +134,38 @@ jobs:
           if-no-files-found: error
 
       - name: Verify the synthetic AppShelf alias return fixture
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-alias-interop/android-return.jsonl)" -eq 10
           sha256sum build/workout-alias-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-alias-interop
           path: build/workout-alias-interop/android-return.jsonl
           if-no-files-found: error
 
       - name: Verify observed Android set removal return fixture
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-interop/set-removal-roundtrip.jsonl)" -eq 6
           sha256sum build/workout-interop/set-removal-roundtrip.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-set-removal-interop
           path: build/workout-interop/set-removal-roundtrip.jsonl
           if-no-files-found: error
 
       - name: Verify synthetic paired device weight round-trip
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-weights-interop/android-return.jsonl)" -eq 7
           sha256sum build/workout-weights-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-weights-interop
           path: build/workout-weights-interop/android-return.jsonl
@@ -237,10 +237,16 @@ jobs:
             bash tools/ci_background_reminders.sh
             bash -c 'mkdir -p build/ui-diagnostics; adb logcat -c; adb logcat -v threadtime > build/ui-diagnostics/logcat.txt 2>&1 & logger=$!; trap "kill $logger 2>/dev/null || true" EXIT; status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys activity activities > build/ui-diagnostics/activities.txt 2>&1 || true; timeout 20s adb shell dumpsys activity processes > build/ui-diagnostics/processes.txt 2>&1 || true; timeout 20s adb shell dumpsys window > build/ui-diagnostics/window.txt 2>&1 || true; timeout 20s adb exec-out run-as dev.mishakov.pockethub.release.dev cat files/reminder-diagnostics.log > build/ui-diagnostics/reminder-diagnostics.txt 2>&1 || true; fi; exit "$status"'
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
+            if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
+            if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
+            adb shell cmd uimode night yes
+            adb shell am instrument -w -e captureScreenshots true -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
+            cat build/compact-move.txt
+            grep -F 'OK (1 test)' build/compact-move.txt
+            adb shell cmd uimode night no
+            for state in menu dialog manual; do adb pull "/sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/move-$state-320.png" build/ui-screenshots/ && test -s "build/ui-screenshots/move-$state-320.png" && test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
@@ -280,6 +286,9 @@ jobs:
               ("PocketHubUiTest", "extendedReminderSchedulesCanBeCreatedEditedAndValidated"),
               ("PocketHubUiTest", "reminderTimeWheelAndDateChoicesWorkInEditor"),
               ("ReminderOccurrenceUiTest", "completedOnceNeedsDifferentFutureDeadlineAndKeepsFavorite"),
+              ("ReminderOccurrenceUiTest", "singleMoveFormValidatesTimeAndCancelsWithoutEditing"),
+              ("ReminderOccurrenceUiTest", "moveActionFromTodayKeepsTheSeriesSchedule"),
+              ("ReminderOccurrenceUiTest", "homeMovesTheSelectedOriginalSlotEvenWhenTwoOccurrencesHaveTheSameTime"),
               ("PocketHubUiTest", "optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake"),
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
               ("ReminderWakeRetirementDeviceTest", "pairedStateErasureLeavesUnrelatedStateAndRemovesRuntime"),

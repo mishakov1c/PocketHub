@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +48,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mishakov.pockethub.ui.theme.HubSpacing
+import dev.mishakov.pockethub.ui.theme.OutlineIcon
+import dev.mishakov.pockethub.ui.theme.HubIcon
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -125,6 +129,36 @@ internal fun ReminderDateDialog(
     )
 }
 
+@Composable
+internal fun MoveDateControls(picked: LocalDate, today: LocalDate, onPick: (LocalDate) -> Unit) {
+    val context = LocalContext.current
+    var calendarOpen by remember { mutableStateOf(false) }
+    if (calendarOpen) DisposableEffect(context) {
+        val dialog = DatePickerDialog(context, { _, year, month, day ->
+            onPick(LocalDate.of(year, month + 1, day))
+        }, picked.year, picked.monthValue - 1, picked.dayOfMonth)
+        dialog.setOnDismissListener { calendarOpen = false }
+        dialog.show()
+        onDispose {
+            dialog.setOnDismissListener(null)
+            dialog.dismiss()
+        }
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        FilterChip(selected = picked == today, onClick = { onPick(today) },
+            label = { Text("Сегодня") }, modifier = Modifier.testTag("date-today"))
+        val tomorrow = today.plusDays(1)
+        FilterChip(selected = picked == tomorrow, onClick = { onPick(tomorrow) },
+            label = { Text("Завтра") }, modifier = Modifier.testTag("date-tomorrow"))
+        IconButton(onClick = { calendarOpen = true }, modifier = Modifier.testTag("date-calendar")) {
+            OutlineIcon(HubIcon.CALENDAR_CLOCK, "Открыть календарь", color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    Text(picked.format(editorDate), style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("picked-date"),
+        textAlign = TextAlign.Center)
+}
+
 /** 24-hour picker: scrollable hour and minute columns plus tap-to-type manual entry. */
 @Composable
 internal fun ReminderTimeDialog(
@@ -132,6 +166,8 @@ internal fun ReminderTimeDialog(
     initialMinute: Int,
     hoursOnly: Boolean = false,
     title: String = "Время",
+    dateControls: (@Composable () -> Unit)? = null,
+    validate: ((Int, Int) -> String?)? = null,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit
 ) {
@@ -143,14 +179,23 @@ internal fun ReminderTimeDialog(
     val typedHour = hourText.toIntOrNull()
     val typedMinute = if (hoursOnly) 0 else minuteText.toIntOrNull()
     val validManual = typedHour in 0..23 && typedMinute in 0..59
+    val problem = if (!manual) validate?.invoke(hour, minute)
+        else if (validManual && typedHour != null && typedMinute != null) validate?.invoke(typedHour, typedMinute)
+        else null
+    val moving = dateControls != null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = if (moving) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                dateControls?.invoke()
                 if (manual) {
                     Row(
-                        Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        if (moving) Modifier.fillMaxWidth() else
+                            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(HubSpacing.gap, Alignment.CenterHorizontally)
                     ) {
                         OutlinedTextField(
@@ -176,7 +221,7 @@ internal fun ReminderTimeDialog(
                     }
                 } else {
                     Row(
-                        Modifier.fillMaxWidth().weight(1f, fill = false),
+                        if (moving) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f, fill = false),
                         horizontalArrangement = Arrangement.spacedBy(HubSpacing.card, Alignment.CenterHorizontally)
                     ) {
                         WheelColumn("hour-wheel", 24, hour, Modifier.weight(1f)) { hour = it }
@@ -186,6 +231,9 @@ internal fun ReminderTimeDialog(
                         }
                     }
                 }
+                if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp).testTag("move-error"))
                 if (manual && !validManual) {
                     Text(if (hoursOnly) "Укажите час от 0 до 23" else "Укажите время от 00:00 до 23:59",
                         color = MaterialTheme.colorScheme.error)
@@ -208,12 +256,13 @@ internal fun ReminderTimeDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !manual || validManual,
+                modifier = if (moving) Modifier.testTag("move-save") else Modifier,
+                enabled = (!manual || validManual) && problem == null,
                 onClick = {
                     if (!manual) onConfirm(hour, minute)
                     else if (validManual && typedHour != null && typedMinute != null) onConfirm(typedHour, typedMinute)
                 }
-            ) { Text("Готово") }
+            ) { Text(if (moving) "Перенести" else "Готово") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )

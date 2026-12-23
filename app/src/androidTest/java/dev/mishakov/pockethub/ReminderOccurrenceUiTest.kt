@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import java.io.File
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.longClick
@@ -362,14 +363,13 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithText("Назад").performClick()
         tap("occurrence-move")
         compose.onNodeWithTag("date-tomorrow").performClick()
-        compose.onNodeWithText("Готово").performClick()
-        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
         awaitTag("move-confirm")
         compose.onNodeWithTag("move-confirm").performClick()
         val target = ReminderDates.formatStorage(day.plusDays(1).atStartOfDay())
         compose.waitUntil(5_000) {
             !ReminderRepository.mutationLock.isLocked &&
-                compose.onAllNodes(hasText("Время")).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodes(hasTestTag("move-save")).fetchSemanticsNodes().isEmpty() &&
                 runBlocking { database.occurrenceDao().getById(ReminderOccurrenceIdentity.id(id, second))?.effectiveLocal == target }
         }
         val stored = runBlocking { database.occurrenceDao().getForSeries(id) }
@@ -426,6 +426,59 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun singleMoveFormValidatesTimeAndCancelsWithoutEditing() {
+        val compact = InstrumentationRegistry.getArguments().getString("moveCompact") == "true"
+        val suffix = if (compact) "-320" else ""
+        val id = "ui-occ-move"
+        val due = LocalDate.now().atStartOfDay()
+        val stamp = ReminderDates.formatStorage(due)
+        seed(ReminderEntity(id, "Позвонить в мастерскую", stamp, "daily", true, null, null,
+            lastHandledLocal = stamp))
+        val original = runBlocking { database.reminderDao().getById(id) }
+        val occurrenceId = ReminderOccurrenceIdentity.id(id, due)
+        fun pending() = runBlocking { database.syncDao().pending(1000).filter { it.recordId == occurrenceId } }
+        val before = pending()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-0")
+        tap("home-actions-$id-$due")
+        awaitTag("occurrence-move")
+        compose.onNodeWithTag("occurrence-move-day").assertDoesNotExist()
+        compose.onNodeWithText("Перенести…").performScrollTo().assertIsDisplayed()
+        capture("move-menu$suffix")
+        tap("occurrence-move")
+        awaitTag("move-save")
+        compose.onNodeWithTag("date-today").assertIsSelected()
+        compose.onNodeWithTag("date-calendar").assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-0").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected()
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        compose.onNodeWithTag("move-error").assertExists()
+        capture("move-dialog$suffix")
+        tap("time-manual-toggle")
+        capture("move-manual$suffix")
+        val hour = compose.onNodeWithTag("manual-hour")
+        hour.performTextClearance()
+        hour.performTextInput("24")
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        hour.performTextClearance()
+        hour.performTextInput("15")
+        val minute = compose.onNodeWithTag("manual-minute")
+        minute.performTextClearance()
+        minute.performTextInput("60")
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        minute.performTextClearance()
+        minute.performTextInput("20")
+        minute.performImeAction()
+        tap("date-tomorrow")
+        compose.onNodeWithTag("move-save").assertIsEnabled()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithTag("move-save").assertDoesNotExist()
+        assertEquals(original, runBlocking { database.reminderDao().getById(id) })
+        assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
+        assertEquals(before, pending())
+    }
+
+    @Test
     fun moveActionFromTodayKeepsTheSeriesSchedule() {
         val due = LocalDate.now().atTime(12, 0)
         seed(
@@ -442,8 +495,7 @@ class ReminderOccurrenceUiTest {
         }
         compose.onNodeWithTag("occurrence-move").performClick()
         compose.onNodeWithTag("date-tomorrow").performClick()
-        compose.onNodeWithText("Готово").performClick()
-        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
         awaitTag("move-confirm")
         compose.onNodeWithTag("move-confirm").performClick()
 
