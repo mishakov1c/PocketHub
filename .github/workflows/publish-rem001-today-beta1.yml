@@ -1,0 +1,53 @@
+name: Publish verified coordinated Today beta
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/publish-rem001-today-beta1.yml]
+permissions:
+  contents: write
+jobs:
+  publish-verified-draft:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-rem001-today-beta1] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.2.0-beta.1
+      TARGET_SHA: 83fcc5b7b7807f14823b1cce11b3194eb9a409cc
+      APK: PocketHub-1.2.0-beta.1.apk
+      APK_SHA256: '173593786b8fbabf32628fb9da03708ed344de740a0f40aedc70f6f7f18d1a82'
+      APK_BYTES: '15526043'
+      EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+    steps:
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Verify exact coordinated draft identity and signed APK
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')" = 1
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$APK"
+          test "$(stat -c %s "$APK")" = "$APK_BYTES"
+          echo "$APK_SHA256  $APK" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$APK" > apk-badging.txt
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='59' versionName='1.2.0-beta.1'" apk-badging.txt
+          ! grep -q '^application-debuggable' apk-badging.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
+          existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          test -z "$existing_tag" || test "$existing_tag" = "$TARGET_SHA"
+      - name: Publish only the already verified draft as a beta
+        run: |
+          set -euo pipefail
+          # Re-read draft metadata immediately before the state change.
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=true --latest=false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
