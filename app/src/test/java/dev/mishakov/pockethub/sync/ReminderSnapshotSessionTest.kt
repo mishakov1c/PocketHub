@@ -452,7 +452,22 @@ class ReminderSnapshotSessionTest {
         assertEquals(imported.copy(title = "Обмен PocketHub"), db.reminderDao().getById(id))
         assertEquals(slots, db.occurrenceDao().getForSeries(id))
         repository.setFavorite(id, true)
-        assertEquals(2,cloud.session(db).synchronize().uploaded)
+        val todayPair = System.getenv("REMINDER_TODAY_PAIR") == "1"
+        if (todayPair) {
+            val anchor = java.time.LocalDateTime.parse("2032-04-10T11:00:00")
+            val daily = dev.mishakov.pockethub.data.ReminderEntity(
+                "today-25", "25 переносов", ReminderDates.formatStorage(anchor), "daily", true, null, null
+            )
+            repository.save(daily)
+            val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(db)
+            for (day in 1L..25L) {
+                val original = anchor.plusDays(day)
+                val stamp = ReminderDates.formatStorage(original)
+                assertTrue(actions.move(daily.id, listOf(stamp), stamp, original.plusHours(3)).applied)
+                assertEquals(day.toInt(), db.occurrenceDao().getForSeries(daily.id).size)
+            }
+        }
+        assertEquals(if (todayPair) 28 else 2,cloud.session(db).synchronize().uploaded)
         assertEquals(2,cloud.snapshots.size)
         assertEquals(raw,cloud.files[input.name])
         val (name,body) = cloud.snapshots.entries.single { it.key != input.name }
