@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'release/rem001-today-beta1']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -36,7 +36,7 @@ jobs:
       contents: read
     steps:
       - name: Validate the selected release channel
-        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] ')))
+        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] ')))
         env:
           STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
           OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
@@ -343,13 +343,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
+        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -361,7 +361,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -493,7 +493,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'release/rem001-today-beta1' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
+    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -509,7 +509,7 @@ jobs:
       - name: Validate coordinated Today beta version and branch
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/release/rem001-today-beta1
+          test "$GITHUB_REF" = refs/heads/feature/sync-integration
           test "$BETA_VERSION" = 1.2.0-beta.1
           test "$BETA_VERSION_CODE" = 59
           test "$PREVIOUS_VERSION" = 1.1.0
