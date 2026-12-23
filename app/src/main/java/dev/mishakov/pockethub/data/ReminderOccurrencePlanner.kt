@@ -13,6 +13,16 @@ import java.time.LocalDateTime
 import java.time.ZonedDateTime
 import java.util.TreeMap
 
+internal fun moveTimeProblem(
+    candidate: LocalDateTime, original: LocalDateTime, now: ZonedDateTime
+): String? = when {
+    now.zone.rules.getValidOffsets(candidate).isEmpty() -> "Такого местного времени нет. Выберите другое время."
+    candidate <= now.toLocalDateTime() || !candidate.atZone(now.zone).isAfter(now) ->
+        "Выберите время позже текущего."
+    candidate == original -> "Выберите другой срок."
+    else -> null
+}
+
 internal data class RemainingOccurrence(
     val occurrenceId: String,
     val seriesId: String,
@@ -49,8 +59,6 @@ data class OccurrencePlan internal constructor(
     val selected: LocalDateTime,
     val slots: Set<LocalDateTime>
 ) {
-    val day = maxOf(now.toLocalDate(), selected.toLocalDate())
-    val canMoveWithinDay = now.toLocalDateTime().plusMinutes(1).toLocalDate() <= day
     internal val remaining = series.remainingFrom(now, exceptions, selected)
     val canSkipRemaining = remaining.any { it.originalSlot !in slots }
     fun choices(intervals: Iterable<Int>) = SnoozeIntervals.normalize(intervals).mapNotNull { minutes ->

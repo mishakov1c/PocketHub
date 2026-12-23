@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'codex/rem001-beta2']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.2.0-beta.1'
-  BETA_VERSION_CODE: '59'
-  PREVIOUS_VERSION: '1.1.0'
-  PREVIOUS_VERSION_CODE: '58'
-  PREVIOUS_APK_SHA256: 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac'
+  BETA_VERSION: '1.2.0-beta.2'
+  BETA_VERSION_CODE: '60'
+  PREVIOUS_VERSION: '1.2.0-beta.1'
+  PREVIOUS_VERSION_CODE: '59'
+  PREVIOUS_APK_SHA256: '173593786b8fbabf32628fb9da03708ed344de740a0f40aedc70f6f7f18d1a82'
 
 jobs:
   debug-build:
@@ -36,7 +36,7 @@ jobs:
       contents: read
     steps:
       - name: Validate the selected release channel
-        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] ')))
+        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] ')))
         env:
           STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
           OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
@@ -134,38 +134,38 @@ jobs:
           if-no-files-found: error
 
       - name: Verify the synthetic AppShelf alias return fixture
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-alias-interop/android-return.jsonl)" -eq 10
           sha256sum build/workout-alias-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-exercise-identity' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-alias-interop
           path: build/workout-alias-interop/android-return.jsonl
           if-no-files-found: error
 
       - name: Verify observed Android set removal return fixture
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-interop/set-removal-roundtrip.jsonl)" -eq 6
           sha256sum build/workout-interop/set-removal-roundtrip.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref_name == 'feature/workout-set-removal' || github.ref_name == 'feature/workout-identity-removal-beta22-candidate' || github.ref_name == 'feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-set-removal-interop
           path: build/workout-interop/set-removal-roundtrip.jsonl
           if-no-files-found: error
 
       - name: Verify synthetic paired device weight round-trip
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         run: |
           test "$(wc -l < build/workout-weights-interop/android-return.jsonl)" -eq 7
           sha256sum build/workout-weights-interop/android-return.jsonl
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
+        if: github.ref == 'refs/heads/feature/workout-per-set-weight-beta23' || github.ref_name == 'feature/diary-compact-header' || (github.ref_name == 'feature/sync-integration' || (github.ref_name == 'codex/rem001-beta2' || github.ref_name == 'codex/reminders-current-v2' || github.ref_name == 'fix/today-all-open-slots'))
         with:
           name: PocketHub-workout-weights-interop
           path: build/workout-weights-interop/android-return.jsonl
@@ -237,14 +237,21 @@ jobs:
             bash tools/ci_background_reminders.sh
             bash -c 'mkdir -p build/ui-diagnostics; adb logcat -c; adb logcat -v threadtime > build/ui-diagnostics/logcat.txt 2>&1 & logger=$!; trap "kill $logger 2>/dev/null || true" EXIT; status=0; timeout --kill-after=30s 15m gradle :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.notClass=dev.mishakov.pockethub.DevDataTransferTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true --info || status=$?; if [ "$status" -ne 0 ]; then timeout 20s adb shell dumpsys activity activities > build/ui-diagnostics/activities.txt 2>&1 || true; timeout 20s adb shell dumpsys activity processes > build/ui-diagnostics/processes.txt 2>&1 || true; timeout 20s adb shell dumpsys window > build/ui-diagnostics/window.txt 2>&1 || true; timeout 20s adb exec-out run-as dev.mishakov.pockethub.release.dev cat files/reminder-diagnostics.log > build/ui-diagnostics/reminder-diagnostics.txt 2>&1 || true; fi; exit "$status"'
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
+            if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
+            if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
+            adb shell cmd uimode night no
+            adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
+            cat build/compact-move.txt
+            grep -F 'OK (1 test)' build/compact-move.txt
+            adb shell cmd uimode night yes
+            for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
             cat build/compact-ui-tests.txt
             grep -F 'OK (3 tests)' build/compact-ui-tests.txt
             python3 tools/ci_collect_compact_screenshots.py
+            python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect("move-" + state + "-320") for state in ("menu", "dialog", "manual", "ready")]'
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#repeatMarkersKeepHomeAndListActionsOnCompactScreens' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-reminder-repeat.txt
             cat build/compact-reminder-repeat.txt
             grep -F 'OK (1 test)' build/compact-reminder-repeat.txt
@@ -280,6 +287,9 @@ jobs:
               ("PocketHubUiTest", "extendedReminderSchedulesCanBeCreatedEditedAndValidated"),
               ("PocketHubUiTest", "reminderTimeWheelAndDateChoicesWorkInEditor"),
               ("ReminderOccurrenceUiTest", "completedOnceNeedsDifferentFutureDeadlineAndKeepsFavorite"),
+              ("ReminderOccurrenceUiTest", "singleMoveFormValidatesTimeAndCancelsWithoutEditing"),
+              ("ReminderOccurrenceUiTest", "moveActionFromTodayKeepsTheSeriesSchedule"),
+              ("ReminderOccurrenceUiTest", "homeMovesTheSelectedOriginalSlotEvenWhenTwoOccurrencesHaveTheSameTime"),
               ("PocketHubUiTest", "optInTabataVoicePlaysInBackgroundAndDoesNotReplayOnWake"),
               ("PocketHubUiTest", "homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff"),
               ("ReminderWakeRetirementDeviceTest", "pairedStateErasureLeavesUnrelatedStateAndRemovesRuntime"),
@@ -327,6 +337,7 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/debug/
             build/compact-ui-tests.txt
+            build/compact-move.txt
             build/compact-reminder-repeat.txt
             build/compact-wallet-tests.txt
             build/compact-workout-tests.txt
@@ -343,13 +354,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
+        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -361,7 +372,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -493,7 +504,7 @@ jobs:
 
   publish-beta:
     name: ${{ inputs.publish_stable && 'publish-stable' || 'publish-beta' }}
-    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta1] '))
+    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-beta2] '))
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -510,10 +521,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/feature/sync-integration
-          test "$BETA_VERSION" = 1.2.0-beta.1
-          test "$BETA_VERSION_CODE" = 59
-          test "$PREVIOUS_VERSION" = 1.1.0
-          test "$PREVIOUS_VERSION_CODE" = 58
+          test "$BETA_VERSION" = 1.2.0-beta.2
+          test "$BETA_VERSION_CODE" = 60
+          test "$PREVIOUS_VERSION" = 1.2.0-beta.1
+          test "$PREVIOUS_VERSION_CODE" = 59
       - name: Set release asset names
         run: |
           {
@@ -599,146 +610,32 @@ jobs:
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
-      - name: Verify previous stable APK for the coordinated stable release
-        if: inputs.publish_stable && env.TAG == 'v1.1.0'
+      - name: Stage verified private beta draft (never publish in this job)
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          gh release download v1.0.1 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.0.1.apk
-          echo '16908572a769c328bffc367fa73984fdd898347f0d5707e8377e6daeff0a4717  PocketHub-1.0.1.apk' | sha256sum --check
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          test "$("$tools/apksigner" verify --print-certs PocketHub-1.0.1.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
-          "$tools/aapt" dump badging PocketHub-1.0.1.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='56' versionName='1.0.1'"
-
-      - name: Verify previous stable in-place upgrade and offline preservation on stock Android 35
-        if: inputs.publish_stable && env.TAG == 'v1.1.0'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          avd-name: stable110-from101
-          force-avd-creation: true
-          script: >-
-            python3 tools/ci_verify_beta_upgrade.py
-            PocketHub-1.0.1.apk "$APK"
-            1.0.1 56 "$BETA_VERSION" "$BETA_VERSION_CODE"
-            "$RUNNER_TEMP/ph-offline-probe.apk"
-
-      - name: Publish and verify the selected GitHub release channel
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          prerelease=true
-          if [ "$STABLE" = true ]; then prerelease=false; fi
+          test "$TAG" = v1.2.0-beta.2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
-          test -z "$existing_tag" || test "$existing_tag" = "$GITHUB_SHA"
-          if [ "$TAG" = v1.1.0 ]; then
-            test "$prerelease" = false
-            test -z "$existing_tag"
-          elif [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
-            test "$prerelease" = true
-            test -z "$existing_tag"
-          fi
+          test -z "$existing_tag"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease="$prerelease" --latest=false --notes-file "docs/release-$BETA_VERSION.md"
+              --draft --prerelease --latest=false --notes-file "docs/release-$BETA_VERSION.md"
           fi
-          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
-            test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
-            gh release download "$TAG" --pattern "$APK" --dir draft-download
-            cmp "$APK" "draft-download/$APK"
-            if [ "$TAG" = v1.1.0 ]; then
-              test "$prerelease" = false
-              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
-              sha256sum "$APK"
-            elif [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
-              test "$prerelease" = true
-              test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
-              sha256sum "$APK"
-            else
-              gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$STABLE"
-            fi
-          elif [ "$TAG" = v1.1.0 ] || [ "$TAG" = v1.1.0-beta.1 ] || [ "$TAG" = v1.2.0-beta.1 ]; then
-            echo 'Expected an unpublished coordinated draft' >&2
-            exit 1
-          fi
-
-      - name: Wait for coordinated publication with AppShelf
-        if: env.TAG == 'v1.2.0-beta.1'
-        timeout-minutes: 45
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # The release coordinator publishes both verified drafts together.
-          while [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; do
-            sleep 20
-          done
-
-      - name: Verify published tag, channel and public download
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          prerelease=true
-          if [ "$STABLE" = true ]; then
-            prerelease=false
-          fi
-          test "$(gh api repos/"$GITHUB_REPOSITORY"/git/ref/tags/"$TAG" --jq .object.sha)" = "$GITHUB_SHA"
-          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = "$prerelease"
-          if [ "$STABLE" = true ]; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
-          fi
-          curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL \
-            --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
-          cmp "$APK" "downloaded/$APK"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
+          gh release download "$TAG" --pattern "$APK" --dir draft-download
+          cmp "$APK" "draft-download/$APK"
           {
-            echo "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-            echo "APK bytes: $(stat -c %s "downloaded/$APK")"
-            sha256sum "downloaded/$APK"
+            echo "Verified draft only: $TAG"
+            echo "Target: $GITHUB_SHA"
+            echo "APK bytes: $(stat -c %s "$APK")"
+            sha256sum "$APK"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Update and verify the public static release feed
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
-          python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
-          python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)"
-      - name: Verify public beta updater from 1.1.0 stable on a fresh Android 35
-        if: env.TAG == 'v1.2.0-beta.1'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          avd-name: rem001-today-beta-public-from-stable
-          force-avd-creation: true
-          script: >-
-            python3 tools/ci_verify_public_update.py
-            "$PREVIOUS_APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" beta
-
-      - name: Verify public stable channel from the previous signed stable on a fresh Android 35
-        if: env.TAG == 'v1.1.0'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          avd-name: rem001-stable-public-from-stable
-          force-avd-creation: true
-          script: >-
-            python3 tools/ci_verify_public_update.py
-            PocketHub-1.0.1.apk 1.0.1 56 "$BETA_VERSION" stable
-
 
   verify-release-signing:
     if: inputs.verify_signing && !inputs.publish_beta && github.repository == 'mishakov1c/PocketHub' && (github.ref == 'refs/heads/feature/sync-integration' || github.ref == 'refs/heads/codex/reminders-current-v2')

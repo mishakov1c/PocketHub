@@ -5,8 +5,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import java.io.File
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasTestTag
@@ -65,7 +67,8 @@ class ReminderOccurrenceUiTest {
         compose.waitForIdle()
         val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         try {
-            val directory = requireNotNull(context.getExternalFilesDir("screenshots"))
+            val folder = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+            val directory = requireNotNull(context.getExternalFilesDir(folder))
             File(directory, "$name.png").outputStream().use {
                 check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
@@ -362,14 +365,13 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithText("Назад").performClick()
         tap("occurrence-move")
         compose.onNodeWithTag("date-tomorrow").performClick()
-        compose.onNodeWithText("Готово").performClick()
-        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
         awaitTag("move-confirm")
         compose.onNodeWithTag("move-confirm").performClick()
         val target = ReminderDates.formatStorage(day.plusDays(1).atStartOfDay())
         compose.waitUntil(5_000) {
             !ReminderRepository.mutationLock.isLocked &&
-                compose.onAllNodes(hasText("Время")).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodes(hasTestTag("move-save")).fetchSemanticsNodes().isEmpty() &&
                 runBlocking { database.occurrenceDao().getById(ReminderOccurrenceIdentity.id(id, second))?.effectiveLocal == target }
         }
         val stored = runBlocking { database.occurrenceDao().getForSeries(id) }
@@ -426,6 +428,104 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun singleMoveFormValidatesTimeAndCancelsWithoutEditing() {
+        val compact = InstrumentationRegistry.getArguments().getString("moveCompact") == "true"
+        val suffix = if (compact) "-320" else ""
+        val id = "ui-occ-move"
+        val due = LocalDate.now().atStartOfDay()
+        val stamp = ReminderDates.formatStorage(due)
+        seed(ReminderEntity(id, "Позвонить в мастерскую", stamp, "daily", true, null, null,
+            lastHandledLocal = stamp))
+        val original = runBlocking { database.reminderDao().getById(id) }
+        val occurrenceId = ReminderOccurrenceIdentity.id(id, due)
+        fun pending() = runBlocking { database.syncDao().pending(1000).filter { it.recordId == occurrenceId } }
+        val before = pending()
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        tap("home-tab-0")
+        tap("home-actions-$id-$due")
+        awaitTag("occurrence-move")
+        compose.onNodeWithTag("occurrence-move-day").assertDoesNotExist()
+        compose.onNodeWithText("Перенести…").performScrollTo().assertIsDisplayed()
+        capture("move-menu$suffix")
+        tap("occurrence-move")
+        awaitTag("move-save")
+        compose.onNodeWithTag("date-today").assertIsSelected()
+        compose.onNodeWithTag("date-calendar").assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-0").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected()
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        compose.onNodeWithTag("move-error").assertExists()
+        capture("move-dialog$suffix")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            tap("date-calendar")
+            compose.waitForIdle()
+            val other = due.toLocalDate().plusDays(8)
+            activity.onActivity {
+                fun findPicker(view: android.view.View): android.widget.DatePicker? {
+                    if (view is android.widget.DatePicker) return view
+                    if (view is android.view.ViewGroup) {
+                        for (index in 0 until view.childCount) findPicker(view.getChildAt(index))?.let { return it }
+                    }
+                    return null
+                }
+                val picker = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .mapNotNull { findPicker(it) }.single()
+                picker.updateDate(other.year, other.monthValue - 1, other.dayOfMonth)
+                requireNotNull(picker.rootView.findViewById<android.view.View>(android.R.id.button1)).performClick()
+            }
+            val dateFormat = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.forLanguageTag("ru-RU"))
+            compose.onNodeWithTag("picked-date").assertTextEquals(other.format(dateFormat))
+            compose.onNodeWithTag("move-save").assertIsEnabled()
+            tap("date-today")
+            compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        }
+        tap("time-manual-toggle")
+        capture("move-manual$suffix")
+        val hour = compose.onNodeWithTag("manual-hour")
+        hour.performTextClearance()
+        hour.performTextInput("24")
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        hour.performTextClearance()
+        hour.performTextInput("15")
+        val minute = compose.onNodeWithTag("manual-minute")
+        minute.performTextClearance()
+        minute.performTextInput("60")
+        compose.onNodeWithTag("move-save").assertIsNotEnabled()
+        minute.performTextClearance()
+        minute.performTextInput("20")
+        // Numeric fields use ImeAction.Default. Return via the real form control.
+        compose.onNodeWithTag("time-manual-toggle").assertIsEnabled().performClick()
+        compose.onNodeWithTag("hour-wheel-item-15").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-20").assertIsSelected()
+        tap("date-tomorrow")
+        compose.onNodeWithTag("date-tomorrow").assertIsSelected()
+        compose.onNodeWithTag("move-save").assertIsEnabled()
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val ime = android.view.WindowInsets.Type.ime()
+            activity.onActivity {
+                android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .filter { root -> root.hasWindowFocus() }
+                    .forEach { root -> root.windowInsetsController?.hide(ime) }
+            }
+            compose.waitUntil(10_000) {
+                var hidden = false
+                activity.onActivity {
+                    hidden = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                        .none { root -> root.rootWindowInsets?.isVisible(ime) == true }
+                }
+                hidden
+            }
+        }
+        compose.onNodeWithTag("move-save").assertIsDisplayed()
+        capture("move-ready$suffix")
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithTag("move-save").assertDoesNotExist()
+        assertEquals(original, runBlocking { database.reminderDao().getById(id) })
+        assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
+        assertEquals(before, pending())
+    }
+
+    @Test
     fun moveActionFromTodayKeepsTheSeriesSchedule() {
         val due = LocalDate.now().atTime(12, 0)
         seed(
@@ -442,8 +542,7 @@ class ReminderOccurrenceUiTest {
         }
         compose.onNodeWithTag("occurrence-move").performClick()
         compose.onNodeWithTag("date-tomorrow").performClick()
-        compose.onNodeWithText("Готово").performClick()
-        compose.onNodeWithText("Готово").performClick()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
         awaitTag("move-confirm")
         compose.onNodeWithTag("move-confirm").performClick()
 

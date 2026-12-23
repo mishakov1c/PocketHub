@@ -300,6 +300,51 @@ class ReminderOccurrenceRepositoryTest {
         assertEquals(LocalDateTime.parse(item.dueLocal), item.nextScheduledUnseen(plan.now, current))
     }
 
+    @Test fun singleMovePreservesOverdueAndUpcomingIdentitiesAcrossDates() = runBlocking {
+        for (hour in listOf(9, 11)) for (days in listOf(0L, 1L, 8L)) {
+            val original = LocalDateTime.of(2026, 12, 11, hour, 0)
+            val stamp = ReminderDates.formatStorage(original)
+            val item = series("move-$hour-$days", stamp)
+            seed(item)
+            val slots = listOf(stamp)
+            val plan = requireNotNull(repository.plan(OccurrenceTarget(item.id, slots, stamp, item.title)))
+            val target = original.plusDays(days).withHour(14).withMinute(30)
+            assertNull(moveTimeProblem(target, original, plan.now))
+            assertEquals(days > 0, plan.warnings(target).isNotEmpty())
+            if (days > 0) {
+                assertFalse(repository.move(item.id, slots, stamp, target, plan).applied)
+                assertNull(row(item, stamp))
+            }
+            assertTrue(repository.move(item.id, slots, stamp, target, plan, confirmed = days > 0).applied)
+            assertTrue(repository.move(item.id, slots, stamp, target, plan, confirmed = true).stale)
+            val rows = repository.pending(item.id)
+            val moved = rows.single()
+            assertEquals(ReminderOccurrenceIdentity.id(item.id, original), moved.id)
+            assertEquals(stamp, moved.originalSlot)
+            assertEquals(ReminderDates.formatStorage(target), moved.effectiveLocal)
+            assertEquals(item, database.reminderDao().getById(item.id))
+            assertEquals(1, database.syncDao().pending(20).count { it.recordId == moved.id })
+            val onTarget = item.openForDay(plan.now, rows, target.toLocalDate(), false)
+            assertEquals(1, onTarget.count { it.effectiveLocal == target })
+            assertEquals(1, item.openForDay(plan.now, rows, original.toLocalDate().plusDays(1), false)
+                .count { it.effectiveLocal == original.plusDays(1) })
+        }
+    }
+
+    @Test fun moveNeverShiftsInvalidLocalTimeOrAcceptsAnElapsedInstant() {
+        val berlin = ZoneId.of("Europe/Berlin")
+        val spring = Instant.parse("2026-03-29T00:00:00Z").atZone(berlin)
+        val old = spring.toLocalDateTime().minusHours(1)
+        assertNotNull(moveTimeProblem(old, old, spring))
+        assertNotNull(moveTimeProblem(spring.toLocalDateTime(), old, spring))
+        assertNotNull(moveTimeProblem(LocalDateTime.parse("2026-03-29T02:30"), old, spring))
+        val future = LocalDateTime.parse("2026-03-29T03:00")
+        assertNotNull(moveTimeProblem(future, future, spring))
+        assertNull(moveTimeProblem(future, old, spring))
+        val autumn = Instant.parse("2026-10-25T01:15:00Z").atZone(berlin)
+        assertNotNull(moveTimeProblem(LocalDateTime.parse("2026-10-25T02:30"), old, autumn))
+    }
+
     @Test fun completeClosesOnlyOneSlotAndRejectsLateActions() = runBlocking {
         val item = series(repeat = "hourly", hourInterval = 2, lastHandled = "2026-12-11T09:00:00").copy(favorite = true)
         seed(item)

@@ -299,13 +299,8 @@ class ReminderOccurrenceRepository private constructor(
         val targets = resolveTargets(series, slots, expectedEffective)
             ?: return@withLock OccurrenceActionResult.stale()
         val now = now()
-        if (!targetLocal.isAfter(now.toLocalDateTime())) {
-            return@withLock OccurrenceActionResult.rejected("Выберите время позже текущего.")
-        }
-        if (now.zone.rules.getValidOffsets(targetLocal).isEmpty()) {
-            return@withLock OccurrenceActionResult.rejected("Такого местного времени нет. Выберите другое время.")
-        }
         val selected = targets.first().let { it.row?.effectiveDateTime() ?: it.slot }
+        moveTimeProblem(targetLocal, selected, now)?.let { return@withLock OccurrenceActionResult.rejected(it) }
         val plan = OccurrencePlan(OccurrenceTarget(seriesId, slots, expectedEffective, series.title),
             series, occurrences.getForSeries(series.id), now, selected, targets.mapTo(hashSetOf()) { it.slot })
         val warnings = plan.warnings(targetLocal)
