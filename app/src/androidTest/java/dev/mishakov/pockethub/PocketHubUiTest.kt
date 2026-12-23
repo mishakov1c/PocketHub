@@ -1500,6 +1500,43 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun editorQuickTimesStayOnThisDeviceAndCanBeClearedAndRestored() {
+        val prefs = context.getSharedPreferences("reminder_editor", Context.MODE_PRIVATE)
+        val before = prefs.getString("times", null)
+        prefs.edit().remove("times").commit()
+        try {
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            compose.onNodeWithText("Напоминания").performClick()
+            compose.onNodeWithContentDescription("Добавить напоминание").performClick()
+            compose.onNodeWithText("Завтра 09:00").performScrollTo().performClick()
+            compose.onNode(hasTestTag("setting-Время") and hasText("09:00")).assertExists()
+            fun settings() = compose.onNodeWithContentDescription("Настроить быстрый выбор времени").performClick()
+            settings()
+            compose.onNodeWithContentDescription("Ниже +15 мин").performScrollTo().performClick()
+            compose.onNodeWithText("Применить").performClick()
+            activity.recreate()
+            val first = compose.onNodeWithText("+30 мин").performScrollTo().fetchSemanticsNode().boundsInRoot
+            val second = compose.onNodeWithText("+15 мин").fetchSemanticsNode().boundsInRoot
+            assertTrue(first.left < second.left || first.top < second.top)
+            settings()
+            for (label in listOf("+15 мин", "+30 мин", "+1 час", "09:00", "12:00", "18:00", "Завтра 09:00")) {
+                compose.onNodeWithContentDescription("Удалить $label").performScrollTo().performClick()
+            }
+            compose.onNodeWithText("Применить").performClick()
+            activity.recreate()
+            compose.onNodeWithText("Быстрый выбор времени").assertDoesNotExist()
+            compose.onNodeWithText("+15 мин").assertDoesNotExist()
+            settings()
+            compose.onNodeWithText("Восстановить стандартные").performClick()
+            compose.onNodeWithText("Применить").performClick()
+            compose.onNodeWithText("+15 мин").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Завтра 09:00").performScrollTo().assertIsDisplayed()
+        } finally {
+            prefs.edit().putString("times", before).commit()
+        }
+    }
+
+    @Test
     fun reminderEditorCreatesEditsAndProtectsUnsavedChanges() {
         val displayTitle = "Выпить лекарство"
         val title = "$displayTitle · UI"

@@ -59,6 +59,8 @@ class ReminderEditorModelTest {
         val item = edited.item("id", initial)
         assertNull(edited.problem(item, initial, false, false, now))
         assertEquals(initial.title, item.title)
+        val padded = once.copy(title = " " + "я".repeat(200) + " ")
+        assertNull(padded.problem(padded.item("id", null), null, false, false, now))
         val blank = once.copy(title = "  ")
         assertEquals(EditorField.TITLE, blank.problem(blank.item("id", null), null, false, false, now)?.field)
     }
@@ -124,5 +126,8 @@ class ReminderEditorModelTest {
         val series = disabled.copy(rule = RepeatRule.DAILY)
         assertEquals(EditorField.DEADLINE, series.problem(series.item("id", initial), initial, false, false, now)?.field)
         assertEquals(ReminderDates.formatStorage(disabled.due), initial.dueLocal)
+        val legacy = renamed.copy(due = disabled.due.withSecond(42))
+        val withSeconds = initial.copy(dueLocal = "2026-12-20T17:00:42")
+        assertTrue(legacy.item("id", withSeconds).hasSameSchedule(withSeconds))
     }
 }

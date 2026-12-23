@@ -54,14 +54,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.RepeatRule
-import dev.mishakov.pockethub.ui.theme.HubActionButton
+import androidx.compose.material3.Button
 import dev.mishakov.pockethub.ui.theme.HubCard
 import dev.mishakov.pockethub.ui.theme.HubDivider
 import dev.mishakov.pockethub.ui.theme.HubHeader
@@ -115,6 +114,8 @@ internal fun ReminderEditorScreen(
 
     var title by rememberSaveable(initial?.id) { mutableStateOf(initialTitle) }
     var dueLocal by rememberSaveable(initial?.id) { mutableStateOf(initialDue) }
+    var timeChosen by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
+    var noTimeToday by rememberSaveable(initial?.id) { mutableStateOf(initial == null && proposed == null) }
     var repeatKey by rememberSaveable(initial?.id) { mutableStateOf(initialRepeat) }
     var hourlyText by rememberSaveable(initial?.id) { mutableStateOf(initialHours) }
     var active by rememberSaveable(initial?.id) { mutableStateOf(restart || initialActive) }
@@ -170,10 +171,10 @@ internal fun ReminderEditorScreen(
     val needsDeadline = draft.deadlineProblem(item, initial, completed, restart, now) == NEW_DEADLINE_REQUIRED
     val deadlineError = when {
         needsDeadline -> NEW_DEADLINE_REQUIRED
-        initial == null && proposed == null && dueLocal == initialDue -> "Сегодня не осталось времени. Выберите другую дату"
+        noTimeToday -> "Сегодня не осталось времени. Выберите другую дату"
         else -> problem?.takeIf { it.field == EditorField.DEADLINE && attempted }?.message
     }
-    val showProblem = attempted || title.length > 200 || problem?.field == EditorField.DAYS || problem?.field == EditorField.QUIET
+    val showProblem = attempted || item.title.length > 200 || problem?.field == EditorField.DAYS || problem?.field == EditorField.QUIET
     val focusTargets = remember { EditorField.entries.associateWith { FocusRequester() } }
     val scrollTargets = remember { EditorField.entries.associateWith { BringIntoViewRequester() } }
     fun Modifier.target(field: EditorField) = focusRequester(focusTargets.getValue(field))
@@ -270,7 +271,9 @@ internal fun ReminderEditorScreen(
                     now = LocalDateTime.now()
                     val resolved = choice.resolve(due, now)
                     if (resolved == null) error = "Слишком большой интервал" else {
-                        dueLocal = ReminderDates.formatStorage(resolved)
+                        timeChosen = true
+                    noTimeToday = false
+                    dueLocal = ReminderDates.formatStorage(resolved)
                         error = null
                     }
                 }
@@ -402,13 +405,12 @@ internal fun ReminderEditorScreen(
             }
             HubDivider()
             error?.let { EditorError(it) }
-            HubActionButton(
-                label = if (saving) "Сохранение…" else "Сохранить",
+            Button(
                 onClick = ::save,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page, vertical = 12.dp).heightIn(min = 52.dp),
                 enabled = !saving && !needsDeadline,
                 shape = RoundedCornerShape(28.dp)
-            )
+            ) { Text(if (saving) "Сохранение…" else "Сохранить", style = MaterialTheme.typography.titleMedium) }
         }
     }
 
@@ -422,7 +424,15 @@ internal fun ReminderEditorScreen(
             initial = due,
             onDismiss = { dateDialogOpen = false },
             onConfirm = { picked ->
-                dueLocal = ReminderDates.formatStorage(picked)
+                // Only a still-untouched default can be adjusted when +30 crosses
+                // midnight. A manually selected clock always survives date changes.
+                val selected = picked.toLocalDate()
+                now = LocalDateTime.now()
+                val lateToday = !timeChosen && selected == now.toLocalDate() &&
+                    now.plusMinutes(30).toLocalDate() != selected
+                val suggestion = if (lateToday) creationTime(now, selected) else picked
+                noTimeToday = suggestion == null
+                dueLocal = ReminderDates.formatStorage(suggestion ?: picked)
                 error = null
                 dateDialogOpen = false
             }
@@ -435,6 +445,8 @@ internal fun ReminderEditorScreen(
             initialMinute = due.minute,
             onDismiss = { timeDialogOpen = false },
             onConfirm = { hour, minute ->
+                timeChosen = true
+                noTimeToday = false
                 dueLocal = ReminderDates.formatStorage(due.withHour(hour).withMinute(minute))
                 error = null
                 timeDialogOpen = false

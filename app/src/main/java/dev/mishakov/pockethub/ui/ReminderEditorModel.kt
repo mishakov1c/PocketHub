@@ -108,19 +108,21 @@ internal data class EditorDraft(
     val quietEnd: Int?
 ) {
     fun item(id: String, initial: ReminderEntity?): ReminderEntity {
-        val sameDate = initial != null && initial.repeat == rule.key &&
-            ReminderDates.parseStorage(initial.dueLocal)?.toLocalDate() == due.toLocalDate()
+        val original = initial?.dueLocal?.let(ReminderDates::parseStorage)
+        val sameDate = initial != null && initial.repeat == rule.key && original?.toLocalDate() == due.toLocalDate()
+        // A metadata-only edit must never normalize a legacy cursor or reset delivery.
+        val stored = if (initial != null && sameDate && original == due) initial.dueLocal else ReminderDates.formatStorage(due)
         return ReminderEntity(
             id = id,
             title = if (title == initial?.title) title else title.trim(),
-            dueLocal = ReminderDates.formatStorage(due),
+            dueLocal = stored,
             repeat = rule.key,
             active = active,
             repeatDay = if (sameDate) initial?.repeatDay else ReminderDates.repeatDay(rule, due),
             repeatMonth = if (sameDate) initial?.repeatMonth else ReminderDates.repeatMonth(rule, due),
             hourInterval = when {
                 rule == RepeatRule.HOURLY -> hours
-                sameDate && initial != null && initial.dueLocal == ReminderDates.formatStorage(due) -> initial.hourInterval
+                sameDate && initial != null && initial.dueLocal == stored -> initial.hourInterval
                 else -> null
             },
             repeatWeekdays = weekdays.takeIf { rule == RepeatRule.CUSTOM_WEEKDAYS },
@@ -143,7 +145,7 @@ internal data class EditorDraft(
 
     fun problem(item: ReminderEntity, initial: ReminderEntity?, completed: Boolean, restart: Boolean, now: LocalDateTime): EditorProblem? {
         if (title.isBlank()) return EditorProblem(EditorField.TITLE, "Введите название")
-        if (title.length > 200 && title != initial?.title) {
+        if (item.title.length > 200 && title != initial?.title) {
             return EditorProblem(EditorField.TITLE, "Название должно содержать не более 200 символов")
         }
         deadlineProblem(item, initial, completed, restart, now)?.let { return EditorProblem(EditorField.DEADLINE, it) }
@@ -170,10 +172,11 @@ internal fun ReminderEntity.nextPlan(now: LocalDateTime, zone: ZoneId = ZoneId.s
 internal fun ReminderEntity.calendarDescription(due: LocalDateTime, next: LocalDateTime?): String? {
     val day = repeatDay ?: due.dayOfMonth
     val actual = next ?: due
+    val month = DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru"))
     val base = when (repeat) {
         "monthly" -> "Ежемесячно $day-го числа"
-        "yearly" -> "Ежегодно $day " + due.format(DateTimeFormatter.ofPattern("MMMM", Locale.forLanguageTag("ru")))
+        "yearly" -> "Ежегодно $day " + due.format(month).substringAfter(' ')
         else -> return null
     }
-    return if (day == actual.dayOfMonth) base else "$base · в этом месяце — ${actual.dayOfMonth}-го"
+    return if (day == actual.dayOfMonth) base else "$base · ${actual.format(month)}"
 }

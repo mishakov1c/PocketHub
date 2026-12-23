@@ -243,6 +243,27 @@ class ReminderOccurrenceRepositoryTest {
         assertNull(current.localAudit)
     }
 
+    @Test fun disabledOverdueRequiresFutureTimeAndStaleEditorCannotUndoChanges() = runBlocking {
+        val old = series(repeat = "once", due = "2000-01-01T10:00:00", active = false)
+        reminders.save(old)
+        val pending = database.syncDao().pending(20)
+        assertTrue(runCatching { reminders.setActive(old.id, true, checkDeadline = true) }
+            .exceptionOrNull() is ReminderChangeBlocked)
+        assertTrue(runCatching { reminders.saveEdit(old.copy(active = true), true, old) }
+            .exceptionOrNull() is ReminderChangeBlocked)
+        assertEquals(old, database.reminderDao().getById(old.id))
+        assertEquals(pending, database.syncDao().pending(20))
+        val renamed = old.copy(title = "Другое название")
+        reminders.saveEdit(renamed, false, old)
+        val rearmed = renamed.copy(active = true, explicitlyActive = true, dueLocal = "2099-12-24T10:30:00")
+        assertTrue(runCatching { reminders.saveEdit(rearmed, true, old) }.exceptionOrNull() is ReminderChangeBlocked)
+        reminders.saveEdit(rearmed, true, renamed)
+        assertEquals(listOf(rearmed), database.reminderDao().getAllForBackup())
+        reminders.deleteConfirmed(rearmed)
+        assertTrue(runCatching { reminders.saveEdit(renamed, false, rearmed) }.exceptionOrNull() is ReminderChangeBlocked)
+        assertNull(database.reminderDao().getById(old.id))
+    }
+
     @Test fun closedOnceRequiresNewDeadlineAndRejectsLateActionsForOriginalId() = runBlocking {
         val one = series(repeat = "once").copy(favorite = true)
         reminders.save(one)
