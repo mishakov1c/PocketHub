@@ -1,0 +1,69 @@
+name: Today beta additional stable-branch regression gates
+on:
+  push:
+    branches: [verify/rem001-today-beta1-extra-regression]
+    paths: [.github/workflows/verify-rem001-today-beta1-extra.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-stable-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 1b5d21089bfa46c532392723b622a13065a70789
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+          cache-read-only: true
+      - name: Run release-source JVM suite and check all prior stable-branch return fixtures
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1b5d21089bfa46c532392723b622a13065a70789"
+          bash tools/ci_prepare_robolectric_sdks.sh
+          gradle :app:testDebugUnitTest --no-daemon
+          test "$(wc -l < build/workout-alias-interop/android-return.jsonl)" -eq 10
+          test "$(wc -l < build/workout-interop/set-removal-roundtrip.jsonl)" -eq 6
+          test "$(wc -l < build/workout-weights-interop/android-return.jsonl)" -eq 7
+          sha256sum build/workout-alias-interop/android-return.jsonl build/workout-interop/set-removal-roundtrip.jsonl build/workout-weights-interop/android-return.jsonl
+          echo "PASS: alias 10, removal 6, weights 7"
+      - name: Wait for exact release UI CI and its screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api 'repos/mishakov1c/PocketHub/actions/runs/51333605480' --jq .head_sha)" = 1b5d21089bfa46c532392723b622a13065a70789
+          for try in $(seq 1 90); do
+            result=$(gh api 'repos/mishakov1c/PocketHub/actions/jobs/158586781809' --jq '.conclusion // ""')
+            if [ "$result" = success ]; then exit 0; fi
+            if [ -n "$result" ]; then echo "Release debug-build: $result"; exit 1; fi
+            sleep 20
+          done
+          exit 1
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51333605480
+          name: PocketHub-ui-screenshots
+          path: screenshots
+      - name: Require nine personal-list and twelve shared-list screenshots as in stable CI
+        run: |
+          set -euo pipefail
+          for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do
+            test -n "$(find screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1
+          done
+          for theme in dark light; do
+            for state in unbound unread row folder preferences privacy; do
+              test -n "$(find screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1
+            done
+          done
+          echo "PASS: all 21 previous stable list screenshots"
