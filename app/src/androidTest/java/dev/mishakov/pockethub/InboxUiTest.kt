@@ -196,12 +196,24 @@ class InboxUiTest {
         assertTrue("fixture must require scrolling", initiallyLast in 1 until rows.lastIndex)
         val grip = compose.onNodeWithTag("inbox-grip-${rows.first().id}")
         val start = grip.fetchSemanticsNode().boundsInRoot.center - viewport.topLeft
+        val moving = hasTestTag(firstTag).and(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Перемещение"))
+        // Cancellation after an actual valid target must not change rank.
+        val cancelTarget = compose.onNodeWithTag("inbox-grip-${rows[1].id}")
+            .fetchSemanticsNode().boundsInRoot.center - viewport.topLeft
         list.performTouchInput { down(start) }
+        compose.waitUntil(5000) { compose.onAllNodes(moving).fetchSemanticsNodes().isNotEmpty() }
+        list.performTouchInput { advanceEventTime(700); moveTo(cancelTarget, delayMillis = 200) }
         compose.waitUntil(5000) {
-            compose.onAllNodes(hasTestTag(firstTag).and(
-                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Перемещение")
+            compose.onAllNodes(hasTestTag("inbox-row-${rows[1].id}").and(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Место перемещения")
             )).fetchSemanticsNodes().isNotEmpty()
         }
+        list.performTouchInput { cancel() }
+        compose.waitUntil(5000) { compose.onAllNodes(moving).fetchSemanticsNodes().isEmpty() }
+        assertEquals(rows.map { it.inboxRank }, longTitles.map { row(it).inboxRank })
+        list.performTouchInput { down(start) }
+        compose.waitUntil(5000) { compose.onAllNodes(moving).fetchSemanticsNodes().isNotEmpty() }
         list.performTouchInput {
             advanceEventTime(700)
             moveTo(Offset(start.x, viewport.height - 6f), delayMillis = 250)

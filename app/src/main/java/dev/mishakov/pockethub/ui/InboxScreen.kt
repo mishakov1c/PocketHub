@@ -116,7 +116,9 @@ internal fun Modifier.inboxReorderGesture(
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == long.id } ?: break
-                    if (event.changes.any { it.id != long.id && it.pressed }) break
+                    // Compose dispatches system cancellation as consumed
+                    // pointer changes. A cancelled gesture never commits rank.
+                    if (change.isConsumed || event.changes.any { it.id != long.id && it.pressed }) break
                     y = change.position.y - list.layoutInfo.beforeContentPadding
                     track()
                     change.consume()
