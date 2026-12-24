@@ -110,6 +110,78 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun emptyOverdueSectionDisappearsAndReturnsInTodayAndBothWeekSurfaces() {
+        val today = LocalDate.now()
+        val now = java.time.LocalDateTime.now()
+        // Keep an upcoming item visible in Today except in the final minutes of the day.
+        // The fixed-clock native renderer independently covers that branch deterministically.
+        val upcoming = today.atTime(23, 59).takeIf { it > now.plusMinutes(2) } ?: today.plusDays(1).atTime(9, 0)
+        val overdue = today.minusDays(1).atTime(12, 0)
+        val futureId = "ui-empty-overdue-future"
+        val pastIds = (0..2).map { "ui-empty-overdue-past-$it" }
+        val ids = listOf(futureId) + pastIds
+        val upcomingToday = upcoming.toLocalDate() == today
+        fun noOverdue() {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Просроченные", substring = true)).fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithText("Просроченные", substring = true).assertDoesNotExist()
+        }
+        fun futureToday() {
+            if (upcomingToday) {
+                compose.onNodeWithText("Сегодня · 1").assertExists()
+                compose.onNodeWithText("Предстоящие 1").assertExists()
+                awaitTag("home-actions-$futureId-$upcoming")
+            } else {
+                compose.onNodeWithText("Сегодня · 0").assertExists()
+                compose.onNodeWithText("На сегодня дел нет").assertExists()
+            }
+        }
+        fun exercise(index: Int, week: Boolean) {
+            noOverdue()
+            if (!week) futureToday()
+            else if (dev.mishakov.pockethub.ui.home.weekMonday(upcoming.toLocalDate()) ==
+                dev.mishakov.pockethub.ui.home.weekMonday(today)) awaitTag("home-actions-$futureId-$upcoming")
+            if (index < 2) compose.onNodeWithTag("home-tab-0").performScrollTo()
+            else compose.onNodeWithTag("week-range").performScrollTo()
+            capture("empty-overdue-$index-before")
+            val id = pastIds[index]
+            seed(ReminderEntity(id, "Проверка просрочки", ReminderDates.formatStorage(overdue), "once", true, null, null))
+            awaitTag("home-done-$id-$overdue")
+            val header = if (week) "Просроченные · 1" else "Просроченные 1"
+            compose.onNodeWithText(header).performScrollTo().assertIsDisplayed()
+            capture("empty-overdue-$index-open")
+            tap("home-done-$id-$overdue")
+            noOverdue()
+            compose.onNodeWithTag("home-done-$id-$overdue").assertDoesNotExist()
+            if (!week) futureToday()
+            else if (dev.mishakov.pockethub.ui.home.weekMonday(upcoming.toLocalDate()) ==
+                dev.mishakov.pockethub.ui.home.weekMonday(today)) awaitTag("home-actions-$futureId-$upcoming")
+            if (index < 2) compose.onNodeWithTag("home-tab-0").performScrollTo()
+            else compose.onNodeWithTag("week-range").performScrollTo()
+            capture("empty-overdue-$index-after")
+        }
+        try {
+            runBlocking { ids.forEach { reminders.delete(it) } }
+            seed(ReminderEntity(futureId, "Предстоящее дело", ReminderDates.formatStorage(upcoming), "once", true, null, null))
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            tap("home-tab-0")
+            exercise(0, false)
+            tap("home-tab-1")
+            exercise(1, true)
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            awaitTag("reminder-mode-1")
+            compose.onNodeWithTag("reminder-mode-1").assertIsDisplayed().performClick()
+            exercise(2, true)
+            assertTrue(runBlocking { database.reminderDao().getById(futureId)!!.active })
+            assertTrue(runBlocking { database.occurrenceDao().getForSeries(futureId).isEmpty() })
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking { ids.forEach { reminders.delete(it) } }
+        }
+    }
+
+    @Test
     fun todayShowsCarriedAndUpcomingTasksAndOneAddButton() {
         val today = LocalDate.now()
         val labels = listOf("Позвонить в сервис", "Книга 10 мин", "Зарядка", "Чай", "Купить молоко", "Книга 10 мин")

@@ -283,10 +283,12 @@ internal fun ReminderAgenda(
             modifier = Modifier.padding(vertical = 8.dp))
         if (today.isNotEmpty()) {
             val overdue = today.filter { it.isDue(now) }
-            Text("Просроченные ${overdue.size}", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
-            // Keep Today labels unchanged (past days show the date, today's time alone).
-            overdue.forEach { renderSlots(listOf(it), it.time.toLocalDate() != now.toLocalDate()) }
+            if (overdue.isNotEmpty()) {
+                Text("Просроченные ${overdue.size}", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
+                // Keep Today labels unchanged (past days show the date, today's time alone).
+                overdue.forEach { renderSlots(listOf(it), it.time.toLocalDate() != now.toLocalDate()) }
+            }
             val upcoming = today.filterNot { it.isDue(now) }
             Text("Предстоящие ${upcoming.size}", style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(vertical = 6.dp))
