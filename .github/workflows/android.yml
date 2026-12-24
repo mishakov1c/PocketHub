@@ -94,7 +94,7 @@ jobs:
       - name: Run unit tests and build debug APK
         run: |
           mkdir -p build/reminder-render-screenshots
-          POCKETHUB_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          POCKETHUB_WEEK_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Verify exact REM-001 fixture screenshots
         if: github.ref_name == 'feature/rem001-week-ed'
@@ -104,7 +104,7 @@ jobs:
           done; done
 
       - name: Upload native reminder render screenshots
-        if: github.ref_name == 'feature/rem001-week-ed'
+        if: always() && github.ref_name == 'feature/rem001-week-ed'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketHub-rem001-week-render-screenshots
@@ -263,7 +263,7 @@ jobs:
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
             cat build/compact-move.txt
             grep -F 'OK (1 test)' build/compact-move.txt
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then set -e; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect, DESTINATION; DESTINATION.mkdir(parents=True, exist_ok=True); [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; fi
             adb shell cmd uimode night yes
             for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt

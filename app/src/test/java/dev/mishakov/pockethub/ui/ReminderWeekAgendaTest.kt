@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.ui
 
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.moveTimeProblem
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.ui.home.homeAgenda
@@ -154,5 +155,7 @@ class ReminderWeekAgendaTest {
         assertEquals(d(23, 23, 59), moveInitialTime(d(22, 17), late))
         val end = now.withHour(23).withMinute(59).withSecond(30)
         assertEquals(d(23, 23, 59), moveInitialTime(d(22, 17), end))
+        assertTrue(moveTimeProblem(d(23, 23, 59), d(22, 17), end)!!.contains("Выберите другую дату"))
+        assertNull(moveTimeProblem(d(24, 9), d(22, 17), end))
     }
 }

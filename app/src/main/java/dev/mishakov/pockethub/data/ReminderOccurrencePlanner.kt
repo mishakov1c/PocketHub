@@ -16,6 +16,8 @@ import java.util.TreeMap
 internal fun moveTimeProblem(
     candidate: LocalDateTime, original: LocalDateTime, now: ZonedDateTime
 ): String? = when {
+    candidate.toLocalDate() == now.toLocalDate() && now.toLocalTime() >= java.time.LocalTime.of(23, 59) ->
+        "На сегодня больше нет допустимого времени. Выберите другую дату."
     now.zone.rules.getValidOffsets(candidate).isEmpty() -> "Такого местного времени нет. Выберите другое время."
     candidate <= now.toLocalDateTime() || !candidate.atZone(now.zone).isAfter(now) ->
         "Выберите время позже текущего."
