@@ -12,8 +12,8 @@ android {
         applicationId = "dev.mishakov.pockethub.release"
         minSdk = 26
         targetSdk = 36
-        versionCode = 63
-        versionName = "1.3.0-beta.2"
+        versionCode = 64
+        versionName = "1.4.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

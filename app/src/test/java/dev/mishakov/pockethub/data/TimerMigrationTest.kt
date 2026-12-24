@@ -45,7 +45,7 @@ class TimerMigrationTest {
             .addMigrations(
                 ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
                 ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6,
-                ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11
+                ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11, ReminderDatabase.MIGRATION_11_12
             )
             .build()
         try {

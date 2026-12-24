@@ -16,6 +16,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +50,13 @@ private val editorBaseSaver = androidx.compose.runtime.saveable.listSaver<Remind
     save = { row ->
         listOf(row.id, row.title, row.dueLocal, row.repeat,
             row.active, row.repeatDay, row.repeatMonth, row.hourInterval, row.lastHandledLocal,
-            row.explicitlyActive, row.repeatWeekdays, row.quietStartHour, row.quietEndHour)
+            row.explicitlyActive, row.repeatWeekdays, row.quietStartHour, row.quietEndHour, row.favorite, row.syncLocalOnly, row.kind, row.inboxRank, row.scheduleEpoch)
     },
     restore = { values ->
-        ReminderEntity(values[0] as String, values[1] as String, values[2] as String, values[3] as String,
+        ReminderEntity(values[0] as String, values[1] as String, values[2] as String?, values[3] as String,
             values[4] as Boolean, values[5] as Int?, values[6] as Int?, values[7] as Int?,
-            values[8] as String?, values[9] as Boolean, values[10] as Int?, values[11] as Int?, values[12] as Int?)
+            values[8] as String?, values[9] as Boolean, values[10] as Int?, values[11] as Int?, values[12] as Int?,
+            values[13] as Boolean, values[14] as Boolean, values[15] as String, values[16] as Long?, values[17] as String?)
     }
 )
 
@@ -86,6 +88,7 @@ internal class ReminderSeriesActions(
     creationDayState: MutableState<String?>
 ) {
     val snackbar = SnackbarHostState()
+    val inboxAllowed = repository.inboxAllowed
     var editorOpen by editorOpenState
         private set
     private var editingId by editingIdState
@@ -101,6 +104,23 @@ internal class ReminderSeriesActions(
     }
 
     private var deletePlan: OccurrencePlan? = null
+    private var returning by mutableStateOf<ReminderEntity?>(null)
+    fun confirmReturnToInbox(item: ReminderEntity) { returning = item }
+    fun inboxChange(id: String? = null, change: suspend () -> Unit) {
+        scope.launch {
+            try { warnIfNotScheduled(changeAndReschedule(id, change)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (blocked: ReminderChangeBlocked) { snackbar.showSnackbar(blocked.reason) }
+            catch (_: Exception) { snackbar.showSnackbar("Не удалось сохранить дело.") }
+        }
+    }
+    @Composable fun ReturnToInboxDialog() {
+        val item = returning ?: return
+        AlertDialog(onDismissRequest = { returning = null }, title = { Text("Переместить в Inbox?") },
+            text = { Text("Срок и уведомление будут отменены.") },
+            confirmButton = { TextButton(onClick = { returning = null; inboxChange(item.id) { repository.returnToInbox(item) } }) { Text("В Inbox") } },
+            dismissButton = { TextButton(onClick = { returning = null }) { Text("Отмена") } })
+    }
 
     fun changeFromHome(action: suspend () -> Unit) { scope.launch { action() } }
 
@@ -175,8 +195,9 @@ internal class ReminderSeriesActions(
         val exceptions = id?.let { bySeries[it] }.orEmpty()
         val closed = rememberSaveable(id) { expected?.hasClosedSlot(exceptions) == true }
         if (id == null || expected != null) {
+            val inboxAllowed by repository.inboxAllowed.collectAsState(initial = false)
             ReminderEditorScreen(
-                initial = expected,
+                initial = expected, inboxAllowed = inboxAllowed,
                 exceptions = exceptions,
                 completed = closed,
                 restart = restartRequested,
@@ -211,11 +232,11 @@ internal class ReminderSeriesActions(
         var deleteError by remember(item.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { if (!deleteInProgress) deleting = null },
-            title = { Text(if (item.repeat == "once") "Удалить напоминание?" else "Удалить всю серию?") },
+            title = { Text(if (item.kind == "inbox") "Удалить дело?" else if (item.repeat == "once") "Удалить напоминание?" else "Удалить всю серию?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("«${item.title}»")
-                    Text(if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
+                    Text(if (item.kind == "inbox") "Дело будет удалено." else if (item.syncLocalOnly) "Напоминание будет удалено с этого устройства."
                         else if (item.repeat != "once") "Все её срабатывания на всех устройствах будут удалены."
                         else "Напоминание будет удалено со всех синхронизируемых устройств.")
                     deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }

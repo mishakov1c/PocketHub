@@ -450,6 +450,7 @@ private fun HomeReminderMenu(
 ) {
     val item = row.item
     val repeating = RepeatRule.fromKey(item.repeat) != RepeatRule.ONCE
+    val inboxAllowed by series.inboxAllowed.collectAsState(initial = false)
     val seriesActions: @Composable (OccurrencePlan?) -> Unit = { plan ->
         Text(if (repeating) "СЕРИЯ" else "НАПОМИНАНИЕ", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
@@ -460,6 +461,9 @@ private fun HomeReminderMenu(
         if (item.explicitlyActive) AgendaCommand(HubIcon.PAUSE, "home-disable",
             if (repeating) "Выключить серию" else "Выключить напоминание") {
             series.changeFromHome { onSeriesChange { series.disable(item, plan) } }
+        }
+        if (inboxAllowed && !repeating && item.explicitlyActive) AgendaCommand(HubIcon.LIST, "home-inbox", "В Inbox") {
+            onDismiss(); series.confirmReturnToInbox(item)
         }
         HorizontalDivider()
         AgendaCommand(HubIcon.DELETE, "home-delete", if (repeating) "Удалить всю серию" else "Удалить напоминание") {

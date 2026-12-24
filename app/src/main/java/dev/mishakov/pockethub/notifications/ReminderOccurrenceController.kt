@@ -64,8 +64,8 @@ class ReminderOccurrenceController(
         apply(seriesId) { repository.skip(seriesId, slots, expectedEffective, plan) }
     }
 
-    suspend fun skip(seriesId: String, slots: List<String>, expectedEffective: String?) = apply(seriesId) {
-        repository.skip(seriesId, slots, expectedEffective)
+    suspend fun skip(seriesId: String, slots: List<String>, expectedEffective: String?, expectedEpoch: String? = null) = apply(seriesId) {
+        repository.skip(seriesId, slots, expectedEffective, expectedEpoch = expectedEpoch)
     }
 
     internal suspend fun skipRemainingToday(plan: OccurrencePlan) = with(plan.target) {

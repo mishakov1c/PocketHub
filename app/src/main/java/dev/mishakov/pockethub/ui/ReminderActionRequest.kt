@@ -5,7 +5,8 @@ data class ReminderActionRequest(
     val kind: Kind,
     val seriesId: String,
     val slots: List<String>,
-    val expectedEffective: String?
+    val expectedEffective: String?,
+    val expectedEpoch: String? = null
 ) {
     enum class Kind { SNOOZE, MOVE, SKIP }
 }

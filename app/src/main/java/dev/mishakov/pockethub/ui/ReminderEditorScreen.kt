@@ -91,6 +91,7 @@ internal fun ReminderEditorScreen(
     restart: Boolean = false,
     creationDay: java.time.LocalDate? = null,
     exceptions: List<ReminderOccurrenceEntity> = emptyList(),
+    inboxAllowed: Boolean = true,
     onClose: () -> Unit,
     onSave: suspend (ReminderEntity, Boolean) -> Unit
 ) {
@@ -115,6 +116,10 @@ internal fun ReminderEditorScreen(
     val initialQuietEnd by rememberSaveable(initial?.id) { mutableStateOf(initial?.quietEndHour) }
     val id by rememberSaveable(initial?.id) { mutableStateOf(initial?.id ?: UUID.randomUUID().toString()) }
 
+    var noDeadline by rememberSaveable(initial?.id) { mutableStateOf(initial?.kind == "inbox") }
+    val draftEpoch = rememberSaveable(initial?.id) { initial?.scheduleEpoch ?: UUID.randomUUID().toString() }
+    val canChangeMode = inboxAllowed && (initial == null || initial.kind == "inbox" || initial.repeat == "once" && initial.explicitlyActive && !completed)
+    var confirmInbox by remember { mutableStateOf(false) }
     var title by rememberSaveable(initial?.id) { mutableStateOf(initialTitle) }
     var dueLocal by rememberSaveable(initial?.id) { mutableStateOf(initialDue) }
     var timeChosen by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
@@ -150,7 +155,7 @@ internal fun ReminderEditorScreen(
     val hasQuietHours = repeat == RepeatRule.HOURLY && quietEnabled
     val startHour = quietStart.takeIf { hasQuietHours }
     val endHour = quietEnd.takeIf { hasQuietHours }
-    val dirty = title != initialTitle || dueLocal != initialDue || repeatKey != initialRepeat ||
+    val dirty = noDeadline != (initial?.kind == "inbox") || title != initialTitle || dueLocal != initialDue || repeatKey != initialRepeat ||
         (repeat == RepeatRule.HOURLY && (hourlyText != initialHours || startHour != initialQuietStart || endHour != initialQuietEnd)) ||
         (repeat == RepeatRule.CUSTOM_WEEKDAYS && weekdays != initialWeekdays) || active != initialActive
 
@@ -161,7 +166,9 @@ internal fun ReminderEditorScreen(
     BackHandler { requestClose() }
 
     val draft = EditorDraft(title, due, repeat, active, hourlyText.toIntOrNull(), weekdays, startHour, endHour)
-    val item = draft.item(id, initial)
+    val item = if (noDeadline) ReminderEntity(id, title.trim(), null, "once", true, null, null,
+        kind = "inbox", inboxRank = initial?.inboxRank ?: 0, scheduleEpoch = draftEpoch)
+    else draft.item(id, initial)
     val needsFreshDeadline = initial?.requiresFreshDeadline(exceptions, now) == true
     val heading = when {
         initial == null -> "Новое напоминание"
@@ -171,8 +178,12 @@ internal fun ReminderEditorScreen(
     }
     val preview = if (initial != null && initial.hasSameSchedule(item)) initial else item
     val next = remember(preview, now, exceptions) { preview.nextPlan(now, exceptions = exceptions) }
-    val problem = draft.problem(item, initial, completed, restart, now, needsFreshDeadline)
-    val needsDeadline = draft.deadlineProblem(item, initial, completed, restart, now, needsFreshDeadline) == NEW_DEADLINE_REQUIRED
+    val problem = if (noDeadline) when {
+        title.isBlank() -> EditorProblem(EditorField.TITLE, "Введите название")
+        title.trim().length > 200 && title != initialTitle -> EditorProblem(EditorField.TITLE, "Название должно содержать не более 200 символов")
+        else -> null
+    } else draft.problem(item, initial, completed, restart, now, needsFreshDeadline)
+    val needsDeadline = !noDeadline && draft.deadlineProblem(item, initial, completed, restart, now, needsFreshDeadline) == NEW_DEADLINE_REQUIRED
     val deadlineError = when {
         needsDeadline -> NEW_DEADLINE_REQUIRED
         noTimeToday -> "Сегодня не осталось времени. Выберите другую дату"
@@ -184,15 +195,16 @@ internal fun ReminderEditorScreen(
     fun Modifier.target(field: EditorField) = focusRequester(focusTargets.getValue(field))
         .bringIntoViewRequester(scrollTargets.getValue(field))
     fun message(field: EditorField) = problem?.takeIf { showProblem && it.field == field }?.message
-    fun save() {
+    fun save(confirmed: Boolean = false) {
         if (saving) return
         attempted = true
         now = LocalDateTime.now()
-        draft.problem(item, initial, completed, restart, now, needsFreshDeadline)?.let { issue ->
+        (if (noDeadline) problem else draft.problem(item, initial, completed, restart, now, needsFreshDeadline))?.let { issue ->
             focusTargets.getValue(issue.field).requestFocus()
             scope.launch { scrollTargets.getValue(issue.field).bringIntoView() }
             return
         }
+        if (!confirmed && noDeadline && initial != null && initial.kind != "inbox") { confirmInbox = true; return }
         saving = true
         scope.launch {
             try {
@@ -212,7 +224,7 @@ internal fun ReminderEditorScreen(
     Scaffold { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             HubHeader(heading, onBack = ::requestClose, action = {
-                IconButton(onClick = { focus.clearFocus(); settings = true }, enabled = !saving) {
+                if (!noDeadline) IconButton(onClick = { focus.clearFocus(); settings = true }, enabled = !saving) {
                     OutlineIcon(HubIcon.SETTINGS, "Настроить быстрый выбор времени")
                 }
             })
@@ -255,6 +267,11 @@ internal fun ReminderEditorScreen(
                     }
                 }
 
+                if (canChangeMode || noDeadline) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(!noDeadline, { noDeadline = false; error = null }, { Text("По расписанию") }, modifier = Modifier.weight(1f), enabled = canChangeMode && !saving)
+                    androidx.compose.material3.FilterChip(noDeadline, { noDeadline = true; error = null }, { Text("Без срока · Inbox") }, modifier = Modifier.weight(1f).testTag("editor-inbox"), enabled = canChangeMode && !saving)
+                }
+                if (!noDeadline) {
                 HubCard(Modifier.fillMaxWidth(), bordered = deadlineError != null, borderColor = colors.error) {
                     Column {
                         val date = weekdayLabels[due.dayOfWeek.value - 1] + ", " +
@@ -383,7 +400,7 @@ internal fun ReminderEditorScreen(
                     Text("$label: ${weekdayLabels[next.dayOfWeek.value - 1].lowercase()}, ${next.format(DateTimeFormatter.ofPattern(pattern))}",
                         color = colors.primary, style = MaterialTheme.typography.bodyMedium)
                 }
-                if (initial != null) HubCard(Modifier.fillMaxWidth()) {
+                if (initial != null && initial.kind != "inbox") HubCard(Modifier.fillMaxWidth()) {
                     Column {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
@@ -406,11 +423,12 @@ internal fun ReminderEditorScreen(
                         message(EditorField.ACTIVE)?.let { EditorError(it) }
                     }
                 }
+                }
             }
             HubDivider()
             error?.let { EditorError(it) }
             Button(
-                onClick = ::save,
+                onClick = { save() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page, vertical = 12.dp).heightIn(min = 52.dp),
                 enabled = !saving && !needsDeadline,
                 shape = RoundedCornerShape(28.dp)
@@ -418,6 +436,10 @@ internal fun ReminderEditorScreen(
         }
     }
 
+    if (confirmInbox) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmInbox = false }, title = { Text("Переместить в Inbox?") },
+        text = { Text("Срок и уведомление будут отменены.") },
+        confirmButton = { TextButton(onClick = { confirmInbox = false; save(true) }) { Text("В Inbox") } },
+        dismissButton = { TextButton(onClick = { confirmInbox = false }) { Text("Отмена") } })
     if (settings) QuickTimesSettings(choices, dismiss = { settings = false }) { updated ->
         prefs.edit().putString("times", QuickTime.encode(updated)).apply()
         choices = updated

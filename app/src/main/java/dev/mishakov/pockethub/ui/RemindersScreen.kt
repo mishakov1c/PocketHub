@@ -82,6 +82,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.requiresFreshDeadline
 import dev.mishakov.pockethub.data.ReminderRepository
+import dev.mishakov.pockethub.data.isInbox
+import dev.mishakov.pockethub.data.hasClosedSlot
+import dev.mishakov.pockethub.data.isScheduled
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
@@ -106,6 +109,8 @@ fun RemindersScreen(
 ) {
     val rows by repository.reminders.collectAsState(initial = null)
     val reminders = rows.orEmpty()
+    val inboxItems = reminders.filter { it.isInbox }.sortedWith(compareBy({ it.inboxRank }, { it.id }))
+    val inboxAllowed by repository.inboxAllowed.collectAsState(initial = false)
     val day = rememberReminderTime(permissionRevision).toLocalDate()
     val occurrenceFlow = remember(occurrenceController, day) { occurrenceController.observeCurrent(day) }
     val occurrenceRows by occurrenceFlow.collectAsState(initial = null)
@@ -129,6 +134,7 @@ fun RemindersScreen(
         }
     }
     var weekMode by rememberSaveable { mutableStateOf(prefs.getString("view", "list") == "week") }
+    var inboxMode by rememberSaveable { mutableStateOf(prefs.getString("view", "list") == "inbox") }
     val weekState = rememberSaveableStateHolder()
     var expanded by rememberSaveable { mutableStateOf(prefs.getBoolean("expanded", true)) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
@@ -138,7 +144,7 @@ fun RemindersScreen(
         prefs.getInt("index-$tab", 0), prefs.getInt("offset-$tab", 0)
     )
     fun savePosition() {
-        if (weekMode || query.isNotBlank() || listState.layoutInfo.totalItemsCount == 0) return
+        if (weekMode || inboxMode || query.isNotBlank() || listState.layoutInfo.totalItemsCount == 0) return
         prefs.edit().putInt("index-$tab", listState.firstVisibleItemIndex)
             .putInt("offset-$tab", listState.firstVisibleItemScrollOffset).apply()
     }
@@ -164,7 +170,7 @@ fun RemindersScreen(
     LaunchedEffect(openReminderId, rows) {
         val id = openReminderId ?: return@LaunchedEffect
         if (rows == null) return@LaunchedEffect
-        if (reminders.any { it.id == id }) {
+        if (reminders.any { it.id == id && it.isScheduled }) {
             series.edit(id)
         }
         onOpenReminderHandled()
@@ -200,7 +206,8 @@ fun RemindersScreen(
         series.Editor(rows, occurrencesBySeries)
         return
     }
-    val counts = remember(lines) { ReminderTab.visible.associateWith { t -> lines.count { it.matches(t) } } }
+    val counts = remember(lines, inboxItems) { ReminderTab.visible.associateWith { t -> lines.count { it.matches(t) } + if (t == ReminderTab.ALL) inboxItems.size else 0 } }
+    val filteredInbox = if (tab == ReminderTab.ALL) inboxItems.filter { it.title.contains(query.trim(), ignoreCase = true) } else emptyList()
     val entries = remember(lines, tab, query) { lines.filter { it.matches(tab, query.trim()) } }
     val grouped = tab == ReminderTab.ALL && entries.any { it.disabled }
     val visibleGroup = expanded || query.isNotBlank()
@@ -260,10 +267,13 @@ fun RemindersScreen(
                     onDiagnostics = { diagnosticsOpen = true },
                     onAdd = { series.edit() },
                     weekMode = weekMode,
+                    inboxMode = inboxMode, inboxCount = inboxItems.size,
+                    onInbox = { savePosition(); closeSearch(); inboxMode = true; weekMode = false; prefs.edit().putString("view", "inbox").apply() },
                     onMode = { selected ->
-                        if (selected != weekMode) {
+                        if (selected != weekMode || inboxMode) {
                             savePosition()
                             closeSearch()
+                            inboxMode = false
                             weekMode = selected
                             menuId = null
                             prefs.edit().putString("view", if (selected) "week" else "list").apply()
@@ -273,7 +283,9 @@ fun RemindersScreen(
             }
         }
     ) { insets ->
-        if (rows != null && occurrenceRows != null && weekMode) {
+        if (rows != null && inboxMode) {
+            InboxPage(inboxItems, repository, series, inboxAllowed, Modifier.padding(insets))
+        } else if (rows != null && occurrenceRows != null && weekMode) {
             weekState.SaveableStateProvider("week") {
                 Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 4.dp).testTag("reminder-week")) {
@@ -292,7 +304,11 @@ fun RemindersScreen(
                 }
             }
 
-            if (entries.isEmpty()) {
+            if (filteredInbox.isNotEmpty()) {
+                item { Text("Inbox ${filteredInbox.size}", Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge) }
+                inboxRows(filteredInbox, inboxItems, listState, inboxAllowed, repository, series)
+            }
+            if (entries.isEmpty() && filteredInbox.isEmpty()) {
                 item { ReminderListEmpty(tab, query.isNotBlank()) }
             }
             fun LazyListScope.rowsFor(group: List<ReminderLine>) {
@@ -359,7 +375,8 @@ fun RemindersScreen(
             ReminderListMenu(
                 disabled = target.disabled, onDismiss = { menuId = null },
                 onEdit = { edit(target) }, onToggle = { toggle(target) },
-                onDelete = { series.requestDelete(target.item) }
+                onDelete = { series.requestDelete(target.item) },
+                onInbox = if (inboxAllowed && target.item.repeat == "once" && target.item.explicitlyActive && !target.closed) ({ series.confirmReturnToInbox(target.item) }) else null
             )
         }
     } else if (menuId != null) {
@@ -370,6 +387,7 @@ fun RemindersScreen(
         ReminderDiagnosticsDialog(scheduler, onDismiss = { diagnosticsOpen = false })
     }
     series.DeleteDialog()
+    series.ReturnToInboxDialog()
 }
 
 @Composable

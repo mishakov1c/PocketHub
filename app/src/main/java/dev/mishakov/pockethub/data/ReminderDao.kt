@@ -31,7 +31,7 @@ interface ReminderDao {
         UPDATE reminders SET
             explicitlyActive = :active,
             active = CASE WHEN repeat = 'once' AND lastHandledLocal IS NOT NULL THEN 0 ELSE :active END
-        WHERE id = :id
+        WHERE id = :id AND kind = 'scheduled'
     """)
     suspend fun setActive(id: String, active: Boolean)
 
@@ -64,5 +64,5 @@ interface ReminderDao {
         WHERE id = :id AND kind = 'scheduled' AND active = 1 AND dueLocal = :dueLocal
             AND (lastHandledLocal IS NULL OR lastHandledLocal < :slot)
     """)
-    suspend fun markHandled(id: String, dueLocal: String?, slot: String): Int
+    suspend fun markHandled(id: String, dueLocal: String, slot: String): Int
 }

@@ -71,17 +71,17 @@ class ReminderOccurrenceRepository private constructor(
         slots: List<String>,
         expectedEffective: String?
     ): List<ResolvedTarget>? {
-        if (!series.explicitlyActive || database?.syncDao()?.hasReminderConflict(series.id) == true) return null
+        if (!series.isScheduled || !series.explicitlyActive || database?.syncDao()?.hasReminderConflict(series.id) == true) return null
         val expected = if (expectedEffective == null) null
         else ReminderDates.parseStorage(expectedEffective) ?: return null
         val parsed = parsedSlots(slots) ?: return null
         val result = mutableListOf<ResolvedTarget>()
         val today = now().toLocalDate()
         for (slot in parsed) {
-            val occurrenceId = ReminderOccurrenceIdentity.id(series.id, slot)
+            val occurrenceId = ReminderOccurrenceIdentity.id(series.id, slot, series.scheduleEpoch)
             val row = occurrences.getById(occurrenceId)
             if (row != null) {
-                if (row.seriesId != series.id || row.occurrenceIssue() != null) return null
+                if (row.seriesId != series.id || row.scheduleEpoch != series.scheduleEpoch || row.occurrenceIssue() != null) return null
                 val state = row.stateValue() ?: return null
                 if (!state.isDeliverable) return null
                 if (expected != null && row.effectiveDateTime() != expected) return null
@@ -149,7 +149,7 @@ class ReminderOccurrenceRepository private constructor(
 
     /** Caller holds mutationLock and the series transaction. Preserve future explicit deadlines. */
     internal suspend fun closeExpiredOnEnable(series: ReminderEntity) {
-        if (series.repeat == "once") return
+        if (!series.isScheduled || series.repeat == "once") return
         val now = now()
         val rows = occurrences.getForSeries(series.id)
         val expired = series.copy(explicitlyActive = true).openForDay(now, rows).filter {
@@ -160,7 +160,7 @@ class ReminderOccurrenceRepository private constructor(
                 OccurrenceState.SKIPPED.key)
         })
         series.latestUnseenScheduled(now, rows)?.let {
-            reminders.markHandled(series.id, series.dueLocal, ReminderDates.formatStorage(it))
+            reminders.markHandled(series.id, requireNotNull(series.dueLocal), ReminderDates.formatStorage(it))
         }
     }
 
@@ -172,6 +172,7 @@ class ReminderOccurrenceRepository private constructor(
     internal suspend fun plan(target: OccurrenceTarget): OccurrencePlan? = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(target.seriesId) ?: return@withLock null
         val targets = resolveTargets(series, target.slots, target.expectedEffective) ?: return@withLock null
+        if (series.scheduleEpoch != (target.expectedSeries?.scheduleEpoch ?: target.expectedEpoch)) return@withLock null
         if (target.expectedSeries != null &&
             (target.expectedSeries != series || targets.singleOrNull()?.row != target.expectedException)) return@withLock null
         val time = targets.first().let { it.row?.effectiveDateTime() ?: it.slot }
@@ -198,7 +199,7 @@ class ReminderOccurrenceRepository private constructor(
         val series = reminders.getById(seriesId) ?: return@withLock emptyList()
         val targets = resolveTargets(series, slots, expectedEffective) ?: return@withLock emptyList()
         val now = now()
-        val exceptions = occurrences.getForSeries(seriesId)
+        val exceptions = occurrences.getForSeries(seriesId).filter { it.scheduleEpoch == series.scheduleEpoch }
         series.allowedSnoozeMinutes(now, exceptions, targets.mapTo(HashSet()) { it.slot }, intervals)
     }
 
@@ -220,7 +221,7 @@ class ReminderOccurrenceRepository private constructor(
     suspend fun nextTarget(seriesId: String): OccurrenceTarget? =
         ReminderRepository.mutationLock.withLock {
             val series = reminders.getById(seriesId) ?: return@withLock null
-            if (!series.explicitlyActive) return@withLock null
+            if (!series.isScheduled || !series.explicitlyActive) return@withLock null
             val target = series.nextManageableTarget(
                 now(), occurrences.getForSeries(seriesId)
             ) ?: return@withLock null
@@ -229,7 +230,7 @@ class ReminderOccurrenceRepository private constructor(
                 slots = listOf(ReminderDates.formatStorage(target.slot)),
                 expectedEffective = ReminderDates.formatStorage(target.effectiveLocal),
                 title = series.title, expectedSeries = series,
-                expectedException = occurrences.getById(ReminderOccurrenceIdentity.id(series.id, target.slot))
+                expectedException = occurrences.getById(ReminderOccurrenceIdentity.id(series.id, target.slot, series.scheduleEpoch))
             )
         }
 
@@ -245,6 +246,9 @@ class ReminderOccurrenceRepository private constructor(
             return@withLock OccurrenceActionResult.rejected("Недопустимый интервал откладывания.")
         }
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
+            return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
+        if (series.scheduleEpoch != null && expected == null) return@withLock OccurrenceActionResult.stale()
         if (!unchanged(series, expected)) return@withLock OccurrenceActionResult.stale()
         if (database?.syncDao()?.hasReminderConflict(seriesId) == true) {
             return@withLock OccurrenceActionResult.rejected(CONFLICT_PROTECTION)
@@ -264,8 +268,9 @@ class ReminderOccurrenceRepository private constructor(
             val existing = target.row
             if (existing == null) {
                 ReminderOccurrenceEntity(
-                    id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                    id = ReminderOccurrenceIdentity.id(series.id, target.slot, series.scheduleEpoch),
                     seriesId = series.id,
+                    scheduleEpoch = series.scheduleEpoch,
                     originalSlot = ReminderDates.formatStorage(target.slot),
                     state = OccurrenceState.SNOOZED.key,
                     effectiveLocal = effective
@@ -292,6 +297,9 @@ class ReminderOccurrenceRepository private constructor(
         confirmed: Boolean = false
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
+            return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
+        if (series.scheduleEpoch != null && expected == null) return@withLock OccurrenceActionResult.stale()
         if (!unchanged(series, expected)) return@withLock OccurrenceActionResult.stale()
         if (database?.syncDao()?.hasReminderConflict(seriesId) == true) {
             return@withLock OccurrenceActionResult.rejected(CONFLICT_PROTECTION)
@@ -312,8 +320,9 @@ class ReminderOccurrenceRepository private constructor(
             val existing = target.row
             if (existing == null) {
                 ReminderOccurrenceEntity(
-                    id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                    id = ReminderOccurrenceIdentity.id(series.id, target.slot, series.scheduleEpoch),
                     seriesId = series.id,
+                    scheduleEpoch = series.scheduleEpoch,
                     originalSlot = ReminderDates.formatStorage(target.slot),
                     state = OccurrenceState.MOVED.key,
                     effectiveLocal = effective
@@ -334,9 +343,13 @@ class ReminderOccurrenceRepository private constructor(
         seriesId: String,
         slots: List<String>,
         expectedEffective: String,
-        expected: OccurrencePlan? = null
+        expected: OccurrencePlan? = null, expectedEpoch: String? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        if (series.scheduleEpoch != (expected?.series?.scheduleEpoch ?: expectedEpoch)) return@withLock OccurrenceActionResult.stale()
+        if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
+            return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
+        if (series.scheduleEpoch != null && expected == null) return@withLock OccurrenceActionResult.stale()
         if (!unchanged(series, expected)) return@withLock OccurrenceActionResult.stale()
         if (database?.syncDao()?.hasReminderConflict(seriesId) == true) {
             return@withLock OccurrenceActionResult.rejected(CONFLICT_PROTECTION)
@@ -345,9 +358,9 @@ class ReminderOccurrenceRepository private constructor(
             ?: return@withLock OccurrenceActionResult.stale()
         val rows = targets.map {
             ReminderOccurrenceEntity(
-                ReminderOccurrenceIdentity.id(seriesId, it.slot), seriesId,
+                ReminderOccurrenceIdentity.id(seriesId, it.slot, series.scheduleEpoch), seriesId,
                 ReminderDates.formatStorage(it.slot), OccurrenceState.COMPLETED.key,
-                effectiveLocal = expectedEffective
+                effectiveLocal = expectedEffective, scheduleEpoch = series.scheduleEpoch
             )
         }
         persist(rows, closeOnce = closeOnce(series, rows))
@@ -358,9 +371,13 @@ class ReminderOccurrenceRepository private constructor(
         seriesId: String,
         slots: List<String>,
         expectedEffective: String?,
-        expected: OccurrencePlan? = null
+        expected: OccurrencePlan? = null, expectedEpoch: String? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        if (series.scheduleEpoch != (expected?.series?.scheduleEpoch ?: expectedEpoch)) return@withLock OccurrenceActionResult.stale()
+        if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
+            return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
+        if (series.scheduleEpoch != null && expected == null && expectedEpoch != series.scheduleEpoch) return@withLock OccurrenceActionResult.stale()
         if (!unchanged(series, expected)) return@withLock OccurrenceActionResult.stale()
         if (database?.syncDao()?.hasReminderConflict(seriesId) == true) {
             return@withLock OccurrenceActionResult.rejected(CONFLICT_PROTECTION)
@@ -369,8 +386,9 @@ class ReminderOccurrenceRepository private constructor(
             ?: return@withLock OccurrenceActionResult.stale()
         val rows = targets.map { target ->
             (target.row ?: ReminderOccurrenceEntity(
-                id = ReminderOccurrenceIdentity.id(series.id, target.slot),
+                id = ReminderOccurrenceIdentity.id(series.id, target.slot, series.scheduleEpoch),
                 seriesId = series.id,
+                scheduleEpoch = series.scheduleEpoch,
                 originalSlot = ReminderDates.formatStorage(target.slot),
                 state = OccurrenceState.SKIPPED.key
             )).copy(
@@ -393,9 +411,13 @@ class ReminderOccurrenceRepository private constructor(
         slots: List<String>,
         expectedEffective: String?,
         allScheduledToday: Boolean = false,
-        expected: OccurrencePlan? = null
+        expected: OccurrencePlan? = null, expectedEpoch: String? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
+        if (series.scheduleEpoch != (expected?.series?.scheduleEpoch ?: expectedEpoch)) return@withLock OccurrenceActionResult.stale()
+        if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
+            return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
+        if (series.scheduleEpoch != null && expected == null) return@withLock OccurrenceActionResult.stale()
         if (!unchanged(series, expected)) return@withLock OccurrenceActionResult.stale()
         if (database?.syncDao()?.hasReminderConflict(seriesId) == true) {
             return@withLock OccurrenceActionResult.rejected(CONFLICT_PROTECTION)
@@ -411,10 +433,11 @@ class ReminderOccurrenceRepository private constructor(
         val rows = LinkedHashMap<String, ReminderOccurrenceEntity>()
 
         fun addSkipped(slot: LocalDateTime, existing: ReminderOccurrenceEntity?) {
-            val id = ReminderOccurrenceIdentity.id(series.id, slot)
+            val id = ReminderOccurrenceIdentity.id(series.id, slot, series.scheduleEpoch)
             rows[id] = (existing ?: ReminderOccurrenceEntity(
                 id = id,
                 seriesId = series.id,
+                scheduleEpoch = series.scheduleEpoch,
                 originalSlot = ReminderDates.formatStorage(slot),
                 state = OccurrenceState.SKIPPED.key
             )).copy(

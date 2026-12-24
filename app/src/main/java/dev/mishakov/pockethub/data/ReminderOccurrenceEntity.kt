@@ -46,6 +46,7 @@ internal enum class OccurrenceIssue {
 
 internal fun ReminderOccurrenceEntity.occurrenceIssue(): OccurrenceIssue? {
     val original = ReminderDates.parseStorage(originalSlot) ?: return OccurrenceIssue.INVALID_SLOT
+    if (scheduleEpoch != null && runCatching { java.util.UUID.fromString(scheduleEpoch).toString() }.getOrNull() != scheduleEpoch) return OccurrenceIssue.INVALID_ID
     if (seriesId.isBlank()) return OccurrenceIssue.INVALID_SERIES
     if (id != ReminderOccurrenceIdentity.id(seriesId, original, scheduleEpoch)) return OccurrenceIssue.INVALID_ID
     val stateValue = OccurrenceState.fromKey(state) ?: return OccurrenceIssue.INVALID_STATE

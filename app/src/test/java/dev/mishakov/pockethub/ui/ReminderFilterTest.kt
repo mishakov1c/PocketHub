@@ -11,7 +11,7 @@ import org.junit.Test
 class ReminderFilterTest {
     private val now = ZonedDateTime.parse("2026-12-21T09:30:00Z")
     private val normal = ReminderEntity("day", "Проверить почту", "2026-12-21T09:00:00", "daily", true, null, null)
-    private val delivered = normal.copy(id = "once", repeat = "once", active = false, lastHandledLocal = normal.dueLocal)
+    private val delivered = normal.copy(id = "once", repeat = "once", active = false, lastHandledLocal = normal.dueLocal!!)
     private val disabled = normal.copy(id = "off", active = false, explicitlyActive = false, favorite = true)
     private val other = normal.copy(id = "other", title = "Разминка", favorite = true, dueLocal = "2026-12-21T11:00:00")
     private val rows = listOf(normal, delivered, disabled, other)
@@ -50,7 +50,7 @@ class ReminderFilterTest {
 
     @Test fun movedAndSnoozedSortByNewTimeAndRevertForTheNextRecurringSlot() {
         for (state in listOf("moved", "snoozed")) {
-            val move = ReminderOccurrenceEntity("id", normal.id, normal.dueLocal, state, "2026-12-21T12:00:00")
+            val move = ReminderOccurrenceEntity("id", normal.id, normal.dueLocal!!, state, "2026-12-21T12:00:00")
             val ordered = reminderLines(listOf(normal, other), mapOf(normal.id to listOf(move)), now)
             assertEquals(other, ordered.first().item)
             assertEquals("Сегодня, 12:00", ordered.last().dateLabel(now.toLocalDate()))
@@ -65,7 +65,7 @@ class ReminderFilterTest {
     }
 
     @Test fun onlyMatchingClosedOnceIsDisabledWithoutDisplayingHistory() {
-        val done = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal, "completed",
+        val done = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal!!, "completed",
             "2026-12-21T09:01:00", changedLocal = "2026-12-21T09:15:00")
         fun line(action: ReminderOccurrenceEntity) =
             reminderLines(listOf(delivered), mapOf(delivered.id to listOf(action)), now).single()
@@ -79,7 +79,7 @@ class ReminderFilterTest {
     }
 
     @Test fun skippedOnceOnlyAppearsAsDisabledAndCannotShowOldTime() {
-        val skip = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal, "skipped")
+        val skip = ReminderOccurrenceEntity("id", delivered.id, delivered.dueLocal!!, "skipped")
         val row = reminderLines(listOf(delivered), mapOf(delivered.id to listOf(skip)), now).single()
         assertTrue(row.closed)
         assertTrue(row.matches(ReminderTab.DISABLED))

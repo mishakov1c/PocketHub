@@ -51,22 +51,22 @@ class ReminderRepositoryTest {
 
     @Test fun anOpenEditorCannotEraseDeliveryOrReactivateAHandledReminder() = runBlocking {
         val draft = reminder.copy(active = true, repeat = "once")
-        dao.items.value = listOf(draft.copy(active = false, lastHandledLocal = draft.dueLocal))
+        dao.items.value = listOf(draft.copy(active = false, lastHandledLocal = draft.dueLocal!!))
         repository.save(draft.copy(title = "Edited after delivery"))
         assertEquals(false, dao.saved?.active)
-        assertEquals(draft.dueLocal, dao.saved?.lastHandledLocal)
+        assertEquals(draft.dueLocal!!, dao.saved?.lastHandledLocal)
         assertEquals("Edited after delivery", dao.saved?.title)
     }
 
     @Test fun changingScheduleClearsTheOldDeliveryMarker() = runBlocking {
-        dao.items.value = listOf(reminder.copy(lastHandledLocal = reminder.dueLocal))
+        dao.items.value = listOf(reminder.copy(lastHandledLocal = reminder.dueLocal!!))
         repository.save(reminder.copy(hourInterval = 2, repeat = "hourly"))
         assertEquals(null, dao.saved?.lastHandledLocal)
         assertEquals(2, dao.saved?.hourInterval)
     }
 
     @Test fun explicitlyChangingActivityInEditorPreservesSameScheduleHistory() = runBlocking {
-        val current = reminder.copy(active = true, lastHandledLocal = reminder.dueLocal)
+        val current = reminder.copy(active = true, lastHandledLocal = reminder.dueLocal!!)
         dao.items.value = listOf(current)
         repository.save(current.copy(active = false), activeChanged = true)
         assertEquals(false, dao.saved?.active)

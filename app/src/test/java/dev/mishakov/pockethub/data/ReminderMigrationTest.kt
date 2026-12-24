@@ -25,11 +25,11 @@ class ReminderMigrationTest {
             val item = ReminderEntity("guard", "Test", "2026-11-16T09:00:00", "hourly", true, null, null, 2)
             dao.save(item)
             assertEquals(0, dao.markHandled(item.id, "2026-11-16T08:00:00", "2026-11-16T13:00:00"))
-            assertEquals(1, dao.markHandled(item.id, item.dueLocal, "2026-11-16T13:00:00"))
-            assertEquals(0, dao.markHandled(item.id, item.dueLocal, "2026-11-16T13:00:00"))
-            assertEquals(0, dao.markHandled(item.id, item.dueLocal, "2026-11-16T11:00:00"))
+            assertEquals(1, dao.markHandled(item.id, item.dueLocal!!, "2026-11-16T13:00:00"))
+            assertEquals(0, dao.markHandled(item.id, item.dueLocal!!, "2026-11-16T13:00:00"))
+            assertEquals(0, dao.markHandled(item.id, item.dueLocal!!, "2026-11-16T11:00:00"))
             dao.setActive(item.id, false)
-            assertEquals(0, dao.markHandled(item.id, item.dueLocal, "2026-11-16T15:00:00"))
+            assertEquals(0, dao.markHandled(item.id, item.dueLocal!!, "2026-11-16T15:00:00"))
         } finally {
             database.close()
         }
@@ -60,7 +60,7 @@ class ReminderMigrationTest {
             oldItems.forEach { item ->
                 legacy.execSQL(
                     "INSERT INTO reminders VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    arrayOf<Any?>(item.id, item.title, item.dueLocal, item.repeat,
+                    arrayOf<Any?>(item.id, item.title, item.dueLocal!!, item.repeat,
                         if (item.active) 1 else 0, item.repeatDay, item.repeatMonth)
                 )
             }
@@ -70,7 +70,7 @@ class ReminderMigrationTest {
         fun open() = Room.databaseBuilder(context, ReminderDatabase::class.java, name)
             .addMigrations(
                 ReminderDatabase.MIGRATION_1_2, ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
-                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11
+                ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11, ReminderDatabase.MIGRATION_11_12
             )
             .build()
 

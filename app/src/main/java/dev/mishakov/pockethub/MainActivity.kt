@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
         val repository = ReminderRepository(database)
         val occurrenceController = ReminderOccurrenceController(applicationContext, database)
         timerRepository = TimerRepository(database.timerDao())
-        openReminderId.value = intent?.getStringExtra(EXTRA_REMINDER_ID)
+        openReminderFromIntent(intent)
         reminderAction.value = parseReminderAction(intent)
 
         val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openReminderId.value = intent.getStringExtra(EXTRA_REMINDER_ID)
+        openReminderFromIntent(intent)
         reminderAction.value = parseReminderAction(intent)
         when {
             intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) || reminderAction.value != null ->
@@ -215,6 +215,17 @@ class MainActivity : ComponentActivity() {
         else -> PocketHubDestination.Home
     }
 
+    private fun openReminderFromIntent(incoming: Intent?) {
+        openReminderId.value = null
+        val id = incoming?.getStringExtra(EXTRA_REMINDER_ID) ?: return
+        val epoch = incoming.getStringExtra(ReminderNotifications.EXTRA_EPOCH)
+        lifecycleScope.launch {
+            val current = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                ReminderDatabase.getInstance(applicationContext).reminderDao().getById(id)
+            }
+            if (intent === incoming && current?.kind == "scheduled" && current.scheduleEpoch == epoch) openReminderId.value = id
+        }
+    }
     private fun parseReminderAction(intent: Intent?): ReminderActionRequest? {
         if (intent == null) return null
         val kind = when (intent.getStringExtra(EXTRA_REMINDER_ACTION)) {
@@ -232,7 +243,8 @@ class MainActivity : ComponentActivity() {
             kind = kind,
             seriesId = seriesId,
             slots = slots.distinct(),
-            expectedEffective = intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE)
+            expectedEffective = intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE),
+            expectedEpoch = intent.getStringExtra(ReminderNotifications.EXTRA_EPOCH)
         )
     }
 
@@ -241,6 +253,7 @@ class MainActivity : ComponentActivity() {
         intent?.removeExtra(EXTRA_REMINDER_SERIES_ID)
         intent?.removeExtra(EXTRA_REMINDER_SLOTS)
         intent?.removeExtra(EXTRA_REMINDER_EFFECTIVE)
+        intent?.removeExtra(ReminderNotifications.EXTRA_EPOCH)
     }
 
     private fun timersTab(intent: Intent): TimerKind {

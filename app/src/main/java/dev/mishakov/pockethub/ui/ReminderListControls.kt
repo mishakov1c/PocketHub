@@ -55,7 +55,8 @@ internal fun ReminderListHeader(
     onDiagnostics: () -> Unit,
     onAdd: () -> Unit,
     weekMode: Boolean = false,
-    onMode: (Boolean) -> Unit = {}
+    onMode: (Boolean) -> Unit = {},
+    inboxMode: Boolean = false, inboxCount: Int = 0, onInbox: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
@@ -68,14 +69,14 @@ internal fun ReminderListHeader(
                 }
                 Text("Напоминания", modifier = Modifier.weight(1f),
                     style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge)
-                if (!weekMode) IconButton(onClick = if (searching) onBack else onSearch) {
+                if (!weekMode && !inboxMode) IconButton(onClick = if (searching) onBack else onSearch) {
                     OutlineIcon(if (searching) HubIcon.CLOSE else HubIcon.SEARCH,
                         if (searching) "Скрыть поиск" else "Поиск", size = 21.dp)
                 }
                 IconButton(onClick = onDiagnostics) {
                     OutlineIcon(HubIcon.INFO, "Диагностика уведомлений", color = colors.onSurfaceVariant, size = 20.dp)
                 }
-                IconButton(onClick = onAdd) { OutlineIcon(HubIcon.ADD, "Добавить напоминание") }
+                if (!inboxMode) IconButton(onClick = onAdd) { OutlineIcon(HubIcon.ADD, "Добавить напоминание") }
             }
         }
         if (searching) {
@@ -98,14 +99,14 @@ internal fun ReminderListHeader(
             LaunchedEffect(Unit) { requester.requestFocus() }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Список", "Неделя").forEachIndexed { index, label ->
+            listOf("Список", "Неделя", "Inbox $inboxCount").forEachIndexed { index, label ->
                 androidx.compose.material3.FilterChip(
-                    selected = weekMode == (index == 1),
-                    onClick = { onMode(index == 1) }, label = { Text(label) },
+                    selected = if (index == 2) inboxMode else !inboxMode && weekMode == (index == 1),
+                    onClick = { if (index == 2) onInbox() else onMode(index == 1) }, label = { Text(label) },
                     modifier = Modifier.weight(1f).testTag("reminder-mode-$index"))
             }
         }
-        if (!weekMode) Row(
+        if (!weekMode && !inboxMode) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -165,7 +166,7 @@ internal fun ReminderListMenu(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit, onInbox: (() -> Unit)? = null
 ) {
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         DropdownMenuItem(
@@ -177,6 +178,7 @@ internal fun ReminderListMenu(
             leadingIcon = { OutlineIcon(if (disabled) HubIcon.PLAY else HubIcon.PAUSE, size = 20.dp) },
             onClick = { onDismiss(); onToggle() }
         )
+        if (onInbox != null) DropdownMenuItem(text = { Text("В Inbox") }, onClick = { onDismiss(); onInbox() })
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },

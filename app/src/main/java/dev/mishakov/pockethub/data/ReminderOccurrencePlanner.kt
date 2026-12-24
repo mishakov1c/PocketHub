@@ -49,7 +49,8 @@ data class OccurrenceTarget(
     val expectedEffective: String?,
     val title: String,
     val expectedSeries: ReminderEntity? = null,
-    val expectedException: ReminderOccurrenceEntity? = null
+    val expectedException: ReminderOccurrenceEntity? = null,
+    val expectedEpoch: String? = null
 )
 
 @ConsistentCopyVisibility
@@ -350,7 +351,7 @@ internal fun ReminderEntity.snoozeTarget(
     minutes: Int
 ): LocalDateTime? {
     val effective = if (targetSlots.isEmpty()) now.toLocalDateTime() else targetSlots.map { slot ->
-        exceptions.firstOrNull { it.originalDateTime() == slot }?.effectiveDateTime() ?: slot
+        exceptions.firstOrNull { it.scheduleEpoch == scheduleEpoch && it.originalDateTime() == slot }?.effectiveDateTime() ?: slot
     }.distinct().singleOrNull() ?: return null
     val base = maxOf(now.toLocalDateTime(), effective).withSecond(0).withNano(0)
     val next = nextOpen(base.atZone(now.zone), exceptions, targetSlots)
@@ -383,7 +384,7 @@ internal fun ReminderEntity.openHandledToday(
     now: ZonedDateTime, exceptions: List<ReminderOccurrenceEntity>
 ): LocalDateTime? = lastHandledLocal?.let(ReminderDates::parseStorage)?.takeIf { slot ->
     slot.toLocalDate() == now.toLocalDate() && !slot.atZone(now.zone).isAfter(now) &&
-        exceptions.none { it.originalDateTime() == slot }
+        exceptions.none { it.scheduleEpoch == scheduleEpoch && it.originalDateTime() == slot }
 }
 
 internal fun ReminderEntity.nextManageableTarget(
@@ -394,7 +395,7 @@ internal fun ReminderEntity.nextManageableTarget(
     val candidates = mutableListOf<PlannedTarget>()
     openHandledToday(now, exceptions)?.let { candidates += PlannedTarget(it, it) }
     exceptions.forEach { row ->
-        if (row.stateValue()?.isDeliverable != true) return@forEach
+        if (row.scheduleEpoch != scheduleEpoch || row.stateValue()?.isDeliverable != true) return@forEach
         val original = row.originalDateTime() ?: return@forEach
         val effective = row.effectiveDateTime() ?: return@forEach
         if (row.deliveredLocal != null && effective.toLocalDate() != now.toLocalDate()) return@forEach

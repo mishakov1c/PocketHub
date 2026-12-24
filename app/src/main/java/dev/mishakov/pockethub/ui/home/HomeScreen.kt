@@ -94,7 +94,8 @@ internal fun HomeScreen(
         return
     }
     series.DeleteDialog()
-    val activeReminderCount = rows?.count { it.active }
+    series.ReturnToInboxDialog()
+    val activeReminderCount = rows?.count { it.active && it.kind == "scheduled" && it.dueLocal != null }
     val activeTimers = remember(sessions, timersEnabled) {
         if (timersEnabled) sessions.filter { it.isActive }.sortedBy { it.kind } else emptyList()
     }

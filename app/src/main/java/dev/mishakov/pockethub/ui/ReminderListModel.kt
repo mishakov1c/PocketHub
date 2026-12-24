@@ -49,7 +49,7 @@ internal fun reminderLines(
 ): List<ReminderLine> = reminderListEntries(rows, bySeries, now).map { entry ->
     val item = entry.item
     val once = item.repeat == RepeatRule.ONCE.key
-    val current = if (once) bySeries[item.id]?.firstOrNull { it.originalSlot == item.dueLocal } else entry.exception
+    val current = if (once) bySeries[item.id]?.firstOrNull { it.originalSlot == item.dueLocal && it.scheduleEpoch == item.scheduleEpoch } else entry.exception
     val closed = once && current?.stateValue()?.isDeliverable == false
     val disabled = !item.explicitlyActive || closed
     val state = current?.stateValue()?.takeIf { closed || !disabled }
