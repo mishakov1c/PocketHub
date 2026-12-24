@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -138,14 +139,21 @@ internal fun InboxPage(
         busy = true
         val text = title; val id = submitId
         scope.launch {
+            var saved = false
             try {
                 withContext(Dispatchers.IO) { repository.createInbox(text, id) }
                 title = ""; submitId = UUID.randomUUID().toString(); error = null
-                focus.requestFocus(); keyboard?.show()
+                saved = true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (blocked: ReminderChangeBlocked) { error = blocked.reason }
             catch (_: Exception) { error = "Не удалось сохранить дело. Повторите попытку." }
             finally { busy = false }
+            if (saved) {
+                // End the read-only save state before reopening the IME;
+                // a focus request made while read-only can otherwise be ignored.
+                withFrameNanos { }
+                focus.requestFocus(); keyboard?.show()
+            }
         }
     }
     Column(modifier.fillMaxSize().imePadding().padding(horizontal = 8.dp)) {
@@ -187,7 +195,9 @@ internal fun LazyListScope.inboxRows(
         fun move(toId: String) { if (reorderEnabled) series.inboxChange { repository.reorderInbox(all, row.id, toId) } }
         val moveBy: (Int) -> Unit = { delta -> all.getOrNull(index + delta)?.let { move(it.id) } }
         Row(Modifier.fillMaxWidth().zIndex(if (dragging) 1f else 0f).offset { IntOffset(0, dragOffset.roundToInt()) }.heightIn(min = 48.dp).background(if (drag.target == row.id && !dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface).testTag("inbox-row-${row.id}")
-            .semantics { customActions = buildList {
+            .semantics {
+                if (dragging) stateDescription = "Перемещение"
+                customActions = buildList {
                 if (reorderEnabled && index > 0) add(CustomAccessibilityAction("Выше") { moveBy(-1); true })
                 if (reorderEnabled && index < all.lastIndex) add(CustomAccessibilityAction("Ниже") { moveBy(1); true })
             } }, verticalAlignment = Alignment.CenterVertically) {

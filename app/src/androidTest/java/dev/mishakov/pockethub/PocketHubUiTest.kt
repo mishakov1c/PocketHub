@@ -1203,7 +1203,8 @@ class PocketHubUiTest {
         compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
 
         compose.onNodeWithTag("setting-Время").performScrollTo().assertIsDisplayed().performClick()
-        val selectedHour = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        val selectedHour = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+            .and(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag)))
             .fetchSemanticsNodes().single { it.config[SemanticsProperties.Selected] &&
                 it.config[SemanticsProperties.TestTag].startsWith("hour-wheel-item-") }
         val hour = selectedHour.config[SemanticsProperties.TestTag].substringAfterLast('-').toInt()

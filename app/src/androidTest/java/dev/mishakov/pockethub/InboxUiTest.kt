@@ -2,7 +2,10 @@ package dev.mishakov.pockethub
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,6 +53,13 @@ class InboxUiTest {
             saved != null && compose.onAllNodesWithTag("inbox-row-${saved.id}").fetchSemanticsNodes().isNotEmpty()
         }
     }
+    private fun awaitClearedInput() {
+        val clearAndEditable = hasTestTag("inbox-title")
+            .and(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+            .and(hasSetTextAction())
+        compose.waitUntil(15000) { compose.onAllNodes(clearAndEditable).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(clearAndEditable).assertIsFocused()
+    }
     private fun clean() = runBlocking {
         database.reminderDao().getAllForBackup().filter { it.title in titles }.forEach { repository.delete(it.id) }
     }
@@ -66,9 +76,9 @@ class InboxUiTest {
         theme(true); open()
         val input = compose.onNodeWithTag("inbox-title")
         input.performClick(); input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
-        awaitInboxRow(titles[0]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
-        input.performTextInput(titles[1]); input.performImeAction(); awaitInboxRow(titles[1]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
-        input.performTextInput(titles[2]); input.performImeAction(); awaitInboxRow(titles[2]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        awaitInboxRow(titles[0]); awaitClearedInput()
+        input.performTextInput(titles[1]); input.performImeAction(); awaitInboxRow(titles[1]); awaitClearedInput()
+        input.performTextInput(titles[2]); input.performImeAction(); awaitInboxRow(titles[2]); awaitClearedInput()
         val first = row(titles[0]); assertNull(first.dueLocal); assertEquals("inbox", first.kind)
         // Hide keyboard for a full native screenshot, not for actual repeated input.
         activity?.onActivity { a ->
@@ -104,10 +114,38 @@ class InboxUiTest {
         compose.onNode(hasContentDescription("Действия").and(hasAnyAncestor(hasTestTag("inbox-row-${last.id}")))).performClick()
         compose.onNodeWithText("Выше").performClick()
         compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[1]).inboxRank!! }
-        compose.onNodeWithTag("inbox-grip-${last.id}").performTouchInput {
-            down(center); advanceEventTime(700); moveBy(androidx.compose.ui.geometry.Offset(0f, -center.y * 2.2f)); advanceEventTime(100); up()
+        val list = compose.onNodeWithTag("inbox-list")
+        val source = compose.onNodeWithTag("inbox-grip-${last.id}")
+        val target = compose.onNodeWithTag("inbox-grip-${first.id}")
+        // Wait for the first committed reorder to be reflected in the actual
+        // lazy layout, not just Room. Inject a real down, wait for the long
+        // press to enter drag mode, then inject moves and up at the exact target.
+        compose.waitUntil(15000) {
+            source.fetchSemanticsNode().boundsInRoot.center.y >
+                target.fetchSemanticsNode().boundsInRoot.center.y &&
+            source.fetchSemanticsNode().boundsInRoot.center.y <
+                compose.onNodeWithTag("inbox-grip-${row(titles[1]).id}").fetchSemanticsNode().boundsInRoot.center.y
+        }
+        val origin = list.fetchSemanticsNode().boundsInRoot.topLeft
+        val start = source.fetchSemanticsNode().boundsInRoot.center - origin
+        val end = target.fetchSemanticsNode().boundsInRoot.center - origin
+        list.performTouchInput { down(start) }
+        compose.waitUntil(5000) {
+            compose.onAllNodes(hasTestTag("inbox-row-${last.id}").and(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Перемещение")
+            )).fetchSemanticsNodes().isNotEmpty()
+        }
+        list.performTouchInput {
+            moveTo(Offset(start.x, (start.y + end.y) / 2f), delayMillis = 120)
+            moveTo(end, delayMillis = 120)
+            up()
         }
         compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[0]).inboxRank!! }
+        activity?.close(); activity = null
+        open(); awaitInboxRow(titles[2]); awaitInboxRow(titles[0])
+        compose.waitUntil(15000) {
+            source.fetchSemanticsNode().boundsInRoot.center.y < target.fetchSemanticsNode().boundsInRoot.center.y
+        }
         capture("inbox-reordered")
         compose.onNode(hasContentDescription("Действия").and(hasAnyAncestor(hasTestTag("inbox-row-${last.id}")))).performClick()
         compose.onNodeWithText("Изменить название").performClick()
