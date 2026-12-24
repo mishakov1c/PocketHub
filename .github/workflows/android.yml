@@ -36,9 +36,9 @@ jobs:
       contents: read
     steps:
       - name: Validate the selected release channel
-        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] ')))
+        if: inputs.publish_stable || inputs.publish_beta || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] ')))
         env:
-          STABLE: ${{ (inputs.publish_stable || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))) && 'true' || 'false' }}
+          STABLE: ${{ inputs.publish_stable && 'true' || 'false' }}
           OTHER_REQUEST: ${{ (inputs.publish_beta || inputs.verify_signing || inputs.release_candidate) && 'true' || 'false' }}
         run: |
           set -euo pipefail
@@ -97,14 +97,14 @@ jobs:
           POCKETHUB_WEEK_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Verify exact REM-001 fixture screenshots
-        if: (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed')
+        if: (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration')
         run: |
           for theme in dark light; do for state in Today-fixture Week-fixture Week-loaded-fixture Week-loaded-tail-fixture Week-empty-fixture Today-no-overdue-fixture Today-empty-fixture Week-no-overdue-fixture; do
             test -s "build/reminder-render-screenshots/PocketHub-$state-$theme.png"
           done; done
 
       - name: Upload native reminder render screenshots
-        if: always() && (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed')
+        if: always() && (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketHub-rem001-week-render-screenshots
@@ -256,17 +256,17 @@ jobs:
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ]; then for state in week-home-current-top week-home-current week-future-move week-day-create week-reminders week-stress-home-last week-stress-list-last; do test -n "$(find build/ui-screenshots -name "$state.png" -size +0c -print -quit)" || exit 1; done; fi
-            if [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ]; then for surface in 0 1 2; do for state in before open after; do test -n "$(find build/ui-screenshots -name "empty-overdue-$surface-$state.png" -size +0c -print -quit)" || exit 1; done; done; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in week-home-current-top week-home-current week-future-move week-day-create week-reminders week-stress-home-last week-stress-list-last; do test -n "$(find build/ui-screenshots -name "$state.png" -size +0c -print -quit)" || exit 1; done; fi
+            if [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for surface in 0 1 2; do for state in before open after; do test -n "$(find build/ui-screenshots -name "empty-overdue-$surface-$state.png" -size +0c -print -quit)" || exit 1; done; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
             adb shell cmd uimode night no
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
             cat build/compact-move.txt
             grep -F 'OK (1 test)' build/compact-move.txt
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ]; then set -e; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect, DESTINATION; DESTINATION.mkdir(parents=True, exist_ok=True); [collect(state + "-320") for state in ("week-move-before-scroll", "week-future-move")]'; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-day-create", "week-reminders")]'; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ]; then set -e; adb shell am instrument -w -e class 'dev.mishakov.pockethub.PocketHubUiTest#reminderTimeWheelAndDateChoicesWorkInEditor' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-editor-wheel.txt; cat build/compact-editor-wheel.txt; grep -F 'OK (1 test)' build/compact-editor-wheel.txt; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ]; then set -e; adb shell wm size 1440x720; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekLandscape true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/landscape-week.txt; cat build/landscape-week.txt; grep -F 'OK (1 test)' build/landscape-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-landscape") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; adb shell wm size 720x1440; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then set -e; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect, DESTINATION; DESTINATION.mkdir(parents=True, exist_ok=True); [collect(state + "-320") for state in ("week-move-before-scroll", "week-future-move")]'; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-day-create", "week-reminders")]'; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then set -e; adb shell am instrument -w -e class 'dev.mishakov.pockethub.PocketHubUiTest#reminderTimeWheelAndDateChoicesWorkInEditor' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-editor-wheel.txt; cat build/compact-editor-wheel.txt; grep -F 'OK (1 test)' build/compact-editor-wheel.txt; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ] || [ "$GITHUB_REF_NAME" = 'fix/rem001-empty-overdue-ed' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then set -e; adb shell wm size 1440x720; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekLandscape true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/landscape-week.txt; cat build/landscape-week.txt; grep -F 'OK (1 test)' build/landscape-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-landscape") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; adb shell wm size 720x1440; fi
             adb shell cmd uimode night yes
             for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
@@ -376,13 +376,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))
+        if: (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -394,7 +394,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))))
+        if: (inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
@@ -525,8 +525,8 @@ jobs:
 
 
   publish-beta:
-    name: prepare-stable
-    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-today-stable] '))
+    name: prepare-week-beta-draft
+    if: github.repository == 'mishakov1c/PocketHub' && (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))
     needs: debug-build
     runs-on: ubuntu-latest
     environment: pockethub-release
@@ -539,14 +539,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Validate coordinated Today stable version and branch
+      - name: Validate coordinated Week beta version and branch
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/feature/sync-integration
-          test "$BETA_VERSION" = 1.2.0
-          test "$BETA_VERSION_CODE" = 61
-          test "$PREVIOUS_VERSION" = 1.2.0-beta.2
-          test "$PREVIOUS_VERSION_CODE" = 60
+          test "$BETA_VERSION" = 1.3.0-beta.1
+          test "$BETA_VERSION_CODE" = 62
+          test "$PREVIOUS_VERSION" = 1.2.0
+          test "$PREVIOUS_VERSION_CODE" = 61
+          test "$PREVIOUS_APK_SHA256" = df3c6e3c3d05966dc1dd2ada5634bc49bc4e94b9fc05c2ca239225bae09d6516
       - name: Set release asset names
         run: |
           {
@@ -584,7 +585,7 @@ jobs:
           keystore=$(mktemp "$RUNNER_TEMP/pockethub.XXXXXX")
           trap 'rm -f "$keystore"' EXIT
           test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
-          [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
+          test "$EXPECTED_CERT" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
           printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PREVIOUS_APK"
@@ -632,54 +633,33 @@ jobs:
             "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE"
             "$RUNNER_TEMP/ph-offline-probe.apk"
 
-      - name: Verify previous stable APK for the coordinated stable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          gh release download v1.1.0 --repo "$GITHUB_REPOSITORY" --pattern PocketHub-1.1.0.apk
-          echo 'b3604116470dbb43084efd66101ae257d0940c663f4cb095f05ec027b03bf0ac  PocketHub-1.1.0.apk' | sha256sum --check
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          test "$("$tools/apksigner" verify --print-certs PocketHub-1.1.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
-          "$tools/aapt" dump badging PocketHub-1.1.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='58' versionName='1.1.0'"
-
-      - name: Verify signed 1.1.0 stable to 1.2.0 upgrade on independent stock Android 35
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          avd-name: rem001-stable120-from110
-          force-avd-creation: true
-          script: >-
-            python3 tools/ci_verify_beta_upgrade.py
-            PocketHub-1.1.0.apk "$APK"
-            1.1.0 58 "$BETA_VERSION" "$BETA_VERSION_CODE"
-            "$RUNNER_TEMP/ph-offline-probe.apk"
-
-      - name: Stage verified private stable draft (never publish in this job)
+      - name: Stage verified private Week beta draft (never publish in this job)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$TAG" = v1.2.0
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.1.0
+          test "$TAG" = v1.3.0-beta.1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
           existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
           test -z "$existing_tag"
           if ! gh release view "$TAG" --json isDraft >/dev/null; then
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "PocketHub ${TAG#v}" \
-              --draft --prerelease=false --latest=false --notes-file "docs/release-$BETA_VERSION.md"
+              --draft --prerelease --latest=false --notes-file "docs/release-$BETA_VERSION.md"
           fi
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
           test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
           test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
           gh release download "$TAG" --pattern "$APK" --dir draft-download
           cmp "$APK" "draft-download/$APK"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          certificate=$("$tools/apksigner" verify --print-certs "draft-download/$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          test "$certificate" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
           {
             echo "Verified draft only: $TAG"
+            echo "Certificate SHA-256: $certificate"
             echo "Target: $GITHUB_SHA"
             echo "APK bytes: $(stat -c %s "$APK")"
             sha256sum "$APK"
