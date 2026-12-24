@@ -111,7 +111,7 @@ internal class ReminderSyncStore(
                     .mapTo(mutableSetOf()) { it.recordId }
                 val conflicts = (review.series + review.actions).toMutableSet()
                 for ((id, changes) in reminderChanges.groupBy { it.recordId }) {
-                    if (id in review.series) {
+                    if (id in review.series && changes.none { it.schemaVersion == 2 } && dao.record(ReminderSyncCollections.REMINDERS, id)?.schemaVersion != 2) {
                         val remote = SeriesFieldMerge.merge(changes).change
                         val local = dao.record(ReminderSyncCollections.REMINDERS, id)
                         if (remote.payload != null && local != null && local.payload == null) {
@@ -130,7 +130,9 @@ internal class ReminderSyncStore(
                     val current = dao.record(ReminderSyncCollections.REMINDERS, id)?.let {
                         SyncChange(it.recordId, SyncRevision(it.counter, it.deviceId), it.payload, it.schemaVersion)
                     }
-                    val selection = SeriesFieldMerge.merge(changes + listOfNotNull(current))
+                    val competing = current?.let { snapshots?.competing(it, changes, id in pendingSeries) }
+                    val selection = if (competing != null) SeriesFieldMerge.Selection(competing.first, false)
+                        else SeriesFieldMerge.merge(changes + listOfNotNull(current))
                     val change = selection.change
                     // An empty outbox and a higher remote clock do not prove
                     // that the deleting peer saw our last edit. A lone initial
@@ -139,12 +141,16 @@ internal class ReminderSyncStore(
                         current.revision.deviceId == clock.deviceId &&
                         (current.revision.counter >= change.revision.counter ||
                             changes.any { !it.isDeletion && it.revision != current.revision })
-                    val competing = current?.let { snapshots?.competing(it, changes, id in pendingSeries) }
                     val pendingChild = change.isDeletion && queue.any { row ->
                         row.collection == ReminderSyncCollections.OCCURRENCES && row.payload != null &&
                             ReminderOccurrenceCodec.decode(row.recordId, row.payload).seriesId == id
                     }
-                    val conflict = if (competing != null && localSeries != null) {
+                    val modernDeletion = change.isDeletion && (change.schemaVersion == 2 || current?.schemaVersion == 2 || changes.any { it.schemaVersion == 2 })
+                    if (modernDeletion) {
+                        dao.deleteOutbox(ReminderSyncCollections.REMINDERS, id)
+                        conflicts.remove(id)
+                    }
+                    val conflict = if (modernDeletion) null else if (competing != null && localSeries != null) {
                         val peer = competing.first
                         SeriesConflictSnapshot(id, SeriesConflictCodec.FIELDS, ReminderSyncCodec.encode(localSeries),
                             peer.payload, peer.revision.counter, peer.revision.deviceId, current.revision.counter,
@@ -188,7 +194,7 @@ internal class ReminderSyncStore(
                     if (snapshots != null && record == null && change.payload != null) {
                         val action = ReminderOccurrenceCodec.decode(change.recordId, change.payload)
                         if (action.stateValue()?.isDeliverable == true &&
-                            occurrences.closedThrough(action.seriesId, action.originalSlot, LocalDateTime.now().toLocalDate().toString())
+                            occurrences.getForSeries(action.seriesId).any { it.scheduleEpoch == action.scheduleEpoch && it.stateValue()?.isDeliverable == false && it.originalSlot >= action.originalSlot && it.originalSlot < LocalDateTime.now().toLocalDate().toString() }
                         ) throw SnapshotRemoteConflict()
                     }
                     val chain = occurrenceChain(inventory, change.recordId, ours)
@@ -264,7 +270,7 @@ internal class ReminderSyncStore(
                 }
                 reminders.delete(change.recordId)
             } else {
-                val incoming = ReminderSyncCodec.decode(change.recordId, payload)
+                val incoming = ReminderSyncCodec.decode(change.recordId, payload, change.schemaVersion)
                 val current = reminders.getById(change.recordId)
                 // Exceptions refer to concrete slots of one schedule. A remote
                 // schedule change drops only slots that no longer exist.
@@ -311,10 +317,10 @@ internal class ReminderSyncStore(
             if (payload == null) {
                 occurrences.delete(change.recordId)
             } else {
-                val incoming = ReminderOccurrenceCodec.decode(change.recordId, payload)
+                val incoming = ReminderOccurrenceCodec.decode(change.recordId, payload, change.schemaVersion)
                 val series = reminders.getById(incoming.seriesId)
                 val slot = requireNotNull(incoming.originalDateTime())
-                if (series == null || !series.isScheduledSlot(slot)) {
+                if (series == null || series.kind != "scheduled" || series.scheduleEpoch != incoming.scheduleEpoch || !series.isScheduledSlot(slot)) {
                     // In a full transport snapshot the current series schedule
                     // is authoritative. A concurrent action on a removed slot
                     // must be retired permanently, not replayed if it returns.
@@ -331,7 +337,7 @@ internal class ReminderSyncStore(
                     if (incoming.stateValue()?.isDeliverable == false) {
                         // Closed history from an older schedule is still a fact
                         // about the same series. It must not close the new slot.
-                        if (series != null) occurrences.save(incoming)
+                        if (series != null && series.kind == "scheduled" && series.scheduleEpoch == incoming.scheduleEpoch) occurrences.save(incoming)
                         return@applyRemote
                     }
                     occurrences.delete(change.recordId)
@@ -866,7 +872,7 @@ internal class ReminderSyncStore(
         val payload = change.payload
         if (payload != null) {
             return runCatching {
-                ReminderOccurrenceCodec.decode(change.recordId, payload).seriesId
+                ReminderOccurrenceCodec.decode(change.recordId, payload, change.schemaVersion).seriesId
             }.getOrNull()
         }
         return occurrences.getById(change.recordId)?.seriesId
@@ -876,9 +882,9 @@ internal class ReminderSyncStore(
         for (row in occurrences.getForSeries(seriesId)) {
             val slot = row.originalDateTime()
             if (keepValidFor != null) {
-                if (slot != null && keepValidFor.isScheduledSlot(slot)) continue
+                if (slot != null && keepValidFor.kind == "scheduled" && keepValidFor.scheduleEpoch == row.scheduleEpoch && keepValidFor.isScheduledSlot(slot)) continue
                 // Closed history keeps its slot even after a schedule change.
-                if (row.stateValue()?.isDeliverable == false) continue
+                if (row.stateValue()?.isDeliverable == false && keepValidFor.kind == "scheduled" && keepValidFor.scheduleEpoch == row.scheduleEpoch) continue
             }
             journal.recordLocal(ReminderSyncCollections.OCCURRENCES, row.id) {
                 occurrences.delete(row.id)

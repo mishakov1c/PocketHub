@@ -22,6 +22,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import dev.mishakov.pockethub.sync.SyncHealth
+import dev.mishakov.pockethub.sync.InboxCommand
+import dev.mishakov.pockethub.sync.InboxStatus
+import dev.mishakov.pockethub.sync.InboxLocalState
 import dev.mishakov.pockethub.sync.ReminderSyncJob
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -329,6 +332,10 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
     }
 
     if (connected) {
+        InboxTransitionPanel(database, cloud, busy)
+    }
+
+    if (connected) {
         val errors = (healthData[SyncHealth.ERRORS] as? String).orEmpty()
         SyncDetailsCard(
             title = "Диагностика",
@@ -548,5 +555,62 @@ private fun SyncDetailsCard(
             }
             if (alwaysOpen || expanded) content()
         }
+    }
+}
+
+@Composable
+private fun InboxTransitionPanel(database: ReminderDatabase,
+    cloud: dev.mishakov.pockethub.sync.ReminderCloudSync, parentBusy: Boolean) {
+    val scope = rememberCoroutineScope()
+    val state by database.syncDao().observeInboxBindingGate().collectAsState(initial = null)
+    val local = InboxLocalState.decode(state?.payload)
+    var status by remember { mutableStateOf<InboxStatus?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<InboxCommand?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val enabled = !busy && !parentBusy
+    fun run(command: InboxCommand) {
+        busy = true
+        message = null
+        scope.launch {
+            try { status = cloud.inboxCommand(command) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { message = dev.mishakov.pockethub.sync.syncErrorMessage(error) }
+            finally { busy = false }
+        }
+    }
+    HubCard {
+        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Text("Совместимость напоминаний без срока", style = MaterialTheme.typography.titleSmall)
+            Text(when {
+                local.blocked -> "Обнаружено несовместимое состояние. Обмен приостановлен; данные и очередь сохранены."
+                local.active != null -> "Новый формат активирован."
+                local.prepared != null -> "Подготовка устройств. После готовности изменения временно недоступны."
+                else -> "Для облачных напоминаний без срока требуется согласованный переход всех устройств."
+            }, style = MaterialTheme.typography.bodySmall)
+            status?.let { Text("Устройств: ${it.devices}; готовы: ${it.readyDevices}; локально ожидают: ${it.held}",
+                style = MaterialTheme.typography.bodySmall) }
+            TextButton(enabled = enabled, onClick = { run(InboxCommand.CHECK) }) { Text("Проверить готовность") }
+            if (local.prepared == null && !local.blocked) {
+                TextButton(enabled = enabled, onClick = { confirm = InboxCommand.PREPARE }) { Text("Начать подготовку") }
+            } else if (local.active == null && !local.blocked) {
+                if (local.readyIntent) TextButton(enabled = enabled, onClick = { run(InboxCommand.WITHDRAW) }) { Text("Отозвать готовность") }
+                else TextButton(enabled = enabled, onClick = { confirm = InboxCommand.READY }) { Text("Подтвердить готовность") }
+                if (status?.leader == true && status?.allReady == true)
+                    TextButton(enabled = enabled, onClick = { confirm = InboxCommand.ACTIVATE }) { Text("Активировать новый формат") }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    confirm?.let { command ->
+        AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("Переход формата напоминаний") },
+            text = { Text(when (command) {
+                InboxCommand.PREPARE -> "Создайте резервные копии и обновите все устройства. Старые версии не смогут безопасно продолжать облачный обмен."
+                InboxCommand.READY -> "Убедитесь, что очередь отправлена и конфликты разрешены. Изменения будут временно заблокированы до активации или отзыва готовности."
+                else -> "Все известные устройства должны быть готовыми. После активации возврат к старому формату облачного обмена невозможен."
+            }) },
+            confirmButton = { TextButton(onClick = { confirm = null; run(command) }) { Text("Подтвердить") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Отмена") } })
     }
 }

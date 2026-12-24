@@ -54,7 +54,7 @@ internal class ReminderCloudSync(
             withContext(NonCancellable) {
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
-                    if (dao.pending(1).isNotEmpty() || SnapshotSession.unfinished(dao,expected)) return@withTransaction false
+                    if (dao.pending(1).isNotEmpty() || SnapshotSession.unfinished(dao,expected) || dao.record(SnapshotSession.LOCAL, gatePlanKey(expected)) != null) return@withTransaction false
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()
@@ -156,6 +156,14 @@ internal class ReminderCloudSync(
                 pendingSession = null
             }
         }
+
+    suspend fun inboxCommand(command: InboxCommand): InboxStatus = SyncHealth.exclusive {
+        val scope = requireNotNull(currentDeliveryScope()) { "Confirm cloud binding first" }
+        val active = session(config(), validateCredentials = { verifyCredentials(scope) })
+        protectActions()
+        if (command != InboxCommand.CHECK) protectBeforeMigration(context, database)
+        active.inboxCommand(command)
+    }
 
     suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)
 

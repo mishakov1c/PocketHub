@@ -9,7 +9,7 @@ internal data class SyncChange(
 ) {
     init {
         require(recordId.isNotBlank())
-        require(schemaVersion == 1)
+        require(schemaVersion in 1..2)
         require(payload == null || payload.isNotBlank())
     }
 

@@ -354,11 +354,11 @@ class ReminderSnapshotSessionTest {
         ReminderRepository(a).save(item)
         cloud.connect(a)
         cloud.connect(b)
-        val day = java.time.LocalDateTime.parse(item.dueLocal)
+        val day = java.time.LocalDateTime.parse(requireNotNull(item.dueLocal))
         val clock = java.time.Clock.fixed(day.plusMinutes(1).atZone(java.time.ZoneId.systemDefault()).toInstant(),
             java.time.ZoneId.systemDefault())
         val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(b, clock)
-        assertTrue(actions.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 15).applied)
+        assertTrue(actions.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 15).applied)
         val slot = b.occurrenceDao().getAll().single()
         ReminderRepository(a).save(item.copy(title = "Название"))
         assertTrue(cloud.session(a).synchronize().complete)
@@ -368,10 +368,10 @@ class ReminderSnapshotSessionTest {
         assertEquals(slot, a.occurrenceDao().getAll().single())
         // B publishes two consecutive revisions while A is offline. The
         // closing action references a move absent from the final snapshot.
-        assertTrue(actions.move(item.id, listOf(item.dueLocal), slot.effectiveLocal, day.plusHours(2)).applied)
+        assertTrue(actions.move(item.id, listOf(requireNotNull(item.dueLocal)), slot.effectiveLocal, day.plusHours(2)).applied)
         assertTrue(cloud.session(b).synchronize().complete)
         val moved = b.occurrenceDao().getAll().single()
-        assertTrue(actions.skip(item.id, listOf(item.dueLocal), moved.effectiveLocal).applied)
+        assertTrue(actions.skip(item.id, listOf(requireNotNull(item.dueLocal)), moved.effectiveLocal).applied)
         assertTrue(cloud.session(b).synchronize().complete)
         assertEquals("snoozed",a.occurrenceDao().getAll().single().state)
         assertTrue(cloud.session(a).synchronize().complete)

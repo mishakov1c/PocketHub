@@ -32,7 +32,13 @@ internal object ReminderOccurrenceCodec {
     private val optionalFields = setOf("baseCounter", "baseDevice", "changedLocal")
     private val fields = legacyFields + optionalFields
 
-    fun encode(item: ReminderOccurrenceEntity): String = JSONObject()
+    fun schema(payload: String): Int = if (JSONObject(payload).has("scheduleEpoch")) 2 else 1
+
+    fun encode(item: ReminderOccurrenceEntity, schemaVersion: Int = if (item.scheduleEpoch == null) 1 else 2): String = JSONObject()
+        .apply {
+            require(schemaVersion in 1..2 && (schemaVersion == 2 || item.scheduleEpoch == null))
+            if (schemaVersion == 2) put("scheduleEpoch", item.scheduleEpoch ?: JSONObject.NULL)
+        }
         .put("id", item.id)
         .put("seriesId", item.seriesId)
         .put("originalSlot", item.originalSlot)
@@ -47,14 +53,18 @@ internal object ReminderOccurrenceCodec {
         .apply { item.changedLocal?.let { put("changedLocal", it) } }
         .toString()
 
-    fun decode(recordId: String, payload: String): ReminderOccurrenceEntity {
-        validateWireFields(payload, fields)
+    fun decode(recordId: String, payload: String, schemaVersion: Int = schema(payload)): ReminderOccurrenceEntity {
+        require(schemaVersion in 1..2)
+        validateWireFields(payload, if (schemaVersion == 2) fields + "scheduleEpoch" else fields)
         val json = JSONObject(payload)
         require(json.get("id") == recordId)
         val seriesId = json.get("seriesId") as String
         val originalSlot = json.get("originalSlot") as String
         val slot = requireNotNull(ReminderDates.parseStorage(originalSlot))
-        require(slot.second == 0 && ReminderOccurrenceIdentity.id(seriesId, slot) == recordId)
+        val epoch = if (schemaVersion == 2) json.get("scheduleEpoch").let {
+            ReminderSyncCodec.canonicalEpoch(it as String)
+        } else null
+        require(slot.second == 0 && ReminderOccurrenceIdentity.id(seriesId, slot, epoch) == recordId)
         val state = json.get("state") as String
         require(OccurrenceState.fromKey(state) != null)
         val effective = json.get("effectiveLocal").takeUnless { it == JSONObject.NULL } as String?
@@ -78,7 +88,8 @@ internal object ReminderOccurrenceCodec {
             effectiveLocal = effective,
             baseCounter = baseCounter,
             baseDevice = baseDevice,
-            changedLocal = changed
+            changedLocal = changed,
+            scheduleEpoch = epoch
         ).also { require(it.occurrenceIssue() == null) { "Invalid occurrence exception" } }
     }
 }

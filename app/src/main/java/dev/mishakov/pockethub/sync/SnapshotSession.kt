@@ -8,6 +8,7 @@ import java.io.FileOutputStream
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,6 +29,8 @@ internal class SnapshotSession(
     private val dao = database.syncDao()
     private var space = ""
     private var heads = emptyMap<String, SnapshotKey>()
+    private var inbox = InboxInventory(null, null, emptyMap())
+    private var candidateCount = 0
     private var remote = emptyList<SyncEnvelope>()
     private var own = emptyList<SyncEnvelope>()
     private val authors = mutableMapOf<String, List<SyncEnvelope>>()
@@ -53,6 +56,10 @@ internal class SnapshotSession(
      * the first merge. A crash before freezing an upload, or an unresolved
      * conflict, can resume without starting a second import procedure. */
     suspend fun markPrepared() {
+        if (dao.connection()?.spaceId == space && inbox.prepared != null) {
+            val local = dao.inboxLocalState(space)
+            dao.saveInboxLocalState(space, local.copy(prepared = inbox.prepared?.first?.name, active = inbox.active?.first?.name))
+        }
         if (initial && !prepared(dao,space)) {
             dao.saveRecord(SyncRecordEntity(LOCAL, "prepared:$space", 1, space,
                 if (importingLegacy) "legacy" else "snapshot", 2))
@@ -98,6 +105,169 @@ internal class SnapshotSession(
         return snapshot
     }
 
+    /** Read both immutable control objects and the latest regular head of every
+     * author; controls are never compacted, retired or used as journal data. */
+    private suspend fun scanInbox(recoverName: String? = null, alreadyListed: Boolean = false, listed: Set<String>? = null): InboxInventory {
+        validate()
+        if (!alreadyListed) require(SyncSpaceIdentity.decode(root.readForVerification(SyncSpaceIdentity.OBJECT_NAME)).id == space)
+        val names = if (alreadyListed) listed else directory.listIfPresent()
+        val candidates = names.orEmpty().map(SnapshotKey::parse)
+        candidateCount = candidates.size
+        require(candidateCount <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidateCount)
+        val control = historyDigest(InboxGate.controlWriter(space))
+        val selected = candidates.filter { it.owner == control } + candidates.filter { it.owner != control }
+            .groupBy { it.owner }.values.map { rows -> rows.maxBy { it.seq } }
+        val local = dao.inboxLocalState(space)
+        try {
+            val inventory = validateInboxInventory(space, selected.map { key ->
+                key to readHead(key, recoverPlan = key.name == recoverName)
+            }, local)
+            if (dao.connection()?.spaceId == space) {
+                database.withTransaction {
+                    val current = dao.inboxLocalState(space)
+                    require(current.active == null || current.active == inventory.active?.first?.name)
+                    dao.saveInboxLocalState(space, current.copy(prepared = inventory.prepared?.first?.name,
+                        active = inventory.active?.first?.name, blocked = false,
+                        readyIntent = current.readyIntent && !inventory.activePhase))
+                }
+            }
+            return inventory
+        } catch (error: Exception) {
+            // Network outages do not revoke a verified active device's offline
+            // local use. An observed invalid/old head does, until fresh proof.
+            if (error !is java.io.IOException && error !is kotlinx.coroutines.CancellationException &&
+                dao.connection()?.spaceId == space && (local.prepared != null || selected.any { it.owner == control })) {
+                database.withTransaction { dao.saveInboxLocalState(space, dao.inboxLocalState(space).copy(blocked = true)) }
+            }
+            throw error
+        }
+    }
+
+    private suspend fun checkInbox(expected: InboxInventory = inbox, target: SnapshotKey? = null): InboxInventory {
+        val current = scanInbox()
+        val targetOwner = target?.owner
+        val expectedNames = if (target == null) expected.observedNames else
+            (expected.observedNames.filter { SnapshotKey.parse(it).owner != targetOwner ||
+                targetOwner == historyDigest(InboxGate.controlWriter(space)) } + target.name).distinct().sorted()
+        if (current.observedNames != expectedNames) throw SnapshotPending()
+        return current
+    }
+
+    suspend fun mayPublish(row: SyncOutboxEntity): Boolean {
+        if (inbox.activePhase) return true
+        if (dao.inboxHeld(row)) return false
+        if (row.schemaVersion == 2) throw InboxTransitionRequired()
+        return true
+    }
+
+    suspend fun inboxStatus(): InboxStatus {
+        val state = dao.inboxLocalState(space)
+        val writer = requireNotNull(dao.clock()).deviceId
+        return InboxStatus(inbox.gate?.phase, inbox.gate?.leader == writer,
+            inbox.regular.size, inbox.regular.values.count { it.second.gate?.ready == true },
+            inbox.allReady, state.readyIntent, state.blocked, dao.pending(Int.MAX_VALUE).count { dao.inboxHeld(it) })
+    }
+
+    private suspend fun normalPending() = dao.pending(Int.MAX_VALUE).filter { !dao.inboxHeld(it) }
+
+    private suspend fun requireSettled() {
+        require(normalPending().isEmpty() && dao.conflicts().isEmpty() && dao.seriesConflicts().isEmpty() &&
+            !unfinished(dao, space)) { "Сначала завершите обмен и разрешите конфликты на этом устройстве." }
+    }
+
+    private suspend fun writeControl(next: ReminderSnapshot) {
+        val raw = next.encode()
+        val target = next.key(raw)
+        val planId = gatePlanKey(space)
+        val existing = dao.record(LOCAL, planId)
+        if (existing == null) {
+            checkInbox()
+            require(candidateCount < 512 && (next.seq != 1L || candidateCount <= 510))
+            dao.saveRecord(SyncRecordEntity(LOCAL, planId, next.seq, next.gate!!.leader,
+                JSONObject().put("name", target.name).put("raw", raw).toString(), 3))
+        } else {
+            val plan = JSONObject(requireNotNull(existing.payload))
+            require(plan.getString("name") == target.name && plan.getString("raw") == raw) {
+                "Незавершённое включение Inbox требует проверки. Данные сохранены."
+            }
+        }
+        checkInbox()
+        validate()
+        directory.createIfAbsent(target.name, raw)
+        require(directory.readForVerification(target.name) == raw)
+        inbox = checkInbox(target = target)
+        dao.deleteRecord(LOCAL, planId)
+    }
+
+    suspend fun prepareInbox() = withContext(Dispatchers.IO) {
+        requireSettled()
+        require(inbox.active == null)
+        // A lost response recovers the exact durable control body; no new
+        // UUID/leader may be minted for the same reserved generation.
+        val pending = dao.record(LOCAL, gatePlanKey(space))?.payload?.let(::JSONObject)
+        if (pending != null) {
+            val target = SnapshotKey.parse(pending.getString("name"))
+            val raw = pending.getString("raw")
+            val next = ReminderSnapshot.decode(space, target.name, raw)
+            require(next.seq == 1L)
+            if (inbox.prepared?.first == target) {
+                checkInbox()
+                require(directory.readForVerification(target.name) == raw)
+                dao.deleteRecord(LOCAL, gatePlanKey(space))
+            } else {
+                require(inbox.prepared == null && next.gate?.proof == inbox.names)
+                writeControl(next)
+            }
+            return@withContext
+        }
+        if (inbox.prepared != null) return@withContext
+        val writer = requireNotNull(dao.clock()).deviceId
+        val control = InboxGate(java.util.UUID.randomUUID().toString(), "prepared", writer, false, inbox.names)
+        writeControl(ReminderSnapshot(space, InboxGate.controlWriter(space), 1L, emptyList(), emptyMap(), control))
+    }
+
+    suspend fun setInboxReady(ready: Boolean) = withContext(Dispatchers.IO) {
+        require(inbox.prepared != null && inbox.active == null)
+        dev.mishakov.pockethub.data.ReminderRepository.mutationLock.withLock {
+            database.withTransaction {
+                if (ready) requireSettled()
+                val state = dao.inboxLocalState(space)
+                dao.saveInboxLocalState(space, state.copy(readyIntent = ready || state.readyIntent,
+                    withdrawing = !ready))
+            }
+        }
+        // Publication uses the same immutable snapshot plan/receipt code.
+        publish(emptyList(), emptySet(), false) { error("Readiness proof may not acknowledge data") }
+    }
+
+    suspend fun activateInbox() = withContext(Dispatchers.IO) {
+        requireSettled()
+        val writer = requireNotNull(dao.clock()).deviceId
+        val gate = requireNotNull(inbox.gate)
+        require(gate.leader == writer)
+        val pending = dao.record(LOCAL, gatePlanKey(space))?.payload?.let(::JSONObject)
+        if (pending != null) {
+            val target = SnapshotKey.parse(pending.getString("name"))
+            val raw = pending.getString("raw")
+            val next = ReminderSnapshot.decode(space, target.name, raw)
+            require(next.seq == 2L && next.gate?.matches(gate) == true)
+            if (inbox.active?.first == target) {
+                checkInbox()
+                require(directory.readForVerification(target.name) == raw)
+                dao.deleteRecord(LOCAL, gatePlanKey(space))
+            } else {
+                require(inbox.allReady && next.gate?.proof == inbox.names)
+                writeControl(next)
+            }
+            return@withContext
+        }
+        require(inbox.allReady && dao.inboxLocalState(space).let { it.readyIntent && !it.withdrawing })
+        val own = inbox.regular[historyDigest(writer)]
+        require(own?.second?.gate?.ready == true)
+        val control = gate.copy(phase = "active", ready = false, proof = inbox.names)
+        writeControl(ReminderSnapshot(space, InboxGate.controlWriter(space), 2L, emptyList(), emptyMap(), control))
+    }
+
     /** A v1 directory can predate the marker. Preview its current state
      * with the same retry policy and compaction as the confirmed read. */
     suspend fun previewUnbound(): List<SyncEnvelope> = withContext(Dispatchers.IO) {
@@ -121,9 +291,10 @@ internal class SnapshotSession(
         val names = directory.listIfPresent()
         missing = names == null
         require(!missing || initial) { "Snapshot directory missing" }
-        val candidates = names.orEmpty().map(SnapshotKey::parse)
-        require(candidates.size <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidates.size)
-        heads = candidates.groupBy { it.owner }.mapValues { it.value.maxBy { key -> key.seq } }
+        fresh.clear()
+        val pendingName = dao.record(LOCAL, "plan:$id")?.payload?.let(::JSONObject)?.getString("name")
+        inbox = scanInbox(pendingName, true, names?.toSet())
+        heads = inbox.regular.mapValues { it.value.first }
         for ((writer, prior) in old) {
             val head = requireNotNull(heads[writer]) { "Missing known snapshot" }
             require(head == prior || head.seq > prior.seq) { "Snapshot rollback or fork" }
@@ -136,7 +307,6 @@ internal class SnapshotSession(
         if (ownHead != null && ownHead != old[ownHead.owner]) {
             require(pending?.getString("name") == ownHead.name) { "Unrecognized writer generation" }
         }
-        fresh.clear()
         competingFields = false
         authors.clear()
         source.clear()
@@ -149,7 +319,7 @@ internal class SnapshotSession(
             // attest that these bytes are still stored at that path. No adapter
             // currently attests the body with reliable metadata, so read each
             // current head afresh (bounded by the device count).
-            val snap = readHead(head, recoverPlan = pending?.getString("name") == head.name)
+            val snap = requireNotNull(inbox.regular[head.owner]).second
             authors[snap.writer] = snap.records
             if (head == ownHead) own = snap.records
             for (e in snap.records) {
@@ -222,11 +392,11 @@ internal class SnapshotSession(
         val slot = ReminderOccurrenceCodec.decode(row.recordId, row.payload)
         if (inventory.any { it.collection == ReminderSyncCollections.REMINDERS &&
                 it.change.recordId == slot.seriesId && it.change.isDeletion }) return true
-        if (slot.stateValue()?.isDeliverable != false || slot.originalDateTime()!!.toLocalDate() >= LocalDate.now()) return false
+        if (slot.scheduleEpoch != null || slot.stateValue()?.isDeliverable != false || slot.originalDateTime()!!.toLocalDate() >= LocalDate.now()) return false
         return inventory.any { e ->
             e.collection == row.collection && e.change.payload != null &&
                 ReminderOccurrenceCodec.decode(e.change.recordId, e.change.payload).let {
-                    it.seriesId == slot.seriesId && it.stateValue()?.isDeliverable == false &&
+                    it.seriesId == slot.seriesId && it.scheduleEpoch == slot.scheduleEpoch && it.stateValue()?.isDeliverable == false &&
                         it.originalSlot > slot.originalSlot && it.originalDateTime()!!.toLocalDate() < LocalDate.now()
                 }
         }
@@ -290,7 +460,11 @@ internal class SnapshotSession(
         }
         if (fields.isEmpty()) return null
         competingFields = true
-        return peer to fields.toSet()
+        val selected = fields.toMutableSet()
+        if (2 in selected &&
+            ReminderSyncCodec.decode(local.recordId, requireNotNull(local.payload)).kind !=
+            ReminderSyncCodec.decode(peer.recordId, requireNotNull(peer.payload)).kind) selected.add(1)
+        return peer to selected
     }
 
     private fun verifyCoverage(rows: List<SyncOutboxEntity>, target: ReminderSnapshot) {
@@ -315,7 +489,9 @@ internal class SnapshotSession(
         require(key.owner == historyDigest(requireNotNull(dao.clock()).deviceId))
         require(requireNotNull(heads[key.owner]).seq > key.seq)
         validate()
+        checkInbox()
         directory.retire(name)
+        checkInbox()
         file(key).delete()
         dao.deleteRecord(LOCAL, id)
     }
@@ -329,7 +505,7 @@ internal class SnapshotSession(
     ): Boolean {
         if (dao.record(LOCAL, "plan:$space") == null) return false
         val rows = dao.pending(Int.MAX_VALUE).filter {
-            authorized == null || SyncRevision(it.counter,it.deviceId) in authorized
+            (authorized == null || SyncRevision(it.counter,it.deviceId) in authorized) && mayPublish(it)
         }
         publish(rows, emptySet(), authorized != null, acknowledge)
         return true
@@ -364,7 +540,10 @@ internal class SnapshotSession(
             accepted = rows.filter { it.deviceId == writer && it.counter in counters }
             if (accepted.size != counters.size || restricted && accepted.isEmpty()) throw SnapshotPending()
             raw = file(target).readText()
-            verifyCoverage(accepted, ReminderSnapshot.decode(space, target.name, raw))
+            val frozen = ReminderSnapshot.decode(space, target.name, raw)
+            if (target != oldHead && (inbox.gate != null && (frozen.gate == null || frozen.gate.phase != inbox.gate?.phase || frozen.gate.matches(requireNotNull(inbox.gate)) != true) ||
+                frozen.gate?.ready == true && dao.inboxLocalState(space).withdrawing)) throw SnapshotPending()
+            verifyCoverage(accepted, frozen)
         } else {
             val incoming = remote + rows.map { it.toEnvelope() }
             val protected = held + activeOrigins + rows.map { it.recordId }
@@ -372,8 +551,15 @@ internal class SnapshotSession(
             val versions = frozen.mapTo(hashSetOf()) { it.revision }
             val obsolete = own.any { e -> e.revision !in versions &&
                 (e.revision.deviceId == writer || e.collection == ReminderSyncCollections.OCCURRENCES) }
-            if (rows.isEmpty() && !initial && !obsolete) {
-                database.withTransaction { pruneClosed(frozen, held) }
+            val state = dao.inboxLocalState(space)
+            val desiredGate = inbox.gate?.peer(ready = !inbox.activePhase && state.readyIntent && !state.withdrawing && normalPending().isEmpty() && rows.isEmpty())
+            val gateChanged = desiredGate != inbox.regular[owner]?.second?.gate
+            if (rows.isEmpty() && !initial && !obsolete && !gateChanged) {
+                database.withTransaction {
+                    if (state.withdrawing && desiredGate?.ready == false)
+                        dao.saveInboxLocalState(space, state.copy(readyIntent = false, withdrawing = false))
+                    pruneClosed(frozen, held)
+                }
                 pruneCache()
                 return@withContext
             }
@@ -383,7 +569,7 @@ internal class SnapshotSession(
                 val revision = e.revision
                 clocks[revision.deviceId] = maxOf(clocks[revision.deviceId] ?: 0, revision.counter)
             }
-            val next = ReminderSnapshot(space, writer, Math.addExact(oldHead?.seq ?: 0L, 1L), frozen, clocks)
+            val next = ReminderSnapshot(space, writer, Math.addExact(oldHead?.seq ?: 0L, 1L), frozen, clocks, desiredGate)
             verifyCoverage(rows, next)
             raw = next.encode()
             target = next.key(raw)
@@ -400,10 +586,13 @@ internal class SnapshotSession(
         if (missing) directory.createFolder()
         validate()
         if (target != oldHead) {
+            checkInbox()
+            require(candidateCount < 512)
             directory.createIfAbsent(target.name, raw)
             transferCount("verify", 0)
             require(directory.readForVerification(target.name) == raw) { "Invalid snapshot receipt" }
         } else require(target.name in fresh)
+        inbox = checkInbox(target = target)
         validate()
         val committed = heads + (target.owner to target)
         val checked = ReminderSnapshot.decode(space, target.name, raw)
@@ -419,6 +608,9 @@ internal class SnapshotSession(
             if (plan.has("old")) dao.saveRecord(
                 SyncRecordEntity(LOCAL, "cleanup:$space", target.seq, writer, plan.getString("old"), 2))
             dao.deleteRecord(LOCAL, id)
+            val gateState = dao.inboxLocalState(space)
+            if (checked.gate?.ready == false && gateState.withdrawing)
+                dao.saveInboxLocalState(space, gateState.copy(readyIntent = false, withdrawing = false))
             dao.deleteRecord(LOCAL, "prepared:$space")
             pruneClosed(checked.records, held)
         }
