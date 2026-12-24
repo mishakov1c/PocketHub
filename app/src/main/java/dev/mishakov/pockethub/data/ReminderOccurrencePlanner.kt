@@ -88,6 +88,7 @@ private fun ReminderEntity.recurrenceRange(
     now: ZonedDateTime,
     lastHandled: LocalDateTime? = null
 ): SurroundingOccurrences {
+    if (!isScheduled) return SurroundingOccurrences(null, null)
     val anchor = ReminderDates.parseStorage(dueLocal) ?: return SurroundingOccurrences(null, null)
     return ReminderRecurrence.around(
         anchor,
@@ -106,6 +107,7 @@ private fun ReminderEntity.recurrenceRange(
  * scheduler's DST-adjusted alarm instant. A gap must not consume the next
  * distinct wall-clock slot and an overlap must not create a second identity. */
 private fun ReminderEntity.calendarRange(local: LocalDateTime): SurroundingOccurrences {
+    if (!isScheduled) return SurroundingOccurrences(null, null)
     val anchor = ReminderDates.parseStorage(dueLocal) ?: return SurroundingOccurrences(null, null)
     return ReminderRecurrence.around(anchor, RepeatRule.fromKey(repeat), hourInterval, local,
         repeatWeekdays, quietStartHour, quietEndHour, repeatDay, repeatMonth)
@@ -136,7 +138,7 @@ internal fun ReminderEntity.latestUnseenScheduled(
     // After compaction, changing the schedule must not revive an older
     // slot whose individual terminal marker has already been discarded.
     if (repeat != "once" && latest.toLocalDate() < now.toLocalDate() && exceptions.any { row ->
-            row.stateValue()?.isDeliverable == false &&
+            row.scheduleEpoch == scheduleEpoch && row.stateValue()?.isDeliverable == false &&
                 row.originalDateTime()?.let { it >= latest && it.toLocalDate() < now.toLocalDate() } == true
         }) return null
     if (!ReminderRecurrence.isUnseen(lastHandledLocal, latest)) return null
@@ -330,7 +332,7 @@ private fun ReminderEntity.nextOpen(
         scheduled = recurrenceRange(scheduled.atZone(after.zone)).nextDue
     }
     val explicit = exceptions.asSequence()
-        .filter { it.stateValue()?.isDeliverable == true && it.originalDateTime() !in targetSlots }
+        .filter { it.scheduleEpoch == scheduleEpoch && it.stateValue()?.isDeliverable == true && it.originalDateTime() !in targetSlots }
         .mapNotNull { it.effectiveDateTime() }.filter { it > after.toLocalDateTime() }.minOrNull()
     return listOfNotNull(scheduled, explicit).minOrNull()
 }
@@ -350,6 +352,7 @@ internal fun ReminderEntity.snoozeTarget(
     targetSlots: Set<LocalDateTime>,
     minutes: Int
 ): LocalDateTime? {
+    if (!isScheduled) return null
     val effective = if (targetSlots.isEmpty()) now.toLocalDateTime() else targetSlots.map { slot ->
         exceptions.firstOrNull { it.scheduleEpoch == scheduleEpoch && it.originalDateTime() == slot }?.effectiveDateTime() ?: slot
     }.distinct().singleOrNull() ?: return null
@@ -382,7 +385,7 @@ internal fun ReminderEntity.isScheduledSlot(slot: LocalDateTime): Boolean {
 // The home agenda and series menu must keep the same actionable slot.
 internal fun ReminderEntity.openHandledToday(
     now: ZonedDateTime, exceptions: List<ReminderOccurrenceEntity>
-): LocalDateTime? = lastHandledLocal?.let(ReminderDates::parseStorage)?.takeIf { slot ->
+): LocalDateTime? = lastHandledLocal?.takeIf { isScheduled }?.let(ReminderDates::parseStorage)?.takeIf { slot ->
     slot.toLocalDate() == now.toLocalDate() && !slot.atZone(now.zone).isAfter(now) &&
         exceptions.none { it.scheduleEpoch == scheduleEpoch && it.originalDateTime() == slot }
 }

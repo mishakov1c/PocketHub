@@ -90,7 +90,7 @@ class ReminderOccurrenceRepository private constructor(
                 if (!series.isScheduledSlot(slot)) return null
                 // An absent older slot may already have been compacted.
                 if (series.repeat != "once" && slot.toLocalDate() < today &&
-                    occurrences.closedThrough(series.id, ReminderDates.formatStorage(slot), today.toString())
+                    occurrences.closedThrough(series.id, ReminderDates.formatStorage(slot), today.toString(), series.scheduleEpoch)
                 ) return null
             }
             result += ResolvedTarget(slot, row)

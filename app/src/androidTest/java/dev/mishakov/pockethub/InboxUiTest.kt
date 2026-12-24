@@ -42,6 +42,14 @@ class InboxUiTest {
     private fun awaitTag(tag: String) = compose.waitUntil(15000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     private fun awaitTitle(title: String) = compose.waitUntil(15000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
     private fun row(title: String) = runBlocking { database.reminderDao().getAllForBackup().single { it.title == title } }
+    private fun awaitInboxRow(title: String) {
+        // The draft input itself may contain the same title before commit. Wait
+        // for the real saved row and its exact semantic key, not any matching text.
+        compose.waitUntil(15000) {
+            val saved = runBlocking { database.reminderDao().getAllForBackup().singleOrNull { it.title == title && it.kind == "inbox" } }
+            saved != null && compose.onAllNodesWithTag("inbox-row-${saved.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
     private fun clean() = runBlocking {
         database.reminderDao().getAllForBackup().filter { it.title in titles }.forEach { repository.delete(it.id) }
     }
@@ -58,9 +66,9 @@ class InboxUiTest {
         theme(true); open()
         val input = compose.onNodeWithTag("inbox-title")
         input.performClick(); input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
-        awaitTitle(titles[0]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
-        input.performTextInput(titles[1]); input.performImeAction(); awaitTitle(titles[1]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
-        input.performTextInput(titles[2]); input.performImeAction(); awaitTitle(titles[2]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        awaitInboxRow(titles[0]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        input.performTextInput(titles[1]); input.performImeAction(); awaitInboxRow(titles[1]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        input.performTextInput(titles[2]); input.performImeAction(); awaitInboxRow(titles[2]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
         val first = row(titles[0]); assertNull(first.dueLocal); assertEquals("inbox", first.kind)
         // Hide keyboard for a full native screenshot, not for actual repeated input.
         activity?.onActivity { a ->
@@ -101,5 +109,14 @@ class InboxUiTest {
         }
         compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[0]).inboxRank!! }
         capture("inbox-reordered")
+        compose.onNode(hasContentDescription("Действия").and(hasAnyAncestor(hasTestTag("inbox-row-${last.id}")))).performClick()
+        compose.onNodeWithText("Изменить название").performClick()
+        val rename = compose.onNodeWithTag("inbox-rename-field")
+        rename.performTextClearance(); rename.performTextInput(titles[3]); compose.onNodeWithText("Сохранить").performClick()
+        awaitInboxRow(titles[3]); assertEquals(last.id, row(titles[3]).id)
+        compose.onNode(hasContentDescription("Действия").and(hasAnyAncestor(hasTestTag("inbox-row-${last.id}")))).performClick()
+        compose.onNodeWithText("Удалить").performClick(); awaitTitle("Удалить дело?")
+        compose.onNodeWithText("Удалить").performClick()
+        compose.waitUntil(15000) { runBlocking { database.reminderDao().getById(last.id) == null } }
     }
 }

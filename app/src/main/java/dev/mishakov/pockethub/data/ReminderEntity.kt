@@ -78,6 +78,7 @@ internal fun ReminderEntity.hasSameSchedule(other: ReminderEntity): Boolean =
         quietEndHour == other.quietEndHour
 
 internal fun ReminderEntity.pendingOccurrences(now: ZonedDateTime): SurroundingOccurrences {
+    if (!isScheduled) return SurroundingOccurrences(null, null)
     val anchor = ReminderDates.parseStorage(dueLocal) ?: return SurroundingOccurrences(null, null)
     val range = ReminderRecurrence.around(
         anchor, RepeatRule.fromKey(repeat), hourInterval, now,

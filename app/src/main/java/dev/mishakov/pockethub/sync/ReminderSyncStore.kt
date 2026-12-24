@@ -516,7 +516,7 @@ internal class ReminderSyncStore(
         }
         val remoteEpoch = stored.remotePayload?.let { ReminderSyncCodec.decode(recordId, it).scheduleEpoch }
         if (!keepLocal && stored.kind == SeriesConflictCodec.SCHEDULE && local.scheduleEpoch == remoteEpoch &&
-            (local.lastHandledLocal != null || occurrences.getForSeries(recordId).any { it.deliveredLocal != null })
+            (local.lastHandledLocal != null || occurrences.getForSeries(recordId).any { it.scheduleEpoch == local.scheduleEpoch && it.deliveredLocal != null })
         ) return@commitResolution ConflictOutcome.UNSUPPORTED
         val journal = SyncJournal(database)
         dao.deleteOutbox(ReminderSyncCollections.REMINDERS, recordId)

@@ -219,7 +219,7 @@ internal fun LazyListScope.inboxRows(
             }
         }
         if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text("Название дела") },
-            text = { OutlinedTextField(desired, { desired = it }, singleLine = false, label = { Text("Название") }) },
+            text = { OutlinedTextField(desired, { desired = it }, modifier = Modifier.testTag("inbox-rename-field"), singleLine = false, label = { Text("Название") }) },
             confirmButton = { TextButton(onClick = { editing = false; series.inboxChange { repository.renameInbox(menuBase, desired) } }, enabled = desired.isNotBlank()) { Text("Сохранить") } },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Отмена") } })
         if (custom) {

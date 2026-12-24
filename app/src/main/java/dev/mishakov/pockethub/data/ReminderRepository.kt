@@ -57,7 +57,7 @@ class ReminderRepository private constructor(
         val occurrenceDao = occurrences ?: return
         val rows = occurrenceDao.getForSeries(seriesId).filter { row ->
             val slot = row.originalDateTime()
-            keepValidFor == null || slot == null ||
+            keepValidFor == null || slot == null || keepValidFor.scheduleEpoch != row.scheduleEpoch ||
                 (!keepValidFor.isScheduledSlot(slot) && row.stateValue()?.isDeliverable == true)
         }
         // A series kept only on this device must not create sync tombstones.
@@ -281,7 +281,7 @@ class ReminderRepository private constructor(
             val explicitlyActive = if (activeChanged) item.active else current.explicitlyActive
             val handled = current.lastHandledLocal.takeIf { sameSchedule }
             val hasPendingOccurrence = occurrences?.getForSeries(item.id)
-                ?.any { it.stateValue()?.isDeliverable == true } == true
+                ?.any { it.scheduleEpoch == current.scheduleEpoch && it.stateValue()?.isDeliverable == true } == true
             item.copy(
                 favorite = current.favorite, scheduleEpoch = current.scheduleEpoch,
                 explicitlyActive = explicitlyActive,

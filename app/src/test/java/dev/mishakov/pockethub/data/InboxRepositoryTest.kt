@@ -139,4 +139,42 @@ class InboxRepositoryTest {
         repo.scheduleInbox(inbox, now.toLocalDateTime().plusHours(2))
         assertTrue(requireNotNull(db.reminderDao().getById("legacy")).favorite)
     }
+    @Test fun obsoleteEpochCannotSuppressDeliverySnoozeOrCurrentClosureProjection() = runBlocking {
+        val previousEpoch = "11111111-1111-1111-1111-111111111111"
+        val currentEpoch = "22222222-2222-2222-2222-222222222222"
+        val yesterday = now.toLocalDateTime().minusDays(1).withHour(12)
+        val anchor = ReminderDates.formatStorage(yesterday)
+        // A converted task may subsequently become an ordinary recurring reminder.
+        val series = ReminderEntity("series", "Повтор", anchor, "daily", true, null, null, scheduleEpoch = currentEpoch)
+        fun occurrence(slot: LocalDateTime, state: String, effective: LocalDateTime, epoch: String) =
+            ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(series.id, slot, epoch), series.id,
+                ReminderDates.formatStorage(slot), state, ReminderDates.formatStorage(effective), scheduleEpoch = epoch)
+        val oldClosed = occurrence(yesterday, "completed", yesterday, previousEpoch)
+        val oldMoved = occurrence(yesterday.minusDays(1), "moved", now.toLocalDateTime().plusMinutes(30), previousEpoch)
+        val oldRows = listOf(oldClosed, oldMoved)
+        assertEquals(yesterday, series.latestUnseenScheduled(now, oldRows))
+        assertEquals(now.toLocalDateTime().plusMinutes(15), series.snoozeTarget(now, oldRows, emptySet(), 15))
+        val overdueOldMoved = oldMoved.copy(effectiveLocal = ReminderDates.formatStorage(now.toLocalDateTime().minusMinutes(5)))
+        assertTrue(series.deliveryGroups(now, listOf(oldClosed, overdueOldMoved)).none { overdueOldMoved.id in it.exceptionIds })
+        assertTrue(series.openForDay(now, oldRows).none { it.occurrenceId == oldMoved.id })
+        val currentClosed = occurrence(yesterday.minusDays(1), "completed", yesterday.minusDays(1), currentEpoch)
+        db.reminderDao().save(series)
+        listOf(oldClosed, oldMoved, currentClosed).forEach { db.occurrenceDao().save(it) }
+        val currentSlots = db.occurrenceDao().currentSlots(now.toLocalDate().toString())
+        assertTrue(currentSlots.any { it.id == currentClosed.id })
+        assertFalse(db.occurrenceDao().closedThrough(series.id, anchor, now.toLocalDate().toString(), currentEpoch))
+        assertTrue(db.occurrenceDao().closedThrough(series.id, anchor, now.toLocalDate().toString(), previousEpoch))
+        // Even a malformed local Inbox carrying a legacy anchor cannot be interpreted as a schedule.
+        val corruptInbox = series.copy(kind = "inbox", repeat = "once", inboxRank = 1L,
+            lastHandledLocal = ReminderDates.formatStorage(now.toLocalDateTime().minusMinutes(5)))
+        assertNull(corruptInbox.openHandledToday(now, oldRows))
+        assertNull(corruptInbox.nextManageableTarget(now, oldRows))
+        assertTrue(corruptInbox.allowedSnoozeMinutes(now, oldRows, emptySet(), listOf(15, 30)).isEmpty())
+        assertFalse(corruptInbox.isScheduledSlot(yesterday))
+        assertNull(corruptInbox.pendingOccurrences(now).nextDue)
+        assertNull(corruptInbox.latestUnseenScheduled(now, oldRows))
+        assertNull(corruptInbox.snoozeTarget(now, oldRows, emptySet(), 15))
+        assertTrue(corruptInbox.deliveryGroups(now, oldRows).isEmpty())
+        assertTrue(corruptInbox.openForDay(now, oldRows).isEmpty())
+    }
 }
