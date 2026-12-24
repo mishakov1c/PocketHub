@@ -198,7 +198,7 @@ private suspend fun conflictViews(
             if (item == null) "нет данных" else listOf(item.title, scheduleText(item),
                 if (item.explicitlyActive) "включено" else "выключено").joinToString(", ")
         val current = reminders.getById(row.recordId)
-        val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE &&
+        val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE && current?.scheduleEpoch == remote?.scheduleEpoch &&
             (current?.lastHandledLocal != null || rows.any { it.deliveredLocal != null })
         val localText = if (fields) description(local) else if (queuedDeletion) "удаление приостановлено"
         else if (deletion)

@@ -74,6 +74,34 @@ class InboxWireTest {
             dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(replanned.id, due, replanned.scheduleEpoch))
     }
 
+    @Test fun oldGenerationClosedActionCannotCloseReplannedSameSlot() = kotlinx.coroutines.runBlocking {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            org.robolectric.RuntimeEnvironment.getApplication(), dev.mishakov.pockethub.data.ReminderDatabase::class.java
+        ).build()
+        try {
+            val store = ReminderSyncStore(db)
+            val initial = change("planned")
+            val current = change("replanned")
+            store.applyRemote(initial)
+            store.applyRemote(change("returned"))
+            store.applyRemote(current)
+            store.applyOccurrenceRemote(change("oldOccurrence"), retireInvalidSlot = true)
+            val item = requireNotNull(db.reminderDao().getById(current.recordId))
+            assertTrue(item.active)
+            assertNull(item.lastHandledLocal)
+            assertTrue(db.occurrenceDao().getForSeries(item.id).isEmpty())
+
+            val due = java.time.LocalDateTime.parse(requireNotNull(item.dueLocal))
+            val id = dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(item.id, due, item.scheduleEpoch)
+            val row = dev.mishakov.pockethub.data.ReminderOccurrenceEntity(id = id, seriesId = item.id,
+                originalSlot = requireNotNull(item.dueLocal), state = "completed", effectiveLocal = null,
+                scheduleEpoch = item.scheduleEpoch)
+            store.applyOccurrenceRemote(SyncChange(id, SyncRevision(20, "device-A"), ReminderOccurrenceCodec.encode(row), 2))
+            store.applyOccurrenceRemote(change("oldOccurrenceTombstone"), retireInvalidSlot = true)
+            assertEquals(id, db.occurrenceDao().getForSeries(item.id).single().id)
+        } finally { db.close() }
+    }
+
     @Test fun stickyControlsDoNotPermitDowngrade() {
         val all = manifest.getJSONObject("snapshots")
         val previous = InboxLocalState(prepared = all.getString("prepare"), active = all.getString("active"))
