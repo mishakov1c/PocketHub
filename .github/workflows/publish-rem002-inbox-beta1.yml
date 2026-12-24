@@ -1,0 +1,80 @@
+name: Publish verified coordinated Inbox beta.1
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/publish-rem002-inbox-beta1.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-verified-draft:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-rem002-inbox-beta1] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.4.0-beta.1
+      TARGET_SHA: 2a5114c19f82b0b44117369df96526fe66de4404
+      APK: PocketHub-1.4.0-beta.1.apk
+      APK_SHA256: '7816cc25a19a37b484a5c816b53213bc283fd769d6c387c3f72801ea3625d9aa'
+      APK_BYTES: '15657115'
+      EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+      PREPUB_RUN: '51646279450'
+      PAIR_RUN: '51629685779'
+      # Native pair tests run on test-only descendants of pinned product sources.
+      PAIR_SHA: '1dc0c6d8b5be3811b2b1c6ce989ed886e0ffb429'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Confirm exact green protected prepublication run and coordinated pair
+        run: |
+          set -euo pipefail
+          [[ "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$APK_BYTES" =~ ^[0-9]+$ ]]
+          [[ "$PAIR_RUN" =~ ^[0-9]+$ ]]
+          [[ "$PAIR_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[].filename] | sort | join(" ")')" = '.github/workflows/publish-rem002-inbox-beta1.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select(.name == "debug-build" or .name == "prepare-inbox-beta1-draft")] | length')" = 2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select((.name == "debug-build" or .name == "prepare-inbox-beta1-draft") and .conclusion == "success")] | length')" = 2
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/$PAIR_RUN" --jq '.head_sha + " " + .conclusion')" = "$PAIR_SHA success"
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/$PAIR_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'native-wire'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51638761438" --jq '.head_sha + " " + .conclusion')" = '363169ba701c6e600acd4eab248f191e6bca221a success'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/9805c713ecd2bcd12aec32b20c0c31b24c5d98ee...bbcc3330d3e611aa4c9c8e71be2b347be57348e8" --jq '.status + " " + ([.files[].filename] | sort | join(" "))')" = 'ahead app/src/androidTest/java/dev/mishakov/pockethub/InboxUiTest.kt'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51632400612" --jq '.head_sha + " " + .conclusion')" = "83a4b4680c845bf87f0784ff532c41bc611343c1 success"
+      - name: Verify exact draft identity and signed APK
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
+          gh release download "$TAG" --pattern "$APK"
+          test "$(stat -c %s "$APK")" = "$APK_BYTES"
+          echo "$APK_SHA256  $APK" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$APK" > apk-badging.txt
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='64' versionName='1.4.0-beta.1'" apk-badging.txt
+          ! grep -q '^application-debuggable' apk-badging.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          test -z "$existing_tag" || test "$existing_tag" = "$TARGET_SHA"
+      - name: Publish only the already verified draft as beta
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          gh release edit "$TAG" --draft=false --prerelease=true --latest=false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL \
+            --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          cmp "$APK" "downloaded/$APK"
+          sha256sum "downloaded/$APK"
