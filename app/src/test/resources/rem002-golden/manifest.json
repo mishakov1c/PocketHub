@@ -1,0 +1,350 @@
+{
+  "space": "00000000-0000-4000-8000-000000000099",
+  "gate": "00000000-0000-4000-8000-000000000098",
+  "marker": {
+    "schemaVersion": 1,
+    "spaceId": "00000000-0000-4000-8000-000000000099"
+  },
+  "writers": [
+    "device-A",
+    "device-B",
+    "device-C"
+  ],
+  "snapshots": {
+    "v2A": "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-1-bd495b312969ced5db2c70639979ee32866053aea6aa4a4d8eb3921864fab11a.json",
+    "v2B": "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-1-eb96b83ab66dc8058d71dc96c74598bd2ce6ee84305900607790ea74d6e11b7a.json",
+    "prepare": "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json",
+    "readyA": "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-2-155a2ba08dbf8477b35265f64f471913abadd8f23c84fcbd74b07ae66459eff1.json",
+    "readyB": "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-2-741f8dee7fa82c061fdf2345c36ede04c13556626a434fed2059ee3343025852.json",
+    "active": "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json",
+    "activeA": "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+    "activeB": "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-3-2464a922b0f7b900d679f35db1d04702ed9aee253ba77d28ac3ca84b1870f216.json",
+    "staleV2C": "ph2-5006044dcf6ced2f7adc75a17be1c75524fe3f259c0eda701705971c6d27aaeb-1-63b776b7d707577238cd5a1c4a62fcf0b462707cc0bc3cd975461da04effc048.json"
+  },
+  "inventories": [
+    {
+      "name": "legacy-v2",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-1-bd495b312969ced5db2c70639979ee32866053aea6aa4a4d8eb3921864fab11a.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-1-eb96b83ab66dc8058d71dc96c74598bd2ce6ee84305900607790ea74d6e11b7a.json"
+      ],
+      "expected": "normal-v2"
+    },
+    {
+      "name": "prepare-legacy-peers",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-1-bd495b312969ced5db2c70639979ee32866053aea6aa4a4d8eb3921864fab11a.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-1-eb96b83ab66dc8058d71dc96c74598bd2ce6ee84305900607790ea74d6e11b7a.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json"
+      ],
+      "expected": "prepared/not-ready"
+    },
+    {
+      "name": "one-ready",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-2-155a2ba08dbf8477b35265f64f471913abadd8f23c84fcbd74b07ae66459eff1.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-1-eb96b83ab66dc8058d71dc96c74598bd2ce6ee84305900607790ea74d6e11b7a.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json"
+      ],
+      "expected": "prepared/not-ready"
+    },
+    {
+      "name": "all-ready",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-2-155a2ba08dbf8477b35265f64f471913abadd8f23c84fcbd74b07ae66459eff1.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-2-741f8dee7fa82c061fdf2345c36ede04c13556626a434fed2059ee3343025852.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json"
+      ],
+      "expected": "prepared/eligible"
+    },
+    {
+      "name": "active-proof",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-2-155a2ba08dbf8477b35265f64f471913abadd8f23c84fcbd74b07ae66459eff1.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-2-741f8dee7fa82c061fdf2345c36ede04c13556626a434fed2059ee3343025852.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json"
+      ],
+      "expected": "active"
+    },
+    {
+      "name": "active-inbox",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-3-2464a922b0f7b900d679f35db1d04702ed9aee253ba77d28ac3ca84b1870f216.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json"
+      ],
+      "expected": "active"
+    },
+    {
+      "name": "stale-legacy-after-active",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-3-2464a922b0f7b900d679f35db1d04702ed9aee253ba77d28ac3ca84b1870f216.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json",
+        "ph2-5006044dcf6ced2f7adc75a17be1c75524fe3f259c0eda701705971c6d27aaeb-1-63b776b7d707577238cd5a1c4a62fcf0b462707cc0bc3cd975461da04effc048.json"
+      ],
+      "expected": "block-before-apply-ack-publish-retire"
+    },
+    {
+      "name": "missing-prepare",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-3-2464a922b0f7b900d679f35db1d04702ed9aee253ba77d28ac3ca84b1870f216.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json"
+      ],
+      "expected": "block"
+    },
+    {
+      "name": "missing-active",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+        "ph2-782347be7f594b7624c41e125fd95009c307d05fc1d666cd19f0e1f25efdeda6-3-2464a922b0f7b900d679f35db1d04702ed9aee253ba77d28ac3ca84b1870f216.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json"
+      ],
+      "expected": "block"
+    },
+    {
+      "name": "missing-known-writer",
+      "files": [
+        "ph2-838be68fad90979a475c3ecd744f61bd53a7329b274d147dfc9558b7844104d2-3-3a80a990eac7fcff9fb0ab38086f81da737d25622f4313faeec578f1266f5ba4.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-1-a5509b873a5773d445f2cd33e79166adf8c0b9d5a6b40323f7136cf84a790e16.json",
+        "ph2-6becf034788201408cf7dbae3b91554f0b096478cfb8269a1351c3525d0fefb0-2-94e0df2b772692c3a0709557527ba81db651390215fbb091092829fcd0bc85bb.json"
+      ],
+      "expected": "block"
+    }
+  ],
+  "records": {
+    "legacy": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 1,
+      "schemaVersion": 1,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить\",\"dueLocal\":\"2026-12-25T09:00:00\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"1:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\"}"
+    },
+    "inbox": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rename": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-B",
+      "counter": 4,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить в сервис\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"4:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rank": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 5,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"-1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"5:ZGV2aWNlLUE=\"}"
+    },
+    "planned": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 6,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить в сервис\",\"dueLocal\":\"2026-12-25T09:00:00\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"4:ZGV2aWNlLUI=;6:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"scheduled\",\"inboxRank\":null,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000012\",\"rankRevision\":null}"
+    },
+    "returned": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 7,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить в сервис\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"4:ZGV2aWNlLUI=;7:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"2048\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000013\",\"rankRevision\":\"7:ZGV2aWNlLUE=\"}"
+    },
+    "staleRank": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-B",
+      "counter": 8,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить в сервис\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"4:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"4096\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"8:ZGV2aWNlLUI=\"}"
+    },
+    "replanned": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 9,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить в сервис\",\"dueLocal\":\"2026-12-25T09:00:00\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"4:ZGV2aWNlLUI=;9:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"scheduled\",\"inboxRank\":null,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000014\",\"rankRevision\":null}"
+    },
+    "deleted": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-B",
+      "counter": 10,
+      "schemaVersion": 1,
+      "payload": null
+    },
+    "staleLive": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 11,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Попытка восстановления\",\"dueLocal\":\"2026-12-25T09:00:00\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"11:ZGV2aWNlLUE=;9:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"scheduled\",\"inboxRank\":null,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000014\",\"rankRevision\":null}"
+    },
+    "oldOccurrence": {
+      "collection": "reminder_occurrences",
+      "recordId": "occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865",
+      "deviceId": "device-B",
+      "counter": 12,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865\",\"seriesId\":\"00000000-0000-4000-8000-000000000001\",\"originalSlot\":\"2026-12-25T09:00:00\",\"state\":\"completed\",\"effectiveLocal\":null,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000012\"}"
+    },
+    "oldOccurrenceTombstone": {
+      "collection": "reminder_occurrences",
+      "recordId": "occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865",
+      "deviceId": "device-B",
+      "counter": 13,
+      "schemaVersion": 1,
+      "payload": null
+    }
+  },
+  "invalid": {
+    "numericRank": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":1024,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rankLeadingZero": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"01024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rankOverflow": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"9223372036854775808\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rankNegativeZero": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"-0\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "rankMissingClock": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":null}"
+    },
+    "rankFutureClock": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"99:ZGV2aWNlLUE=\"}"
+    },
+    "missingDue": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "fakeDue": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":\"2026-12-25T09:00:00\",\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "inactiveInbox": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":false,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "repeatInbox": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"daily\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "missingEpoch": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":null,\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "badEpoch": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"8F009999-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\"}"
+    },
+    "unknownField": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\",\"extra\":\"неизвестно\"}"
+    },
+    "duplicateKey": {
+      "collection": "reminders",
+      "recordId": "00000000-0000-4000-8000-000000000001",
+      "deviceId": "device-A",
+      "counter": 3,
+      "schemaVersion": 2,
+      "payload": "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"title\":\"Позвонить вечером\",\"dueLocal\":null,\"repeat\":\"once\",\"active\":true,\"repeatDay\":null,\"repeatMonth\":null,\"hourInterval\":null,\"repeatWeekdays\":null,\"quietStartHour\":null,\"quietEndHour\":null,\"fieldRevisions\":\"2:ZGV2aWNlLUI=;3:ZGV2aWNlLUE=;1:ZGV2aWNlLUE=\",\"kind\":\"inbox\",\"inboxRank\":\"1024\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000011\",\"rankRevision\":\"3:ZGV2aWNlLUE=\",\"kind\":\"inbox\"}"
+    }
+  },
+  "mergeExpectations": {
+    "renameRank": {
+      "title": "Позвонить в сервис",
+      "rank": "-1024",
+      "epoch": "00000000-0000-4000-8000-000000000011"
+    },
+    "returnedStaleRank": {
+      "epoch": "00000000-0000-4000-8000-000000000013",
+      "rank": "2048"
+    },
+    "deleteStaleLive": "tombstone",
+    "sameSlotNewEpoch": {
+      "oldId": "occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865",
+      "newId": "occ-4cf83cdb5449f5cfaa9b80d0b7ff0be78ef60147ca70ac49e848d76d3cfbe5ea",
+      "originalSlot": "2026-12-25T09:00:00",
+      "oldEpoch": "00000000-0000-4000-8000-000000000012",
+      "newEpoch": "00000000-0000-4000-8000-000000000014"
+    }
+  }
+}

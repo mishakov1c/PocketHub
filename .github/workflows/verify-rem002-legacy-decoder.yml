@@ -1,0 +1,53 @@
+name: Verify REM-002 old snapshot parser (test-only)
+on:
+  push:
+    branches: ['test/rem002-legacy-decoder']
+permissions:
+  contents: read
+jobs:
+  legacy-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact previous product source
+        run: |
+          test "$(git rev-parse HEAD^)" = d66a65d2bc9585123aaf3a23ad0687133f3b1a58
+          test -z "$(git diff HEAD^ HEAD -- app/src/main app/build.gradle.kts)"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+      - run: bash tools/ci_prepare_robolectric_sdks.sh
+      - name: Run exact legacy decoder golden test
+        run: gradle :app:testDebugUnitTest --tests dev.mishakov.pockethub.sync.LegacyInboxGoldenTest --no-daemon
+      - name: Assert actual executed result
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E
+          from pathlib import Path
+          p=Path('app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.LegacyInboxGoldenTest.xml')
+          root=E.parse(p).getroot()
+          assert int(root.attrib['tests'])==1 and root.attrib['failures']=='0' and root.attrib['errors']=='0' and root.attrib['skipped']=='0'
+          case=root.find('testcase')
+          assert case.attrib['name']=='exactOldParserRejectsAllV3Snapshots'
+          print('Exact d66a65d old decoder: 3 legacy accepted, 6 v3 rejected.')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: REM002-legacy-decoder-results
+          path: app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.LegacyInboxGoldenTest.xml
+          if-no-files-found: warn
