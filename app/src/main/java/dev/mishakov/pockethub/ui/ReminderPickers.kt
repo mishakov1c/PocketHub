@@ -27,9 +27,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -55,6 +55,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 private val editorDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru-RU"))
@@ -289,18 +290,38 @@ private fun WheelColumn(
         val itemHeight = minOf(44.dp, maxHeight).coerceAtLeast(1.dp)
         val itemPx = with(density) { itemHeight.roundToPx() }.coerceAtLeast(1)
         val edge = (maxHeight - itemHeight) / 2
-        val scroll = rememberScrollState(initial * itemPx)
-        val selected by remember(itemPx, count) {
-            derivedStateOf {
-                (scroll.value.toFloat() / itemPx).roundToInt().coerceIn(0, count - 1)
-            }
-        }
+        // Preserve the logical selection independently of pixel measurement.
+        // Compact/rotating dialogs can first measure the wheel at a different
+        // height; interpreting that temporary scroll offset as a value would
+        // silently replace the supplied hour/minute before the user touches it.
+        var selected by remember { mutableIntStateOf(initial.coerceIn(0, count - 1)) }
+        val scroll = rememberScrollState(selected * itemPx)
         val latestSelect by rememberUpdatedState(onSelect)
-        LaunchedEffect(selected) { latestSelect(selected) }
-        LaunchedEffect(scroll, itemPx) {
-            snapshotFlow { scroll.isScrollInProgress }.collect { moving ->
-                if (!moving) scroll.scrollTo(selected * itemPx)
-            }
+        LaunchedEffect(scroll, itemPx, count) {
+            // ScrollState reports MAX_VALUE until it has been laid out. Wait
+            // for the real range, then align the retained logical selection;
+            // do not publish a value from a provisional/clamped pixel offset.
+            val minimumRange = ((count - 1) * itemPx - 2).coerceAtLeast(1)
+            fun laidOut(max: Int) = max in minimumRange until Int.MAX_VALUE
+            var measuredMax = snapshotFlow { scroll.maxValue }
+                .first { laidOut(it) }
+            scroll.scrollTo((selected * itemPx).coerceAtMost(measuredMax))
+            snapshotFlow { Triple(scroll.value, scroll.maxValue, scroll.isScrollInProgress) }
+                .collect { (offset, max, moving) ->
+                    if (!laidOut(max)) return@collect
+                    if (max != measuredMax) {
+                        measuredMax = max
+                        scroll.scrollTo((selected * itemPx).coerceAtMost(max))
+                        return@collect
+                    }
+                    val value = (offset.toFloat() / itemPx).roundToInt().coerceIn(0, count - 1)
+                    if (value != selected) {
+                        selected = value
+                        latestSelect(value)
+                    }
+                    val aligned = (value * itemPx).coerceAtMost(max)
+                    if (!moving && offset != aligned) scroll.scrollTo(aligned)
+                }
         }
         Column(
             Modifier

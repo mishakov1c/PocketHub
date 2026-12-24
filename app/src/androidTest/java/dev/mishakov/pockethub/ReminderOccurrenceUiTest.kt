@@ -703,7 +703,13 @@ class ReminderOccurrenceUiTest {
 
     @Test
     fun weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay() {
-        val suffix = if (InstrumentationRegistry.getArguments().getString("weekCompact") == "true") "-320" else ""
+        val args = InstrumentationRegistry.getArguments()
+        val landscape = args.getString("weekLandscape") == "true"
+        val suffix = when {
+            landscape -> "-landscape"
+            args.getString("weekCompact") == "true" -> "-320"
+            else -> ""
+        }
         val id = "ui-home-star"
         val due = LocalDate.now().plusDays(8).atTime(12, 0)
         val stamp = ReminderDates.formatStorage(due)
@@ -713,6 +719,9 @@ class ReminderOccurrenceUiTest {
         context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().putString("tab", "FAVORITES").commit()
         val before = runBlocking { database.syncDao().pending(1000) }
         activity = ActivityScenario.launch(MainActivity::class.java)
+        if (landscape) activity.onActivity { host ->
+            assertTrue(host.resources.configuration.screenWidthDp > host.resources.configuration.screenHeightDp)
+        }
         awaitTag("home-tab-0")
         compose.onNodeWithTag("home-tab-0").assertIsSelected()
         tap("home-tab-1")
@@ -734,8 +743,24 @@ class ReminderOccurrenceUiTest {
         tap("occurrence-move")
         val formatter = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.forLanguageTag("ru-RU"))
         compose.onNodeWithTag("picked-date").assertTextEquals(due.toLocalDate().format(formatter))
-        compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected()
+        // Scroll the outer dialog, not the hour list; verify the supplied
+        // value is both the logical selection and a visible wheel row.
+        compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected().assertIsDisplayed()
         capture("week-future-move$suffix")
+        // Future initial date/time must survive switching to manual entry and back.
+        tap("time-manual-toggle")
+        val manualHour = compose.onNodeWithTag("manual-hour").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        val manualMinute = compose.onNodeWithTag("manual-minute").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        assertEquals("12", manualHour)
+        assertEquals("00", manualMinute)
+        tap("time-manual-toggle")
+        compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithText("Отмена").performClick()
         tap("week-add-${due.toLocalDate()}")
         compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
