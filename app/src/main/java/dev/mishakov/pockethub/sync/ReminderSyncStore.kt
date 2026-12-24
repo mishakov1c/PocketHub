@@ -514,7 +514,8 @@ internal class ReminderSyncStore(
         if (stored.localPayload != ReminderSyncCodec.encode(local)) {
             return@commitResolution ConflictOutcome.STALE
         }
-        if (!keepLocal && stored.kind == SeriesConflictCodec.SCHEDULE &&
+        val remoteEpoch = stored.remotePayload?.let { ReminderSyncCodec.decode(recordId, it).scheduleEpoch }
+        if (!keepLocal && stored.kind == SeriesConflictCodec.SCHEDULE && local.scheduleEpoch == remoteEpoch &&
             (local.lastHandledLocal != null || occurrences.getForSeries(recordId).any { it.deliveredLocal != null })
         ) return@commitResolution ConflictOutcome.UNSUPPORTED
         val journal = SyncJournal(database)
