@@ -20,6 +20,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -801,6 +804,38 @@ class ReminderOccurrenceUiTest {
         capture("week-reminders$suffix")
         assertEquals(before, runBlocking { database.syncDao().pending(1000) })
         assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
+        assertTrue(runBlocking { database.reminderDao().getById(id)!!.favorite })
+
+        // Now actually move the same future occurrence from the main Week.
+        // A user tap changes the selected wheel item, not the series schedule.
+        tap("home-actions-$id-$due")
+        tap("occurrence-move")
+        compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
+        // On the short landscape viewport, reveal the bottom of the wheel
+        // by scrolling the outer form; then use real keyboard and touch input.
+        if (landscape) {
+            compose.onNodeWithTag("time-manual-toggle").performScrollTo().assertIsDisplayed()
+            val wheel = compose.onNodeWithTag("hour-wheel")
+            wheel.performSemanticsAction(SemanticsActions.RequestFocus)
+            wheel.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithTag("hour-wheel-item-13").assertIsSelected()
+            wheel.performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
+            compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected()
+            compose.onNodeWithTag("time-manual-toggle").performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("hour-wheel-item-13").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("hour-wheel-item-13").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-1").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("minute-wheel-item-1").assertIsSelected()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { runBlocking { database.occurrenceDao().getForSeries(id).isNotEmpty() } }
+        val moved = runBlocking { database.occurrenceDao().getForSeries(id).single() }
+        assertEquals(OccurrenceState.MOVED.key, moved.state)
+        assertEquals(due, moved.originalDateTime())
+        assertEquals(due.withHour(13).withMinute(1), moved.effectiveDateTime())
+        assertEquals(ReminderOccurrenceIdentity.id(id, due), moved.id)
+        assertEquals(stamp, runBlocking { database.reminderDao().getById(id)!!.dueLocal })
         assertTrue(runBlocking { database.reminderDao().getById(id)!!.favorite })
     }
 

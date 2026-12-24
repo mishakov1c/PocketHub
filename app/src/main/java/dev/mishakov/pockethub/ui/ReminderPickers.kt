@@ -3,17 +3,20 @@ package dev.mishakov.pockethub.ui
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -38,9 +41,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,7 +67,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 private val editorDate = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("ru-RU"))
 
@@ -281,63 +292,71 @@ private fun WheelColumn(
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
+    // The wheel's value is an item identity, never a pixel count. In a
+    // compact dialog Android may transfer keyboard focus when it opens;
+    // allowing every individual item to take that focus can scroll the
+    // wheel to a different value before the user has chosen anything.
+    var selected by remember { mutableIntStateOf(initial.coerceIn(0, count - 1)) }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = selected)
+    val latestSelect by rememberUpdatedState(onSelect)
+    val wheelHeight = if (LocalConfiguration.current.screenHeightDp < 400) 132.dp else 176.dp
     BoxWithConstraints(
-        modifier.height(176.dp)
+        modifier.height(wheelHeight)
             .background(colors.surfaceVariant.copy(alpha = 0.45f), MaterialTheme.shapes.medium)
             .testTag(tag)
+            .semantics {
+                contentDescription = if (tag == "hour-wheel") "Часы" else "Минуты"
+                stateDescription = "%02d".format(selected)
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) false else {
+                    val next = when (event.key) {
+                        Key.DirectionUp -> (selected - 1).coerceAtLeast(0)
+                        Key.DirectionDown -> (selected + 1).coerceAtMost(count - 1)
+                        else -> null
+                    }
+                    if (next == null) false else {
+                        scope.launch { list.animateScrollToItem(next) }
+                        true
+                    }
+                }
+            }
+            .focusable()
     ) {
         val itemHeight = minOf(44.dp, maxHeight).coerceAtLeast(1.dp)
-        val itemPx = with(density) { itemHeight.roundToPx() }.coerceAtLeast(1)
         val edge = (maxHeight - itemHeight) / 2
-        // Preserve the logical selection independently of pixel measurement.
-        // Compact/rotating dialogs can first measure the wheel at a different
-        // height; interpreting that temporary scroll offset as a value would
-        // silently replace the supplied hour/minute before the user touches it.
-        var selected by remember { mutableIntStateOf(initial.coerceIn(0, count - 1)) }
-        val scroll = rememberScrollState(selected * itemPx)
-        val latestSelect by rememberUpdatedState(onSelect)
-        LaunchedEffect(scroll, itemPx, count) {
-            // ScrollState reports MAX_VALUE until it has been laid out. Wait
-            // for the real range, then align the retained logical selection;
-            // do not publish a value from a provisional/clamped pixel offset.
-            val minimumRange = ((count - 1) * itemPx - 2).coerceAtLeast(1)
-            fun laidOut(max: Int) = max in minimumRange until Int.MAX_VALUE
-            var measuredMax = snapshotFlow { scroll.maxValue }
-                .first { laidOut(it) }
-            scroll.scrollTo((selected * itemPx).coerceAtMost(measuredMax))
-            snapshotFlow { Triple(scroll.value, scroll.maxValue, scroll.isScrollInProgress) }
-                .collect { (offset, max, moving) ->
-                    if (!laidOut(max)) return@collect
-                    if (max != measuredMax) {
-                        measuredMax = max
-                        scroll.scrollTo((selected * itemPx).coerceAtMost(max))
-                        return@collect
-                    }
-                    val value = (offset.toFloat() / itemPx).roundToInt().coerceIn(0, count - 1)
-                    if (value != selected) {
-                        selected = value
-                        latestSelect(value)
-                    }
-                    val aligned = (value * itemPx).coerceAtMost(max)
-                    if (!moving && offset != aligned) scroll.scrollTo(aligned)
+        LaunchedEffect(list, count) {
+            snapshotFlow { list.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
+            list.scrollToItem(selected)
+            snapshotFlow {
+                val info = list.layoutInfo
+                val center = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                val closest = info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - center) }
+                closest?.index?.let { Triple(it, list.firstVisibleItemScrollOffset, list.isScrollInProgress) }
+            }.collect { measurement ->
+                val (value, offset, moving) = measurement ?: return@collect
+                if (value != selected) {
+                    selected = value
+                    latestSelect(value)
                 }
+                if (!moving && (list.firstVisibleItemIndex != value || offset != 0)) list.scrollToItem(value)
+            }
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(scroll)
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            state = list,
+            contentPadding = PaddingValues(vertical = edge)
         ) {
-            Spacer(Modifier.height(edge))
-            repeat(count) { index ->
+            items(count, key = { it }) { index ->
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(itemHeight)
                         .testTag("$tag-item-$index")
                         .semantics { this.selected = index == selected }
+                        .focusProperties { canFocus = false }
                         .clickable {
-                            scope.launch { scroll.animateScrollTo(index * itemPx) }
+                            scope.launch { list.animateScrollToItem(index) }
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -350,7 +369,6 @@ private fun WheelColumn(
                     )
                 }
             }
-            Spacer(Modifier.height(edge))
         }
         // Selection band on top of the middle row.
         Box(
