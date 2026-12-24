@@ -96,7 +96,7 @@ internal object ReminderSyncCodec {
                 require(rank == null)
             } else {
                 require(schemaVersion == 2 && due == null && rank != null && epoch != null)
-                require(item.repeat == "once" && item.active && item.explicitlyActive && !item.favorite)
+                require(item.repeat == "once" && item.active && item.explicitlyActive)
                 require(item.repeatWeekdays == null && item.quietStartHour == null && item.quietEndHour == null)
             }
             require(item.repeat in setOf("monthly", "yearly") || item.repeatDay == null)

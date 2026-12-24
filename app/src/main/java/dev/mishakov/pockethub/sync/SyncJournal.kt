@@ -73,9 +73,13 @@ internal class SyncJournal(private val database: ReminderDatabase) {
         // sort after it and never reuse its outbox counter.
         dao.saveClock(clock.copy(counter = revision.counter))
         val payload = mutation()
+        // The journal also accepts opaque legacy payloads; schema inference is
+        // specific to structured domain documents. SyncChange still rejects blank
+        // payloads and the real reminder wire parser validates every JSON record.
+        val jsonDocument = payload?.trimStart()?.startsWith("{") == true
         val schema = when {
-            payload != null && collection == ReminderSyncCollections.REMINDERS -> ReminderSyncCodec.schema(payload)
-            payload != null && collection == ReminderSyncCollections.OCCURRENCES -> ReminderOccurrenceCodec.schema(payload)
+            payload != null && jsonDocument && collection == ReminderSyncCollections.REMINDERS -> ReminderSyncCodec.schema(payload)
+            payload != null && jsonDocument && collection == ReminderSyncCollections.OCCURRENCES -> ReminderOccurrenceCodec.schema(payload)
             previous != null -> previous.schemaVersion
             else -> 1
         }

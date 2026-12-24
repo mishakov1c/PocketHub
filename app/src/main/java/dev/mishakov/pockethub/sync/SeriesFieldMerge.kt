@@ -124,10 +124,9 @@ internal object SeriesFieldMerge {
         // activation and conversion before applying this derived payload.
         val enabled = items[winners[2]].explicitlyActive
         require(schedule.kind != "inbox" || enabled) { "Conflicting activation and Inbox conversion" }
-        require(schedule.kind != "inbox" || fields != 4 || !items[winners[3]].favorite) { "Conflicting legacy favorite" }
         val merged = schedule.copy(title = items[winners[0]].title,
             explicitlyActive = enabled, active = enabled,
-            favorite = schedule.kind != "inbox" && fields == 4 && items[winners[3]].favorite,
+            favorite = fields == 4 && items[winners[3]].favorite,
             inboxRank = rankWinner?.let { items[it].inboxRank })
         val schema = ReminderSyncCodec.schema(merged)
         return Selection(latest.copy(payload = withRevisions(merged, mergedStamps, rankRevision, schema),
