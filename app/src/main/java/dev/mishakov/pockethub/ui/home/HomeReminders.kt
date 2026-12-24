@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.*
@@ -58,7 +60,9 @@ internal data class HomeSlot(
 ) {
     val slots get() = listOf(ReminderDates.formatStorage(slot))
     val expected get() = ReminderDates.formatStorage(time)
-    fun isDue(now: ZonedDateTime) = !time.atZone(now.zone).isAfter(now)
+    // PC and MP share the wall-clock deadline for calendar attention.
+    // The notification scheduler retains its own DST-aware alarm conversion.
+    fun isDue(now: ZonedDateTime) = time <= now.toLocalDateTime()
 
     fun target() = OccurrenceTarget(item.id, slots, expected, item.title, item, exception)
     fun label(isToday: Boolean): String =
@@ -74,8 +78,7 @@ internal fun HomeSlot.overdueColor(now: ZonedDateTime, dark: Boolean): Color? = 
 
 internal data class HomeAgenda(val today: List<HomeSlot>)
 
-private fun agendaOrder(now: ZonedDateTime) =
-    compareBy<HomeSlot>({ it.time.atZone(now.zone).toInstant() }, { it.item.id }, { it.slot })
+private val agendaOrder = compareBy<HomeSlot>({ it.time }, { it.item.id }, { it.slot })
 
 private fun openAgenda(
     rows: List<ReminderEntity>, actions: Map<String, List<ReminderOccurrenceEntity>>,
@@ -86,7 +89,7 @@ private fun openAgenda(
     item.openForDay(now, exceptions, day, carry).map {
         HomeSlot(item, it.originalSlot, it.effectiveLocal, byId[it.occurrenceId])
     }
-}.sortedWith(agendaOrder(now))
+}.sortedWith(agendaOrder)
 
 internal fun homeAgenda(rows: List<ReminderEntity>, actions: List<ReminderOccurrenceEntity>, now: ZonedDateTime): HomeAgenda =
     HomeAgenda(openAgenda(rows, actions.groupBy { it.seriesId }, now, now.toLocalDate(), carry = true))
@@ -118,7 +121,9 @@ internal fun weekAgenda(
 private val russian = Locale.forLanguageTag("ru-RU")
 internal fun weekRange(monday: LocalDate, compact: Boolean = false): String {
     val sunday = monday.plusDays(6)
-    if (compact) return if (monday.year == sunday.year)
+    if (compact) return if (monday.year == sunday.year && monday.month == sunday.month)
+        "${monday.dayOfMonth}–${sunday.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}"
+    else if (monday.year == sunday.year)
         "${monday.format(DateTimeFormatter.ofPattern("dd.MM"))}–${sunday.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}"
     else "${monday.format(DateTimeFormatter.ofPattern("dd.MM.yy"))}–${sunday.format(DateTimeFormatter.ofPattern("dd.MM.yy"))}"
     val full = DateTimeFormatter.ofPattern("d MMMM yyyy", russian)
@@ -146,7 +151,7 @@ internal fun HomeReminders(
     val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
     val prefs = remember(context) { context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE) }
     // Do not reuse the old "stars" setting as Week. On upgrade it falls back to Today.
-    var week by rememberSaveable { mutableStateOf(prefs.getString("agenda_view", "today") == "week") }
+    var week by key("home-agenda-view-v2") { rememberSaveable { mutableStateOf(prefs.getString("agenda_view", "today") == "week") } }
     HubCard(Modifier.fillMaxWidth().testTag("home-reminders")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,6 +216,7 @@ internal fun ReminderAgenda(
     val enabled = !busy && menu == null
     var keyboardTarget by remember { mutableStateOf<Pair<String, LocalDateTime>?>(null) }
     var keyboardIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(week) { keyboardTarget = null }
     val fallback = keyboardTarget?.takeIf { it !in keys }?.let { keys.getOrNull(minOf(keys.lastIndex, keyboardIndex)) }
     val renderSlots: @Composable (List<HomeSlot>, Boolean) -> Unit = { slots, showDate ->
         slots.forEach { row ->
@@ -305,14 +311,22 @@ internal fun ReminderAgenda(
 private fun WeekHeader(monday: LocalDate, current: LocalDate, onSelect: (LocalDate) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 345.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f || monday != current
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val compact = maxWidth < 345.dp || fontScale > 1.1f || monday != current
+        val label = weekRange(monday, compact)
+        // Retain the single navigation line even across years at large system
+        // font scales. Full unabridged dates are always spoken by TalkBack.
+        val available = (maxWidth - (if (monday == current) 96.dp else 144.dp)).value
+        val compactFont = minOf(14f, (available / (label.length * .6f * fontScale)).coerceAtLeast(8f)).sp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(enabled = monday > current, onClick = { onSelect(monday.minusWeeks(1)) },
                 modifier = Modifier.testTag("week-previous")) { OutlineIcon(HubIcon.BACK, "Предыдущая неделя") }
-            Text(weekRange(monday, compact), modifier = Modifier.weight(1f).testTag("week-range").semantics {
+            Text(label, modifier = Modifier.weight(1f).testTag("week-range").semantics {
+                contentDescription = weekRange(monday)
                 stateDescription = if (monday == current) "Текущая неделя" else "Будущая неделя"
             }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+                fontSize = if (compact) compactFont else MaterialTheme.typography.titleSmall.fontSize,
                 color = if (monday == current) colors.primary else colors.onSurface)
             if (monday != current) IconButton(onClick = { onSelect(current) }, modifier = Modifier.testTag("week-current")) {
                 OutlineIcon(HubIcon.CALENDAR_CLOCK, "К текущей неделе")

@@ -13,7 +13,15 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal enum class ReminderTab(val label: String) {
-    ALL("Все"), DISABLED("Выключенные")
+    ALL("Все"), DISABLED("Выключенные"),
+    // Retained solely so Android can deserialize an older saved activity.
+    // This entry is never exposed in UI or used as a filter.
+    FAVORITES("");
+
+    companion object {
+        val visible = listOf(ALL, DISABLED)
+        fun restore(name: String?) = visible.firstOrNull { it.name == name } ?: ALL
+    }
 }
 
 internal data class ReminderLine(
@@ -29,7 +37,7 @@ internal data class ReminderLine(
 
     fun matches(tab: ReminderTab, term: String = ""): Boolean =
         item.title.contains(term, ignoreCase = true) && when (tab) {
-            ReminderTab.ALL -> true
+            ReminderTab.ALL, ReminderTab.FAVORITES -> true
             ReminderTab.DISABLED -> disabled
         }
 }

@@ -109,7 +109,7 @@ internal fun ReminderListHeader(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            ReminderTab.entries.forEach { tab ->
+            ReminderTab.visible.forEach { tab ->
                 val chosen = selected == tab
                 Box(
                     Modifier.testTag("reminder-tab-${tab.name}").selectable(chosen, role = Role.Tab) {

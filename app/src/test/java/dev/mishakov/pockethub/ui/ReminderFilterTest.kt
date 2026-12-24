@@ -21,7 +21,8 @@ class ReminderFilterTest {
         fun matching(tab: ReminderTab) = lines.filter { it.matches(tab) }.map { it.item }
         assertEquals(listOf(normal, delivered, other, disabled), matching(ReminderTab.ALL))
         assertEquals(listOf(disabled), matching(ReminderTab.DISABLED))
-        assertEquals(listOf(ReminderTab.ALL, ReminderTab.DISABLED), ReminderTab.entries)
+        assertEquals(listOf(ReminderTab.ALL, ReminderTab.DISABLED), ReminderTab.visible)
+        assertEquals(ReminderTab.ALL, ReminderTab.restore("FAVORITES"))
         assertEquals(lines.map { it.item.id }, reminderLines(rows.map { it.copy(favorite = !it.favorite) }, emptyMap(), now).map { it.item.id })
         assertTrue(lines.single { it.item == delivered }.overdue)
         assertFalse(lines.single { it.item == disabled }.overdue)

@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -117,8 +118,15 @@ fun RemindersScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     val prefs = remember(context) { context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE) }
-    var tab by rememberSaveable {
-        mutableStateOf(ReminderTab.entries.find { it.name == prefs.getString("tab", null) } ?: ReminderTab.ALL)
+    var tabName by key("reminder-list-tab-v2") {
+        rememberSaveable { mutableStateOf(ReminderTab.restore(prefs.getString("tab", null)).name) }
+    }
+    val tab = ReminderTab.restore(tabName)
+    LaunchedEffect(tabName) {
+        if (tabName != tab.name || prefs.getString("tab", null) == "FAVORITES") {
+            tabName = tab.name
+            prefs.edit().putString("tab", tab.name).apply()
+        }
     }
     var weekMode by rememberSaveable { mutableStateOf(prefs.getString("view", "list") == "week") }
     val weekState = rememberSaveableStateHolder()
@@ -192,7 +200,7 @@ fun RemindersScreen(
         series.Editor(rows, occurrencesBySeries)
         return
     }
-    val counts = remember(lines) { ReminderTab.entries.associateWith { t -> lines.count { it.matches(t) } } }
+    val counts = remember(lines) { ReminderTab.visible.associateWith { t -> lines.count { it.matches(t) } } }
     val entries = remember(lines, tab, query) { lines.filter { it.matches(tab, query.trim()) } }
     val grouped = tab == ReminderTab.ALL && entries.any { it.disabled }
     val visibleGroup = expanded || query.isNotBlank()
@@ -241,9 +249,11 @@ fun RemindersScreen(
                     onSelect = {
                         if (it != tab) {
                             savePosition()
-                            tab = it
-                            prefs.edit().putString("tab", tab.name).apply()
-                            restorePosition()
+                            tabName = it.name
+                            prefs.edit().putString("tab", it.name).apply()
+                            if (query.isBlank()) listState.requestScrollToItem(
+                                prefs.getInt("index-${it.name}", 0), prefs.getInt("offset-${it.name}", 0)
+                            ) else listState.requestScrollToItem(0)
                         }
                     },
                     onBack = { if (searching) closeSearch() else onBack() },

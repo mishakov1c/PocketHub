@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.mishakov.pockethub.data.ReminderRepository
@@ -57,9 +58,10 @@ internal fun PocketHubNavHost(
     val timerSessions = liveTimerSessions ?: savedTimerSessions
 
     BackHandler(enabled = navigation.canGoBack) { navigation.back() }
+    val reminderSurfaces = rememberSaveableStateHolder()
 
     when (val current = navigation.current) {
-        PocketHubDestination.Home -> {
+        PocketHubDestination.Home -> reminderSurfaces.SaveableStateProvider("home") {
             val walletEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WALLET) }
             val workoutEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.WORKOUT) }
             val shoppingEnabled = remember(context) { PocketHubModule.isEnabled(context, PocketHubModule.SHOPPING) }
@@ -82,7 +84,7 @@ internal fun PocketHubNavHost(
             )
         }
 
-        PocketHubDestination.Reminders -> RemindersScreen(
+        PocketHubDestination.Reminders -> reminderSurfaces.SaveableStateProvider("reminders") { RemindersScreen(
             repository = repository,
             occurrenceController = occurrenceController,
             scheduler = scheduler,
@@ -92,7 +94,7 @@ internal fun PocketHubNavHost(
             reminderAction = reminderAction,
             onReminderActionHandled = onReminderActionHandled,
             onBack = { navigation.back() }
-        )
+        ) }
 
         is PocketHubDestination.Timers -> TimersScreen(
             repository = timerRepository,

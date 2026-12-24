@@ -99,6 +99,15 @@ private fun ReminderEntity.recurrenceRange(
     )
 }
 
+/** Calendar projection follows original local slots, separately from the
+ * scheduler's DST-adjusted alarm instant. A gap must not consume the next
+ * distinct wall-clock slot and an overlap must not create a second identity. */
+private fun ReminderEntity.calendarRange(local: LocalDateTime): SurroundingOccurrences {
+    val anchor = ReminderDates.parseStorage(dueLocal) ?: return SurroundingOccurrences(null, null)
+    return ReminderRecurrence.around(anchor, RepeatRule.fromKey(repeat), hourInterval, local,
+        repeatWeekdays, quietStartHour, quietEndHour, repeatDay, repeatMonth)
+}
+
 private fun ReminderEntity.isQuietTime(time: LocalDateTime): Boolean {
     if (RepeatRule.fromKey(repeat) != RepeatRule.HOURLY) return false
     val start = quietStartHour ?: return false
@@ -233,11 +242,11 @@ internal fun ReminderEntity.remainingToday(
         // Presentation of open tasks is independent of delivery's latestDue
         // coalescing and lastHandledLocal (a delivery marker, not completion).
         // Walk only today's schedule, respecting its anchor and quiet hours.
-        var candidate = recurrenceRange(today.atStartOfDay(now.zone).minusNanos(1)).nextDue
+        var candidate = calendarRange(today.atStartOfDay().minusNanos(1)).nextDue
         var count = 0
         while (candidate != null && candidate.toLocalDate() == today && count++ < 24) {
             if (candidate !in excluded) addPlanned(candidate)
-            candidate = recurrenceRange(candidate.atZone(now.zone)).nextDue
+            candidate = calendarRange(candidate).nextDue
         }
     } else {
         recurrenceRange(now).latestDue?.let { latest ->
@@ -288,7 +297,7 @@ internal fun ReminderEntity.openForDay(
         result += remainingToday(day.atStartOfDay(now.zone), exceptions, true, true).filter { it.planned }
     }
     for (row in exceptions) {
-        if (row.stateValue()?.isDeliverable != true || row.seriesId != id) continue
+        if (row.stateValue()?.isDeliverable != true || row.seriesId != id || row.occurrenceIssue() != null) continue
         val time = row.effectiveDateTime() ?: continue
         val slot = row.originalDateTime() ?: continue
         if (matches(time)) result += RemainingOccurrence(row.id, id, slot, time, false)

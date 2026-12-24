@@ -53,7 +53,12 @@ class ReminderWeekAgendaTest {
     }
 
     @Test fun denseAndFutureWeeksKeepAllIdentitiesAndCarryOnlyOnce() {
-        val dense = (0..11).map { index -> reminder("dense-$index", "Одинаковое название", d(25, 10)) }
+        val dense = listOf(
+            830 to "Проверить документы", 915 to "Ответить на письмо", 1000 to "Проверить оплату",
+            1145 to "Забрать заказ", 1230 to "Обед", 1320 to "Подготовить список покупок",
+            1530 to "Встреча", 1600 to "Забрать документы", 1900 to "Позвонить маме",
+            2000 to "Прогулка", 2030 to "Включить увлажнитель", 2130 to "Подвести итоги"
+        ).mapIndexed { index, (time, title) -> reminder("dense-$index", title, d(25, time / 100, time % 100)) }
         val plan = weekAgenda(rows + dense, actions, now, monday)
         assertEquals(2, plan.overdue.size)
         assertEquals(20, plan.days.sumOf { it.slots.size })
@@ -76,13 +81,16 @@ class ReminderWeekAgendaTest {
         }
         val closed = exception(hourly, d(26, 11), d(26, 11), "completed")
         val orphan = exception(hourly.copy(id = "removed"), d(23, 0), d(26, 10))
-        val plan = weekAgenda(listOf(hourly, service.copy(explicitlyActive = false)), moved + closed + orphan, now, monday)
+        val invalidSeries = service.copy(id = "invalid-series")
+        val invalid = exception(invalidSeries, d(22, 17), d(26, 10)).copy(id = "not-an-occurrence")
+        val plan = weekAgenda(listOf(hourly, service.copy(explicitlyActive = false), invalidSeries), moved + closed + orphan + invalid, now, monday)
         val saturday = plan.days[5].slots
         assertEquals(31, saturday.count { it.time == d(26, 10) && it.slot != it.time })
         assertEquals(32, saturday.count { it.time == d(26, 10) })
         assertEquals(54, saturday.size)
         assertFalse(saturday.any { it.slot == d(26, 11) })
-        assertFalse(plan.overdue.any { it.item.id == service.id })
+        assertFalse(plan.overdue.any { it.item.id in setOf(service.id, invalidSeries.id) })
+        assertFalse(plan.days.flatMap { it.slots }.any { it.item.id == invalidSeries.id })
     }
 
     @Test fun boundariesAreLocalAndPastNavigationClamps() {
@@ -93,6 +101,36 @@ class ReminderWeekAgendaTest {
         assertEquals(LocalDate.parse("2026-03-30"), weekMonday(berlin.toLocalDate().plusDays(2)))
         assertEquals("28.12.26–03.01.27", weekRange(LocalDate.parse("2026-12-28"), compact = true))
         assertEquals("21–27 декабря 2026", weekRange(monday))
+    }
+
+    @Test fun springGapDoesNotLoseDistinctScheduledOriginalSlots() {
+        val berlin = ZonedDateTime.parse("2026-03-29T00:05:00+01:00[Europe/Berlin]")
+        val day = berlin.toLocalDate()
+        val hourly = reminder("hourly-gap", "Час", day.atStartOfDay(), "hourly").copy(hourInterval = 1)
+        val plan = weekAgenda(listOf(hourly), emptyList(), berlin, weekMonday(day))
+        val all = (plan.overdue + plan.days.last().slots).filter { it.item.id == hourly.id }
+        assertEquals(24, all.size)
+        assertEquals((0..23).map { day.atTime(it, 0) }, all.map { it.slot })
+        assertEquals(all[2].time.atZone(berlin.zone).toInstant(), all[3].time.atZone(berlin.zone).toInstant())
+        val afterGap = ZonedDateTime.parse("2026-03-29T03:00:00+02:00[Europe/Berlin]")
+        val after = weekAgenda(listOf(hourly), emptyList(), afterGap, weekMonday(day))
+        assertEquals((0..3).map { day.atTime(it, 0) }, after.overdue.map { it.slot })
+        assertEquals(24, after.overdue.size + after.days.last().slots.size)
+    }
+
+    @Test fun autumnOverlapHasExactlyOneOriginalForEachHour() {
+        val berlin = ZonedDateTime.parse("2026-10-25T00:05:00+02:00[Europe/Berlin]")
+        val day = berlin.toLocalDate()
+        val hourly = reminder("hourly-overlap", "Час", day.atStartOfDay(), "hourly").copy(hourInterval = 1)
+        val plan = weekAgenda(listOf(hourly), emptyList(), berlin, weekMonday(day))
+        val all = plan.overdue + plan.days.last().slots
+        assertEquals((0..23).map { day.atTime(it, 0) }, all.map { it.slot })
+        assertEquals(1, all.count { it.slot == day.atTime(2, 0) })
+        assertEquals(all, homeAgenda(listOf(hourly), emptyList(), berlin).today)
+        val secondCopy = ZonedDateTime.parse("2026-10-25T02:05:00+01:00[Europe/Berlin]")
+        val firstCopy = ZonedDateTime.parse("2026-10-25T02:05:00+02:00[Europe/Berlin]")
+        assertEquals(weekAgenda(listOf(hourly), emptyList(), firstCopy, weekMonday(day)),
+            weekAgenda(listOf(hourly), emptyList(), secondCopy, weekMonday(day)))
     }
 
     @Test fun futureMoveUsesActualDateAndTimeAndOverdueStaysToday() {
