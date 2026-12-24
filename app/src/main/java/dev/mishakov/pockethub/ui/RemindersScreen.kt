@@ -1,6 +1,10 @@
 package dev.mishakov.pockethub.ui
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import dev.mishakov.pockethub.ui.home.ReminderAgenda
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyListScope
@@ -55,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,9 +118,18 @@ fun RemindersScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     val prefs = remember(context) { context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE) }
-    var tab by rememberSaveable {
-        mutableStateOf(ReminderTab.entries.find { it.name == prefs.getString("tab", null) } ?: ReminderTab.ALL)
+    var tabName by key("reminder-list-tab-v2") {
+        rememberSaveable { mutableStateOf(ReminderTab.restore(prefs.getString("tab", null)).name) }
     }
+    val tab = ReminderTab.restore(tabName)
+    LaunchedEffect(tabName) {
+        if (tabName != tab.name || prefs.getString("tab", null) == "FAVORITES") {
+            tabName = tab.name
+            prefs.edit().putString("tab", tab.name).apply()
+        }
+    }
+    var weekMode by rememberSaveable { mutableStateOf(prefs.getString("view", "list") == "week") }
+    val weekState = rememberSaveableStateHolder()
     var expanded by rememberSaveable { mutableStateOf(prefs.getBoolean("expanded", true)) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
@@ -124,7 +138,7 @@ fun RemindersScreen(
         prefs.getInt("index-$tab", 0), prefs.getInt("offset-$tab", 0)
     )
     fun savePosition() {
-        if (query.isNotBlank() || listState.layoutInfo.totalItemsCount == 0) return
+        if (weekMode || query.isNotBlank() || listState.layoutInfo.totalItemsCount == 0) return
         prefs.edit().putInt("index-$tab", listState.firstVisibleItemIndex)
             .putInt("offset-$tab", listState.firstVisibleItemScrollOffset).apply()
     }
@@ -186,7 +200,7 @@ fun RemindersScreen(
         series.Editor(rows, occurrencesBySeries)
         return
     }
-    val counts = remember(lines) { ReminderTab.entries.associateWith { t -> lines.count { it.matches(t) } } }
+    val counts = remember(lines) { ReminderTab.visible.associateWith { t -> lines.count { it.matches(t) } } }
     val entries = remember(lines, tab, query) { lines.filter { it.matches(tab, query.trim()) } }
     val grouped = tab == ReminderTab.ALL && entries.any { it.disabled }
     val visibleGroup = expanded || query.isNotBlank()
@@ -235,19 +249,39 @@ fun RemindersScreen(
                     onSelect = {
                         if (it != tab) {
                             savePosition()
-                            tab = it
-                            prefs.edit().putString("tab", tab.name).apply()
-                            restorePosition()
+                            tabName = it.name
+                            prefs.edit().putString("tab", it.name).apply()
+                            if (query.isBlank()) listState.requestScrollToItem(
+                                prefs.getInt("index-${it.name}", 0), prefs.getInt("offset-${it.name}", 0)
+                            ) else listState.requestScrollToItem(0)
                         }
                     },
                     onBack = { if (searching) closeSearch() else onBack() },
                     onDiagnostics = { diagnosticsOpen = true },
-                    onAdd = { series.edit() }
+                    onAdd = { series.edit() },
+                    weekMode = weekMode,
+                    onMode = { selected ->
+                        if (selected != weekMode) {
+                            savePosition()
+                            closeSearch()
+                            weekMode = selected
+                            menuId = null
+                            prefs.edit().putString("view", if (selected) "week" else "list").apply()
+                        }
+                    }
                 )
             }
         }
     ) { insets ->
-        if (rows != null && occurrenceRows != null) LazyColumn(
+        if (rows != null && occurrenceRows != null && weekMode) {
+            weekState.SaveableStateProvider("week") {
+                Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp).testTag("reminder-week")) {
+                    PermissionCard(scheduler, permissionRevision) { scope.launch { rescheduleWithWarning() } }
+                    ReminderAgenda(reminders, occurrenceRows.orEmpty(), now, true, occurrenceController, series)
+                }
+            }
+        } else if (rows != null && occurrenceRows != null) LazyColumn(
             modifier = Modifier.fillMaxSize().padding(insets).testTag("reminder-list"),
             state = listState,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -288,14 +322,7 @@ fun RemindersScreen(
                                     menuId = item.id
                                 }
                             },
-                            onDelete = { series.requestDelete(item) },
-                            onFavorite = {
-                                scope.launch {
-                                    try { repository.setFavorite(item.id, !item.favorite) }
-                                    catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { snackbar.showSnackbar("Не удалось изменить избранное") }
-                                }
-                            }
+                            onDelete = { series.requestDelete(item) }
                         )
                     }
                 }
@@ -409,7 +436,6 @@ private fun PermissionCard(
 private fun ReminderRow(
     line: ReminderLine,
     today: LocalDate,
-    onFavorite: () -> Unit,
     onEdit: () -> Unit,
     onMenu: () -> Unit,
     onDelete: () -> Unit
@@ -430,15 +456,7 @@ private fun ReminderRow(
                 },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onFavorite, modifier = Modifier.testTag("favorite-${item.id}")) {
-                OutlineIcon(
-                    if (item.favorite) HubIcon.STAR_FILLED else HubIcon.STAR,
-                    if (item.favorite) "Убрать из избранного: ${item.title}" else "В избранное: ${item.title}",
-                    color = if (item.favorite) Color(0xFFE9A425) else colors.outline,
-                    size = 19.dp
-                )
-            }
-            Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 9.dp, bottom = 9.dp)) {
                 Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = if (line.disabled) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
                     color = if (line.disabled) muted else colors.onSurface)
@@ -460,6 +478,6 @@ private fun ReminderRow(
                 OutlineIcon(HubIcon.MORE_VERTICAL, "Меню: ${item.title}", color = colors.onSurfaceVariant, size = 19.dp)
             }
         }
-        HorizontalDivider(Modifier.padding(start = 48.dp, end = 8.dp), color = colors.outlineVariant.copy(alpha = .6f))
+        HorizontalDivider(Modifier.padding(start = 12.dp, end = 8.dp), color = colors.outlineVariant.copy(alpha = .6f))
     }
 }

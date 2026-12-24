@@ -196,8 +196,7 @@ private suspend fun conflictViews(
         val fields = snapshot.kind == SeriesConflictCodec.FIELDS
         fun description(item: dev.mishakov.pockethub.data.ReminderEntity?): String =
             if (item == null) "нет данных" else listOf(item.title, scheduleText(item),
-                if (item.explicitlyActive) "включено" else "выключено",
-                if (item.favorite) "в избранном" else "без звезды").joinToString(", ")
+                if (item.explicitlyActive) "включено" else "выключено").joinToString(", ")
         val current = reminders.getById(row.recordId)
         val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE &&
             (current?.lastHandledLocal != null || rows.any { it.deliveredLocal != null })

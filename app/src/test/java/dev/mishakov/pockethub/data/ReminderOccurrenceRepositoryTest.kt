@@ -149,6 +149,50 @@ class ReminderOccurrenceRepositoryTest {
         assertTrue(tomorrow.any { it.time == now.toLocalDate().minusDays(1).atTime(19, 0) })
     }
 
+    @Test fun weekProjectionMovesThursdayAcrossWeekBoundaryAndEarlyCompleteTargetsExactSlot() = runBlocking {
+        clock.value = Instant.parse("2026-12-21T08:00:00Z")
+        val now = clock.instant().atZone(ZoneOffset.UTC)
+        val item = series(due = "2026-12-21T11:00:00").copy(favorite = true)
+        val other = item.copy(id = "independent")
+        seed(item)
+        seed(other)
+        suspend fun week(day: java.time.LocalDate) =
+            dev.mishakov.pockethub.ui.home.weekAgenda(listOf(item, other), database.occurrenceDao().getAll(), now, day)
+        val before = database.syncDao().pending(100)
+        val monday = now.toLocalDate()
+        val thursday = monday.plusDays(3)
+        val friday = monday.plusDays(4)
+        val thurs = week(monday).days[3].slots.single { it.item.id == item.id }
+        assertEquals(thursday.atTime(11, 0), thurs.slot)
+        // Projection / navigation cannot mutate schedule, journal, or exceptions.
+        week(monday.plusWeeks(2))
+        assertEquals(before, database.syncDao().pending(100))
+        assertTrue(database.occurrenceDao().getAll().isEmpty())
+        val plan = requireNotNull(repository.plan(thurs.target()))
+        val movedTo = friday.atTime(11, 0)
+        assertTrue(plan.warnings(movedTo).isNotEmpty())
+        assertTrue(repository.move(item.id, thurs.slots, thurs.expected, movedTo, plan, confirmed = true).applied)
+        assertFalse(week(monday).days[3].slots.any { it.item.id == item.id })
+        val collision = week(monday).days[4].slots.filter { it.item.id == item.id }
+        assertEquals(listOf(thursday.atTime(11, 0), friday.atTime(11, 0)), collision.map { it.slot })
+        assertEquals(listOf(movedTo, movedTo), collision.map { it.time })
+        val moved = collision.first()
+        val movedPlan = requireNotNull(repository.plan(moved.target()))
+        val nextMonday = monday.plusWeeks(1).atTime(14, 0)
+        assertTrue(repository.move(item.id, moved.slots, moved.expected, nextMonday, movedPlan, confirmed = true).applied)
+        assertEquals(1, week(monday).days[4].slots.count { it.item.id == item.id })
+        val transferred = week(monday.plusWeeks(1)).days[0].slots.single { it.item.id == item.id && it.slot == thurs.slot }
+        assertEquals(nextMonday, transferred.time)
+        val current = requireNotNull(repository.plan(transferred.target()))
+        assertTrue(repository.complete(item.id, transferred.slots, transferred.expected, current).applied)
+        assertTrue(repository.complete(item.id, transferred.slots, transferred.expected, current).stale)
+        assertTrue(week(monday.plusWeeks(1)).days[0].slots.none { it.slot == thurs.slot })
+        assertTrue(week(monday.plusWeeks(1)).days[0].slots.any { it.item.id == item.id && it.slot == monday.plusWeeks(1).atTime(11, 0) })
+        assertEquals(item, database.reminderDao().getById(item.id))
+        assertEquals(other, database.reminderDao().getById(other.id))
+        assertEquals(OccurrenceState.COMPLETED, row(item, thurs.slots.single())!!.stateValue())
+    }
+
     @Test fun futureBoundaryQuietCorrectionAndStaleDayScopeAreCheckedAtCommit() = runBlocking {
         val item = series(due = "2026-12-11T11:00:00", repeat = "hourly", hourInterval = 1)
         seed(item)
@@ -351,7 +395,7 @@ class ReminderOccurrenceRepositoryTest {
         val now = clock.instant().atZone(ZoneOffset.UTC)
         val before = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), emptyList(), now)
         assertEquals(9, before.today.first().time.hour)
-        assertEquals(9, before.favorites.single().time.hour)
+        assertEquals(before.today.map { it.slot }, dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item.copy(favorite = false)), emptyList(), now).today.map { it.slot })
         assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
         assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).stale)
         assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 5).stale)
@@ -361,7 +405,7 @@ class ReminderOccurrenceRepositoryTest {
         val after = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now)
         assertEquals(11, after.today.first().time.hour)
         assertEquals(before.today.drop(1), after.today)
-        assertEquals(11, after.favorites.single().time.hour)
+        assertTrue(database.reminderDao().getById(item.id)!!.favorite)
     }
 
     private suspend fun confirmedMove(id: String, slots: List<String>, expected: String?, time: LocalDateTime): OccurrenceActionResult {

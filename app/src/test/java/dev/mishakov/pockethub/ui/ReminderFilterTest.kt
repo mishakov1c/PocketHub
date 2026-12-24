@@ -21,15 +21,17 @@ class ReminderFilterTest {
         fun matching(tab: ReminderTab) = lines.filter { it.matches(tab) }.map { it.item }
         assertEquals(listOf(normal, delivered, other, disabled), matching(ReminderTab.ALL))
         assertEquals(listOf(disabled), matching(ReminderTab.DISABLED))
-        assertEquals(listOf(other, disabled), matching(ReminderTab.FAVORITES))
+        assertEquals(listOf(ReminderTab.ALL, ReminderTab.DISABLED), ReminderTab.visible)
+        assertEquals(ReminderTab.ALL, ReminderTab.restore("FAVORITES"))
+        assertEquals(lines.map { it.item.id }, reminderLines(rows.map { it.copy(favorite = !it.favorite) }, emptyMap(), now).map { it.item.id })
         assertTrue(lines.single { it.item == delivered }.overdue)
         assertFalse(lines.single { it.item == disabled }.overdue)
     }
 
     @Test fun searchAndFilterIntersectCaseInsensitively() {
-        assertEquals(listOf(disabled), lines.filter { it.matches(ReminderTab.FAVORITES, "ПОЧТ") }.map { it.item })
+        assertEquals(listOf(disabled), lines.filter { it.matches(ReminderTab.DISABLED, "ПОЧТ") }.map { it.item })
         assertTrue(lines.none { it.matches(ReminderTab.DISABLED, "Размин") })
-        assertEquals(2, lines.count { it.matches(ReminderTab.FAVORITES) })
+        assertEquals(1, lines.count { it.matches(ReminderTab.DISABLED) })
     }
 
     @Test fun currentDayUsesTodayAndOtherDatesStayNumericAtMidnight() {

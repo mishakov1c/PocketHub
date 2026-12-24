@@ -68,8 +68,9 @@ internal fun rememberReminderSeriesActions(
     val editorOpenState = rememberSaveable { mutableStateOf(false) }
     val editingIdState = rememberSaveable { mutableStateOf<String?>(null) }
     val restartState = rememberSaveable { mutableStateOf(false) }
+    val creationDayState = rememberSaveable { mutableStateOf<String?>(null) }
     return remember(context, repository, scheduler, scope) {
-        ReminderSeriesActions(context, repository, scheduler, scope, editorOpenState, editingIdState, restartState)
+        ReminderSeriesActions(context, repository, scheduler, scope, editorOpenState, editingIdState, restartState, creationDayState)
     }
 }
 
@@ -81,16 +82,19 @@ internal class ReminderSeriesActions(
     private val scope: CoroutineScope,
     editorOpenState: MutableState<Boolean>,
     editingIdState: MutableState<String?>,
-    restartState: MutableState<Boolean>
+    restartState: MutableState<Boolean>,
+    creationDayState: MutableState<String?>
 ) {
     val snackbar = SnackbarHostState()
     var editorOpen by editorOpenState
         private set
     private var editingId by editingIdState
     private var restartRequested by restartState
+    private var creationDayText by creationDayState
     private var deleting by mutableStateOf<ReminderEntity?>(null)
 
-    fun edit(id: String? = null, restart: Boolean = false) {
+    fun edit(id: String? = null, restart: Boolean = false, creationDay: java.time.LocalDate? = null) {
+        creationDayText = creationDay?.toString()
         restartRequested = restart
         editingId = id
         editorOpen = true
@@ -99,9 +103,6 @@ internal class ReminderSeriesActions(
     private var deletePlan: OccurrencePlan? = null
 
     fun changeFromHome(action: suspend () -> Unit) { scope.launch { action() } }
-
-    suspend fun favorite(item: ReminderEntity, plan: OccurrencePlan?) =
-        repository.setFavorite(item.id, !item.favorite, item, plan)
 
     suspend fun disable(item: ReminderEntity, plan: OccurrencePlan?) {
         warnIfNotScheduled(changeAndReschedule(item.id) {
@@ -179,6 +180,7 @@ internal class ReminderSeriesActions(
                 exceptions = exceptions,
                 completed = closed,
                 restart = restartRequested,
+                creationDay = creationDayText?.let(java.time.LocalDate::parse),
                 onClose = { editorOpen = false },
                 onSave = { item, activityChanged ->
                     val scheduleChanged = expected == null || !expected.hasSameSchedule(item)

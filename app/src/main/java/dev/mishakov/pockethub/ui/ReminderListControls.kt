@@ -53,7 +53,9 @@ internal fun ReminderListHeader(
     onSelect: (ReminderTab) -> Unit,
     onBack: () -> Unit,
     onDiagnostics: () -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    weekMode: Boolean = false,
+    onMode: (Boolean) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
@@ -66,7 +68,7 @@ internal fun ReminderListHeader(
                 }
                 Text("Напоминания", modifier = Modifier.weight(1f),
                     style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge)
-                IconButton(onClick = if (searching) onBack else onSearch) {
+                if (!weekMode) IconButton(onClick = if (searching) onBack else onSearch) {
                     OutlineIcon(if (searching) HubIcon.CLOSE else HubIcon.SEARCH,
                         if (searching) "Скрыть поиск" else "Поиск", size = 21.dp)
                 }
@@ -95,11 +97,19 @@ internal fun ReminderListHeader(
             )
             LaunchedEffect(Unit) { requester.requestFocus() }
         }
-        Row(
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Список", "Неделя").forEachIndexed { index, label ->
+                androidx.compose.material3.FilterChip(
+                    selected = weekMode == (index == 1),
+                    onClick = { onMode(index == 1) }, label = { Text(label) },
+                    modifier = Modifier.weight(1f).testTag("reminder-mode-$index"))
+            }
+        }
+        if (!weekMode) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            ReminderTab.entries.forEach { tab ->
+            ReminderTab.visible.forEach { tab ->
                 val chosen = selected == tab
                 Box(
                     Modifier.testTag("reminder-tab-${tab.name}").selectable(chosen, role = Role.Tab) {
@@ -129,7 +139,6 @@ internal fun ReminderListEmpty(tab: ReminderTab, hasTerm: Boolean) {
     val colors = MaterialTheme.colorScheme
     val icon = when {
         hasTerm -> HubIcon.SEARCH
-        tab == ReminderTab.FAVORITES -> HubIcon.STAR
         tab == ReminderTab.DISABLED -> HubIcon.PAUSE
         else -> HubIcon.BELL
     }
@@ -140,13 +149,11 @@ internal fun ReminderListEmpty(tab: ReminderTab, hasTerm: Boolean) {
         OutlineIcon(icon, color = colors.outline, size = 32.dp)
         Text(when {
             hasTerm -> "Ничего не найдено"
-            tab == ReminderTab.FAVORITES -> "Нет избранных напоминаний"
             tab == ReminderTab.DISABLED -> "Нет выключенных напоминаний"
             else -> "Нет напоминаний"
         }, style = MaterialTheme.typography.titleMedium)
         if (!hasTerm && tab != ReminderTab.DISABLED) {
-            Text(if (tab == ReminderTab.ALL) "Нажмите +, чтобы создать первое напоминание."
-                else "Нажмите звезду рядом с напоминанием.",
+            Text("Нажмите +, чтобы создать первое напоминание.",
                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
