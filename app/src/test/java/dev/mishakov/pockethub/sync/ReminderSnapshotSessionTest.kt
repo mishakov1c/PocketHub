@@ -205,6 +205,59 @@ class ReminderSnapshotSessionTest {
         }
     }
 
+    @Test fun inboxActivationHoldsLocalDataAndRejectsLateOldHeadOnAllProviders() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val a = database()
+            val b = database()
+            ReminderRepository(a).createInbox("Локальное дело", "inbox-a")
+            val queued = a.syncDao().pending(Int.MAX_VALUE)
+            assertEquals(1, queued.size)
+            assertEquals(2, queued.single().schemaVersion)
+            cloud.connect(a)
+            val space = requireNotNull(a.syncDao().connection()).spaceId
+            assertTrue(a.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+            assertFalse(inboxMutationAllowed(a))
+            cloud.connect(b)
+            assertNull(b.reminderDao().getById("inbox-a"))
+
+            cloud.session(a).inboxCommand(InboxCommand.PREPARE)
+            cloud.session(b).inboxCommand(InboxCommand.CHECK)
+            assertFalse(inboxMutationAllowed(b))
+            cloud.session(b).inboxCommand(InboxCommand.READY)
+            assertFalse(reminderMutationAllowed(b))
+            cloud.session(a).inboxCommand(InboxCommand.READY)
+            assertTrue(cloud.session(a).inboxCommand(InboxCommand.CHECK).allReady)
+            val active = cloud.session(a).inboxCommand(InboxCommand.ACTIVATE)
+            assertEquals("active", active.phase)
+            assertTrue(inboxMutationAllowed(a))
+            cloud.session(b).synchronize()
+            assertTrue(inboxMutationAllowed(b))
+            assertEquals("Локальное дело", b.reminderDao().getById("inbox-a")?.title)
+            assertTrue(a.syncDao().pending(Int.MAX_VALUE).isEmpty())
+            val controls = cloud.snapshots.filter { (key, raw) ->
+                ReminderSnapshot.decode(space, key, raw).writer == InboxGate.controlWriter(space)
+            }
+            assertEquals(2, controls.size)
+
+            ReminderRepository(b).renameInbox(requireNotNull(b.reminderDao().getById("inbox-a")), "Новое название")
+            val pending = b.syncDao().pending(Int.MAX_VALUE)
+            val before = b.reminderDao().getAllForBackup()
+            val old = ReminderSnapshot(space, "late-legacy", 1L, emptyList(), emptyMap())
+            val raw = old.encode()
+            cloud.files[old.key(raw).name] = raw
+            val cloudBefore = cloud.files.toMap()
+            val result = runCatching { cloud.session(b).synchronize() }
+            assertTrue(provider.name, result.exceptionOrNull() is InboxOldClient)
+            assertEquals(cloudBefore, cloud.files)
+            assertEquals(pending, b.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(before, b.reminderDao().getAllForBackup())
+            assertFalse(inboxMutationAllowed(b))
+            assertFalse(reminderMutationAllowed(b))
+            for ((name, bytes) in controls) assertEquals(bytes, cloud.files[name])
+        }
+    }
+
     @Test fun timeoutOrLostResponseCannotAcknowledgeOrLosePrevious() = runBlocking<Unit> {
         val a = database()
         val cloud = Cloud()

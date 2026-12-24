@@ -158,7 +158,8 @@ internal class ReminderCloudSync(
         }
 
     suspend fun inboxCommand(command: InboxCommand): InboxStatus = SyncHealth.exclusive {
-        val scope = requireNotNull(currentDeliveryScope()) { "Confirm cloud binding first" }
+        val scope = ConflictDeliveryScope(requireNotNull(connectionId()) { "Confirm cloud binding first" },
+            requireNotNull(configSource.credentialRevision(create = true)))
         val active = session(config(), validateCredentials = { verifyCredentials(scope) })
         protectActions()
         if (command != InboxCommand.CHECK) protectBeforeMigration(context, database)

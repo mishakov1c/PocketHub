@@ -107,22 +107,31 @@ internal class SnapshotSession(
 
     /** Read both immutable control objects and the latest regular head of every
      * author; controls are never compacted, retired or used as journal data. */
-    private suspend fun scanInbox(recoverName: String? = null, alreadyListed: Boolean = false, listed: Set<String>? = null): InboxInventory {
-        validate()
-        if (!alreadyListed) require(SyncSpaceIdentity.decode(root.readForVerification(SyncSpaceIdentity.OBJECT_NAME)).id == space)
-        val names = if (alreadyListed) listed else directory.listIfPresent()
-        val candidates = names.orEmpty().map(SnapshotKey::parse)
-        candidateCount = candidates.size
-        require(candidateCount <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidateCount)
-        val control = historyDigest(InboxGate.controlWriter(space))
-        val selected = candidates.filter { it.owner == control } + candidates.filter { it.owner != control }
-            .groupBy { it.owner }.values.map { rows -> rows.maxBy { it.seq } }
+    private suspend fun scanInbox(recoverName: String? = null, initialRead: Boolean = false): InboxInventory {
         val local = dao.inboxLocalState(space)
+        val control = historyDigest(InboxGate.controlWriter(space))
+        var sawControl = false
         try {
+            validate()
+            require(SyncSpaceIdentity.decode(root.readForVerification(SyncSpaceIdentity.OBJECT_NAME)).id == space)
+            val names = directory.listIfPresent()
+            if (initialRead) missing = names == null
+            require(names != null || initial) { "Snapshot directory missing" }
+            val candidates = names.orEmpty().map(SnapshotKey::parse)
+            sawControl = candidates.any { it.owner == control }
+            candidateCount = candidates.size
+            require(candidateCount <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidateCount)
+            val selected = candidates.filter { it.owner == control } + candidates.filter { it.owner != control }
+                .groupBy { it.owner }.values.map { rows -> rows.maxBy { it.seq } }
             val inventory = validateInboxInventory(space, selected.map { key ->
                 key to readHead(key, recoverPlan = key.name == recoverName)
             }, local)
-            if (dao.connection()?.spaceId == space) {
+            // Include devices joined after PREPARE/ACTIVE in durable known set.
+            for ((owner, prior) in pinned()) {
+                val current = requireNotNull(inventory.regular[owner]) { "Missing known snapshot" }.first
+                require(current == prior || current.seq > prior.seq) { "Snapshot rollback or fork" }
+            }
+            if (dao.connection()?.spaceId == space && (local.prepared != null || sawControl)) {
                 database.withTransaction {
                     val current = dao.inboxLocalState(space)
                     require(current.active == null || current.active == inventory.active?.first?.name)
@@ -133,10 +142,11 @@ internal class SnapshotSession(
             }
             return inventory
         } catch (error: Exception) {
-            // Network outages do not revoke a verified active device's offline
-            // local use. An observed invalid/old head does, until fresh proof.
-            if (error !is java.io.IOException && error !is kotlinx.coroutines.CancellationException &&
-                dao.connection()?.spaceId == space && (local.prepared != null || selected.any { it.owner == control })) {
+            // A missing object, malformed body, or missing known device is a
+            // blocker. A transient network outage alone keeps offline use.
+            val missingObject = error is java.io.IOException && error.message?.contains("HTTP 404") == true
+            if ((error !is java.io.IOException || missingObject) && error !is kotlinx.coroutines.CancellationException &&
+                dao.connection()?.spaceId == space && (local.prepared != null || sawControl)) {
                 database.withTransaction { dao.saveInboxLocalState(space, dao.inboxLocalState(space).copy(blocked = true)) }
             }
             throw error
@@ -287,13 +297,9 @@ internal class SnapshotSession(
         val connected = dao.connection() != null
         val preparation = dao.record(LOCAL, "prepared:$id")
         if (connected && initial && !migrate && preparation == null) throw SnapshotMigrationRequired()
-        require(SyncSpaceIdentity.decode(root.readForVerification(SyncSpaceIdentity.OBJECT_NAME)).id == id)
-        val names = directory.listIfPresent()
-        missing = names == null
-        require(!missing || initial) { "Snapshot directory missing" }
         fresh.clear()
         val pendingName = dao.record(LOCAL, "plan:$id")?.payload?.let(::JSONObject)?.getString("name")
-        inbox = scanInbox(pendingName, true, names?.toSet())
+        inbox = scanInbox(pendingName, initialRead = true)
         heads = inbox.regular.mapValues { it.value.first }
         for ((writer, prior) in old) {
             val head = requireNotNull(heads[writer]) { "Missing known snapshot" }
@@ -311,7 +317,7 @@ internal class SnapshotSession(
         authors.clear()
         source.clear()
         own = emptyList()
-        transferCount("found", names.orEmpty().size)
+        transferCount("found", candidateCount)
         val records = linkedMapOf<SyncRevision, SyncEnvelope>()
         val clocks = mutableMapOf<String, Long>()
         for (head in heads.values) {
@@ -333,7 +339,7 @@ internal class SnapshotSession(
         // Legacy objects are read only at the controlled boundary. An existing
         // v2 folder is authoritative for a newly connecting installation.
         importingLegacy = false
-        val includeLegacy = preparation?.let { it.payload == "legacy" } ?: (connected || names.isNullOrEmpty())
+        val includeLegacy = preparation?.let { it.payload == "legacy" } ?: (connected || candidateCount == 0)
         // Once a verified import has been frozen, recovery must finish those
         // exact bytes. A later failure or change in v1 must not block the
         // receipt of an already published v2 snapshot.
