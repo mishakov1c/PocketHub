@@ -22,7 +22,9 @@ jobs:
       EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
       PREPUB_RUN: '51564236640'
       PAIR_RUN: '51557993612'
-      PAIR_SHA: 'd27ac8b619678d7f3b31ba3df70fcb8b692be4d3'
+      # The pair run executes its workflow from this wrapper commit,
+      # with pinned product checkouts d27ac8b (Windows) and a08d9c5 (Android).
+      PAIR_SHA: 'ba448897e523dbcc4be335f9679c5af187b9d973'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -36,11 +38,16 @@ jobs:
           [[ "$APK_BYTES" =~ ^[0-9]+$ ]]
           [[ "$PAIR_RUN" =~ ^[0-9]+$ ]]
           [[ "$PAIR_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$TARGET_SHA"
+          failed_gate_commit=7b97228ea888922ed4f4e25ef426b091b690745c
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$failed_gate_commit"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$failed_gate_commit" --jq ".parents[0].sha")" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[].filename] | sort | join(" ")')" = '.github/workflows/publish-rem001-week-beta1.yml tools/ci_verify_public_update.py'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51568993244" --jq '.head_sha + " " + .conclusion')" = "$failed_gate_commit failure"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select(.name == "debug-build" or .name == "prepare-week-beta-draft")] | length')" = 2
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select((.name == "debug-build" or .name == "prepare-week-beta-draft") and .conclusion == "success")] | length')" = 2
           test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/$PAIR_RUN" --jq '.head_sha + " " + .conclusion')" = "$PAIR_SHA success"
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/$PAIR_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'android-edit windows-export windows-import'
           test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51564006106" --jq '.head_sha + " " + .conclusion')" = "4788960a5ebcdd9d8957239d28e99631fda03ee1 success"
       - name: Verify exact draft identity and signed APK
         run: |
