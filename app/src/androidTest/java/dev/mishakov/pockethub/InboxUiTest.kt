@@ -27,6 +27,7 @@ class InboxUiTest {
     private val repository get() = ReminderRepository(database)
     private var activity: ActivityScenario<MainActivity>? = null
     private val titles = listOf("Проверить батарейки REM002", "Позвонить в сервис REM002", "Забрать заказ REM002", "Купить чай REM002")
+    private val longTitles = (1..20).map { "Дело REM002 прокрутка $it" }
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
         compose.waitForIdle()
@@ -61,7 +62,7 @@ class InboxUiTest {
         compose.onNode(clearAndEditable).assertIsFocused()
     }
     private fun clean() = runBlocking {
-        database.reminderDao().getAllForBackup().filter { it.title in titles }.forEach { repository.delete(it.id) }
+        database.reminderDao().getAllForBackup().filter { it.title in titles || it.title in longTitles }.forEach { repository.delete(it.id) }
     }
     @Before fun prepare() { context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().clear().commit(); clean() }
     @After fun finish() { activity?.close(); clean(); theme(true) }
@@ -95,8 +96,17 @@ class InboxUiTest {
         compose.waitUntil(15000) { runBlocking { database.reminderDao().getById(first.id)?.kind == "scheduled" } }
         val scheduled = row(titles[0]); assertEquals(first.id, scheduled.id); assertNotNull(scheduled.dueLocal)
         compose.onNodeWithTag("reminder-mode-0").performClick(); awaitTag("reminder-list")
-        awaitTitle(titles[0]); awaitTitle(titles[1]); capture("inbox-all")
-        compose.onNodeWithText(titles[0]).performClick(); awaitTag("reminder-title")
+        val all = compose.onNodeWithTag("reminder-list")
+        val otherInboxTag = "inbox-row-${row(titles[1]).id}"
+        // All is a lazy list, and the converted reminder can be below other
+        // scheduled fixtures. Navigate to each actual saved row using scrolling.
+        all.performScrollToNode(hasTestTag(otherInboxTag))
+        compose.onNodeWithTag(otherInboxTag).assertIsDisplayed()
+        capture("inbox-all")
+        val convertedTag = "reminder-card-${scheduled.id}"
+        all.performScrollToNode(hasTestTag(convertedTag))
+        compose.onNodeWithTag(convertedTag).assertIsDisplayed()
+        compose.onNodeWithText(titles[0]).assertIsDisplayed().performClick(); awaitTag("reminder-title")
         compose.onNodeWithTag("editor-inbox").performClick(); capture("inbox-editor")
         compose.onNodeWithText("Сохранить").performClick(); awaitTitle("Переместить в Inbox?")
         capture("inbox-return"); compose.onNodeWithText("В Inbox").performClick()
@@ -136,10 +146,16 @@ class InboxUiTest {
             )).fetchSemanticsNodes().isNotEmpty()
         }
         list.performTouchInput {
+            advanceEventTime(700)
             moveTo(Offset(start.x, (start.y + end.y) / 2f), delayMillis = 120)
             moveTo(end, delayMillis = 120)
-            up()
         }
+        compose.waitUntil(5000) {
+            compose.onAllNodes(hasTestTag("inbox-row-${first.id}").and(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Место перемещения")
+            )).fetchSemanticsNodes().isNotEmpty()
+        }
+        list.performTouchInput { up() }
         compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[0]).inboxRank!! }
         activity?.close(); activity = null
         open(); awaitInboxRow(titles[2]); awaitInboxRow(titles[0])
@@ -157,4 +173,54 @@ class InboxUiTest {
         compose.onNodeWithText("Удалить").performClick()
         compose.waitUntil(15000) { runBlocking { database.reminderDao().getById(last.id) == null } }
     }
+    @Test fun ordinaryScrollAndGripEdgeDragWorkOnLongList() {
+        theme(true)
+        runBlocking { longTitles.forEach { repository.createInbox(it) } }
+        open(); awaitInboxRow(longTitles.first())
+        val rows = longTitles.map(::row)
+        val list = compose.onNodeWithTag("inbox-list")
+        val firstTag = "inbox-row-${rows.first().id}"
+        list.performTouchInput { swipeUp() }
+        compose.waitUntil(10000) {
+            !compose.onNodeWithTag(firstTag).isDisplayed()
+        }
+        assertEquals(rows.map { it.inboxRank }, longTitles.map { row(it).inboxRank })
+        list.performScrollToNode(hasTestTag(firstTag))
+        compose.onNodeWithTag(firstTag).assertIsDisplayed()
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        val visibleTags = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag))
+            .fetchSemanticsNodes().filter { it.boundsInRoot.height > 0f &&
+                it.boundsInRoot.center.y in viewport.top..viewport.bottom }
+            .map { it.config[SemanticsProperties.TestTag] }.toSet()
+        val initiallyLast = rows.indexOfLast { "inbox-row-${it.id}" in visibleTags }
+        assertTrue("fixture must require scrolling", initiallyLast in 1 until rows.lastIndex)
+        val grip = compose.onNodeWithTag("inbox-grip-${rows.first().id}")
+        val start = grip.fetchSemanticsNode().boundsInRoot.center - viewport.topLeft
+        list.performTouchInput { down(start) }
+        compose.waitUntil(5000) {
+            compose.onAllNodes(hasTestTag(firstTag).and(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Перемещение")
+            )).fetchSemanticsNodes().isNotEmpty()
+        }
+        list.performTouchInput {
+            advanceEventTime(700)
+            moveTo(Offset(start.x, viewport.height - 6f), delayMillis = 250)
+        }
+        // Hold the actual pointer near the bottom. The list must scroll while
+        // dragging, allowing the target to be a row initially outside its viewport.
+        compose.waitUntil(10000) {
+            val targets = compose.onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Место перемещения")
+                    .and(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag))
+            ).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }.toSet()
+            rows.drop(initiallyLast + 1).any { "inbox-row-${it.id}" in targets }
+        }
+        list.performTouchInput { up() }
+        compose.waitUntil(15000) {
+            val rank = row(longTitles.first()).inboxRank!!
+            longTitles.count { row(it).inboxRank!! < rank } > initiallyLast
+        }
+        capture("inbox-long-edge-reordered")
+    }
+
 }

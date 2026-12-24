@@ -3,7 +3,6 @@ package dev.mishakov.pockethub.ui
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -108,8 +108,22 @@ internal fun Modifier.inboxReorderGesture(
                 }
             }
             try {
-                val completed = drag(long.id) { change ->
-                    change.consume(); y = change.position.y - list.layoutInfo.beforeContentPadding; track()
+                // Once a real grip long-press has selected reorder mode,
+                // take this pointer before the inner LazyColumn scrollable.
+                // A Main-pass drag can be stolen by vertical scrolling even
+                // after long press, leaving the rank unchanged on release.
+                var completed = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == long.id } ?: break
+                    if (event.changes.any { it.id != long.id && it.pressed }) break
+                    y = change.position.y - list.layoutInfo.beforeContentPadding
+                    track()
+                    change.consume()
+                    if (!change.pressed) {
+                        completed = change.previousPressed
+                        break
+                    }
                 }
                 val target = controller.target
                 if (completed && target != null && target != sourceId && start == latest) {
@@ -197,6 +211,7 @@ internal fun LazyListScope.inboxRows(
         Row(Modifier.fillMaxWidth().zIndex(if (dragging) 1f else 0f).offset { IntOffset(0, dragOffset.roundToInt()) }.heightIn(min = 48.dp).background(if (drag.target == row.id && !dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface).testTag("inbox-row-${row.id}")
             .semantics {
                 if (dragging) stateDescription = "Перемещение"
+                else if (drag.target == row.id) stateDescription = "Место перемещения"
                 customActions = buildList {
                 if (reorderEnabled && index > 0) add(CustomAccessibilityAction("Выше") { moveBy(-1); true })
                 if (reorderEnabled && index < all.lastIndex) add(CustomAccessibilityAction("Ниже") { moveBy(1); true })
