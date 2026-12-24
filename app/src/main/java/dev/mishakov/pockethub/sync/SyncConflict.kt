@@ -243,6 +243,7 @@ private fun occurrenceSuffix(open: Int): String {
 }
 
 private fun scheduleText(item: dev.mishakov.pockethub.data.ReminderEntity?): String {
+    if (item?.kind == "inbox") return "Без срока"
     if (item == null) return "нет данных"
     val repeat = when (item.repeat) {
         "daily" -> "ежедневно"

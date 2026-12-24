@@ -310,6 +310,22 @@ internal class SnapshotSession(
         fresh.clear()
         val pendingName = dao.record(LOCAL, "plan:$id")?.payload?.let(::JSONObject)?.getString("name")
         inbox = scanInbox(pendingName, initialRead = true)
+        if (connected && !preview) {
+            val controlPlan = dao.record(LOCAL, gatePlanKey(id))
+            if (controlPlan?.payload != null) {
+                val pendingControl = JSONObject(controlPlan.payload)
+                val target = SnapshotKey.parse(pendingControl.getString("name"))
+                if (target == inbox.prepared?.first || target == inbox.active?.first) {
+                    // An interrupted control PUT is recovered by its exact
+                    // verified bytes without allocating a second gate.
+                    require(directory.readForVerification(target.name) == pendingControl.getString("raw"))
+                    database.withTransaction {
+                        require(dao.record(LOCAL, gatePlanKey(id)) == controlPlan)
+                        dao.deleteRecord(LOCAL, gatePlanKey(id))
+                    }
+                }
+            }
+        }
         heads = inbox.regular.mapValues { it.value.first }
         for ((writer, prior) in old) {
             val head = requireNotNull(heads[writer]) { "Missing known snapshot" }

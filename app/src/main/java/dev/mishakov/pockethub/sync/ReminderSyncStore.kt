@@ -189,6 +189,20 @@ internal class ReminderSyncStore(
                     val seriesId = affectedSeriesId(change, occurrenceCollection = true)
                     if (seriesId != null && reminders.getById(seriesId)?.syncLocalOnly == true) continue
                     if (seriesId != null && seriesId in conflicts) continue
+                    val parent = seriesId?.let { reminders.getById(it) }
+                    val generation = change.payload?.let { ReminderOccurrenceCodec.decode(change.recordId, it) }
+                    if (snapshots != null && parent != null && generation != null &&
+                        (parent.kind != "scheduled" || parent.scheduleEpoch != generation.scheduleEpoch)) {
+                        // A verified newer generation invalidates old actions,
+                        // including a stale action arriving after conversion.
+                        if (applyOccurrenceRemoteLocked(change, retireInvalidSlot = true) == ChangeRelation.NEWER) {
+                            applied++
+                            affected.add(parent.id)
+                        }
+                        dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT, change.recordId)
+                        conflicts.remove(change.recordId)
+                        continue
+                    }
                     val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
                     val ours = record?.let { JournalRevision(it.counter, it.deviceId, it.payload) }
                     if (snapshots != null && record == null && change.payload != null) {
@@ -533,7 +547,7 @@ internal class ReminderSyncStore(
             } else {
                 val payload = stored.remotePayload
                 journal.recordLocal(ReminderSyncCollections.REMINDERS, recordId) {
-                    applySeriesPayload(remote, payload)
+                    applySeriesPayload(remote.copy(payload = payload, schemaVersion = ReminderSyncCodec.schema(payload)), payload)
                     payload
                 }
             }
@@ -721,7 +735,8 @@ internal class ReminderSyncStore(
             // A series that still shows the old schedule keeps this slot
             // valid locally; the series conflict carries the schedule
             // decision. Only a deleted series makes the action unusable.
-            if (series == null) return@commitResolution ConflictOutcome.UNSUPPORTED
+            if (series == null || series.kind != "scheduled" || series.scheduleEpoch != decoded.scheduleEpoch)
+                return@commitResolution ConflictOutcome.UNSUPPORTED
             val current = occurrences.getById(recordId)
             val entity = decoded.copy(
                 deliveredLocal = current?.deliveredLocal,
@@ -742,7 +757,7 @@ internal class ReminderSyncStore(
                     counter = stored.remoteCounter,
                     deviceId = stored.remoteDevice,
                     payload = null,
-                    schemaVersion = 1
+                    schemaVersion = remote.schemaVersion
                 )
             )
         } else {
