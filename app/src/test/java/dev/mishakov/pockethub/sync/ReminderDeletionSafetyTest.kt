@@ -87,7 +87,7 @@ class ReminderDeletionSafetyTest {
     }
 
     private suspend fun complete(db: ReminderDatabase) {
-        assertTrue(ReminderOccurrenceRepository(db, clock).complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
+        assertTrue(ReminderOccurrenceRepository(db, clock).complete(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal)).applied)
     }
 
     private suspend fun legacyDelete(db: ReminderDatabase) {
@@ -248,7 +248,7 @@ class ReminderDeletionSafetyTest {
         val phone = database()
         connect(phone)
         reconcile(phone)
-        assertEquals(item.dueLocal, phone.reminderDao().getById(item.id)?.lastHandledLocal)
+        assertEquals(requireNotNull(item.dueLocal), phone.reminderDao().getById(item.id)?.lastHandledLocal)
         val changed = item.copy(dueLocal = "2032-04-11T13:00:00")
         // Editing after delivery is allowed. A stale editor must still fail.
         assertTrue(runCatching { ReminderRepository(phone).saveEdit(changed, false,
@@ -260,7 +260,7 @@ class ReminderDeletionSafetyTest {
         assertEquals(SeriesConflictCodec.SCHEDULE, view.kind)
         assertEquals(ConflictOutcome.UNSUPPORTED, resolve(phone, false, view))
         assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, view))
-        assertEquals(item.dueLocal, phone.reminderDao().getById(item.id)?.lastHandledLocal)
+        assertEquals(requireNotNull(item.dueLocal), phone.reminderDao().getById(item.id)?.lastHandledLocal)
         reconcile(phone)
         assertEquals(listOf(item.id), alerts)
     }

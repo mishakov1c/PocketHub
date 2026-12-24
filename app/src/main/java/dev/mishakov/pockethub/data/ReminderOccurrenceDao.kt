@@ -12,12 +12,12 @@ import kotlinx.coroutines.flow.Flow
 private const val CURRENT_SLOTS = """
     SELECT slot.* FROM reminder_occurrences slot
     LEFT JOIN (
-        SELECT seriesId, MAX(originalSlot) AS lastClosed
+        SELECT seriesId, scheduleEpoch, MAX(originalSlot) AS lastClosed
         FROM reminder_occurrences
         WHERE state IN ('completed', 'skipped') AND originalSlot < :today
             AND (effectiveLocal IS NULL OR effectiveLocal < :today)
-        GROUP BY seriesId
-    ) past ON past.seriesId = slot.seriesId
+        GROUP BY seriesId, scheduleEpoch
+    ) past ON past.seriesId = slot.seriesId AND past.scheduleEpoch IS slot.scheduleEpoch
     WHERE slot.state NOT IN ('completed', 'skipped')
         OR slot.originalSlot >= :today OR slot.effectiveLocal >= :today
         OR slot.originalSlot = past.lastClosed
@@ -35,10 +35,10 @@ interface ReminderOccurrenceDao {
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM reminder_occurrences
-            WHERE seriesId = :seriesId AND state IN ('completed', 'skipped')
+            WHERE seriesId = :seriesId AND scheduleEpoch IS :epoch AND state IN ('completed', 'skipped')
                 AND originalSlot >= :slot AND originalSlot < :today)
     """)
-    suspend fun closedThrough(seriesId: String, slot: String, today: String): Boolean
+    suspend fun closedThrough(seriesId: String, slot: String, today: String, epoch: String? = null): Boolean
 
     @Query("SELECT * FROM reminder_occurrences ORDER BY seriesId ASC, originalSlot ASC")
     suspend fun getAll(): List<ReminderOccurrenceEntity>

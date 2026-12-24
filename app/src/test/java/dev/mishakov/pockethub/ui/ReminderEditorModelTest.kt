@@ -97,7 +97,7 @@ class ReminderEditorModelTest {
 
     @Test fun previewSkipsExcludedSlotsOfAnExistingSeries() {
         val item = once.copy(rule = RepeatRule.DAILY).item("id", null)
-        val skipped = dev.mishakov.pockethub.data.ReminderOccurrenceEntity("slot", item.id, item.dueLocal, "skipped")
+        val skipped = dev.mishakov.pockethub.data.ReminderOccurrenceEntity("slot", item.id, item.dueLocal!!, "skipped")
         assertEquals(once.due, item.nextPlan(now, ZoneOffset.UTC))
         assertEquals(once.due.plusDays(1), item.nextPlan(now, ZoneOffset.UTC, listOf(skipped)))
     }
@@ -132,7 +132,7 @@ class ReminderEditorModelTest {
         }
         val series = disabled.copy(rule = RepeatRule.DAILY)
         assertEquals(EditorField.DEADLINE, series.problem(series.item("id", initial), initial, false, false, now)?.field)
-        assertEquals(ReminderDates.formatStorage(disabled.due), initial.dueLocal)
+        assertEquals(ReminderDates.formatStorage(disabled.due), initial.dueLocal!!)
         val legacy = renamed.copy(due = disabled.due.withSecond(42))
         val withSeconds = initial.copy(dueLocal = "2026-12-20T17:00:42")
         assertTrue(legacy.item("id", withSeconds).hasSameSchedule(withSeconds))

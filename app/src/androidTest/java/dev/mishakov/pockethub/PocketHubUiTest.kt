@@ -1203,7 +1203,8 @@ class PocketHubUiTest {
         compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
 
         compose.onNodeWithTag("setting-Время").performScrollTo().assertIsDisplayed().performClick()
-        val selectedHour = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        val selectedHour = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+            .and(SemanticsMatcher.keyIsDefined(SemanticsProperties.TestTag)))
             .fetchSemanticsNodes().single { it.config[SemanticsProperties.Selected] &&
                 it.config[SemanticsProperties.TestTag].startsWith("hour-wheel-item-") }
         val hour = selectedHour.config[SemanticsProperties.TestTag].substringAfterLast('-').toInt()
@@ -2268,8 +2269,8 @@ class PocketHubUiTest {
         val series = SeriesConflictSnapshot(
             item.id, SeriesConflictCodec.DELETE, ReminderSyncCodec.encode(item), null, 10L, "pc", 5L, "phone", 1L
         )
-        val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal)))
-        val action = ReminderOccurrenceEntity(id, item.id, item.dueLocal, "completed", item.dueLocal)
+        val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal!!)))
+        val action = ReminderOccurrenceEntity(id, item.id, item.dueLocal!!, "completed", item.dueLocal!!)
         val conflict = SyncConflictSnapshot(
             id, ReminderOccurrenceCodec.encode(action), 6L, "phone",
             ReminderOccurrenceCodec.encode(action.copy(state = "skipped", effectiveLocal = null)), 11L, "pc", 1L
@@ -2338,7 +2339,7 @@ class PocketHubUiTest {
         val remote = BoundReminderSyncSession(peer, fake)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val choice = ReminderEntity("ui-resolution", "Синтетический конфликт", "2099-12-13T08:00:00", "daily", true, null, null)
-        val actionId = ReminderOccurrenceIdentity.id(choice.id, requireNotNull(ReminderDates.parseStorage(choice.dueLocal)))
+        val actionId = ReminderOccurrenceIdentity.id(choice.id, requireNotNull(ReminderDates.parseStorage(choice.dueLocal!!)))
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val checkStarted = CompletableDeferred<Unit>()
@@ -2354,7 +2355,7 @@ class PocketHubUiTest {
                 }
                 remote.synchronize(); owner.synchronize()
                 suspend fun action(db: ReminderDatabase, state: String, effective: String) {
-                    val row = ReminderOccurrenceEntity(actionId, choice.id, choice.dueLocal, state, effective)
+                    val row = ReminderOccurrenceEntity(actionId, choice.id, choice.dueLocal!!, state, effective)
                     SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES, actionId) {
                         db.occurrenceDao().save(row)
                         ReminderOccurrenceCodec.encode(row)

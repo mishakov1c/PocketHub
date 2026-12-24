@@ -57,11 +57,11 @@ class CausalSeriesConflictTest {
         state: OccurrenceState,
         effective: String?
     ): String {
-        val slot = requireNotNull(ReminderDates.parseStorage(series.dueLocal))
+        val slot = requireNotNull(ReminderDates.parseStorage(requireNotNull(series.dueLocal)))
         val id = ReminderOccurrenceIdentity.id(series.id, slot)
         val base = syncDao().record(ReminderSyncCollections.OCCURRENCES, id)
         val row = ReminderOccurrenceEntity(
-            id = id, seriesId = series.id, originalSlot = series.dueLocal,
+            id = id, seriesId = series.id, originalSlot = requireNotNull(series.dueLocal),
             state = state.key, effectiveLocal = effective,
             baseCounter = base?.counter, baseDevice = base?.deviceId,
             changedLocal = ReminderDates.formatStorage(LocalDateTime.now())
@@ -167,7 +167,7 @@ class CausalSeriesConflictTest {
         reminderDao().save(book)
         // Must be a valid scheduled slot after the anchor, otherwise peers
         // legitimately retire it instead of keeping the history.
-        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal)).plusDays(1)
+        val slot = requireNotNull(ReminderDates.parseStorage(requireNotNull(book.dueLocal))).plusDays(1)
         val closed = ReminderOccurrenceEntity(
             id = ReminderOccurrenceIdentity.id(book.id, slot), seriesId = book.id,
             originalSlot = ReminderDates.formatStorage(slot), state = OccurrenceState.COMPLETED.key,
@@ -370,13 +370,13 @@ class CausalSeriesConflictTest {
             val engine = ReminderSyncEngine(db, cloud)
             db.reminderDao().save(book)
             engine.synchronize()
-            db.reminderDao().save(book.copy(lastHandledLocal = book.dueLocal))
+            db.reminderDao().save(book.copy(lastHandledLocal = requireNotNull(book.dueLocal)))
             cloud.putImmutable(SyncEnvelope(ReminderSyncCollections.REMINDERS,
                 SyncChange(book.id, SyncRevision(100, "pc"), null)))
             assertEquals(1, engine.synchronize().conflicts)
             val view = db.conflictViews().single()
             assertFalse(view.deletionBlocked)
-            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.lastHandledLocal)
+            assertEquals(requireNotNull(book.dueLocal), db.reminderDao().getById(book.id)?.lastHandledLocal)
             assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
             assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
         }
@@ -409,7 +409,7 @@ class CausalSeriesConflictTest {
             assertEquals(revision, old.remoteRevision)
             rename("Новое название")
             assertEquals(ConflictOutcome.STALE, engine.resolveSeriesConflict(book.id, false, old).outcome)
-            assertEquals(book.dueLocal, db.reminderDao().getById(book.id)?.dueLocal)
+            assertEquals(requireNotNull(book.dueLocal), db.reminderDao().getById(book.id)?.dueLocal)
             val fresh = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
             assertEquals(revision, fresh.remoteRevision)
             assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, false, fresh).outcome)
@@ -454,14 +454,14 @@ class CausalSeriesConflictTest {
     }
 
     @Test fun legacyAndEnrichedOccurrencePayloadsStayStrict() {
-        val slot = requireNotNull(ReminderDates.parseStorage(book.dueLocal))
+        val slot = requireNotNull(ReminderDates.parseStorage(requireNotNull(book.dueLocal)))
         val id = ReminderOccurrenceIdentity.id(book.id, slot)
-        val legacy = """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"skipped","effectiveLocal":null}"""
+        val legacy = """{"id":"$id","seriesId":"${book.id}","originalSlot":"${requireNotNull(book.dueLocal)}","state":"skipped","effectiveLocal":null}"""
         val decoded = ReminderOccurrenceCodec.decode(id, legacy)
         assertNull(decoded.baseCounter)
         assertNull(decoded.changedLocal)
         val enriched = ReminderOccurrenceCodec.decode(id,
-            """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":"5","baseDevice":"pc","changedLocal":"2026-12-13T21:04:00"}"""
+            """{"id":"$id","seriesId":"${book.id}","originalSlot":"${requireNotNull(book.dueLocal)}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":"5","baseDevice":"pc","changedLocal":"2026-12-13T21:04:00"}"""
         )
         assertEquals(5L, enriched.baseCounter)
         assertEquals("pc", enriched.baseDevice)
@@ -473,7 +473,7 @@ class CausalSeriesConflictTest {
         } catch (_: IllegalArgumentException) {}
         try {
             ReminderOccurrenceCodec.decode(id,
-                """{"id":"$id","seriesId":"${book.id}","originalSlot":"${book.dueLocal}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":5,"baseDevice":"pc"}"""
+                """{"id":"$id","seriesId":"${book.id}","originalSlot":"${requireNotNull(book.dueLocal)}","state":"snoozed","effectiveLocal":"2026-12-13T21:04:00","baseCounter":5,"baseDevice":"pc"}"""
             )
             throw AssertionError("Non-text origin counter was accepted")
         } catch (_: IllegalArgumentException) {}

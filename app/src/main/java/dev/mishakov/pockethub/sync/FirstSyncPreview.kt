@@ -99,7 +99,8 @@ internal class FirstSyncPreview private constructor(
                 if (occurrence.stateValue()?.isDeliverable == false &&
                     merged.containsKey(ReminderSyncCollections.REMINDERS to occurrence.seriesId)
                 ) continue
-                if (parent == null || !parent.isScheduledSlot(requireNotNull(
+                if (parent != null && parent.scheduleEpoch != occurrence.scheduleEpoch) continue
+                if (parent == null || parent.kind != "scheduled" || !parent.isScheduledSlot(requireNotNull(
                         occurrence.originalDateTime()))) {
                     conflicts.add(key)
                 }

@@ -30,7 +30,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
             try {
                 val database = ReminderDatabase.getInstance(appContext)
                 val controller = ReminderOccurrenceController(appContext, database)
-                controller.skip(seriesId, slots, effective)
+                controller.skip(seriesId, slots, effective, intent.getStringExtra(ReminderNotifications.EXTRA_EPOCH))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

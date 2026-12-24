@@ -51,6 +51,7 @@ class ReminderSnapshotSessionTest {
         var permanentTimeout: String? = null
         var forbidLegacy = false
         var loseReceipt = false
+        var afterPut: (() -> Unit)? = null
         var failBeforePut = false
         var failRetire = false
         var hide: String? = null
@@ -150,6 +151,7 @@ class ReminderSnapshotSessionTest {
                     if (failBeforePut) throw IOException("timeout")
                     if (url.host != "mock.yandex.net") assertEquals("*", headers["If-None-Match"])
                     require(files.putIfAbsent(name,requireNotNull(body)) == null)
+                    afterPut?.also { afterPut = null }?.invoke()
                     if (loseReceipt) throw IOException("after commit")
                     SyncHttpResponse(201,"")
                 }
@@ -193,7 +195,13 @@ class ReminderSnapshotSessionTest {
             repeat(4) { ReminderRepository(a).save(item.copy(id = "series$it")) }
             cloud.calls.clear()
             assertEquals(4, cloud.session(a).synchronize().uploaded)
-            assertEquals(cloud.calls.toString(), if (yandex) 12 else 7, cloud.calls.size)
+            // Four complete inventory proofs bracket the one PUT and one
+            // predecessor retirement. A read-only pass is unchanged.
+            val readPass = if (yandex) 7 else 4
+            val previousWriteBudget = if (yandex) 12 else 7
+            assertEquals(cloud.calls.toString(), previousWriteBudget + 4 * readPass, cloud.calls.size)
+            assertEquals(1, cloud.calls.count { it.startsWith("PUT ") })
+            assertEquals(1, cloud.calls.count { it.startsWith("DELETE ") })
             cloud.calls.clear()
             assertEquals(4, cloud.session(b).synchronize().applied)
             assertEquals(cloud.calls.toString(), if (yandex) 7 else 4, cloud.calls.size)
@@ -203,6 +211,106 @@ class ReminderSnapshotSessionTest {
             assertEquals(4, c.reminderDao().getAllForBackup().size)
             assertEquals(3,cloud.snapshots.size)
         }
+    }
+
+    @Test fun inboxActivationHoldsLocalDataAndRejectsLateOldHeadOnAllProviders() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val a = database()
+            val b = database()
+            ReminderRepository(a).createInbox("Локальное дело", "inbox-a")
+            val queued = a.syncDao().pending(Int.MAX_VALUE)
+            assertEquals(1, queued.size)
+            assertEquals(2, queued.single().schemaVersion)
+            cloud.connect(a)
+            val space = requireNotNull(a.syncDao().connection()).spaceId
+            assertTrue(a.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+            assertFalse(inboxMutationAllowed(a))
+            cloud.connect(b)
+            assertNull(b.reminderDao().getById("inbox-a"))
+
+            cloud.session(a).inboxCommand(InboxCommand.PREPARE)
+            cloud.session(b).inboxCommand(InboxCommand.CHECK)
+            assertFalse(inboxMutationAllowed(b))
+            cloud.session(b).inboxCommand(InboxCommand.READY)
+            assertFalse(reminderMutationAllowed(b))
+            cloud.session(a).inboxCommand(InboxCommand.READY)
+            assertTrue(cloud.session(a).inboxCommand(InboxCommand.CHECK).allReady)
+            val active = cloud.session(a).inboxCommand(InboxCommand.ACTIVATE)
+            assertEquals("active", active.phase)
+            assertTrue(inboxMutationAllowed(a))
+            cloud.session(b).synchronize()
+            assertTrue(inboxMutationAllowed(b))
+            assertEquals("Локальное дело", b.reminderDao().getById("inbox-a")?.title)
+            assertTrue(a.syncDao().pending(Int.MAX_VALUE).isEmpty())
+            val controls = cloud.snapshots.filter { (key, raw) ->
+                ReminderSnapshot.decode(space, key, raw).writer == InboxGate.controlWriter(space)
+            }
+            assertEquals(2, controls.size)
+
+            ReminderRepository(b).renameInbox(requireNotNull(b.reminderDao().getById("inbox-a")), "Новое название")
+            val pending = b.syncDao().pending(Int.MAX_VALUE)
+            val before = b.reminderDao().getAllForBackup()
+            val old = ReminderSnapshot(space, "late-legacy", 1L, emptyList(), emptyMap())
+            val raw = old.encode()
+            cloud.files[old.key(raw).name] = raw
+            val cloudBefore = cloud.files.toMap()
+            val result = runCatching { cloud.session(b).synchronize() }
+            assertTrue(provider.name, result.exceptionOrNull() is InboxOldClient)
+            assertEquals(cloudBefore, cloud.files)
+            assertEquals(pending, b.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(before, b.reminderDao().getAllForBackup())
+            assertFalse(inboxMutationAllowed(b))
+            assertFalse(reminderMutationAllowed(b))
+            for ((name, bytes) in controls) assertEquals(bytes, cloud.files[name])
+
+            // Simulated old device reappears after the new writer's PUT.
+            // The exact new receipt may exist but cannot be acknowledged or
+            // permitted to retire the predecessor in a compromised inventory.
+            cloud.files.remove(old.key(raw).name)
+            assertTrue(runCatching { cloud.session(b).synchronize() }.exceptionOrNull() is InboxOldClient)
+            cloud.session(b).inboxCommand(InboxCommand.RECOVER)
+            assertTrue(inboxMutationAllowed(b))
+            ReminderRepository(b).renameInbox(requireNotNull(b.reminderDao().getById("inbox-a")), "Ещё одна правка")
+            val pendingRace = b.syncDao().pending(Int.MAX_VALUE)
+            val localRace = b.reminderDao().getAllForBackup()
+            val beforeRace = cloud.files.toMap()
+            cloud.calls.clear()
+            cloud.afterPut = { cloud.files[old.key(raw).name] = raw }
+            assertTrue(runCatching { cloud.session(b).synchronize() }.exceptionOrNull() is InboxOldClient)
+            assertEquals(pendingRace, b.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(localRace, b.reminderDao().getAllForBackup())
+            assertFalse(cloud.calls.any { it.startsWith("DELETE ") })
+            assertTrue(beforeRace.all { (name, bytes) -> cloud.files[name] == bytes })
+            assertFalse(inboxMutationAllowed(b))
+        }
+    }
+
+    @Test fun disappearingLateV2WithUnrepresentedRevisionCannotClearStickyBlocker() = runBlocking<Unit> {
+        val cloud = Cloud()
+        val db = database()
+        cloud.connect(db)
+        cloud.session(db).inboxCommand(InboxCommand.PREPARE)
+        cloud.session(db).inboxCommand(InboxCommand.READY)
+        cloud.session(db).inboxCommand(InboxCommand.ACTIVATE)
+        val space = requireNotNull(db.syncDao().connection()).spaceId
+        val writer = "old-disconnected-device"
+        val legacy = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+            SyncChange(item.id, SyncRevision(1, writer), ReminderSyncCodec.encode(item)))
+        val old = ReminderSnapshot(space, writer, 1, listOf(legacy), mapOf(writer to 1L))
+        val raw = old.encode()
+        val key = old.key(raw)
+        cloud.files[key.name] = raw
+        assertTrue(runCatching { cloud.session(db).synchronize() }.exceptionOrNull() is InboxOldClient)
+        assertTrue(key.name in db.syncDao().inboxLocalState(space).stale)
+        cloud.files.remove(key.name)
+        val savedCloud = cloud.files.toMap()
+        assertTrue(runCatching { cloud.session(db).synchronize() }.exceptionOrNull() is InboxOldClient)
+        assertTrue(runCatching { cloud.session(db).inboxCommand(InboxCommand.RECOVER) }.exceptionOrNull() is InboxOldClient)
+        assertEquals(savedCloud, cloud.files)
+        assertNull(db.reminderDao().getById(item.id))
+        assertFalse(inboxMutationAllowed(db))
+        assertTrue(key.name in db.syncDao().inboxLocalState(space).stale)
     }
 
     @Test fun timeoutOrLostResponseCannotAcknowledgeOrLosePrevious() = runBlocking<Unit> {
@@ -354,11 +462,11 @@ class ReminderSnapshotSessionTest {
         ReminderRepository(a).save(item)
         cloud.connect(a)
         cloud.connect(b)
-        val day = java.time.LocalDateTime.parse(item.dueLocal)
+        val day = java.time.LocalDateTime.parse(requireNotNull(item.dueLocal))
         val clock = java.time.Clock.fixed(day.plusMinutes(1).atZone(java.time.ZoneId.systemDefault()).toInstant(),
             java.time.ZoneId.systemDefault())
         val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(b, clock)
-        assertTrue(actions.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 15).applied)
+        assertTrue(actions.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 15).applied)
         val slot = b.occurrenceDao().getAll().single()
         ReminderRepository(a).save(item.copy(title = "Название"))
         assertTrue(cloud.session(a).synchronize().complete)
@@ -368,10 +476,10 @@ class ReminderSnapshotSessionTest {
         assertEquals(slot, a.occurrenceDao().getAll().single())
         // B publishes two consecutive revisions while A is offline. The
         // closing action references a move absent from the final snapshot.
-        assertTrue(actions.move(item.id, listOf(item.dueLocal), slot.effectiveLocal, day.plusHours(2)).applied)
+        assertTrue(actions.move(item.id, listOf(requireNotNull(item.dueLocal)), slot.effectiveLocal, day.plusHours(2)).applied)
         assertTrue(cloud.session(b).synchronize().complete)
         val moved = b.occurrenceDao().getAll().single()
-        assertTrue(actions.skip(item.id, listOf(item.dueLocal), moved.effectiveLocal).applied)
+        assertTrue(actions.skip(item.id, listOf(requireNotNull(item.dueLocal)), moved.effectiveLocal).applied)
         assertTrue(cloud.session(b).synchronize().complete)
         assertEquals("snoozed",a.occurrenceDao().getAll().single().state)
         assertTrue(cloud.session(a).synchronize().complete)
@@ -407,7 +515,9 @@ class ReminderSnapshotSessionTest {
         cloud.calls.clear()
         assertEquals(10000,cloud.session(db).synchronize().uploaded)
         assertEquals(0L,dao.outboxSize())
-        assertEquals(6,cloud.calls.size)
+        assertEquals(6 + 4 * 3, cloud.calls.size)
+        assertEquals(1, cloud.calls.count { it.startsWith("PUT ") })
+        assertEquals(1, cloud.calls.count { it.startsWith("DELETE ") })
         val (key,raw) = cloud.snapshots.entries.single()
         val snap = ReminderSnapshot.decode(requireNotNull(dao.connection()).spaceId,key,raw)
         assertEquals(10000L,snap.records.single().revision.counter)

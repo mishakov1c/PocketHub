@@ -166,13 +166,14 @@ internal class ReminderSyncEngine(
         val byRevision = mutableMapOf<SyncRevision, SyncEnvelope>()
         for (envelope in all) {
             require(envelope.collection in collections) { "Unsupported sync collection" }
+            require(snapshots != null || envelope.change.schemaVersion == 1) { "Inbox requires verified activation" }
             envelope.change.payload?.let { payload ->
                 when (envelope.collection) {
                     ReminderSyncCollections.REMINDERS -> {
-                        ReminderSyncCodec.decode(envelope.change.recordId, payload)
+                        ReminderSyncCodec.decode(envelope.change.recordId, payload, envelope.change.schemaVersion)
                         SeriesFieldMerge.revisions(envelope.change)
                     }
-                    else -> ReminderOccurrenceCodec.decode(envelope.change.recordId, payload)
+                    else -> ReminderOccurrenceCodec.decode(envelope.change.recordId, payload, envelope.change.schemaVersion)
                 }
             }
             val previous = byRevision.put(envelope.revision, envelope)
@@ -256,9 +257,11 @@ internal class ReminderSyncEngine(
         // reconciliation. Leave it for a fresh inventory and deletion review.
         // One complete state per snapshot, even after a long offline period.
         val limit = if (snapshots == null) uploadLimit else Int.MAX_VALUE
-        val pending = if (unfiltered) dao.pending(limit).takeWhile { it.counter <= throughCounter }
+        val pendingCandidates = if (unfiltered) dao.pending(limit).takeWhile { it.counter <= throughCounter }
             else dao.pending(Int.MAX_VALUE).asSequence().takeWhile { it.counter <= throughCounter }
                 .filter { mayUpload(it) && !blocked(it) }.take(limit).toList()
+        if (snapshots == null && pendingCandidates.any { it.schemaVersion == 2 || dao.inboxHeld(it) }) throw InboxTransitionRequired()
+        val pending = if (snapshots == null) pendingCandidates else pendingCandidates.filter { snapshots.mayPublish(it) }
         if (snapshots != null) {
             progress?.stage = DeliveryStage.UPLOAD
             snapshots.publish(pending, applied.conflicts + applied.heldChildren, authorized != null, ::acknowledge)
@@ -276,7 +279,7 @@ internal class ReminderSyncEngine(
             database.withTransaction { acknowledge(row) }
         }
         progress?.let { it.sent += sent }
-        val more = if (unfiltered) dao.pending(1).isNotEmpty()
+        val more = if (unfiltered) dao.pending(Int.MAX_VALUE).any { snapshots?.mayPublish(it) != false }
             else dao.pending(Int.MAX_VALUE).any { mayUpload(it) && !blocked(it) }
         return SyncPassResult(applied.count, sent, more, applied.conflicts.size)
     }

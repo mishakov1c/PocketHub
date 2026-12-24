@@ -44,7 +44,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             }
             JSONObject()
                 .put("format", format)
-                .put("version", 1)
+                .put("version", if (reminderRows.any { it.scheduleEpoch != null }) 2 else 1)
                 .put("reminders", JSONArray(reminderRows.map { it.toJson() }))
                 .put("reminder_occurrences", JSONArray(occurrenceRows.map { it.toJson() }))
                 .put("tabata_presets", JSONArray(presets.map { it.toJson() }))
@@ -58,6 +58,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
 
     suspend fun restore(backup: BackupContents): Unit = withContext(Dispatchers.IO + NonCancellable) {
         ReminderRepository.mutationLock.withLock {
+            require(dev.mishakov.pockethub.sync.reminderMutationAllowed(database)) { "Завершите синхронизацию устройств" }
+            if (backup.reminders.any { it.scheduleEpoch != null }) require(dev.mishakov.pockethub.sync.inboxMutationAllowed(database))
             backup.reminders.forEach(::validateReminder)
             backup.occurrences.forEach(::validateOccurrence)
             val undoPreferences = mutableListOf<Pair<SharedPreferences, Map<String, Any?>>>()
@@ -93,6 +95,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                                 throw BackupConflict()
                             }
                             val series = reminderDao.getById(it.seriesId) ?: throw BackupConflict()
+                            if (!series.isScheduled || series.scheduleEpoch != it.scheduleEpoch) throw BackupConflict()
                             val original = it.originalDateTime() ?: throw BackupConflict()
                             // Closed facts can refer to a previous schedule. Only
                             // an open delivery needs a slot on the current one.
@@ -166,11 +169,14 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
                 bytes.write(buffer, 0, count)
             }
             val root = JSONObject(bytes.toString(Charsets.UTF_8.name()))
-            require(root.string("format") == format && root.integer("version") == 1)
+            require(root.string("format") == format && root.integer("version") in 1..2)
             val reminders = root.getJSONArray("reminders").mapObjects { readReminder(it) }
             val occurrences = root.optJSONArray("reminder_occurrences")
                 ?.mapObjects { readOccurrence(it) }
                 .orEmpty()
+            if (root.integer("version") == 1) require(reminders.none { it.scheduleEpoch != null } && occurrences.none { it.scheduleEpoch != null })
+            val byId = reminders.associateBy { it.id }
+            require(occurrences.none { byId[it.seriesId]?.isInbox == true || (byId[it.seriesId] != null && it.scheduleEpoch != byId[it.seriesId]?.scheduleEpoch) })
             val presets = root.getJSONArray("tabata_presets").mapObjects { readPreset(it) }
             require(reminders.map { it.id }.toSet().size == reminders.size)
             require(occurrences.map { it.id }.toSet().size == occurrences.size)
@@ -210,7 +216,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
         private fun readReminder(row: JSONObject) = ReminderEntity(
             id = row.string("id"),
             title = row.string("title"),
-            dueLocal = row.string("dueLocal"),
+            dueLocal = row.get("dueLocal").takeUnless { it == JSONObject.NULL } as String?,
             repeat = row.string("repeat"),
             active = row.get("active") as Boolean,
             repeatDay = row.optionalInt("repeatDay"),
@@ -222,7 +228,10 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             repeatWeekdays = row.optionalInt("repeatWeekdays", required = false),
             quietStartHour = row.optionalInt("quietStartHour", required = false),
             quietEndHour = row.optionalInt("quietEndHour", required = false),
-            syncLocalOnly = if (row.has("syncLocalOnly")) row.get("syncLocalOnly") as Boolean else false
+            syncLocalOnly = if (row.has("syncLocalOnly")) row.get("syncLocalOnly") as Boolean else false,
+            kind = if (row.has("kind")) row.string("kind") else "scheduled",
+            inboxRank = if (row.has("inboxRank") && !row.isNull("inboxRank")) row.long("inboxRank") else null,
+            scheduleEpoch = if (row.has("scheduleEpoch") && !row.isNull("scheduleEpoch")) row.string("scheduleEpoch") else null
         ).also(::validateReminder)
 
         private fun validateReminder(item: ReminderEntity) {
@@ -240,7 +249,8 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             deliveredLocal = row.get("deliveredLocal").takeUnless { it == JSONObject.NULL } as String?,
             baseCounter = if (row.has("baseCounter")) (row.get("baseCounter") as Number).toLong() else null,
             baseDevice = if (row.has("baseDevice")) row.get("baseDevice") as String else null,
-            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null
+            changedLocal = if (row.has("changedLocal")) row.get("changedLocal") as String else null,
+            scheduleEpoch = if (row.has("scheduleEpoch") && !row.isNull("scheduleEpoch")) row.string("scheduleEpoch") else null
         ).also(::validateOccurrence)
 
         private fun validateOccurrence(item: ReminderOccurrenceEntity) {
@@ -296,7 +306,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
         }
 
         private fun ReminderEntity.toJson() = JSONObject()
-            .put("id", id).put("title", title).put("dueLocal", dueLocal).put("repeat", repeat).put("active", active)
+            .put("id", id).put("title", title).put("dueLocal", dueLocal ?: JSONObject.NULL).put("repeat", repeat).put("active", active)
             .put("repeatDay", repeatDay ?: JSONObject.NULL).put("repeatMonth", repeatMonth ?: JSONObject.NULL)
             .put("hourInterval", hourInterval ?: JSONObject.NULL).put("lastHandledLocal", lastHandledLocal ?: JSONObject.NULL)
             .put("explicitlyActive", explicitlyActive)
@@ -305,6 +315,9 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             .put("quietStartHour", quietStartHour)
             .put("quietEndHour", quietEndHour)
             .put("syncLocalOnly", syncLocalOnly)
+            .apply { if (scheduleEpoch != null) {
+                put("kind", kind); put("inboxRank", inboxRank ?: JSONObject.NULL); put("scheduleEpoch", scheduleEpoch)
+            } }
 
         private fun ReminderOccurrenceEntity.toJson() = JSONObject()
             .put("id", id).put("seriesId", seriesId).put("originalSlot", originalSlot)
@@ -318,6 +331,7 @@ internal class PocketHubBackup(context: Context, private val database: ReminderD
             }
             .apply {
                 changedLocal?.let { put("changedLocal", it) }
+                scheduleEpoch?.let { put("scheduleEpoch", it) }
             }
 
         private fun TabataPresetEntity.toJson() = JSONObject()

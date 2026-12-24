@@ -19,6 +19,7 @@ import java.util.Locale
 object ReminderNotifications {
     internal const val CHANNEL_ID = "pockethub_reminders_v1"
     private const val EXTRA_OCCURRENCE = "dev.mishakov.pockethub.OCCURRENCE"
+    const val EXTRA_EPOCH = "dev.mishakov.pockethub.SCHEDULE_EPOCH"
     const val EXTRA_SERIES_ID = "dev.mishakov.pockethub.SERIES_ID"
     const val EXTRA_OCCURRENCE_SLOTS = "dev.mishakov.pockethub.OCCURRENCE_SLOTS"
     const val EXTRA_EFFECTIVE_SLOT = "dev.mishakov.pockethub.EFFECTIVE_SLOT"
@@ -51,6 +52,7 @@ object ReminderNotifications {
     fun tag(seriesId: String): String = "reminder:" + seriesId
 
     fun show(context: Context, item: ReminderEntity, delivery: ReminderDelivery, refreshId: Int? = null) {
+        if (!item.isScheduled) return
         if (!isAllowed(context)) {
             ReminderDiagnostics.record(context, "NOTIFY_BLOCKED id=${item.id}")
             throw SecurityException("Reminder notifications are disabled")
@@ -64,6 +66,7 @@ object ReminderNotifications {
         if (refreshId == null && manager.activeNotifications.any {
                 it.tag == tag &&
                     it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot &&
+                    it.notification.extras.getString(EXTRA_EPOCH) == item.scheduleEpoch &&
                     it.notification.extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS) == originalSlots
             }
         ) {
@@ -82,10 +85,11 @@ object ReminderNotifications {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
             putExtra(MainActivity.EXTRA_REMINDER_ID, item.id)
+            putExtra(EXTRA_EPOCH, item.scheduleEpoch)
         }
         val pending = PendingIntent.getActivity(
             context,
-            requestCode(item.id, "open", slot),
+            requestCode(item.id, "open", slot + item.scheduleEpoch.orEmpty()),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -94,21 +98,21 @@ object ReminderNotifications {
             actions += Notification.Action.Builder(
                 android.R.drawable.ic_menu_recent_history,
                 "Отложить",
-                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SNOOZE)
+                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SNOOZE, item.scheduleEpoch)
             ).build()
         }
         actions += Notification.Action.Builder(
             android.R.drawable.ic_menu_agenda,
             "Перенести",
-            occurrenceIntent(context, item.id, originalSlots, slot, ACTION_MOVE)
+            occurrenceIntent(context, item.id, originalSlots, slot, ACTION_MOVE, item.scheduleEpoch)
         ).build()
         actions += Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel,
             "Пропустить",
             if (delivery.skipHasChoice) {
-                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SKIP)
+                occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SKIP, item.scheduleEpoch)
             } else {
-                skipIntent(context, item.id, originalSlots, slot)
+                skipIntent(context, item.id, originalSlots, slot, item.scheduleEpoch)
             }
         ).build()
         val text = if (originalSlots.size > 1) {
@@ -128,6 +132,7 @@ object ReminderNotifications {
                 putString(EXTRA_OCCURRENCE, slot)
                 putString(EXTRA_EFFECTIVE_SLOT, slot)
                 putString(EXTRA_SERIES_ID, item.id)
+                putString(EXTRA_EPOCH, item.scheduleEpoch)
                 putStringArrayList(EXTRA_OCCURRENCE_SLOTS, ArrayList(originalSlots))
             })
             .setWhen(System.currentTimeMillis())
@@ -167,13 +172,13 @@ object ReminderNotifications {
             val id = extras.getString(EXTRA_SERIES_ID) ?: continue
             if (visible.tag != tag(id)) continue
             val item = dao.getById(id)
-            if (item == null || !item.explicitlyActive) {
+            if (item == null || !item.isScheduled || !item.explicitlyActive || extras.getString(EXTRA_EPOCH) != item.scheduleEpoch) {
                 manager.cancel(visible.tag, visible.id)
                 continue
             }
             val effective = extras.getString(EXTRA_EFFECTIVE_SLOT)?.let(ReminderDates::parseStorage) ?: continue
             val slots = extras.getStringArrayList(EXTRA_OCCURRENCE_SLOTS)?.mapNotNull(ReminderDates::parseStorage) ?: continue
-            val rows = actions.getForSeries(id)
+            val rows = actions.getForSeries(id).filter { it.scheduleEpoch == item.scheduleEpoch }
             val remaining = slots.filter { slot ->
                 val row = rows.firstOrNull { it.originalDateTime() == slot }
                 if (row == null) slot == effective && item.isScheduledSlot(slot)
@@ -207,7 +212,7 @@ object ReminderNotifications {
         seriesId: String,
         slots: List<String>,
         effective: String,
-        action: String
+        action: String, epoch: String?
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -216,10 +221,11 @@ object ReminderNotifications {
             putExtra(MainActivity.EXTRA_REMINDER_SERIES_ID, seriesId)
             putStringArrayListExtra(MainActivity.EXTRA_REMINDER_SLOTS, ArrayList(slots))
             putExtra(MainActivity.EXTRA_REMINDER_EFFECTIVE, effective)
+            putExtra(EXTRA_EPOCH, epoch)
         }
         return PendingIntent.getActivity(
             context,
-            requestCode(seriesId, action, effective),
+            requestCode(seriesId, action, effective + epoch.orEmpty()),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -229,17 +235,18 @@ object ReminderNotifications {
         context: Context,
         seriesId: String,
         slots: List<String>,
-        effective: String
+        effective: String, epoch: String?
     ): PendingIntent {
         val intent = Intent(context, ReminderActionReceiver::class.java).apply {
             action = ACTION_SKIP
             putExtra(EXTRA_SERIES_ID, seriesId)
             putStringArrayListExtra(EXTRA_OCCURRENCE_SLOTS, ArrayList(slots))
             putExtra(EXTRA_EFFECTIVE_SLOT, effective)
+            putExtra(EXTRA_EPOCH, epoch)
         }
         return PendingIntent.getBroadcast(
             context,
-            requestCode(seriesId, ACTION_SKIP, effective),
+            requestCode(seriesId, ACTION_SKIP, effective + epoch.orEmpty()),
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )

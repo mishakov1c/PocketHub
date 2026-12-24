@@ -30,14 +30,14 @@ object ReminderDates {
     fun formatStorage(date: LocalDateTime): String =
         date.withSecond(0).withNano(0).format(storage)
 
-    fun parseStorage(value: String): LocalDateTime? =
+    fun parseStorage(value: String?): LocalDateTime? =
         try {
-            LocalDateTime.parse(value, storage)
+            value?.let { LocalDateTime.parse(it, storage) }
         } catch (_: DateTimeParseException) {
             null
         }
 
-    fun formatDisplay(value: String): String =
+    fun formatDisplay(value: String?): String =
         parseStorage(value)?.format(display) ?: "Некорректная дата"
 
     fun repeatDay(rule: RepeatRule, date: LocalDateTime): Int? =

@@ -128,7 +128,8 @@ internal data class EditorDraft(
             },
             repeatWeekdays = weekdays.takeIf { rule == RepeatRule.CUSTOM_WEEKDAYS },
             quietStartHour = quietStart.takeIf { rule == RepeatRule.HOURLY },
-            quietEndHour = quietEnd.takeIf { rule == RepeatRule.HOURLY }
+            quietEndHour = quietEnd.takeIf { rule == RepeatRule.HOURLY },
+            scheduleEpoch = initial?.scheduleEpoch
         )
     }
 

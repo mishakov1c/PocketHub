@@ -243,7 +243,7 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithText("Выполнено", substring = true).assertDoesNotExist()
         assertEquals(action, runBlocking { database.occurrenceDao().getForSeries(id).single() })
         val series = runBlocking { requireNotNull(database.reminderDao().getById(id)) }
-        assertEquals(time, series.dueLocal)
+        assertEquals(time, series.dueLocal!!)
         assertEquals("daily", series.repeat)
         assertTrue(series.active)
     }
@@ -290,7 +290,7 @@ class ReminderOccurrenceUiTest {
             awaitTag("reminder-list")
             val saved = runBlocking { requireNotNull(reminders.dao.getById(nextId)) }
             assertEquals(title, saved.title)
-            assertEquals(ReminderDates.formatStorage(today.plusDays(1).atTime(12, 0)), saved.dueLocal)
+            assertEquals(ReminderDates.formatStorage(today.plusDays(1).atTime(12, 0)), saved.dueLocal!!)
             assertTrue(saved.favorite && saved.active)
             assertNull(runBlocking { reminders.dao.getById(restartId) })
             assertTrue(runBlocking { database.occurrenceDao().getForSeries(restartId).isEmpty() })
@@ -319,7 +319,7 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithTag("reminder-list").assertDoesNotExist()
             val item = runBlocking { reminders.dao.getAllForBackup().single { it.title == title } }
             assertTrue(item.active)
-            assertEquals(ReminderDates.formatStorage(LocalDate.now().plusDays(1).atTime(9, 0)), item.dueLocal)
+            assertEquals(ReminderDates.formatStorage(LocalDate.now().plusDays(1).atTime(9, 0)), item.dueLocal!!)
         } finally {
             runBlocking {
                 reminders.dao.getAllForBackup().filter { it.title == title }.forEach { reminders.delete(it.id) }
@@ -346,7 +346,7 @@ class ReminderOccurrenceUiTest {
         awaitTag("home-actions-$id-$due")
         val edited = runBlocking { database.reminderDao().getById(id)!! }
         assertEquals("UI новое название", edited.title)
-        assertEquals(time, edited.dueLocal)
+        assertEquals(time, edited.dueLocal!!)
         assertTrue(edited.favorite)
 
         tap("home-actions-$id-$due")
@@ -907,7 +907,7 @@ class ReminderOccurrenceUiTest {
         assertEquals(due, moved.originalDateTime())
         assertEquals(due.withHour(13).withMinute(1), moved.effectiveDateTime())
         assertEquals(ReminderOccurrenceIdentity.id(id, due), moved.id)
-        assertEquals(stamp, runBlocking { database.reminderDao().getById(id)!!.dueLocal })
+        assertEquals(stamp, runBlocking { database.reminderDao().getById(id)!!.dueLocal!! })
         assertTrue(runBlocking { database.reminderDao().getById(id)!!.favorite })
     }
 
@@ -966,7 +966,7 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
             count(day, 2); state(day, false)
             val added = runBlocking { database.reminderDao().getAllForBackup().single { it.title == addedTitle } }
-            assertEquals(ReminderDates.formatStorage(day.atTime(9, 0)), added.dueLocal)
+            assertEquals(ReminderDates.formatStorage(day.atTime(9, 0)), added.dueLocal!!)
             compose.onNodeWithTag("home-actions-${added.id}-${day.atTime(9, 0)}").assertDoesNotExist()
             // Transfer an occurrence from expanded day to the collapsed day
             // through the real shared move dialog, without altering original slot.
@@ -989,7 +989,7 @@ class ReminderOccurrenceUiTest {
             val moved = runBlocking { database.occurrenceDao().getForSeries(fixture[1].id).single() }
             assertEquals(day.atTime(12, 0), moved.effectiveDateTime())
             assertEquals(movedSlot, moved.originalDateTime())
-            assertEquals(ReminderDates.formatStorage(movedSlot), runBlocking { database.reminderDao().getById(fixture[1].id)!!.dueLocal })
+            assertEquals(ReminderDates.formatStorage(movedSlot), runBlocking { database.reminderDao().getById(fixture[1].id)!!.dueLocal!! })
             tap("week-toggle-$day"); state(day, true); compose.onNodeWithTag(moveTag).assertExists()
             tap("week-toggle-$day"); state(day, false)
             // External Room emission is the same observed refresh used after

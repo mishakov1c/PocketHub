@@ -119,7 +119,7 @@ class ReminderScreensRenderTest {
             val walk = ReminderEntity("walk", "Выйти на прогулку", slot(19), "once", true, null, null, favorite = true)
             val rows = runBlocking {
                 listOf(order, phone, walk).forEach { repository.save(it) }
-                assertTrue(ReminderOccurrenceRepository(db).complete(order.id, listOf(order.dueLocal), order.dueLocal).applied)
+                assertTrue(ReminderOccurrenceRepository(db).complete(order.id, listOf(order.dueLocal!!), order.dueLocal!!).applied)
                 db.reminderDao().getAllForBackup()
             }
             val today = render("PocketHub-Today", phone.title) {

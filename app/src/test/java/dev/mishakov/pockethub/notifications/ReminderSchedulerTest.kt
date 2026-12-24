@@ -132,7 +132,7 @@ class ReminderSchedulerTest {
         scheduler.reconcile()
         val remaining = requireNotNull(dao.getById(item.id))
         assertFalse(remaining.active)
-        assertEquals(item.dueLocal, remaining.lastHandledLocal)
+        assertEquals(item.dueLocal!!, remaining.lastHandledLocal)
         assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
         val notification = notifications.activeNotifications.single().notification
         assertNotNull(notification.contentIntent)
@@ -302,7 +302,7 @@ class ReminderSchedulerTest {
         assertEquals(Instant.parse("2026-11-16T17:15:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
         clock.value = Instant.parse("2026-11-17T06:00:00Z")
         scheduler().reconcile("activity-resume")
-        assertEquals(listOf(LocalDateTime.parse(hourly.dueLocal)), delivered)
+        assertEquals(listOf(LocalDateTime.parse(hourly.dueLocal!!)), delivered)
         assertEquals(Instant.parse("2026-11-17T08:15:00Z").toEpochMilli(), nextAlarm().triggerAtMs)
         scheduler().reconcile("after-restart")
         assertEquals(1, delivered.size)

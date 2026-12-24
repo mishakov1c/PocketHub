@@ -89,7 +89,7 @@ internal fun ReminderOccurrenceDialogs(
     onFinished: () -> Unit
 ) {
     val target = listTarget ?: notificationRequest?.let {
-        OccurrenceTarget(it.seriesId, it.slots, it.expectedEffective, "")
+        OccurrenceTarget(it.seriesId, it.slots, it.expectedEffective, "", expectedEpoch = it.expectedEpoch)
     } ?: return
     val scope = rememberCoroutineScope()
     var stage by remember(target) { mutableStateOf(Stage.MENU) }

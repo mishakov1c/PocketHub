@@ -45,7 +45,7 @@ class TimerMigrationTest {
             .addMigrations(
                 ReminderDatabase.MIGRATION_2_3, ReminderDatabase.MIGRATION_3_4,
                 ReminderDatabase.MIGRATION_4_5, ReminderDatabase.MIGRATION_5_6,
-                ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11
+                ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11, ReminderDatabase.MIGRATION_11_12
             )
             .build()
         try {
@@ -66,7 +66,7 @@ class TimerMigrationTest {
 
             assertEquals(1, timerDao.observeTabataPresets().first().size)
             assertEquals(30, timerDao.getPomodoroSettings()?.workMinutes)
-            assertEquals(11, database.openHelper.writableDatabase.version)
+            assertEquals(12, database.openHelper.writableDatabase.version)
         } finally {
             database.close()
         }

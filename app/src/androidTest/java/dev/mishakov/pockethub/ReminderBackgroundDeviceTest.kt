@@ -44,7 +44,7 @@ class ReminderBackgroundDeviceTest {
         val metadata = context.getSharedPreferences("reminder_sync", Context.MODE_PRIVATE)
         val power = context.getSystemService(PowerManager::class.java)
         fun lastAlarmIs(row: ReminderEntity) {
-            val at = requireNotNull(ReminderDates.parseStorage(row.dueLocal))
+            val at = requireNotNull(ReminderDates.parseStorage(row.dueLocal!!))
                 .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val log = ReminderDiagnostics.read(context)
             assertFalse(log.contains("ACTIVITY_RESUME"))

@@ -71,7 +71,7 @@ class ReminderOccurrenceSchedulerTest {
         ReminderScheduler(app, database.reminderDao(), database.occurrenceDao(), clock)
 
     private fun occurrence(
-        slot: String = item.dueLocal,
+        slot: String = item.dueLocal!!,
         state: OccurrenceState = OccurrenceState.SNOOZED,
         effective: String? = "2026-12-11T10:10:00"
     ): ReminderOccurrenceEntity {
@@ -109,7 +109,7 @@ class ReminderOccurrenceSchedulerTest {
     @Test fun sameTimeOccurrencesOfOneSeriesProduceOneNotification() = runBlocking {
         database.reminderDao().save(item)
         database.occurrenceDao().save(occurrence(
-            slot = item.dueLocal, state = OccurrenceState.MOVED,
+            slot = item.dueLocal!!, state = OccurrenceState.MOVED,
             effective = "2026-12-11T10:00:00"
         ))
         scheduler().reconcile("merged")
@@ -129,15 +129,15 @@ class ReminderOccurrenceSchedulerTest {
         val time = "2026-12-11T10:00:00"
         val future = "2026-12-11T12:00:00"
         database.reminderDao().save(item)
-        database.occurrenceDao().save(occurrence(item.dueLocal, OccurrenceState.MOVED, time))
+        database.occurrenceDao().save(occurrence(item.dueLocal!!, OccurrenceState.MOVED, time))
         scheduler().reconcile("merged")
         val actions = ReminderOccurrenceRepository(database, clock)
         assertTrue(actions.complete(item.id, listOf(future), future).applied)
         scheduler().reconcile("future")
         assertTrue(ReminderOccurrenceController(app, database).skip(item.id, listOf(future), future).stale)
         fun visible() = notifications.activeNotifications.single().notification
-        assertEquals(listOf(item.dueLocal, time), visible().extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
-        assertTrue(actions.skip(item.id, listOf(item.dueLocal), time).applied)
+        assertEquals(listOf(item.dueLocal!!, time), visible().extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+        assertTrue(actions.skip(item.id, listOf(item.dueLocal!!), time).applied)
         scheduler().reconcile("partial")
         assertEquals(listOf(time), visible().extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
         assertTrue(visible().flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)

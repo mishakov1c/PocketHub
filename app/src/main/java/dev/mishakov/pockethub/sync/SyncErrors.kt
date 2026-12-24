@@ -10,6 +10,8 @@ internal fun syncErrorMessage(error: Throwable): String {
         "404" -> "Папка не найдена (HTTP 404)"
         "429" -> "Слишком много запросов (HTTP 429)"
         null -> when (error) {
+            is InboxOldClient -> error.message.orEmpty()
+            is InboxTransitionRequired -> error.message.orEmpty()
             is SnapshotPending -> "Сначала завершите предыдущую отправку кнопкой «Синхронизировать сейчас»."
             is SnapshotRemoteConflict -> "Найдены несовместимые изменения. Проверьте напоминание на устройствах, где его меняли."
             is SnapshotMigrationRequired -> "Откройте настройки синхронизации и подтвердите переход на новый формат."
