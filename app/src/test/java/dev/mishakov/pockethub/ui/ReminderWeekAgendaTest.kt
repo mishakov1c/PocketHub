@@ -72,6 +72,34 @@ class ReminderWeekAgendaTest {
         assertTrue(book.favorite)
     }
 
+    @Test fun overdueSectionReclassifiesAtTheClockTickAndClosesWithoutDayDuplicates() {
+        val due = now.toLocalDateTime().plusMinutes(1)
+        val next = now.toLocalDateTime().plusHours(2)
+        val near = reminder("near", "Наступающий срок", due)
+        val later = reminder("later", "Предстоящее дело", next)
+        val items = listOf(near, later)
+        val tick = now.plusMinutes(1)
+        val pre = weekAgenda(items, emptyList(), now, monday)
+        assertTrue(pre.overdue.isEmpty())
+        assertEquals(listOf(near.id, later.id), pre.days[2].slots.map { it.item.id })
+        val today = homeAgenda(items, emptyList(), now).today
+        assertTrue(today.none { it.isDue(now) })
+        // Reclassify the same cached Today projection at precisely the due minute.
+        assertEquals(listOf(near.id), today.filter { it.isDue(tick) }.map { it.item.id })
+        val at = weekAgenda(items, emptyList(), tick, monday)
+        assertEquals(listOf(near.id), at.overdue.map { it.item.id })
+        assertEquals(listOf(later.id), at.days[2].slots.map { it.item.id })
+        assertEquals(2, (at.overdue + at.days.flatMap { it.slots }).map { it.item.id to it.slot }.distinct().size)
+        assertTrue(weekAgenda(items, emptyList(), tick, monday.plusWeeks(1)).overdue.isEmpty())
+        val closed = listOf(exception(near, due, due, "completed"))
+        val post = weekAgenda(items, closed, tick, monday)
+        assertTrue(post.overdue.isEmpty())
+        assertEquals(listOf(later.id), post.days[2].slots.map { it.item.id })
+        val postToday = homeAgenda(items, closed, tick).today
+        assertEquals(listOf(later.id), postToday.map { it.item.id })
+        assertTrue(postToday.none { it.isDue(tick) })
+    }
+
     @Test fun denseAndFutureWeeksKeepAllIdentitiesAndCarryOnlyOnce() {
         val dense = WeekFixture.dense
         val plan = weekAgenda(rows + dense, actions, now, monday)
