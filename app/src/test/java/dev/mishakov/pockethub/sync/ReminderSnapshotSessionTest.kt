@@ -195,7 +195,13 @@ class ReminderSnapshotSessionTest {
             repeat(4) { ReminderRepository(a).save(item.copy(id = "series$it")) }
             cloud.calls.clear()
             assertEquals(4, cloud.session(a).synchronize().uploaded)
-            assertEquals(cloud.calls.toString(), if (yandex) 12 else 7, cloud.calls.size)
+            // Four complete inventory proofs bracket the one PUT and one
+            // predecessor retirement. A read-only pass is unchanged.
+            val readPass = if (yandex) 7 else 4
+            val previousWriteBudget = if (yandex) 12 else 7
+            assertEquals(cloud.calls.toString(), previousWriteBudget + 4 * readPass, cloud.calls.size)
+            assertEquals(1, cloud.calls.count { it.startsWith("PUT ") })
+            assertEquals(1, cloud.calls.count { it.startsWith("DELETE ") })
             cloud.calls.clear()
             assertEquals(4, cloud.session(b).synchronize().applied)
             assertEquals(cloud.calls.toString(), if (yandex) 7 else 4, cloud.calls.size)
@@ -476,7 +482,9 @@ class ReminderSnapshotSessionTest {
         cloud.calls.clear()
         assertEquals(10000,cloud.session(db).synchronize().uploaded)
         assertEquals(0L,dao.outboxSize())
-        assertEquals(6,cloud.calls.size)
+        assertEquals(6 + 4 * 3, cloud.calls.size)
+        assertEquals(1, cloud.calls.count { it.startsWith("PUT ") })
+        assertEquals(1, cloud.calls.count { it.startsWith("DELETE ") })
         val (key,raw) = cloud.snapshots.entries.single()
         val snap = ReminderSnapshot.decode(requireNotNull(dao.connection()).spaceId,key,raw)
         assertEquals(10000L,snap.records.single().revision.counter)
