@@ -7,6 +7,18 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.mishakov.pockethub.ui.home.ReminderAgenda
+import dev.mishakov.pockethub.ui.home.AgendaTabs
+import dev.mishakov.pockethub.ui.home.homeAgenda
+import dev.mishakov.pockethub.ui.theme.HubCard
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -52,7 +64,7 @@ class ReminderScreensRenderTest {
         else children.firstNotNullOfOrNull { it.withText(text) }
 
     private fun render(
-        name: String, expected: String, content: @Composable () -> Unit
+        name: String, expected: String, dark: Boolean = false, content: @Composable () -> Unit
     ): List<String> {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
@@ -60,7 +72,7 @@ class ReminderScreensRenderTest {
             lateinit var root: ViewRootForTest
             activity.setContent {
                 root = LocalView.current as ViewRootForTest
-                PocketHubTheme(dark = false) { content() }
+                PocketHubTheme(dark = dark) { content() }
             }
             val main = shadowOf(Looper.getMainLooper())
             var labels = emptyList<String>()
@@ -101,6 +113,53 @@ class ReminderScreensRenderTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test fun canonicalWeekAndTodayRenderRealAgendaComponentInBothThemes() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val db = Room.inMemoryDatabaseBuilder(app, ReminderDatabase::class.java)
+            .allowMainThreadQueries().setQueryExecutor { it.run() }.build()
+        try {
+            val repository = ReminderRepository(db)
+            val scheduler = ReminderScheduler(app, db.reminderDao(), db.occurrenceDao())
+            val controller = ReminderOccurrenceController(app, db)
+            val fixture = WeekFixture
+            for (dark in listOf(true, false)) {
+                val theme = if (dark) "dark" else "light"
+                fun renderAgenda(name: String, week: Boolean, rows: List<ReminderEntity>, expected: String, tail: Boolean = false): List<String> =
+                    render("PocketHub-$name-$theme", expected, dark) {
+                        val series = rememberReminderSeriesActions(repository, scheduler)
+                        val scroll = rememberScrollState()
+                        LaunchedEffect(tail, scroll.maxValue) {
+                            if (tail && scroll.maxValue in 1 until Int.MAX_VALUE) scroll.scrollTo(scroll.maxValue)
+                        }
+                        val today = homeAgenda(rows, fixture.actions, fixture.now)
+                        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp)) {
+                            HubCard {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    AgendaTabs(today.today.size, week) {}
+                                    ReminderAgenda(rows, fixture.actions, fixture.now, week, controller, series, today.today)
+                                }
+                            }
+                        }
+                    }
+                val today = renderAgenda("Today-fixture", false, fixture.rows, "Просроченные 2")
+                assertTrue(today.any { "Предстоящие 3" in it })
+                val week = renderAgenda("Week-fixture", true, fixture.rows, "Просроченные · 2")
+                assertTrue(week.any { "План следующей недели" in it })
+                assertTrue(week.none { "Избранные" in it })
+                val dense = renderAgenda("Week-loaded-fixture", true, fixture.rows + fixture.dense, "Просроченные · 2")
+                assertTrue(dense.any { "Подвести итоги" in it })
+                renderAgenda("Week-loaded-tail-fixture", true, fixture.rows + fixture.dense, "Подвести итоги", tail = true)
+                val empty = renderAgenda("Week-empty-fixture", true, emptyList(), "Нет дел")
+                assertTrue(empty.none { "Просроченные" in it })
+            }
+            // Rendering a fixed synthetic clock only through the real composable
+            // argument never starts a second scheduler, alarm or cloud exchange.
+            assertTrue(runBlocking { db.occurrenceDao().getAll().isEmpty() })
+            assertTrue(runBlocking { db.syncDao().pending(100).isEmpty() })
+        } finally { db.close() }
     }
 
     @Test fun closedOnceLeavesTodayAndRemainsManageableWithANewDeadline() {

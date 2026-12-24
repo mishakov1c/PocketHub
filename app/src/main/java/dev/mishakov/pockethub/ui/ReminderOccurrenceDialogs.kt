@@ -64,7 +64,7 @@ internal fun AgendaCommand(icon: HubIcon, tag: String, label: String, onClick: (
 }
 
 internal fun moveInitialTime(selected: LocalDateTime, now: java.time.ZonedDateTime): LocalDateTime {
-    if (selected.atZone(now.zone).isAfter(now)) return selected
+    if (selected > now.toLocalDateTime()) return selected
     val end = now.toLocalDate().atTime(23, 59)
     val proposed = minOf(now.toLocalDateTime().plusMinutes(30).withSecond(0).withNano(0), end)
     // When there is no valid future minute today, the existing date/time

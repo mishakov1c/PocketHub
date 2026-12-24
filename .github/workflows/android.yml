@@ -92,7 +92,24 @@ jobs:
           echo '6b4c63da3bfb0037ecc273fc966de3bdf82227c60ee6a0f0aaa1e8e34cba300e  app/src/main/res/raw/tabata_dmitri_rest.wav' | sha256sum -c
 
       - name: Run unit tests and build debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        run: |
+          mkdir -p build/reminder-render-screenshots
+          POCKETHUB_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Verify exact REM-001 fixture screenshots
+        if: github.ref_name == 'feature/rem001-week-ed'
+        run: |
+          for theme in dark light; do for state in Today-fixture Week-fixture Week-loaded-fixture Week-loaded-tail-fixture Week-empty-fixture; do
+            test -s "build/reminder-render-screenshots/PocketHub-$state-$theme.png"
+          done; done
+
+      - name: Upload native reminder render screenshots
+        if: github.ref_name == 'feature/rem001-week-ed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-rem001-week-render-screenshots
+          path: build/reminder-render-screenshots/
+          if-no-files-found: error
 
       - name: Require both scoped release unit suites
         run: |
@@ -239,12 +256,14 @@ jobs:
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then for state in week-home-current-top week-home-current week-future-move week-day-create week-reminders week-stress-home-last week-stress-list-last; do test -n "$(find build/ui-screenshots -name "$state.png" -size +0c -print -quit)" || exit 1; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
             adb shell cmd uimode night no
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
             cat build/compact-move.txt
             grep -F 'OK (1 test)' build/compact-move.txt
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; fi
             adb shell cmd uimode night yes
             for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt

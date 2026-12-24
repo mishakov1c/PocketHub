@@ -106,16 +106,25 @@ internal fun weekAgenda(
     val current = weekMonday(now.toLocalDate())
     val monday = maxOf(current, weekMonday(requested))
     val bySeries = actions.groupBy { it.seriesId }
-    val overdue = if (monday == current)
-        openAgenda(rows, bySeries, now, now.toLocalDate(), carry = true).filter { it.isDue(now) }
-    else emptyList()
+    val today = if (monday == current) openAgenda(rows, bySeries, now, now.toLocalDate(), carry = true) else emptyList()
+    return assembleWeek(monday, current, today, calendarDays(rows, bySeries, now, monday), now)
+}
+
+private fun calendarDays(
+    rows: List<ReminderEntity>, bySeries: Map<String, List<ReminderOccurrenceEntity>>, now: ZonedDateTime, monday: LocalDate
+): List<WeekDay> = (0L..6L).map { offset ->
+    val date = monday.plusDays(offset)
+    WeekDay(date, openAgenda(rows, bySeries, now, date, carry = false))
+}
+
+private fun assembleWeek(
+    monday: LocalDate, current: LocalDate, today: List<HomeSlot>, days: List<WeekDay>, now: ZonedDateTime
+): WeekAgenda {
+    val overdue = if (monday == current) today.filter { it.isDue(now) } else emptyList()
     val overdueIds = overdue.mapTo(hashSetOf()) { it.item.id to it.slot }
-    val days = (0L..6L).map { offset ->
-        val date = monday.plusDays(offset)
-        WeekDay(date, openAgenda(rows, bySeries, now, date, carry = false)
-            .filterNot { (it.item.id to it.slot) in overdueIds })
-    }
-    return WeekAgenda(monday, overdue, days)
+    return WeekAgenda(monday, overdue, days.map { it.copy(slots = it.slots.filterNot { row ->
+        (row.item.id to row.slot) in overdueIds
+    }) })
 }
 
 private val russian = Locale.forLanguageTag("ru-RU")
@@ -148,21 +157,27 @@ internal fun HomeReminders(
     val flow = remember(controller, day) { controller.observeCurrent(day) }
     val actions = flow.collectAsState(initial = null).value ?: return
     val now = rememberReminderTime(revision, rows, actions)
-    val agenda = remember(rows, actions, now) { homeAgenda(rows, actions, now) }
+    val agenda = remember(rows, actions, now.toLocalDate(), now.zone) { homeAgenda(rows, actions, now) }
     val prefs = remember(context) { context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE) }
     // Do not reuse the old "stars" setting as Week. On upgrade it falls back to Today.
     var week by key("home-agenda-view-v2") { rememberSaveable { mutableStateOf(prefs.getString("agenda_view", "today") == "week") } }
     HubCard(Modifier.fillMaxWidth().testTag("home-reminders")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Сегодня · ${agenda.today.size}", "Неделя").forEachIndexed { index, label ->
-                    FilterChip(selected = week == (index == 1), onClick = {
-                        week = index == 1
-                        prefs.edit().putString("agenda_view", if (week) "week" else "today").apply()
-                    }, label = { Text(label) }, modifier = Modifier.weight(1f).testTag("home-tab-$index"))
-                }
+            AgendaTabs(agenda.today.size, week) { selected ->
+                week = selected
+                prefs.edit().putString("agenda_view", if (week) "week" else "today").apply()
             }
-            ReminderAgenda(rows, actions, now, week, controller, series)
+            ReminderAgenda(rows, actions, now, week, controller, series, agenda.today)
+        }
+    }
+}
+
+@Composable
+internal fun AgendaTabs(todayCount: Int, week: Boolean, onSelect: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Сегодня · $todayCount", "Неделя").forEachIndexed { index, label ->
+            FilterChip(selected = week == (index == 1), onClick = { onSelect(index == 1) },
+                label = { Text(label) }, modifier = Modifier.weight(1f).testTag("home-tab-$index"))
         }
     }
 }
@@ -171,15 +186,21 @@ internal fun HomeReminders(
 @Composable
 internal fun ReminderAgenda(
     rows: List<ReminderEntity>, actions: List<ReminderOccurrenceEntity>, now: ZonedDateTime,
-    week: Boolean, controller: ReminderOccurrenceController, series: ReminderSeriesActions
+    week: Boolean, controller: ReminderOccurrenceController, series: ReminderSeriesActions,
+    todayFromHeader: List<HomeSlot>? = null
 ) {
     val current = weekMonday(now.toLocalDate())
     var future by rememberSaveable { mutableStateOf<String?>(null) }
     val requested = future?.let(LocalDate::parse)?.takeIf { it > current } ?: current
     fun select(date: LocalDate) { future = date.takeIf { it > current }?.toString() }
     LaunchedEffect(current) { if (requested == current) future = null }
-    val today = remember(rows, actions, now) { homeAgenda(rows, actions, now).today }
-    val plan = if (week) remember(rows, actions, now, requested) { weekAgenda(rows, actions, now, requested) } else null
+    val today = todayFromHeader ?: remember(rows, actions, now.toLocalDate(), now.zone) { homeAgenda(rows, actions, now).today }
+    // Changing only the current minute updates attention, not the seven-day cadence.
+    // Build and group the future dates once per changed rows/date/zone/selection.
+    val calendar = if (week) remember(rows, actions, now.toLocalDate(), now.zone, requested) {
+        calendarDays(rows, actions.groupBy { it.seriesId }, now, requested)
+    } else null
+    val plan = calendar?.let { remember(it, today, now, requested) { assembleWeek(requested, current, today, it, now) } }
     var message by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<HomeSlot?>(null) }
     fun open(row: HomeSlot) {
@@ -304,7 +325,12 @@ internal fun ReminderAgenda(
             if (group.slots.isEmpty()) HorizontalDivider(color = colors.outlineVariant)
         }
     }
-    message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    message?.let { error ->
+        LaunchedEffect(error) {
+            series.snackbar.showSnackbar(error)
+            if (message == error) message = null
+        }
+    }
 }
 
 @Composable

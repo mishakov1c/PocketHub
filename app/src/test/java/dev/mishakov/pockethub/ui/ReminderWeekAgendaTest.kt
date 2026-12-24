@@ -14,25 +14,44 @@ import java.time.ZonedDateTime
 import org.junit.Assert.*
 import org.junit.Test
 
-class ReminderWeekAgendaTest {
-    private val now = ZonedDateTime.parse("2026-12-23T13:17:00+07:00[Asia/Novokuznetsk]")
-    private val monday = LocalDate.parse("2026-12-21")
-    private fun d(day: Int, hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 12, day, hour, minute)
-    private fun reminder(id: String, title: String, due: LocalDateTime, repeat: String = "once", weekdays: Int? = null) =
+internal object WeekFixture {
+    val now = ZonedDateTime.parse("2026-12-23T13:17:00+07:00[Asia/Novokuznetsk]")
+    val monday = LocalDate.parse("2026-12-21")
+    fun d(day: Int, hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 12, day, hour, minute)
+    fun reminder(id: String, title: String, due: LocalDateTime, repeat: String = "once", weekdays: Int? = null) =
         ReminderEntity(id, title, ReminderDates.formatStorage(due), repeat, true, null, null,
             repeatWeekdays = weekdays)
-    private fun exception(item: ReminderEntity, original: LocalDateTime, effective: LocalDateTime, state: String = "moved") =
+    fun exception(item: ReminderEntity, original: LocalDateTime, effective: LocalDateTime, state: String = "moved") =
         ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id, original), item.id,
             ReminderDates.formatStorage(original), state, ReminderDates.formatStorage(effective))
 
-    private val service = reminder("service", "Позвонить в сервис", d(22, 17))
-    private val book = reminder("book", "Книга 10 мин", d(21, 8), "custom_weekdays", 31).copy(favorite = true)
-    private val exercise = reminder("exercise", "Зарядка", d(21, 15), "custom_weekdays", 31)
-    private val tea = reminder("tea", "Чай", d(23, 12))
-    private val milk = reminder("milk", "Купить молоко", d(23, 18))
-    private val next = reminder("next", "План следующей недели", d(27, 17))
-    private val rows = listOf(service, book, exercise, tea, milk, next)
-    private val actions = listOf(exception(book, d(24, 8), d(25, 14)), exception(tea, d(23, 12), d(23, 15, 30), "snoozed"))
+    val service = reminder("service", "Позвонить в сервис", d(22, 17))
+    val book = reminder("book", "Книга 10 мин", d(21, 8), "weekdays").copy(favorite = true)
+    val exercise = reminder("exercise", "Зарядка", d(21, 15), "weekdays")
+    val tea = reminder("tea", "Чай", d(23, 12))
+    val milk = reminder("milk", "Купить молоко", d(23, 18))
+    val next = reminder("next", "План следующей недели", d(27, 17))
+    val rows = listOf(service, book, exercise, tea, milk, next)
+    val actions = listOf(exception(book, d(24, 8), d(25, 14)), exception(tea, d(23, 12), d(23, 15, 30), "snoozed"))
+
+    val dense = listOf(
+            830 to "Проверить документы", 915 to "Ответить на письмо", 1000 to "Проверить оплату",
+            1145 to "Забрать заказ", 1230 to "Обед", 1320 to "Подготовить список покупок",
+            1530 to "Встреча", 1600 to "Забрать документы", 1900 to "Позвонить маме",
+            2000 to "Прогулка", 2030 to "Включить увлажнитель", 2130 to "Подвести итоги"
+        ).mapIndexed { index, (time, title) -> reminder("dense-$index", title, d(25, time / 100, time % 100)) }
+}
+
+class ReminderWeekAgendaTest {
+    private val now = WeekFixture.now
+    private val monday = WeekFixture.monday
+    private val rows = WeekFixture.rows
+    private val actions = WeekFixture.actions
+    private val service = WeekFixture.service
+    private val book = WeekFixture.book
+    private fun d(day: Int, hour: Int, minute: Int = 0) = WeekFixture.d(day, hour, minute)
+    private fun reminder(id: String, title: String, due: LocalDateTime, repeat: String = "once", weekdays: Int? = null) = WeekFixture.reminder(id, title, due, repeat, weekdays)
+    private fun exception(item: ReminderEntity, original: LocalDateTime, effective: LocalDateTime, state: String = "moved") = WeekFixture.exception(item, original, effective, state)
 
     @Test fun canonicalSevenDayFixtureHasTwoOverdueAndEightUpcoming() {
         val plan = weekAgenda(rows.reversed(), actions.reversed(), now, monday)
@@ -53,12 +72,7 @@ class ReminderWeekAgendaTest {
     }
 
     @Test fun denseAndFutureWeeksKeepAllIdentitiesAndCarryOnlyOnce() {
-        val dense = listOf(
-            830 to "Проверить документы", 915 to "Ответить на письмо", 1000 to "Проверить оплату",
-            1145 to "Забрать заказ", 1230 to "Обед", 1320 to "Подготовить список покупок",
-            1530 to "Встреча", 1600 to "Забрать документы", 1900 to "Позвонить маме",
-            2000 to "Прогулка", 2030 to "Включить увлажнитель", 2130 to "Подвести итоги"
-        ).mapIndexed { index, (time, title) -> reminder("dense-$index", title, d(25, time / 100, time % 100)) }
+        val dense = WeekFixture.dense
         val plan = weekAgenda(rows + dense, actions, now, monday)
         assertEquals(2, plan.overdue.size)
         assertEquals(20, plan.days.sumOf { it.slots.size })
