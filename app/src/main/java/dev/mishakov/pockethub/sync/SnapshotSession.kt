@@ -31,6 +31,8 @@ internal class SnapshotSession(
     private var heads = emptyMap<String, SnapshotKey>()
     private var inbox = InboxInventory(null, null, emptyMap())
     private var candidateCount = 0
+    private var explicitRecovery = false
+    fun allowInboxRecovery() { explicitRecovery = true }
     private var remote = emptyList<SyncEnvelope>()
     private var own = emptyList<SyncEnvelope>()
     private val authors = mutableMapOf<String, List<SyncEnvelope>>()
@@ -94,9 +96,36 @@ internal class SnapshotSession(
         } finally { tmp.delete() }
     }
 
-    private suspend fun readHead(key: SnapshotKey, recoverPlan: Boolean = false): ReminderSnapshot {
+    private fun staleEvidence(key: SnapshotKey): File = File(File(files, "inbox-stale-evidence/$space"), key.name)
+
+    private suspend fun preserveLateLegacy(key: SnapshotKey, raw: String) {
+        if (dao.connection()?.spaceId != space) return
+        // Mark the incident durably before depending on local evidence storage.
+        // A missing/full/unreadable cache can never turn it into safe recovery.
+        database.withTransaction {
+            val current = dao.inboxLocalState(space)
+            dao.saveInboxLocalState(space, current.copy(blocked = true, stale = current.stale + key.name))
+        }
+        val target = staleEvidence(key)
+        val folder = requireNotNull(target.parentFile)
+        require(folder.isDirectory || folder.mkdirs())
+        if (target.isFile) {
+            require(target.readText(Charsets.UTF_8) == raw) { "Legacy recovery evidence changed" }
+            return
+        }
+        val tmp = File.createTempFile("legacy-", ".tmp", folder)
+        try {
+            FileOutputStream(tmp).use { it.write(raw.toByteArray(Charsets.UTF_8)); it.fd.sync() }
+            check(tmp.renameTo(target))
+            require(target.readText(Charsets.UTF_8) == raw)
+        } finally { tmp.delete() }
+    }
+
+    private suspend fun readHead(key: SnapshotKey, recoverPlan: Boolean = false,
+        retainLateLegacy: Boolean = false): ReminderSnapshot {
         val raw = directory.readForVerification(key.name)
         val snapshot = ReminderSnapshot.decode(space, key.name, raw)
+        if (retainLateLegacy && snapshot.gate == null) preserveLateLegacy(key, raw)
         fresh.add(key.name)
         transferCount("downloaded")
         // Only an interrupted PUT needs durable bytes. An ordinary read must
@@ -123,15 +152,41 @@ internal class SnapshotSession(
             require(candidateCount <= 512 && candidates.map { it.owner to it.seq }.distinct().size == candidateCount)
             val selected = candidates.filter { it.owner == control } + candidates.filter { it.owner != control }
                 .groupBy { it.owner }.values.map { rows -> rows.maxBy { it.seq } }
+            val activeObjectPresent = local.active != null || candidates.any { it.owner == control && it.seq == 2L }
             val inventory = validateInboxInventory(space, selected.map { key ->
-                key to readHead(key, recoverPlan = key.name == recoverName)
+                key to readHead(key, recoverPlan = key.name == recoverName,
+                    retainLateLegacy = activeObjectPresent && key.owner != control)
             }, local)
+            val sticky = dao.inboxLocalState(space)
+            if (sticky.stale.isNotEmpty()) {
+                if (!explicitRecovery || !inventory.activePhase) throw InboxOldClient()
+                val currentRecords = inventory.regular.values.flatMap { it.second.records }
+                    .groupBy { it.revision }
+                // Do not accept disappearance of the late object as proof of
+                // reconciliation. Every exact captured revision (including the
+                // raw legacy payload or tombstone) must be present in the
+                // verified active inventory after the user's explicit review.
+                for (name in sticky.stale) {
+                    val key = SnapshotKey.parse(name)
+                    val path = staleEvidence(key)
+                    if (!path.isFile) throw InboxOldClient()
+                    val old = ReminderSnapshot.decode(space, name, path.readText(Charsets.UTF_8))
+                    if (old.gate != null || old.records.any { record ->
+                            currentRecords[record.revision]?.contains(record) != true
+                        }) throw InboxOldClient()
+                }
+                database.withTransaction {
+                    val latest = dao.inboxLocalState(space)
+                    require(latest.stale == sticky.stale)
+                    dao.saveInboxLocalState(space, latest.copy(stale = emptySet()))
+                }
+            }
             // Include devices joined after PREPARE/ACTIVE in durable known set.
             for ((owner, prior) in pinned()) {
                 val current = requireNotNull(inventory.regular[owner]) { "Missing known snapshot" }.first
                 require(current == prior || current.seq > prior.seq) { "Snapshot rollback or fork" }
             }
-            if (dao.connection()?.spaceId == space && (local.prepared != null || sawControl)) {
+            if (dao.connection()?.spaceId == space && (local.prepared != null || local.stale.isNotEmpty() || sawControl)) {
                 database.withTransaction {
                     val current = dao.inboxLocalState(space)
                     require(current.active == null || current.active == inventory.active?.first?.name)
@@ -146,7 +201,7 @@ internal class SnapshotSession(
             // blocker. A transient network outage alone keeps offline use.
             val missingObject = error is java.io.IOException && error.message?.contains("HTTP 404") == true
             if ((error !is java.io.IOException || missingObject) && error !is kotlinx.coroutines.CancellationException &&
-                dao.connection()?.spaceId == space && (local.prepared != null || sawControl)) {
+                dao.connection()?.spaceId == space && (local.prepared != null || local.stale.isNotEmpty() || sawControl)) {
                 database.withTransaction { dao.saveInboxLocalState(space, dao.inboxLocalState(space).copy(blocked = true)) }
             }
             throw error

@@ -583,6 +583,7 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
         Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
             Text("Совместимость напоминаний без срока", style = MaterialTheme.typography.titleSmall)
             Text(when {
+                local.stale.isNotEmpty() -> "Обнаружено устройство со старой версией. Обновите его. Обмен временно приостановлен, данные и очередь сохранены."
                 local.blocked -> "Обнаружено несовместимое состояние. Обмен приостановлен; данные и очередь сохранены."
                 local.active != null -> "Новый формат активирован."
                 local.prepared != null -> "Подготовка устройств. После готовности изменения временно недоступны."
@@ -600,6 +601,9 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
                     style = MaterialTheme.typography.bodySmall)
             }
             TextButton(enabled = enabled, onClick = { run(InboxCommand.CHECK) }) { Text("Проверить готовность") }
+            if (local.stale.isNotEmpty()) TextButton(enabled = enabled, onClick = { confirm = InboxCommand.RECOVER }) {
+                Text("Проверить восстановление")
+            }
             if (local.prepared == null && !local.blocked) {
                 TextButton(enabled = enabled, onClick = { confirm = InboxCommand.PREPARE }) { Text("Начать подготовку") }
             } else if (local.active == null && !local.blocked) {
@@ -617,6 +621,7 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
             text = { Text(when (command) {
                 InboxCommand.PREPARE -> "Подтвердите, что резервные копии созданы, все установки (включая офлайн-устройства) обновлены и старые версии больше не работают. После подготовки старые версии не смогут безопасно обмениваться данными. Их локальные уведомления невозможно отменить удалённо."
                 InboxCommand.READY -> "Убедитесь, что очередь отправлена и конфликты разрешены. Изменения будут временно заблокированы до активации или отзыва готовности."
+                InboxCommand.RECOVER -> "После обновления всех устройств проверим, сохранились ли точные изменения старой версии в актуальном облачном формате. Без подтверждения обмен не возобновится. Ничего не удаляем и не перезаписываем автоматически."
                 else -> "Подтвердите, что все установки обновлены и готовы, старые версии больше не используются. После активации возврат к старому формату облачного обмена невозможен."
             }) },
             confirmButton = { TextButton(onClick = { confirm = null; run(command) }) { Text("Подтвердить") } },

@@ -121,24 +121,27 @@ internal data class InboxLocalState(
     val active: String? = null,
     val readyIntent: Boolean = false,
     val blocked: Boolean = false,
-    val withdrawing: Boolean = false
+    val withdrawing: Boolean = false,
+    val stale: Set<String> = emptySet()
 ) {
     fun encode(): String = JSONObject().put("prepared", prepared ?: JSONObject.NULL)
-        .put("active", active ?: JSONObject.NULL).put("readyIntent", readyIntent).put("blocked", blocked).put("withdrawing", withdrawing).toString()
+        .put("active", active ?: JSONObject.NULL).put("readyIntent", readyIntent).put("blocked", blocked).put("withdrawing", withdrawing)
+        .put("stale", JSONArray(stale.sorted())).toString()
     companion object {
         fun decode(raw: String?): InboxLocalState = if (raw == null) InboxLocalState() else JSONObject(raw).let {
             InboxLocalState(it.optString("prepared").takeUnless { s -> s == "null" || s.isBlank() },
                 it.optString("active").takeUnless { s -> s == "null" || s.isBlank() },
-                it.getBoolean("readyIntent"), it.getBoolean("blocked"), it.optBoolean("withdrawing"))
+                it.getBoolean("readyIntent"), it.getBoolean("blocked"), it.optBoolean("withdrawing"),
+                it.optJSONArray("stale")?.let { rows -> List(rows.length()) { i -> rows.getString(i) }.toSet() }.orEmpty())
         }
     }
 }
 
 internal data class InboxBindingGate(val spaceId: String, val payload: String?)
 internal fun InboxBindingGate?.inboxAllowed() = this == null ||
-    InboxLocalState.decode(payload).let { it.active != null && !it.blocked && !it.withdrawing }
+    InboxLocalState.decode(payload).let { it.active != null && !it.blocked && !it.withdrawing && it.stale.isEmpty() }
 internal fun InboxBindingGate?.mutationAllowed() = this == null ||
-    InboxLocalState.decode(payload).let { !it.blocked && (!it.readyIntent || it.active != null) }
+    InboxLocalState.decode(payload).let { !it.blocked && it.stale.isEmpty() && (!it.readyIntent || it.active != null) }
 
 internal suspend fun inboxMutationAllowed(database: ReminderDatabase): Boolean =
     database.syncDao().inboxBindingGate().inboxAllowed()
@@ -159,7 +162,7 @@ internal suspend fun SyncDao.saveInboxLocalState(space: String, state: InboxLoca
 internal suspend fun SyncDao.inboxHeld(row: SyncOutboxEntity): Boolean =
     record(SnapshotSession.LOCAL, heldInboxKey(row.collection, row.recordId)) != null
 
-internal enum class InboxCommand { CHECK, PREPARE, READY, WITHDRAW, ACTIVATE }
+internal enum class InboxCommand { CHECK, PREPARE, READY, WITHDRAW, ACTIVATE, RECOVER }
 internal data class InboxStatus(val phase: String?, val leader: Boolean, val devices: Int,
     val readyDevices: Int, val allReady: Boolean, val localReady: Boolean, val blocked: Boolean, val held: Int,
     val known: List<InboxDeviceStatus>, val pending: Int, val conflicts: Int, val unfinished: Boolean,
