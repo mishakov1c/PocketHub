@@ -51,6 +51,7 @@ class ReminderSnapshotSessionTest {
         var permanentTimeout: String? = null
         var forbidLegacy = false
         var loseReceipt = false
+        var afterPut: (() -> Unit)? = null
         var failBeforePut = false
         var failRetire = false
         var hide: String? = null
@@ -150,6 +151,7 @@ class ReminderSnapshotSessionTest {
                     if (failBeforePut) throw IOException("timeout")
                     if (url.host != "mock.yandex.net") assertEquals("*", headers["If-None-Match"])
                     require(files.putIfAbsent(name,requireNotNull(body)) == null)
+                    afterPut?.also { afterPut = null }?.invoke()
                     if (loseReceipt) throw IOException("after commit")
                     SyncHttpResponse(201,"")
                 }
@@ -255,6 +257,20 @@ class ReminderSnapshotSessionTest {
             assertFalse(inboxMutationAllowed(b))
             assertFalse(reminderMutationAllowed(b))
             for ((name, bytes) in controls) assertEquals(bytes, cloud.files[name])
+
+            // Simulated old device reappears after the new writer's PUT.
+            // The exact new receipt may exist but cannot be acknowledged or
+            // permitted to retire the predecessor in a compromised inventory.
+            cloud.files.remove(old.key(raw).name)
+            val beforeRace = cloud.files.toMap()
+            cloud.calls.clear()
+            cloud.afterPut = { cloud.files[old.key(raw).name] = raw }
+            assertTrue(runCatching { cloud.session(b).synchronize() }.exceptionOrNull() is InboxOldClient)
+            assertEquals(pending, b.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(before, b.reminderDao().getAllForBackup())
+            assertFalse(cloud.calls.any { it.startsWith("DELETE ") })
+            assertTrue(beforeRace.all { (name, bytes) -> cloud.files[name] == bytes })
+            assertFalse(inboxMutationAllowed(b))
         }
     }
 

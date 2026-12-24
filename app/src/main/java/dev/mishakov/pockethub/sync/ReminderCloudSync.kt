@@ -163,7 +163,7 @@ internal class ReminderCloudSync(
         val active = session(config(), validateCredentials = { verifyCredentials(scope) })
         protectActions()
         if (command != InboxCommand.CHECK) protectBeforeMigration(context, database)
-        active.inboxCommand(command)
+        active.inboxCommand(command).copy(backupVerified = command != InboxCommand.CHECK)
     }
 
     suspend fun synchronize(retries: Int = 3): SyncPassResult = synchronize(config(), retries)

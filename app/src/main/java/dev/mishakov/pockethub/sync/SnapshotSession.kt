@@ -159,7 +159,11 @@ internal class SnapshotSession(
         val expectedNames = if (target == null) expected.observedNames else
             (expected.observedNames.filter { SnapshotKey.parse(it).owner != targetOwner ||
                 targetOwner == historyDigest(InboxGate.controlWriter(space)) } + target.name).distinct().sorted()
-        if (current.observedNames != expectedNames) throw SnapshotPending()
+        if (current.observedNames != expectedNames) {
+            if (current.activePhase && dao.connection()?.spaceId == space)
+                database.withTransaction { dao.saveInboxLocalState(space, dao.inboxLocalState(space).copy(blocked = true)) }
+            throw SnapshotPending()
+        }
         return current
     }
 
@@ -175,7 +179,13 @@ internal class SnapshotSession(
         val writer = requireNotNull(dao.clock()).deviceId
         return InboxStatus(inbox.gate?.phase, inbox.gate?.leader == writer,
             inbox.regular.size, inbox.regular.values.count { it.second.gate?.ready == true },
-            inbox.allReady, state.readyIntent, state.blocked, dao.pending(Int.MAX_VALUE).count { dao.inboxHeld(it) })
+            inbox.allReady, state.readyIntent, state.blocked, dao.pending(Int.MAX_VALUE).count { dao.inboxHeld(it) },
+            inbox.regular.values.sortedBy { it.first.owner }.mapIndexed { index, pair ->
+                InboxDeviceStatus(if (pair.second.writer == writer) "Это устройство" else "Устройство ${index + 1}",
+                    if (pair.second.gate == null) "Старый формат" else if (pair.second.gate!!.ready) "Готово" else
+                        if (pair.second.gate!!.phase == "active") "Активный формат" else "Подготовка")
+            }, normalPending().size, dao.conflicts().size + dao.seriesConflicts().size, unfinished(dao, space) ||
+                dao.record(LOCAL, gatePlanKey(space)) != null)
     }
 
     private suspend fun normalPending() = dao.pending(Int.MAX_VALUE).filter { !dao.inboxHeld(it) }
@@ -547,8 +557,7 @@ internal class SnapshotSession(
             if (accepted.size != counters.size || restricted && accepted.isEmpty()) throw SnapshotPending()
             raw = file(target).readText()
             val frozen = ReminderSnapshot.decode(space, target.name, raw)
-            if (target != oldHead && (inbox.gate != null && (frozen.gate == null || frozen.gate.phase != inbox.gate?.phase || frozen.gate.matches(requireNotNull(inbox.gate)) != true) ||
-                frozen.gate?.ready == true && dao.inboxLocalState(space).withdrawing)) throw SnapshotPending()
+            if (target != oldHead && (inbox.gate != null && (frozen.gate == null || frozen.gate.phase != inbox.gate?.phase || frozen.gate.matches(requireNotNull(inbox.gate)) != true))) throw SnapshotPending()
             verifyCoverage(accepted, frozen)
         } else {
             val incoming = remote + rows.map { it.toEnvelope() }

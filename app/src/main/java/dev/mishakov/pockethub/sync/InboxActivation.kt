@@ -161,4 +161,7 @@ internal suspend fun SyncDao.inboxHeld(row: SyncOutboxEntity): Boolean =
 
 internal enum class InboxCommand { CHECK, PREPARE, READY, WITHDRAW, ACTIVATE }
 internal data class InboxStatus(val phase: String?, val leader: Boolean, val devices: Int,
-    val readyDevices: Int, val allReady: Boolean, val localReady: Boolean, val blocked: Boolean, val held: Int)
+    val readyDevices: Int, val allReady: Boolean, val localReady: Boolean, val blocked: Boolean, val held: Int,
+    val known: List<InboxDeviceStatus>, val pending: Int, val conflicts: Int, val unfinished: Boolean,
+    val backupVerified: Boolean = false)
+internal data class InboxDeviceStatus(val label: String, val state: String)
