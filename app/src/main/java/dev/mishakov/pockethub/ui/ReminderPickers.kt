@@ -41,6 +41,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -49,6 +50,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -296,10 +299,15 @@ private fun WheelColumn(
     var selected by remember { mutableIntStateOf(initial.coerceIn(0, count - 1)) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = selected)
     val latestSelect by rememberUpdatedState(onSelect)
+    val wheelHeight = if (LocalConfiguration.current.screenHeightDp < 400) 132.dp else 176.dp
     BoxWithConstraints(
-        modifier.height(176.dp)
+        modifier.height(wheelHeight)
             .background(colors.surfaceVariant.copy(alpha = 0.45f), MaterialTheme.shapes.medium)
             .testTag(tag)
+            .semantics {
+                contentDescription = if (tag == "hour-wheel") "Часы" else "Минуты"
+                stateDescription = "%02d".format(selected)
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) false else {
                     val next = when (event.key) {

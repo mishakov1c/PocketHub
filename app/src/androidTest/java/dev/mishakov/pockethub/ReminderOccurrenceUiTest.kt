@@ -20,6 +20,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -809,6 +812,18 @@ class ReminderOccurrenceUiTest {
         tap("occurrence-move")
         compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
+        // On the short landscape viewport, reveal the bottom of the wheel
+        // by scrolling the outer form; then use real keyboard and touch input.
+        if (landscape) {
+            compose.onNodeWithTag("time-manual-toggle").performScrollTo().assertIsDisplayed()
+            val wheel = compose.onNodeWithTag("hour-wheel")
+            wheel.performSemanticsAction(SemanticsActions.RequestFocus)
+            wheel.performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            compose.onNodeWithTag("hour-wheel-item-13").assertIsSelected()
+            wheel.performKeyInput { keyDown(Key.DirectionUp); keyUp(Key.DirectionUp) }
+            compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected()
+            compose.onNodeWithTag("time-manual-toggle").performScrollTo().assertIsDisplayed()
+        }
         compose.onNodeWithTag("hour-wheel-item-13").assertIsDisplayed().performClick()
         compose.onNodeWithTag("hour-wheel-item-13").assertIsSelected()
         compose.onNodeWithTag("minute-wheel-item-1").assertIsDisplayed().performClick()
