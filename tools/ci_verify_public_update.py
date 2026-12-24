@@ -61,6 +61,16 @@ def main():
                     if (label(nodes, "Проверить обновления") is not None and
                         label(nodes, "Проверить обновления").get("enabled") == "true")
                     else None))
+    if candidate_version == "none":
+        assert channel_name == "stable"
+        wait_for_ui(lambda nodes: label(nodes, "Установлена актуальная версия для выбранного канала.")
+                    if label(nodes, "Сохранённые данные. Актуальность не подтверждена.") is None
+                    and label(nodes, "Скачать APK") is None
+                    and not any(n.get("text", "").startswith("Доступная версия:") for n in nodes)
+                    else None)
+        print(f"PASS: {previous_version} stable channel is current; published beta is not offered")
+        check_version(previous_version, previous_code)
+        return
     wait_for_ui(lambda nodes: label(nodes, f"Доступная версия: {candidate_version}")
                 if label(nodes, "Сохранённые данные. Актуальность не подтверждена.") is None else None)
     print(f"PASS: {previous_version} found the current public {channel_name} channel release {candidate_version}")
