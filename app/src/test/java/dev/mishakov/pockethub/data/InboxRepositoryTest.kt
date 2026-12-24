@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.data
 
 import androidx.room.Room
+import androidx.room.withTransaction
 import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.ui.home.homeAgenda
@@ -37,7 +38,11 @@ class InboxRepositoryTest {
         repeat(100) { repo.createInbox("Дело $it", "inbox-$it") }
         assertTrue(rows().all { it.isInbox && it.dueLocal == null && it.scheduleIssue() == null })
         assertEquals(100, rows().size)
+        repo.createInbox("Дело 0", "inbox-0")
+        assertEquals(100, rows().size)
         assertTrue(db.reminderDao().getActive().isEmpty())
+        assertTrue(homeAgenda(rows(), emptyList(), now).today.isEmpty())
+        assertTrue(weekAgenda(rows(), emptyList(), now, now.toLocalDate()).days.all { it.slots.isEmpty() })
         val before = rows()
         repo.reorderInbox(before, before.last().id, before.first().id)
         assertEquals(before.last().id, rows().first().id)
@@ -87,5 +92,51 @@ class InboxRepositoryTest {
         val repeat = ReminderEntity("repeat", "Серия", due, "daily", true, null, null)
         db.reminderDao().save(repeat)
         assertTrue(runCatching { repo.returnToInbox(repeat) }.isFailure)
+    }
+    @Test fun rankExhaustionAndBackupV2PreserveUndatedRows() = runBlocking {
+        repo.createInbox("Первое", "one"); repo.createInbox("Второе", "two")
+        val previous = rows()
+        // Adjacent keys exhaust the midpoint and require a rank-only rebalance.
+        db.reminderDao().save(previous[0].copy(inboxRank = Long.MAX_VALUE - 1))
+        db.reminderDao().save(previous[1].copy(inboxRank = Long.MAX_VALUE))
+        repo.createInbox("Третье", "three")
+        val ordered = rows(); assertEquals(listOf("one", "two", "three"), ordered.map { it.id })
+        assertEquals(setOf(1024L, 2048L, 3072L), ordered.mapNotNull { it.inboxRank }.toSet())
+        val bytes = PocketHubBackup(RuntimeEnvironment.getApplication(), db).export()
+        val json = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
+        assertEquals(2, json.getInt("version"))
+        val restored = bytes.inputStream().use { PocketHubBackup.read(it) }
+        assertEquals(ordered.sortedBy { it.id }, restored.reminders.sortedBy { it.id })
+        assertTrue(json.getJSONArray("reminders").getJSONObject(0).isNull("dueLocal"))
+        json.put("version", 1)
+        assertTrue(runCatching { json.toString().byteInputStream().use { PocketHubBackup.read(it) } }.isFailure)
+    }
+    @Test fun thousandUndatedRowsNeverBecomeScheduledProjection() = runBlocking {
+        val epoch = "11111111-1111-1111-1111-111111111111"
+        db.withTransaction {
+            repeat(1000) { index -> db.reminderDao().save(ReminderEntity("bulk-$index", "Дело $index", null, "once", true, null, null,
+                kind = "inbox", inboxRank = index.toLong() * 1024, scheduleEpoch = epoch)) }
+        }
+        val inbox = rows(); assertEquals(1000, inbox.size)
+        assertTrue(db.reminderDao().getActive().isEmpty())
+        assertTrue(homeAgenda(inbox, emptyList(), now).today.isEmpty())
+        val week = weekAgenda(inbox, emptyList(), now, now.toLocalDate())
+        assertTrue(week.overdue.isEmpty()); assertTrue(week.days.all { it.slots.isEmpty() })
+    }
+    @Test fun negativeMidpointLongUnicodeAndLegacyFavoriteMatchWindowsContract() = runBlocking {
+        val title = "Длинное название 日本語 🌱 ".repeat(25).trim()
+        repo.createInbox(title, "long-1"); repo.createInbox(title, "long-2"); repo.createInbox("Третье", "long-3")
+        val all = rows(); assertEquals(title, all[0].title); assertEquals(title, all[1].title)
+        assertNotEquals(all[0].id, all[1].id)
+        db.reminderDao().save(all[0].copy(inboxRank = -4)); db.reminderDao().save(all[1].copy(inboxRank = -1)); db.reminderDao().save(all[2].copy(inboxRank = 5))
+        repo.reorderInbox(rows(), "long-3", "long-2")
+        assertEquals(-3L, rows()[1].inboxRank)
+        val due = ReminderDates.formatStorage(now.toLocalDateTime().plusHours(2))
+        val legacy = ReminderEntity("legacy", "Старое", due, "once", true, null, null, favorite = true)
+        repo.save(legacy)
+        repo.returnToInbox(legacy)
+        val inbox = requireNotNull(db.reminderDao().getById("legacy")); assertTrue(inbox.isInbox); assertTrue(inbox.favorite)
+        repo.scheduleInbox(inbox, now.toLocalDateTime().plusHours(2))
+        assertTrue(requireNotNull(db.reminderDao().getById("legacy")).favorite)
     }
 }

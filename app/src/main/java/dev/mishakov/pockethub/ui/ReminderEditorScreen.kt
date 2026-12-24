@@ -180,7 +180,6 @@ internal fun ReminderEditorScreen(
     val next = remember(preview, now, exceptions) { preview.nextPlan(now, exceptions = exceptions) }
     val problem = if (noDeadline) when {
         title.isBlank() -> EditorProblem(EditorField.TITLE, "Введите название")
-        title.trim().length > 200 && title != initialTitle -> EditorProblem(EditorField.TITLE, "Название должно содержать не более 200 символов")
         else -> null
     } else draft.problem(item, initial, completed, restart, now, needsFreshDeadline)
     val needsDeadline = !noDeadline && draft.deadlineProblem(item, initial, completed, restart, now, needsFreshDeadline) == NEW_DEADLINE_REQUIRED

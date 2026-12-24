@@ -93,7 +93,7 @@ class ReminderRepository private constructor(
         if (database != null) database.withTransaction { block() } else block()
 
     private fun validInboxTitle(title: String): String {
-        require(title.isNotBlank() && title.length <= 200) { "Введите название (не более 200 символов)." }
+        require(title.isNotBlank()) { "Введите название." }
         return title.trim()
     }
 
@@ -117,7 +117,11 @@ class ReminderRepository private constructor(
         requireWritable(true)
         val name = validInboxTitle(title)
         transaction {
-            if (dao.getById(id) != null || syncDao?.record(ReminderSyncCollections.REMINDERS, id) != null)
+            val existing = dao.getById(id)
+            // Same client submit token can be retried after rotation or receipt loss.
+            // A different title or already retired root is never resurrected.
+            if (existing?.isInbox == true && existing.title == name) return@transaction
+            if (existing != null || syncDao?.record(ReminderSyncCollections.REMINDERS, id) != null)
                 throw ReminderChangeBlocked("Это дело уже сохранено. Обновите список.")
             val row = ReminderEntity(id, name, null, "once", true, null, null,
                 kind = "inbox", inboxRank = appendRank(), scheduleEpoch = newEpoch())
@@ -157,7 +161,7 @@ class ReminderRepository private constructor(
                 before == null && after == null -> 1024L
                 before == null -> after?.takeIf { it >= Long.MIN_VALUE + 1024 }?.minus(1024)
                 after == null -> before.takeIf { it <= Long.MAX_VALUE - 1024 }?.plus(1024)
-                else -> BigInteger.valueOf(before).add(BigInteger.valueOf(after)).divide(BigInteger.valueOf(2)).toLong()
+                else -> BigInteger.valueOf(before).add(BigInteger.valueOf(after).subtract(BigInteger.valueOf(before)).divide(BigInteger.valueOf(2))).toLong()
                     .takeIf { it > before && it < after }
             }
             if (candidate != null) writeRank(moved, candidate)
@@ -182,7 +186,7 @@ class ReminderRepository private constructor(
             val next = current.copy(title = name, dueLocal = due, kind = if (due == null) "inbox" else "scheduled",
                 inboxRank = if (due == null) appendRank() else null, scheduleEpoch = newEpoch(), repeat = "once",
                 active = true, explicitlyActive = true, repeatDay = null, repeatMonth = null, hourInterval = null,
-                lastHandledLocal = null, repeatWeekdays = null, quietStartHour = null, quietEndHour = null, favorite = false)
+                lastHandledLocal = null, repeatWeekdays = null, quietStartHour = null, quietEndHour = null)
             require(next.scheduleIssue() == null)
             mutate(current.id) { dao.save(next) }
         }

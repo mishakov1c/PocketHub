@@ -140,6 +140,7 @@ fun RemindersScreen(
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var menuId by remember { mutableStateOf<String?>(null) }
     var menuPosition by remember { mutableStateOf(IntOffset.Zero) }
+    val inboxDrag = remember { InboxDragState() }
     val listState = rememberLazyListState(
         prefs.getInt("index-$tab", 0), prefs.getInt("offset-$tab", 0)
     )
@@ -268,7 +269,7 @@ fun RemindersScreen(
                     onAdd = { series.edit() },
                     weekMode = weekMode,
                     inboxMode = inboxMode, inboxCount = inboxItems.size,
-                    onInbox = { savePosition(); closeSearch(); inboxMode = true; weekMode = false; prefs.edit().putString("view", "inbox").apply() },
+                    onInbox = { savePosition(); closeSearch(); inboxMode = true; weekMode = false; menuId = null; prefs.edit().putString("view", "inbox").apply() },
                     onMode = { selected ->
                         if (selected != weekMode || inboxMode) {
                             savePosition()
@@ -284,7 +285,7 @@ fun RemindersScreen(
         }
     ) { insets ->
         if (rows != null && inboxMode) {
-            InboxPage(inboxItems, repository, series, inboxAllowed, Modifier.padding(insets))
+            weekState.SaveableStateProvider("inbox") { InboxPage(inboxItems, repository, series, inboxAllowed, Modifier.padding(insets)) }
         } else if (rows != null && occurrenceRows != null && weekMode) {
             weekState.SaveableStateProvider("week") {
                 Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
@@ -294,7 +295,7 @@ fun RemindersScreen(
                 }
             }
         } else if (rows != null && occurrenceRows != null) LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets).testTag("reminder-list"),
+            modifier = Modifier.fillMaxSize().padding(insets).testTag("reminder-list").inboxReorderGesture(listState, inboxItems, inboxAllowed && tab == ReminderTab.ALL && query.isBlank(), inboxDrag, repository, series),
             state = listState,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
         ) {
@@ -306,7 +307,7 @@ fun RemindersScreen(
 
             if (filteredInbox.isNotEmpty()) {
                 item { Text("Inbox ${filteredInbox.size}", Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.labelLarge) }
-                inboxRows(filteredInbox, inboxItems, listState, inboxAllowed, repository, series)
+                inboxRows(filteredInbox, inboxItems, inboxAllowed, repository, series, inboxDrag)
             }
             if (entries.isEmpty() && filteredInbox.isEmpty()) {
                 item { ReminderListEmpty(tab, query.isNotBlank()) }

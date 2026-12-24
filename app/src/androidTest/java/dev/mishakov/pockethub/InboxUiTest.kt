@@ -57,10 +57,10 @@ class InboxUiTest {
     @Test fun actualEntryQuickInputConversionAndReturn() {
         theme(true); open()
         val input = compose.onNodeWithTag("inbox-title")
-        input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
-        awaitTitle(titles[0]); input.assertTextEquals("").assertIsFocused()
-        input.performTextInput(titles[1]); input.performImeAction(); awaitTitle(titles[1]); input.assertTextEquals("").assertIsFocused()
-        input.performTextInput(titles[2]); input.performImeAction(); awaitTitle(titles[2]); input.assertTextEquals("").assertIsFocused()
+        input.performClick(); input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
+        awaitTitle(titles[0]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        input.performTextInput(titles[1]); input.performImeAction(); awaitTitle(titles[1]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
+        input.performTextInput(titles[2]); input.performImeAction(); awaitTitle(titles[2]); input.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
         val first = row(titles[0]); assertNull(first.dueLocal); assertEquals("inbox", first.kind)
         // Hide keyboard for a full native screenshot, not for actual repeated input.
         activity?.onActivity { a ->
@@ -96,5 +96,10 @@ class InboxUiTest {
         compose.onNode(hasContentDescription("Действия").and(hasAnyAncestor(hasTestTag("inbox-row-${last.id}")))).performClick()
         compose.onNodeWithText("Выше").performClick()
         compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[1]).inboxRank!! }
+        compose.onNodeWithTag("inbox-grip-${last.id}").performTouchInput {
+            down(center); advanceEventTime(700); moveBy(androidx.compose.ui.geometry.Offset(0f, -center.y * 2.2f)); advanceEventTime(100); up()
+        }
+        compose.waitUntil(15000) { row(titles[2]).inboxRank!! < row(titles[0]).inboxRank!! }
+        capture("inbox-reordered")
     }
 }

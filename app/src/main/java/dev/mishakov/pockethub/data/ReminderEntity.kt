@@ -46,7 +46,7 @@ internal fun ReminderEntity.scheduleIssue(): ScheduleIssue? {
     if (kind !in setOf("scheduled", "inbox")) return ScheduleIssue.INVALID_RULE
     if (scheduleEpoch != null && runCatching { java.util.UUID.fromString(scheduleEpoch).toString() }.getOrNull() != scheduleEpoch) return ScheduleIssue.INVALID_RULE
     if (isInbox) return if (dueLocal == null && inboxRank != null && scheduleEpoch != null &&
-        repeat == "once" && active && explicitlyActive && !favorite && repeatDay == null && repeatMonth == null &&
+        repeat == "once" && active && explicitlyActive && repeatDay == null && repeatMonth == null &&
         hourInterval == null && lastHandledLocal == null && repeatWeekdays == null &&
         quietStartHour == null && quietEndHour == null) null else ScheduleIssue.INVALID_ANCHOR
     if (inboxRank != null) return ScheduleIssue.INVALID_RULE
