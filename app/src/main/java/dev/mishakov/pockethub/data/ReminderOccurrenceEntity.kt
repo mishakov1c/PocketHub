@@ -27,7 +27,8 @@ data class ReminderOccurrenceEntity(
     /** Author's local time, display only; never used to resolve conflicts. */
     val changedLocal: String? = null,
     /** Legacy Room v11 column. Never populate or export the old timing audit. */
-    val localAudit: String? = null
+    val localAudit: String? = null,
+    val scheduleEpoch: String? = null
 ) {
     fun stateValue(): OccurrenceState? = OccurrenceState.fromKey(state)
 
@@ -46,7 +47,7 @@ internal enum class OccurrenceIssue {
 internal fun ReminderOccurrenceEntity.occurrenceIssue(): OccurrenceIssue? {
     val original = ReminderDates.parseStorage(originalSlot) ?: return OccurrenceIssue.INVALID_SLOT
     if (seriesId.isBlank()) return OccurrenceIssue.INVALID_SERIES
-    if (id != ReminderOccurrenceIdentity.id(seriesId, original)) return OccurrenceIssue.INVALID_ID
+    if (id != ReminderOccurrenceIdentity.id(seriesId, original, scheduleEpoch)) return OccurrenceIssue.INVALID_ID
     val stateValue = OccurrenceState.fromKey(state) ?: return OccurrenceIssue.INVALID_STATE
     if (effectiveLocal != null && ReminderDates.parseStorage(effectiveLocal) == null) {
         return OccurrenceIssue.INVALID_EFFECTIVE

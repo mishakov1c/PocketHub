@@ -29,7 +29,7 @@ import dev.mishakov.pockethub.data.timer.TimerSessionEntity
         SyncOutboxEntity::class,
         SyncConnectionEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class ReminderDatabase : RoomDatabase() {
@@ -145,6 +145,32 @@ abstract class ReminderDatabase : RoomDatabase() {
             }
         }
 
+        // Nullable schedule, explicit Inbox mode, manual rank and schedule generation.
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("""
+                    CREATE TABLE reminders_v12 (
+                        id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, dueLocal TEXT,
+                        repeat TEXT NOT NULL, active INTEGER NOT NULL, repeatDay INTEGER,
+                        repeatMonth INTEGER, hourInterval INTEGER, lastHandledLocal TEXT,
+                        explicitlyActive INTEGER NOT NULL DEFAULT 1, repeatWeekdays INTEGER,
+                        quietStartHour INTEGER, quietEndHour INTEGER, favorite INTEGER NOT NULL DEFAULT 0,
+                        syncLocalOnly INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL DEFAULT 'scheduled',
+                        inboxRank INTEGER, scheduleEpoch TEXT
+                    )
+                """.trimIndent())
+                connection.execSQL("""
+                    INSERT INTO reminders_v12 (id,title,dueLocal,repeat,active,repeatDay,repeatMonth,
+                        hourInterval,lastHandledLocal,explicitlyActive,repeatWeekdays,quietStartHour,
+                        quietEndHour,favorite,syncLocalOnly)
+                    SELECT id,title,dueLocal,repeat,active,repeatDay,repeatMonth,hourInterval,lastHandledLocal,
+                        explicitlyActive,repeatWeekdays,quietStartHour,quietEndHour,favorite,syncLocalOnly FROM reminders
+                """.trimIndent())
+                connection.execSQL("DROP TABLE reminders")
+                connection.execSQL("ALTER TABLE reminders_v12 RENAME TO reminders")
+                connection.execSQL("ALTER TABLE reminder_occurrences ADD COLUMN scheduleEpoch TEXT")
+            }
+        }
         @Volatile private var instance: ReminderDatabase? = null
 
         fun getInstance(context: Context): ReminderDatabase =
@@ -154,7 +180,7 @@ abstract class ReminderDatabase : RoomDatabase() {
                     ReminderDatabase::class.java,
                     "pockethub-reminders.db"
                 ).addMigrations(
-                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12
                 ).build().also { instance = it }
             }
     }

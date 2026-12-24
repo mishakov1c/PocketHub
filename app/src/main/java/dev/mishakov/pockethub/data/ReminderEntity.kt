@@ -15,7 +15,7 @@ import java.time.ZonedDateTime
 data class ReminderEntity(
     @PrimaryKey val id: String,
     val title: String,
-    val dueLocal: String,
+    val dueLocal: String?,
     val repeat: String,
     val active: Boolean,
     val repeatDay: Int?,
@@ -28,8 +28,14 @@ data class ReminderEntity(
     val quietEndHour: Int? = null,
     @androidx.room.ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
     /** Kept only on this device after rejecting a remote deletion. */
-    @androidx.room.ColumnInfo(defaultValue = "0") val syncLocalOnly: Boolean = false
+    @androidx.room.ColumnInfo(defaultValue = "0") val syncLocalOnly: Boolean = false,
+    @androidx.room.ColumnInfo(defaultValue = "'scheduled'") val kind: String = "scheduled",
+    val inboxRank: Long? = null,
+    val scheduleEpoch: String? = null
 )
+
+internal val ReminderEntity.isInbox: Boolean get() = kind == "inbox"
+internal val ReminderEntity.isScheduled: Boolean get() = kind == "scheduled" && dueLocal != null
 
 internal enum class ScheduleIssue {
     INVALID_ANCHOR, INVALID_RULE, INVALID_CALENDAR_FIELDS, INVALID_INTERVAL,
@@ -37,6 +43,13 @@ internal enum class ScheduleIssue {
 }
 
 internal fun ReminderEntity.scheduleIssue(): ScheduleIssue? {
+    if (kind !in setOf("scheduled", "inbox")) return ScheduleIssue.INVALID_RULE
+    if (scheduleEpoch != null && runCatching { java.util.UUID.fromString(scheduleEpoch).toString() }.getOrNull() != scheduleEpoch) return ScheduleIssue.INVALID_RULE
+    if (isInbox) return if (dueLocal == null && inboxRank != null && scheduleEpoch != null &&
+        repeat == "once" && active && explicitlyActive && !favorite && repeatDay == null && repeatMonth == null &&
+        hourInterval == null && lastHandledLocal == null && repeatWeekdays == null &&
+        quietStartHour == null && quietEndHour == null) null else ScheduleIssue.INVALID_ANCHOR
+    if (inboxRank != null) return ScheduleIssue.INVALID_RULE
     val anchor = ReminderDates.parseStorage(dueLocal) ?: return ScheduleIssue.INVALID_ANCHOR
     val rule = RepeatRule.entries.firstOrNull { it.key == repeat } ?: return ScheduleIssue.INVALID_RULE
     if ((repeatDay != null && repeatDay !in 1..31) || (repeatMonth != null && repeatMonth !in 1..12)) {
@@ -59,7 +72,7 @@ internal fun ReminderEntity.scheduleIssue(): ScheduleIssue? {
 }
 
 internal fun ReminderEntity.hasSameSchedule(other: ReminderEntity): Boolean =
-    dueLocal == other.dueLocal && repeat == other.repeat && hourInterval == other.hourInterval &&
+    kind == other.kind && scheduleEpoch == other.scheduleEpoch && dueLocal == other.dueLocal && repeat == other.repeat && hourInterval == other.hourInterval &&
         repeatDay == other.repeatDay && repeatMonth == other.repeatMonth &&
         repeatWeekdays == other.repeatWeekdays && quietStartHour == other.quietStartHour &&
         quietEndHour == other.quietEndHour
