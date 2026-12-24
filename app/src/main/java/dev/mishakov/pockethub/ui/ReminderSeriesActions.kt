@@ -56,7 +56,8 @@ private val editorBaseSaver = androidx.compose.runtime.saveable.listSaver<Remind
         ReminderEntity(values[0] as String, values[1] as String, values[2] as String?, values[3] as String,
             values[4] as Boolean, values[5] as Int?, values[6] as Int?, values[7] as Int?,
             values[8] as String?, values[9] as Boolean, values[10] as Int?, values[11] as Int?, values[12] as Int?,
-            values[13] as Boolean, values[14] as Boolean, values[15] as String, values[16] as Long?, values[17] as String?)
+            values.getOrNull(13) as? Boolean ?: false, values.getOrNull(14) as? Boolean ?: false,
+            values.getOrNull(15) as? String ?: "scheduled", values.getOrNull(16) as? Long, values.getOrNull(17) as? String)
     }
 )
 

@@ -89,7 +89,7 @@ class ReminderMigrationTest {
                 assertNull(it.hourInterval)
                 assertNull(it.lastHandledLocal)
             }
-            assertEquals(11, database.openHelper.writableDatabase.version)
+            assertEquals(12, database.openHelper.writableDatabase.version)
             database.reminderDao().save(updated)
             database.reminderDao().save(weekdays)
             database.reminderDao().save(quiet)

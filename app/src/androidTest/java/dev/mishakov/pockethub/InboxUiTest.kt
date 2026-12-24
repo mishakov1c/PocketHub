@@ -58,12 +58,15 @@ class InboxUiTest {
         theme(true); open()
         val input = compose.onNodeWithTag("inbox-title")
         input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
-        awaitTitle(titles[0]); input.assertTextEquals("")
-        input.performTextInput(titles[1]); input.performImeAction(); awaitTitle(titles[1]); input.assertTextEquals("")
-        input.performTextInput(titles[2]); input.performImeAction(); awaitTitle(titles[2]); input.assertTextEquals("")
+        awaitTitle(titles[0]); input.assertTextEquals("").assertIsFocused()
+        input.performTextInput(titles[1]); input.performImeAction(); awaitTitle(titles[1]); input.assertTextEquals("").assertIsFocused()
+        input.performTextInput(titles[2]); input.performImeAction(); awaitTitle(titles[2]); input.assertTextEquals("").assertIsFocused()
         val first = row(titles[0]); assertNull(first.dueLocal); assertEquals("inbox", first.kind)
         // Hide keyboard for a full native screenshot, not for actual repeated input.
-        instrumentation.uiAutomation.executeShellCommand("input keyevent 4").close()
+        activity?.onActivity { a ->
+            val ime = a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ime.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+        }
         capture("inbox-dark")
         val firstTag = "inbox-row-${first.id}"
         compose.onNode(hasTestTag(firstTag).and(hasAnyDescendant(hasContentDescription("Назначить срок"))))

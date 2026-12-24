@@ -102,7 +102,7 @@ class ReminderRepository private constructor(
         .sortedWith(compareBy<ReminderEntity>({ it.inboxRank }, { it.id }))
 
     private suspend fun writeRank(row: ReminderEntity, rank: Long) {
-        if (row.inboxRank != rank) mutate(row.id) { dao.save(row.copy(inboxRank = rank)) }
+        if (row.inboxRank != rank) { verify(row.id, row, null); mutate(row.id) { dao.save(row.copy(inboxRank = rank)) } }
     }
 
     private suspend fun appendRank(): Long {

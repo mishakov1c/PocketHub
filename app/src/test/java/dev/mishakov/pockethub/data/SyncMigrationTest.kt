@@ -74,7 +74,7 @@ class SyncMigrationTest {
             Room.databaseBuilder(context, ReminderDatabase::class.java, name)
                 .addMigrations(ReminderDatabase.MIGRATION_5_6, ReminderDatabase.MIGRATION_6_7, ReminderDatabase.MIGRATION_7_8, ReminderDatabase.MIGRATION_8_9, ReminderDatabase.MIGRATION_9_10, ReminderDatabase.MIGRATION_10_11, ReminderDatabase.MIGRATION_11_12)
                 .build().useDatabase { db ->
-                    assertEquals(11, db.openHelper.writableDatabase.version)
+                    assertEquals(12, db.openHelper.writableDatabase.version)
                     assertEquals(ReminderEntity("r1", "Test", due, "once", false, null, null,
                         lastHandledLocal = due, explicitlyActive = true), db.reminderDao().getById("r1"))
                     assertEquals(PomodoroSettingsEntity(1, 41, 6, 17, 3), db.timerDao().getPomodoroSettings())

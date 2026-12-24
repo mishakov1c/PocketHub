@@ -66,7 +66,7 @@ class TimerMigrationTest {
 
             assertEquals(1, timerDao.observeTabataPresets().first().size)
             assertEquals(30, timerDao.getPomodoroSettings()?.workMinutes)
-            assertEquals(11, database.openHelper.writableDatabase.version)
+            assertEquals(12, database.openHelper.writableDatabase.version)
         } finally {
             database.close()
         }
