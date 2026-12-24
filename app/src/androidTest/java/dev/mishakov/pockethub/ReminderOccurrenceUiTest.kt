@@ -743,12 +743,29 @@ class ReminderOccurrenceUiTest {
         tap("occurrence-move")
         val formatter = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.forLanguageTag("ru-RU"))
         compose.onNodeWithTag("picked-date").assertTextEquals(due.toLocalDate().format(formatter))
-        // Scroll the outer dialog, not the hour list; verify the supplied
-        // value is both the logical selection and a visible wheel row.
+        // Check both the state before accessibility scrolling and after it.
+        // Screenshots remain available even when an assertion fails.
+        fun selectedWheel(tag: String): List<Int> {
+            val props = androidx.compose.ui.semantics.SemanticsProperties
+            return compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("selected $tag value") { node ->
+                props.TestTag in node.config && node.config[props.TestTag].startsWith("$tag-item-") &&
+                    props.Selected in node.config && node.config[props.Selected]
+            }).fetchSemanticsNodes().map { it.config[props.TestTag].removePrefix("$tag-item-").toInt() }
+        }
+        capture("week-move-before-scroll$suffix")
+        val beforeHour = selectedWheel("hour-wheel")
+        val beforeMinute = selectedWheel("minute-wheel")
         compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
+        val afterHour = selectedWheel("hour-wheel")
+        val afterMinute = selectedWheel("minute-wheel")
+        capture("week-future-move$suffix")
+        val wheelState = "before=$beforeHour:$beforeMinute, after=$afterHour:$afterMinute"
+        assertEquals(wheelState, listOf(12), beforeHour)
+        assertEquals(wheelState, listOf(0), beforeMinute)
+        assertEquals(wheelState, listOf(12), afterHour)
+        assertEquals(wheelState, listOf(0), afterMinute)
         compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected().assertIsDisplayed()
-        capture("week-future-move$suffix")
         // Future initial date/time must survive switching to manual entry and back.
         tap("time-manual-toggle")
         val manualHour = compose.onNodeWithTag("manual-hour").fetchSemanticsNode()
