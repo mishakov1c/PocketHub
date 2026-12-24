@@ -70,8 +70,8 @@ class InboxWireTest {
         val planned = ReminderSyncCodec.decode(change("planned").recordId, requireNotNull(change("planned").payload))
         val replanned = ReminderSyncCodec.decode(change("replanned").recordId, requireNotNull(change("replanned").payload))
         val due = java.time.LocalDateTime.parse(requireNotNull(planned.dueLocal))
-        assertNotEquals(dev.mishakov.pockethub.data.ReminderOccurrenceIdentity.id(planned.id, due, planned.scheduleEpoch),
-            dev.mishakov.pockethub.data.ReminderOccurrenceIdentity.id(replanned.id, due, replanned.scheduleEpoch))
+        assertNotEquals(dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(planned.id, due, planned.scheduleEpoch),
+            dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(replanned.id, due, replanned.scheduleEpoch))
     }
 
     @Test fun stickyControlsDoNotPermitDowngrade() {
