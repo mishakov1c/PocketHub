@@ -351,7 +351,7 @@ class ReminderOccurrenceRepositoryTest {
         val now = clock.instant().atZone(ZoneOffset.UTC)
         val before = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), emptyList(), now)
         assertEquals(9, before.today.first().time.hour)
-        assertEquals(9, before.favorites.single().time.hour)
+        assertEquals(before.today.map { it.slot }, dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item.copy(favorite = false)), emptyList(), now).today.map { it.slot })
         assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
         assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).stale)
         assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 5).stale)
@@ -361,7 +361,7 @@ class ReminderOccurrenceRepositoryTest {
         val after = dev.mishakov.pockethub.ui.home.homeAgenda(listOf(item), actions, now)
         assertEquals(11, after.today.first().time.hour)
         assertEquals(before.today.drop(1), after.today)
-        assertEquals(11, after.favorites.single().time.hour)
+        assertTrue(database.reminderDao().getById(item.id)!!.favorite)
     }
 
     private suspend fun confirmedMove(id: String, slots: List<String>, expected: String?, time: LocalDateTime): OccurrenceActionResult {

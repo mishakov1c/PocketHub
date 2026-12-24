@@ -63,6 +63,17 @@ internal fun AgendaCommand(icon: HubIcon, tag: String, label: String, onClick: (
     }
 }
 
+internal fun moveInitialTime(selected: LocalDateTime, now: java.time.ZonedDateTime): LocalDateTime {
+    if (selected.atZone(now.zone).isAfter(now)) return selected
+    val end = now.toLocalDate().atTime(23, 59)
+    val proposed = minOf(now.toLocalDateTime().plusMinutes(30).withSecond(0).withNano(0), end)
+    // When there is no valid future minute today, the existing date/time
+    // validation requires explicitly choosing another date.
+    var candidate = proposed
+    while (candidate <= end && now.zone.rules.getValidOffsets(candidate).isEmpty()) candidate = candidate.plusMinutes(1)
+    return candidate.takeIf { it <= end } ?: end
+}
+
 private enum class Stage { MENU, SNOOZE, MOVE, CONFIRM_MOVE, SKIP, DETAILS }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -179,9 +190,10 @@ internal fun ReminderOccurrenceDialogs(
         )
         Stage.MOVE -> {
             // The date is chosen once when the form opens. A clock tick never moves the draft.
-            var date by remember(target) { mutableStateOf(now.toLocalDate()) }
+            val initial = remember(target) { moveInitialTime(selected, now) }
+            var date by remember(target) { mutableStateOf(initial.toLocalDate()) }
             ReminderTimeDialog(
-                initialHour = selected.hour, initialMinute = selected.minute, title = "Перенести",
+                initialHour = initial.hour, initialMinute = initial.minute, title = "Перенести",
                 dateControls = { MoveDateControls(date, now.toLocalDate()) { date = it } },
                 validate = { hour, minute -> moveTimeProblem(date.atTime(hour, minute), selected, now) },
                 onDismiss = close,

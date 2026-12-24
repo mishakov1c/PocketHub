@@ -1,0 +1,106 @@
+package dev.mishakov.pockethub.ui
+
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import dev.mishakov.pockethub.ui.home.homeAgenda
+import dev.mishakov.pockethub.ui.home.weekAgenda
+import dev.mishakov.pockethub.ui.home.weekMonday
+import dev.mishakov.pockethub.ui.home.weekRange
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZonedDateTime
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReminderWeekAgendaTest {
+    private val now = ZonedDateTime.parse("2026-12-23T13:17:00+07:00[Asia/Novokuznetsk]")
+    private val monday = LocalDate.parse("2026-12-21")
+    private fun d(day: Int, hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 12, day, hour, minute)
+    private fun reminder(id: String, title: String, due: LocalDateTime, repeat: String = "once", weekdays: Int? = null) =
+        ReminderEntity(id, title, ReminderDates.formatStorage(due), repeat, true, null, null,
+            repeatWeekdays = weekdays)
+    private fun exception(item: ReminderEntity, original: LocalDateTime, effective: LocalDateTime, state: String = "moved") =
+        ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id, original), item.id,
+            ReminderDates.formatStorage(original), state, ReminderDates.formatStorage(effective))
+
+    private val service = reminder("service", "Позвонить в сервис", d(22, 17))
+    private val book = reminder("book", "Книга 10 мин", d(21, 8), "custom_weekdays", 31).copy(favorite = true)
+    private val exercise = reminder("exercise", "Зарядка", d(21, 15), "custom_weekdays", 31)
+    private val tea = reminder("tea", "Чай", d(23, 12))
+    private val milk = reminder("milk", "Купить молоко", d(23, 18))
+    private val next = reminder("next", "План следующей недели", d(27, 17))
+    private val rows = listOf(service, book, exercise, tea, milk, next)
+    private val actions = listOf(exception(book, d(24, 8), d(25, 14)), exception(tea, d(23, 12), d(23, 15, 30), "snoozed"))
+
+    @Test fun canonicalSevenDayFixtureHasTwoOverdueAndEightUpcoming() {
+        val plan = weekAgenda(rows.reversed(), actions.reversed(), now, monday)
+        assertEquals(listOf(service.id, book.id), plan.overdue.map { it.item.id })
+        assertEquals(listOf(0, 0, 3, 1, 3, 0, 1), plan.days.map { it.slots.size })
+        assertEquals(listOf("exercise", "tea", "milk"), plan.days[2].slots.map { it.item.id })
+        assertEquals(listOf(d(25, 8), d(24, 8), d(25, 15)), plan.days[4].slots.map { it.slot })
+        assertEquals(listOf(d(25, 8), d(25, 14), d(25, 15)), plan.days[4].slots.map { it.time })
+        val all = plan.overdue + plan.days.flatMap { it.slots }
+        assertEquals(10, all.size)
+        assertEquals(all.size, all.map { it.item.id to it.slot }.distinct().size)
+        assertEquals(homeAgenda(rows, actions, now).today.filter { it.isDue(now) }, plan.overdue)
+        assertEquals(plan.overdue + plan.days[2].slots, homeAgenda(rows, actions, now).today)
+        val newRows = rows.map { it.copy(favorite = !it.favorite) }
+        val toggled = weekAgenda(newRows, actions, now, monday)
+        assertEquals(all.map { it.item.id to it.slot }, (toggled.overdue + toggled.days.flatMap { it.slots }).map { it.item.id to it.slot })
+        assertTrue(book.favorite)
+    }
+
+    @Test fun denseAndFutureWeeksKeepAllIdentitiesAndCarryOnlyOnce() {
+        val dense = (0..11).map { index -> reminder("dense-$index", "Одинаковое название", d(25, 10)) }
+        val plan = weekAgenda(rows + dense, actions, now, monday)
+        assertEquals(2, plan.overdue.size)
+        assertEquals(20, plan.days.sumOf { it.slots.size })
+        assertEquals(15, plan.days[4].slots.size)
+        val futureMonday = monday.plusWeeks(1)
+        val future = weekAgenda(rows + dense, actions, now, futureMonday)
+        assertTrue(future.overdue.isEmpty())
+        assertEquals(futureMonday, future.days.first().date)
+        assertTrue(future.days.flatMap { it.slots }.none { it.item.id == service.id })
+        val huge = (0..999).map { index -> reminder("huge-$index", "Одинаковое название", d(25, 10)) }
+        val many = weekAgenda(huge, emptyList(), now, monday)
+        assertEquals(1000, many.days[4].slots.size)
+        assertEquals(1000, many.days[4].slots.map { it.item.id }.distinct().size)
+    }
+
+    @Test fun manyFutureExceptionsAreNotTruncatedAndClosedOrOrphanRowsStayHidden() {
+        val hourly = reminder("hourly", "Час", d(23, 0), "hourly").copy(hourInterval = 1)
+        val moved = (0..30).map { offset ->
+            exception(hourly, d(23, 0).plusHours(offset.toLong()), d(26, 10))
+        }
+        val closed = exception(hourly, d(26, 11), d(26, 11), "completed")
+        val orphan = exception(hourly.copy(id = "removed"), d(23, 0), d(26, 10))
+        val plan = weekAgenda(listOf(hourly, service.copy(explicitlyActive = false)), moved + closed + orphan, now, monday)
+        val saturday = plan.days[5].slots
+        assertEquals(31, saturday.count { it.time == d(26, 10) && it.slot != it.time })
+        assertEquals(32, saturday.count { it.time == d(26, 10) })
+        assertEquals(54, saturday.size)
+        assertFalse(saturday.any { it.slot == d(26, 11) })
+        assertFalse(plan.overdue.any { it.item.id == service.id })
+    }
+
+    @Test fun boundariesAreLocalAndPastNavigationClamps() {
+        val berlin = ZonedDateTime.parse("2026-03-28T23:55:00+01:00[Europe/Berlin]")
+        val week = weekAgenda(emptyList(), emptyList(), berlin, LocalDate.parse("2020-01-01"))
+        assertEquals(LocalDate.parse("2026-03-23"), week.monday)
+        assertEquals(LocalDate.parse("2026-03-29"), week.days.last().date)
+        assertEquals(LocalDate.parse("2026-03-30"), weekMonday(berlin.toLocalDate().plusDays(2)))
+        assertEquals("28.12.26–03.01.27", weekRange(LocalDate.parse("2026-12-28"), compact = true))
+        assertEquals("21–27 декабря 2026", weekRange(monday))
+    }
+
+    @Test fun futureMoveUsesActualDateAndTimeAndOverdueStaysToday() {
+        assertEquals(d(25, 14), moveInitialTime(d(25, 14), now))
+        assertEquals(d(23, 13, 47), moveInitialTime(d(22, 17), now))
+        val late = now.withHour(23).withMinute(45)
+        assertEquals(d(23, 23, 59), moveInitialTime(d(22, 17), late))
+        val end = now.withHour(23).withMinute(59).withSecond(30)
+        assertEquals(d(23, 23, 59), moveInitialTime(d(22, 17), end))
+    }
+}

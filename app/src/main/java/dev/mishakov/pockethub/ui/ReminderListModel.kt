@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal enum class ReminderTab(val label: String) {
-    ALL("Все"), FAVORITES("Избранные"), DISABLED("Выключенные")
+    ALL("Все"), DISABLED("Выключенные")
 }
 
 internal data class ReminderLine(
@@ -30,7 +30,6 @@ internal data class ReminderLine(
     fun matches(tab: ReminderTab, term: String = ""): Boolean =
         item.title.contains(term, ignoreCase = true) && when (tab) {
             ReminderTab.ALL -> true
-            ReminderTab.FAVORITES -> item.favorite
             ReminderTab.DISABLED -> disabled
         }
 }

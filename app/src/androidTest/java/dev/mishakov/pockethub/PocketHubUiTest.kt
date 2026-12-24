@@ -209,45 +209,31 @@ class PocketHubUiTest {
     }
 
     @Test
-    fun favoriteAppearsOnHomeAndCanBeRemovedFromList() {
+    fun legacyReminderFavoriteIsRetainedButNoLongerHasAUserFacingControl() {
         val id = "ui-fixture-0"
-        val title = "Избранное на главной"
+        val title = "Напоминание без избранного"
         val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
-        val original = preferences.getBoolean("stars", false)
+        val original = preferences.getString("agenda_view", null)
+        val oldStars = preferences.getBoolean("stars", false)
         try {
-            runBlocking { reminders.save(ReminderEntity(id, title, "2099-12-01T12:00:00", "once", true, null, null)) }
+            val due = LocalDate.now().plusDays(1).atTime(12, 0)
+            runBlocking { reminders.save(ReminderEntity(id, title, ReminderDates.formatStorage(due), "once", true, null, null, favorite = true)) }
+            preferences.edit().remove("agenda_view").putBoolean("stars", true).commit()
             activity = ActivityScenario.launch(MainActivity::class.java)
-            compose.onNodeWithText("Напоминания").performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("favorite-$id").performClick()
-            // The Room invalidation can precede the end of the Compose mutation.
-            // Keep the activity alive until the new action is rendered and the
-            // writer has released its lock; teardown must not race the click.
-            compose.waitUntil(5_000) {
-                !ReminderRepository.mutationLock.isLocked &&
-                    compose.onAllNodesWithContentDescription("Убрать из избранного: $title", useUnmergedTree = true)
-                        .fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.waitForIdle()
-            assertEquals(true, runBlocking { database.reminderDao().getById(id)?.favorite })
-            compose.onNodeWithContentDescription("Назад").performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-0")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-tab-0").assertIsSelected()
             compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            if (dev.mishakov.pockethub.ui.home.weekMonday(due.toLocalDate()) >
+                dev.mishakov.pockethub.ui.home.weekMonday(LocalDate.now())) {
+                compose.onNodeWithTag("week-next").performScrollTo().performClick()
+            }
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Напоминания").performScrollTo().performClick()
-            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("favorite-$id")).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("favorite-$id").performClick()
-            // The Room invalidation can precede the end of the Compose mutation.
-            // Keep the activity alive until the new action is rendered and the
-            // writer has released its lock; teardown must not race the click.
-            compose.waitUntil(5_000) {
-                !ReminderRepository.mutationLock.isLocked &&
-                    compose.onAllNodesWithContentDescription("В избранное: $title", useUnmergedTree = true)
-                        .fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.waitForIdle()
-            assertEquals(false, runBlocking { database.reminderDao().getById(id)?.favorite })
-        } finally { preferences.edit().putBoolean("stars", original).commit() }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("reminder-card-$id")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("favorite-$id").assertDoesNotExist()
+            compose.onNodeWithTag("reminder-tab-FAVORITES").assertDoesNotExist()
+            assertEquals(true, runBlocking { database.reminderDao().getById(id)?.favorite })
+        } finally { preferences.edit().putString("agenda_view", original).putBoolean("stars", oldStars).commit() }
     }
 
     @Test
@@ -260,7 +246,7 @@ class PocketHubUiTest {
         val disabled = daily.copy(id = "ui-fixture-2", title = "Длинное название для проверки переноса",
             active = false, explicitlyActive = false, repeat = "custom_weekdays", repeatWeekdays = 21)
         val preferences = context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE)
-        val original = preferences.getBoolean("stars", false)
+        val original = preferences.getString("agenda_view", null)
         val density = context.resources.displayMetrics.density
         val compactWidth = (320 * density).toInt()
         fun marker(parent: String) = compose.onNode(
@@ -290,13 +276,17 @@ class PocketHubUiTest {
             }
             compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("home-tab-1")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("home-tab-1").performScrollTo().performClick()
+            if (dev.mishakov.pockethub.ui.home.weekMonday(due.toLocalDate()) >
+                dev.mishakov.pockethub.ui.home.weekMonday(LocalDate.now())) {
+                compose.onNodeWithTag("week-next").performScrollTo().performClick()
+            }
             val homeDaily = "home-actions-${daily.id}-$due"
             val homeOnce = "home-actions-${once.id}-${due.plusHours(1)}"
             compose.onNodeWithTag(homeOnce).performScrollTo().assertIsDisplayed()
             marker(homeOnce).assertDoesNotExist()
-            checkMarker("home-actions-${disabled.id}-series", "Повтор: Пн, Ср, Пт")
+            compose.onNodeWithTag("home-actions-${disabled.id}-series").assertDoesNotExist()
             checkMarker(homeDaily, "Повтор: Ежедневно")
-            compose.onNodeWithText("10:30 · Ежедневно", substring = true).assertIsDisplayed()
+            compose.onNode(hasText("10:30 · Ежедневно", substring = true) and hasAnyAncestor(hasTestTag(homeDaily)), useUnmergedTree = true).assertIsDisplayed()
             val row = compose.onNodeWithTag(homeDaily).fetchSemanticsNode()
             assertEquals("Повтор: Ежедневно", row.config[SemanticsProperties.StateDescription])
             assertTrue(compose.onNodeWithTag("home-reminders").fetchSemanticsNode().size.width <= compactWidth)
@@ -332,7 +322,7 @@ class PocketHubUiTest {
             compose.onNodeWithText(disabled.title).performClick()
             compose.onNodeWithTag("reminder-title").assertIsDisplayed()
         } finally {
-            preferences.edit().putBoolean("stars", original).commit()
+            preferences.edit().putString("agenda_view", original).commit()
         }
     }
 
