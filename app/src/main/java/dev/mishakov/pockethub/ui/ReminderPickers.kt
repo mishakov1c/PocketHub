@@ -294,7 +294,7 @@ private fun WheelColumn(
     // allowing every individual item to take that focus can scroll the
     // wheel to a different value before the user has chosen anything.
     var selected by remember { mutableIntStateOf(initial.coerceIn(0, count - 1)) }
-    val list = rememberLazyListState(firstVisibleItemIndex = selected)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = selected)
     val latestSelect by rememberUpdatedState(onSelect)
     BoxWithConstraints(
         modifier.height(176.dp)
