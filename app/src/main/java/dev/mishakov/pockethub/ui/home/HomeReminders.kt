@@ -16,6 +16,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -191,6 +193,11 @@ internal fun ReminderAgenda(
 ) {
     val current = weekMonday(now.toLocalDate())
     var future by rememberSaveable { mutableStateOf<String?>(null) }
+    // A day is expanded by default. Store only local user choices by calendar
+    // identity, never by occurrence count or transient position in the list.
+    // The existing saveable state holder preserves them across navigation and
+    // new Room/sync rows without touching the underlying reminders.
+    var collapsedDays by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val requested = future?.let(LocalDate::parse)?.takeIf { it > current } ?: current
     fun select(date: LocalDate) { future = date.takeIf { it > current }?.toString() }
     LaunchedEffect(current) { if (requested == current) future = null }
@@ -232,7 +239,8 @@ internal fun ReminderAgenda(
             finally { busy = false }
         }
     }
-    val visible = if (plan != null) plan.overdue + plan.days.flatMap { it.slots } else today
+    val visible = if (plan != null) plan.overdue + plan.days
+        .filterNot { it.date.toString() in collapsedDays }.flatMap { it.slots } else today
     val keys = visible.map { it.item.id to it.slot }
     val enabled = !busy && menu == null
     var keyboardTarget by remember { mutableStateOf<Pair<String, LocalDateTime>?>(null) }
@@ -306,31 +314,72 @@ internal fun ReminderAgenda(
             renderSlots(plan.overdue, true)
         }
         for (group in plan.days) key(group.date) {
-            val isToday = group.date == now.toLocalDate()
-            val colors = MaterialTheme.colorScheme
-            Row(Modifier.fillMaxWidth().testTag("week-day-${group.date}").heightIn(min = 48.dp)
-                .then(if (isToday) Modifier.background(colors.primaryContainer, RoundedCornerShape(8.dp)) else Modifier)
-                .padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(group.date.format(DateTimeFormatter.ofPattern("EEEE, d MMM", russian))
-                    .replaceFirstChar { it.uppercase(russian) }, Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (isToday) colors.primary else colors.onSurface)
-                Text(if (group.slots.isEmpty()) "Нет дел" else group.slots.size.toString(),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                if (group.date >= now.toLocalDate()) IconButton(
-                    enabled = enabled, onClick = { series.edit(creationDay = group.date) },
-                    modifier = Modifier.testTag("week-add-${group.date}")) {
-                    OutlineIcon(HubIcon.ADD, "Добавить на ${group.date}", color = colors.primary)
-                } else Spacer(Modifier.width(8.dp))
-            }
-            renderSlots(group.slots, false)
-            if (group.slots.isEmpty()) HorizontalDivider(color = colors.outlineVariant)
+            val dayKey = group.date.toString()
+            val expanded = dayKey !in collapsedDays
+            Spacer(Modifier.height(4.dp))
+            WeekDayHeader(group, isToday = group.date == now.toLocalDate(),
+                canAdd = group.date >= now.toLocalDate(), expanded = expanded, enabled = enabled,
+                onToggle = {
+                    // Do not send focus to another occurrence when a user has
+                    // intentionally hidden the rows they previously focused.
+                    keyboardTarget = null
+                    collapsedDays = ArrayList(if (expanded) collapsedDays + dayKey else collapsedDays - dayKey)
+                }, onAdd = { series.edit(creationDay = group.date) })
+            if (expanded) renderSlots(group.slots, false)
         }
     }
     message?.let { error ->
         LaunchedEffect(error) {
             series.snackbar.showSnackbar(error)
             if (message == error) message = null
+        }
+    }
+}
+
+/** Shared, compact day affordance. The add action is a sibling, not part of the toggle target. */
+@Composable
+private fun WeekDayHeader(
+    group: WeekDay, isToday: Boolean, canAdd: Boolean, expanded: Boolean, enabled: Boolean,
+    onToggle: () -> Unit, onAdd: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val hasRows = group.slots.isNotEmpty()
+    val shape = RoundedCornerShape(8.dp)
+    val minHeight = if (!hasRows && !canAdd) 40.dp else 48.dp
+    val title = group.date.format(DateTimeFormatter.ofPattern("EEEE, d MMM", russian))
+        .replaceFirstChar { it.uppercase(russian) }
+    val background = if (isToday) {
+        if (LocalHubDark.current) lerp(colors.primaryContainer, colors.primary, .12f) else colors.primaryContainer
+    } else colors.surfaceContainerHigh
+    val titleColor = if (isToday) colors.onPrimaryContainer else colors.onSurface
+    Row(Modifier.fillMaxWidth().testTag("week-day-${group.date}").heightIn(min = minHeight)
+        .clip(shape).background(background), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = minHeight)
+            .then(if (hasRows) Modifier.testTag("week-toggle-${group.date}")
+                .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
+                .clickable(enabled = enabled, role = Role.Button,
+                    onClickLabel = if (expanded) "Свернуть день" else "Развернуть день", onClick = onToggle)
+            else Modifier)
+            .padding(start = 8.dp, end = if (canAdd) 0.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (hasRows) {
+                Box(Modifier.testTag("week-arrow-${group.date}")) {
+                    OutlineIcon(if (expanded) HubIcon.DOWN else HubIcon.CHEVRON,
+                        color = if (isToday) titleColor else colors.onSurfaceVariant, size = 20.dp)
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                color = titleColor)
+            Spacer(Modifier.width(4.dp))
+            Text(if (hasRows) group.slots.size.toString() else "Нет дел",
+                color = if (isToday) titleColor else colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("week-count-${group.date}"))
+        }
+        if (canAdd) IconButton(enabled = enabled, onClick = onAdd,
+            modifier = Modifier.testTag("week-add-${group.date}")) {
+            OutlineIcon(HubIcon.ADD, "Добавить на ${group.date}", color = colors.primary)
         }
     }
 }

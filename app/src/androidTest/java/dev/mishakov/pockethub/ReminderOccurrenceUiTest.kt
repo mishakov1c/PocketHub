@@ -912,6 +912,127 @@ class ReminderOccurrenceUiTest {
     }
 
     @Test
+    fun weekDayGroupsRetainExpansionThroughAddMoveRefreshAndBothSurfaces() {
+        val suffix = if (InstrumentationRegistry.getArguments().getString("groupCompact") == "true") "-320" else ""
+        val day = dev.mishakov.pockethub.ui.home.weekMonday(LocalDate.now()).plusWeeks(1).plusDays(1)
+        val other = day.plusDays(1)
+        val empty = other.plusDays(2)
+        val first = day.atTime(10, 0)
+        val movedSlot = other.atTime(12, 0)
+        val fixture = listOf(ReminderEntity("ui-week-group-first", "Первое дело", ReminderDates.formatStorage(first), "once", true, null, null),
+            ReminderEntity("ui-week-group-move", "Перенести дело", ReminderDates.formatStorage(movedSlot), "once", true, null, null)) +
+            (0..11).map { i -> ReminderEntity("ui-week-group-heavy-$i", "Дело ${i + 1}",
+                ReminderDates.formatStorage(other.atTime(13, i)), "once", true, null, null) }
+        val addedTitle = "Добавлено в свёрнутый день · UI"
+        fun count(date: LocalDate, n: Int) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("week-count-$date") and hasText(if (n == 0) "Нет дел" else n.toString()),
+                    useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        fun state(date: LocalDate, expanded: Boolean) {
+            awaitTag("week-toggle-$date")
+            val node = compose.onNodeWithTag("week-toggle-$date").fetchSemanticsNode()
+            assertEquals(if (expanded) "Развёрнуто" else "Свёрнуто",
+                node.config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription])
+            compose.onNodeWithTag("week-arrow-$date", useUnmergedTree = true).assertExists()
+        }
+        fun noArrow(date: LocalDate) {
+            count(date, 0)
+            compose.onNodeWithTag("week-toggle-$date").assertDoesNotExist()
+            compose.onNodeWithTag("week-arrow-$date", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("week-add-$date").assertExists()
+        }
+        val firstTag = "home-actions-${fixture.first().id}-$first"
+        val moveTag = "home-actions-${fixture[1].id}-$movedSlot"
+        try {
+            runBlocking { fixture.forEach { reminders.save(it) } }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            showWeekDay(day)
+            state(day, true); state(other, true); count(day, 1); count(other, 13); noArrow(empty)
+            compose.onNodeWithTag(firstTag).assertExists()
+            compose.onNodeWithTag("week-day-$day").performScrollTo().assertIsDisplayed()
+            capture("week-groups-home-expanded$suffix")
+            tap("week-toggle-$day")
+            state(day, false); count(day, 1); state(other, true)
+            compose.onNodeWithTag(firstTag).assertDoesNotExist()
+            compose.onNodeWithTag("week-add-$day").assertExists()
+            capture("week-groups-home-collapsed$suffix")
+            // The sibling plus opens the actual editor and must not toggle.
+            tap("week-add-$day")
+            compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
+            compose.onNodeWithTag("reminder-title").performTextInput(addedTitle)
+            compose.onNodeWithTag("reminder-title").performImeAction()
+            compose.onNodeWithText("Сохранить").assertIsDisplayed().performClick()
+            count(day, 2); state(day, false)
+            val added = runBlocking { database.reminderDao().getAllForBackup().single { it.title == addedTitle } }
+            assertEquals(ReminderDates.formatStorage(day.atTime(9, 0)), added.dueLocal)
+            compose.onNodeWithTag("home-actions-${added.id}-${day.atTime(9, 0)}").assertDoesNotExist()
+            // Transfer an occurrence from expanded day to the collapsed day
+            // through the real shared move dialog, without altering original slot.
+            tap(moveTag); tap("occurrence-move"); tap("date-calendar")
+            compose.waitForIdle()
+            activity.onActivity {
+                fun findPicker(view: android.view.View): android.widget.DatePicker? {
+                    if (view is android.widget.DatePicker) return view
+                    if (view is android.view.ViewGroup) for (index in 0 until view.childCount)
+                        findPicker(view.getChildAt(index))?.let { return it }
+                    return null
+                }
+                val picker = android.view.inspector.WindowInspector.getGlobalWindowViews().mapNotNull { findPicker(it) }.single()
+                picker.updateDate(day.year, day.monthValue - 1, day.dayOfMonth)
+                requireNotNull(picker.rootView.findViewById<android.view.View>(android.R.id.button1)).performClick()
+            }
+            compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
+            count(day, 3); count(other, 12); state(day, false); state(other, true)
+            compose.onNodeWithTag(moveTag).assertDoesNotExist()
+            val moved = runBlocking { database.occurrenceDao().getForSeries(fixture[1].id).single() }
+            assertEquals(day.atTime(12, 0), moved.effectiveDateTime())
+            assertEquals(movedSlot, moved.originalDateTime())
+            assertEquals(ReminderDates.formatStorage(movedSlot), runBlocking { database.reminderDao().getById(fixture[1].id)!!.dueLocal })
+            tap("week-toggle-$day"); state(day, true); compose.onNodeWithTag(moveTag).assertExists()
+            tap("week-toggle-$day"); state(day, false)
+            // External Room emission is the same observed refresh used after
+            // a sync apply. No real cloud account is touched in this test.
+            runBlocking { database.reminderDao().save(fixture.first().copy(title = "Обновлённое дело")) }
+            count(day, 3); state(day, false)
+            tap("home-tab-0"); tap("home-tab-1"); state(day, false)
+            activity.recreate(); state(day, false)
+            // Main reminders uses the same component and local presentation state.
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            awaitTag("reminder-mode-1")
+            compose.onNodeWithTag("reminder-mode-1").assertIsDisplayed().performClick()
+            tap("week-next"); count(day, 3); state(day, true); state(other, true); noArrow(empty)
+            compose.onNodeWithTag("week-day-$day").performScrollTo().assertIsDisplayed()
+            capture("week-groups-list-expanded$suffix")
+            tap("week-toggle-$day"); state(day, false); count(day, 3)
+            compose.onNodeWithTag(moveTag).assertDoesNotExist()
+            capture("week-groups-list-collapsed$suffix")
+            val last = fixture.last()
+            compose.onNodeWithTag("home-actions-${last.id}-${other.atTime(13, 11)}").performScrollTo().assertIsDisplayed()
+            val range = compose.onNodeWithTag("reminder-week").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+            val scroll = compose.runOnIdle { range.value() }
+            assertTrue(scroll > 0f)
+            runBlocking { database.reminderDao().save(fixture.first().copy(title = "Повторная загрузка")) }
+            compose.waitForIdle()
+            state(day, false)
+            val after = compose.runOnIdle { range.value() }
+            assertEquals(scroll, after, 1f)
+            tap("week-toggle-$day"); state(day, true); count(day, 3)
+            compose.onNodeWithTag(firstTag).assertExists()
+            compose.onNodeWithText("Повторная загрузка").assertExists()
+            compose.onNodeWithTag(moveTag).assertExists()
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking {
+                fixture.forEach { reminders.delete(it.id) }
+                database.reminderDao().getAllForBackup().filter { it.title == addedTitle }.forEach { reminders.delete(it.id) }
+            }
+        }
+    }
+
+    @Test
     fun realWeekDisplaysAndScrollsOneHundredDistinctRowsWithoutMutation() {
         val due = LocalDate.now().plusDays(2).atTime(11, 0)
         val stamp = ReminderDates.formatStorage(due)
