@@ -54,7 +54,7 @@ internal class ReminderCloudSync(
             withContext(NonCancellable) {
                 val cleared = database.withTransaction {
                     val dao = database.syncDao()
-                    if (dao.pending(1).isNotEmpty() || SnapshotSession.unfinished(dao,expected) || dao.record(SnapshotSession.LOCAL, gatePlanKey(expected)) != null) return@withTransaction false
+                    if (dao.pending(1).isNotEmpty() || SnapshotSession.unfinished(dao,expected) || dao.record(SnapshotSession.LOCAL, gatePlanKey(expected)) != null || dao.inboxLocalState(expected).stale.isNotEmpty()) return@withTransaction false
                     check(dao.unbind(expected) == 1)
                     dao.forgetRecords()
                     dao.forgetClock()

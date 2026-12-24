@@ -268,16 +268,49 @@ class ReminderSnapshotSessionTest {
             // The exact new receipt may exist but cannot be acknowledged or
             // permitted to retire the predecessor in a compromised inventory.
             cloud.files.remove(old.key(raw).name)
+            assertTrue(runCatching { cloud.session(b).synchronize() }.exceptionOrNull() is InboxOldClient)
+            cloud.session(b).inboxCommand(InboxCommand.RECOVER)
+            assertTrue(inboxMutationAllowed(b))
+            ReminderRepository(b).renameInbox(requireNotNull(b.reminderDao().getById("inbox-a")), "Ещё одна правка")
+            val pendingRace = b.syncDao().pending(Int.MAX_VALUE)
+            val localRace = b.reminderDao().getAllForBackup()
             val beforeRace = cloud.files.toMap()
             cloud.calls.clear()
             cloud.afterPut = { cloud.files[old.key(raw).name] = raw }
             assertTrue(runCatching { cloud.session(b).synchronize() }.exceptionOrNull() is InboxOldClient)
-            assertEquals(pending, b.syncDao().pending(Int.MAX_VALUE))
-            assertEquals(before, b.reminderDao().getAllForBackup())
+            assertEquals(pendingRace, b.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(localRace, b.reminderDao().getAllForBackup())
             assertFalse(cloud.calls.any { it.startsWith("DELETE ") })
             assertTrue(beforeRace.all { (name, bytes) -> cloud.files[name] == bytes })
             assertFalse(inboxMutationAllowed(b))
         }
+    }
+
+    @Test fun disappearingLateV2WithUnrepresentedRevisionCannotClearStickyBlocker() = runBlocking<Unit> {
+        val cloud = Cloud()
+        val db = database()
+        cloud.connect(db)
+        cloud.session(db).inboxCommand(InboxCommand.PREPARE)
+        cloud.session(db).inboxCommand(InboxCommand.READY)
+        cloud.session(db).inboxCommand(InboxCommand.ACTIVATE)
+        val space = requireNotNull(db.syncDao().connection()).spaceId
+        val writer = "old-disconnected-device"
+        val legacy = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+            SyncChange(item.id, SyncRevision(1, writer), ReminderSyncCodec.encode(item)))
+        val old = ReminderSnapshot(space, writer, 1, listOf(legacy), mapOf(writer to 1L))
+        val raw = old.encode()
+        val key = old.key(raw)
+        cloud.files[key.name] = raw
+        assertTrue(runCatching { cloud.session(db).synchronize() }.exceptionOrNull() is InboxOldClient)
+        assertTrue(key.name in db.syncDao().inboxLocalState(space).stale)
+        cloud.files.remove(key.name)
+        val savedCloud = cloud.files.toMap()
+        assertTrue(runCatching { cloud.session(db).synchronize() }.exceptionOrNull() is InboxOldClient)
+        assertTrue(runCatching { cloud.session(db).inboxCommand(InboxCommand.RECOVER) }.exceptionOrNull() is InboxOldClient)
+        assertEquals(savedCloud, cloud.files)
+        assertNull(db.reminderDao().getById(item.id))
+        assertFalse(inboxMutationAllowed(db))
+        assertTrue(key.name in db.syncDao().inboxLocalState(space).stale)
     }
 
     @Test fun timeoutOrLostResponseCannotAcknowledgeOrLosePrevious() = runBlocking<Unit> {
