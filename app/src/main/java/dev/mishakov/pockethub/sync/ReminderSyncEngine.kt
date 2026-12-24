@@ -260,6 +260,7 @@ internal class ReminderSyncEngine(
         val pendingCandidates = if (unfiltered) dao.pending(limit).takeWhile { it.counter <= throughCounter }
             else dao.pending(Int.MAX_VALUE).asSequence().takeWhile { it.counter <= throughCounter }
                 .filter { mayUpload(it) && !blocked(it) }.take(limit).toList()
+        if (snapshots == null && pendingCandidates.any { it.schemaVersion == 2 || dao.inboxHeld(it) }) throw InboxTransitionRequired()
         val pending = if (snapshots == null) pendingCandidates else pendingCandidates.filter { snapshots.mayPublish(it) }
         if (snapshots != null) {
             progress?.stage = DeliveryStage.UPLOAD

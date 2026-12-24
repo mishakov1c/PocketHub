@@ -588,8 +588,17 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
                 local.prepared != null -> "Подготовка устройств. После готовности изменения временно недоступны."
                 else -> "Для облачных напоминаний без срока требуется согласованный переход всех устройств."
             }, style = MaterialTheme.typography.bodySmall)
-            status?.let { Text("Устройств: ${it.devices}; готовы: ${it.readyDevices}; локально ожидают: ${it.held}",
-                style = MaterialTheme.typography.bodySmall) }
+            status?.let {
+                Text("Устройств: ${it.devices}; готовы: ${it.readyDevices}; локально ожидают: ${it.held}",
+                    style = MaterialTheme.typography.bodySmall)
+                for (device in it.known) Text("${device.label}: ${device.state}",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("Очередь: ${it.pending}; конфликты: ${it.conflicts}" +
+                    if (it.unfinished) "; есть незавершённая отправка" else "",
+                    style = MaterialTheme.typography.bodySmall)
+                if (it.backupVerified) Text("Проверенная резервная копия сохранена.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             TextButton(enabled = enabled, onClick = { run(InboxCommand.CHECK) }) { Text("Проверить готовность") }
             if (local.prepared == null && !local.blocked) {
                 TextButton(enabled = enabled, onClick = { confirm = InboxCommand.PREPARE }) { Text("Начать подготовку") }
