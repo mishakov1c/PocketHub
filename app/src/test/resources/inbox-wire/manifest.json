@@ -203,7 +203,7 @@
       "deviceId": "device-B",
       "counter": 12,
       "schemaVersion": 2,
-      "payload": "{\"id\":\"occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865\",\"seriesId\":\"00000000-0000-4000-8000-000000000001\",\"originalSlot\":\"2026-12-25T09:00:00\",\"state\":\"completed\",\"effectiveLocal\":null,\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000012\"}"
+      "payload": "{\"id\":\"occ-4e3cf2348c3553b02375ccb15511585868c919afe6358b64aba24026e3d03865\",\"seriesId\":\"00000000-0000-4000-8000-000000000001\",\"originalSlot\":\"2026-12-25T09:00:00\",\"state\":\"completed\",\"effectiveLocal\":\"2026-12-25T09:00:00\",\"scheduleEpoch\":\"00000000-0000-4000-8000-000000000012\"}"
     },
     "oldOccurrenceTombstone": {
       "collection": "reminder_occurrences",

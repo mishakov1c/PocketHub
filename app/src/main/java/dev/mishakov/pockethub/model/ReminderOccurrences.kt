@@ -28,6 +28,7 @@ enum class OccurrenceState(val key: String) {
 object ReminderOccurrenceIdentity {
     private const val HEX = "0123456789abcdef"
 
+    @JvmOverloads
     fun id(seriesId: String, slot: LocalDateTime, epoch: String? = null): String {
         val source = if (epoch != null) "inbox-occurrence-v1\n$seriesId\n$epoch\n${ReminderDates.formatStorage(slot)}" else seriesId.length.toString() + ":" + seriesId + ":" + ReminderDates.formatStorage(slot)
         val hash = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))

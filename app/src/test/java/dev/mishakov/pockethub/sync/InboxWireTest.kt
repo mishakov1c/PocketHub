@@ -54,6 +54,14 @@ class InboxWireTest {
         for (name in invalid.keys()) assertTrue(name, runCatching {
             envelope(invalid.getJSONObject(name))
         }.isFailure)
+        // A completed action has always required its effective time; only a skipped
+        // action may omit it. Prove that the corrected stale fixture is valid but
+        // a malformed completed action remains rejected.
+        val old = manifest.getJSONObject("records").getJSONObject("oldOccurrence")
+        envelope(old)
+        val invalidCompleted = JSONObject(old.toString())
+        invalidCompleted.put("payload", JSONObject(old.getString("payload")).put("effectiveLocal", JSONObject.NULL).toString())
+        assertTrue(runCatching { envelope(invalidCompleted) }.isFailure)
         val live = manifest.getJSONObject("records").getJSONObject("inbox")
         assertTrue(runCatching { envelope(live, false) }.isFailure)
         assertEquals(1, envelope(manifest.getJSONObject("records").getJSONObject("legacy"), false).change.schemaVersion)
@@ -94,11 +102,16 @@ class InboxWireTest {
             val due = java.time.LocalDateTime.parse(requireNotNull(item.dueLocal))
             val id = dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(item.id, due, item.scheduleEpoch)
             val row = dev.mishakov.pockethub.data.ReminderOccurrenceEntity(id = id, seriesId = item.id,
-                originalSlot = requireNotNull(item.dueLocal), state = "completed", effectiveLocal = null,
+                originalSlot = requireNotNull(item.dueLocal), state = "completed", effectiveLocal = item.dueLocal,
                 scheduleEpoch = item.scheduleEpoch)
             store.applyOccurrenceRemote(SyncChange(id, SyncRevision(20, "device-A"), ReminderOccurrenceCodec.encode(row), 2))
+            val closed = requireNotNull(db.reminderDao().getById(item.id))
+            assertFalse(closed.active)
+            assertEquals(item.dueLocal, closed.lastHandledLocal)
+            assertEquals(id, db.occurrenceDao().getForSeries(item.id).single().id)
             store.applyOccurrenceRemote(change("oldOccurrenceTombstone"), retireInvalidSlot = true)
             assertEquals(id, db.occurrenceDao().getForSeries(item.id).single().id)
+            assertEquals(closed, db.reminderDao().getById(item.id))
         } finally { db.close() }
     }
 

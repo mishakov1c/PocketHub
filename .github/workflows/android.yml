@@ -97,14 +97,14 @@ jobs:
           POCKETHUB_WEEK_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Verify exact REM-001 fixture screenshots
-        if: (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/rem001-week-beta2-ui')
+        if: (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/rem001-week-beta2-ui' || github.ref_name == 'feature/rem002-inbox-ed')
         run: |
           for theme in dark light; do for state in Today-fixture Week-fixture Week-loaded-fixture Week-loaded-tail-fixture Week-empty-fixture Today-no-overdue-fixture Today-empty-fixture Week-no-overdue-fixture; do
             test -s "build/reminder-render-screenshots/PocketHub-$state-$theme.png"
           done; done
 
       - name: Upload native reminder render screenshots
-        if: always() && (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/rem001-week-beta2-ui')
+        if: always() && (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1' || github.ref_name == 'fix/rem001-empty-overdue-ed' || github.ref_name == 'feature/sync-integration' || github.ref_name == 'feature/rem001-week-beta2-ui' || github.ref_name == 'feature/rem002-inbox-ed')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketHub-rem001-week-render-screenshots
@@ -381,13 +381,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build the release candidate
-        if: (github.ref_name == 'feature/rem001-week-beta2-ui' || inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
+        if: (github.ref_name == 'feature/rem001-week-beta2-ui' || github.ref_name == 'feature/rem002-inbox-ed' || inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
         run: |
           gradle :app:assembleRelease --no-daemon
           python3 tools/ci_verify_no_push_runtime.py app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Verify the unpublished release candidate
-        if: github.ref_name == 'feature/rem001-week-beta2-ui' || (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))
+        if: github.ref_name == 'feature/rem001-week-beta2-ui' || github.ref_name == 'feature/rem002-inbox-ed' || (inputs.release_candidate && !inputs.publish_beta) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -399,7 +399,7 @@ jobs:
           (cd app/build/outputs/apk/release && sha256sum app-release-unsigned.apk | tee app-release-unsigned.apk.sha256)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: (github.ref_name == 'feature/rem001-week-beta2-ui' || inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
+        if: (github.ref_name == 'feature/rem001-week-beta2-ui' || github.ref_name == 'feature/rem002-inbox-ed' || inputs.publish_stable || inputs.publish_beta || inputs.release_candidate || ((github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-beta] ')) || (github.event_name == 'push' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem001-week-beta1] '))))
         with:
           name: PocketHub-beta-unsigned
           path: |
