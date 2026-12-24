@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.3.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "## PocketHub 1.3.0-beta.2\n\nСовместимая бета AppShelf: 2.41.0-beta.2.\n\n- Улучшено визуальное разделение дней в недельном списке, текущий день выделен акцентом.\n- Непустые дни сворачиваются и раскрываются по заголовку; дата, количество дел и кнопка добавления сохраняются. Пустые дни без стрелки.\n- Раскрытие локально сохраняется при обновлении и действиях, на главном экране и в разделе напоминаний. Формат данных и правила синхронизации не изменены.\n\nПеред обновлением сделайте резервные копии обоих устройств.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.3.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.3.0-beta.2/PocketHub-1.3.0-beta.2.apk",
+          "size": 15558811,
+          "digest": "sha256:f36933420fc5659b01774370cf83adb9bb9da60a0e52f9566354e34a6c207c0f"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.3.0-beta.1",
       "draft": false,
       "prerelease": true,
