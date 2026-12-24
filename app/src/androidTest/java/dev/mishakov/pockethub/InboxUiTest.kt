@@ -7,6 +7,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,20 +48,35 @@ class InboxUiTest {
     private fun awaitTag(tag: String) = compose.waitUntil(15000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     private fun awaitTitle(title: String) = compose.waitUntil(15000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
     private fun row(title: String) = runBlocking { database.reminderDao().getAllForBackup().single { it.title == title } }
-    private fun awaitInboxRow(title: String) {
-        // The draft input itself may contain the same title before commit. Wait
-        // for the real saved row and its exact semantic key, not any matching text.
+    private fun awaitStoredInbox(title: String): dev.mishakov.pockethub.data.ReminderEntity {
+        // A saved deal is distinct from its current visibility in LazyColumn.
+        // On a narrow screen the visible IME may cover the third newly added row.
         compose.waitUntil(15000) {
-            val saved = runBlocking { database.reminderDao().getAllForBackup().singleOrNull { it.title == title && it.kind == "inbox" } }
-            saved != null && compose.onAllNodesWithTag("inbox-row-${saved.id}").fetchSemanticsNodes().isNotEmpty()
+            runBlocking { database.reminderDao().getAllForBackup().count {
+                it.title == title && it.kind == "inbox" && it.dueLocal == null
+            } == 1 }
         }
+        return row(title)
     }
-    private fun awaitClearedInput() {
+    private fun awaitInboxRow(title: String) {
+        val saved = awaitStoredInbox(title)
+        awaitTag("inbox-row-${saved.id}")
+    }
+    private fun imeVisible(): Boolean {
+        var visible = false
+        activity?.onActivity { a ->
+            visible = ViewCompat.getRootWindowInsets(a.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        return visible
+    }
+    private fun awaitClearedInput(keepVisibleIme: Boolean) {
         val clearAndEditable = hasTestTag("inbox-title")
             .and(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
             .and(hasSetTextAction())
         compose.waitUntil(15000) { compose.onAllNodes(clearAndEditable).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(clearAndEditable).assertIsFocused()
+        if (keepVisibleIme) compose.waitUntil(5000) { imeVisible() }
     }
     private fun clean() = runBlocking {
         database.reminderDao().getAllForBackup().filter { it.title in titles || it.title in longTitles }.forEach { repository.delete(it.id) }
@@ -76,15 +93,34 @@ class InboxUiTest {
     @Test fun actualEntryQuickInputConversionAndReturn() {
         theme(true); open()
         val input = compose.onNodeWithTag("inbox-title")
-        input.performClick(); input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
-        awaitInboxRow(titles[0]); awaitClearedInput()
-        input.performTextInput(titles[1]); input.performImeAction(); awaitInboxRow(titles[1]); awaitClearedInput()
-        input.performTextInput(titles[2]); input.performImeAction(); awaitInboxRow(titles[2]); awaitClearedInput()
-        val first = row(titles[0]); assertNull(first.dueLocal); assertEquals("inbox", first.kind)
-        // Hide keyboard for a full native screenshot, not for actual repeated input.
+        input.performClick(); compose.waitForIdle()
+        // Some emulator configurations use a hardware keyboard. When the
+        // software keyboard was actually shown, assert it remains available
+        // after each submission as well as checking focus and editability.
+        val hadVisibleIme = imeVisible()
+        input.performTextInput(titles[0]); compose.onNodeWithTag("inbox-add").performClick()
+        val first = awaitStoredInbox(titles[0]); awaitClearedInput(hadVisibleIme)
+        input.performTextInput(titles[1])
+        input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(titles[1])))
+        input.performImeAction(); val second = awaitStoredInbox(titles[1]); awaitClearedInput(hadVisibleIme)
+        input.performTextInput(titles[2])
+        input.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(titles[2])))
+        input.performImeAction(); val third = awaitStoredInbox(titles[2]); awaitClearedInput(hadVisibleIme)
+        assertNull(first.dueLocal); assertEquals("inbox", first.kind)
+        assertEquals(3, setOf(first.id, second.id, third.id).size)
+        // Hide keyboard only after the three real saves and the three empty,
+        // editable, focused states. Now verify every actual list row by normal
+        // scrolling and restore the top before capturing the native screen.
+        compose.waitForIdle()
         activity?.onActivity { a ->
             val ime = a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             ime.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+        }
+        val inboxList = compose.onNodeWithTag("inbox-list")
+        listOf(third, second, first).forEach {
+            val tag = "inbox-row-${it.id}"
+            inboxList.performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).assertIsDisplayed()
         }
         capture("inbox-dark")
         val firstTag = "inbox-row-${first.id}"
