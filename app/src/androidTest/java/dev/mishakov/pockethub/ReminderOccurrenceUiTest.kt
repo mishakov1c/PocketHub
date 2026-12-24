@@ -802,6 +802,26 @@ class ReminderOccurrenceUiTest {
         assertEquals(before, runBlocking { database.syncDao().pending(1000) })
         assertTrue(runBlocking { database.occurrenceDao().getForSeries(id).isEmpty() })
         assertTrue(runBlocking { database.reminderDao().getById(id)!!.favorite })
+
+        // Now actually move the same future occurrence from the main Week.
+        // A user tap changes the selected wheel item, not the series schedule.
+        tap("home-actions-$id-$due")
+        tap("occurrence-move")
+        compose.onNodeWithTag("hour-wheel").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-12").assertIsSelected().assertIsDisplayed()
+        compose.onNodeWithTag("hour-wheel-item-13").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("hour-wheel-item-13").assertIsSelected()
+        compose.onNodeWithTag("minute-wheel-item-1").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("minute-wheel-item-1").assertIsSelected()
+        compose.onNodeWithTag("move-save").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { runBlocking { database.occurrenceDao().getForSeries(id).isNotEmpty() } }
+        val moved = runBlocking { database.occurrenceDao().getForSeries(id).single() }
+        assertEquals(OccurrenceState.MOVED.key, moved.state)
+        assertEquals(due, moved.originalDateTime())
+        assertEquals(due.withHour(13).withMinute(1), moved.effectiveDateTime())
+        assertEquals(ReminderOccurrenceIdentity.id(id, due), moved.id)
+        assertEquals(stamp, runBlocking { database.reminderDao().getById(id)!!.dueLocal })
+        assertTrue(runBlocking { database.reminderDao().getById(id)!!.favorite })
     }
 
     @Test
