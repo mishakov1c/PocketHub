@@ -57,7 +57,7 @@ class ReminderOccurrenceSyncTest {
     }
 
     private fun occurrence(
-        slot: String = item.dueLocal,
+        slot: String = requireNotNull(item.dueLocal),
         state: OccurrenceState = OccurrenceState.SNOOZED,
         effective: String? = "2026-12-11T10:10:00"
     ): ReminderOccurrenceEntity {
@@ -80,7 +80,7 @@ class ReminderOccurrenceSyncTest {
     @Test fun localActionsAreJournaledAsOccurrenceChanges() = runBlocking {
         ReminderRepository(database).save(item)
         val repository = ReminderOccurrenceRepository(database, clock)
-        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 10).applied)
+        assertTrue(repository.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 10).applied)
         val pending = database.syncDao().pending(10)
         assertEquals(2, pending.size)
         assertEquals(ReminderSyncCollections.REMINDERS, pending[0].collection)
@@ -92,14 +92,14 @@ class ReminderOccurrenceSyncTest {
     @Test fun completionKeepsOriginalSlotClosedAndRejectsStaleMove() = runBlocking {
         ReminderRepository(database).save(item)
         val repository = ReminderOccurrenceRepository(database, clock)
-        assertTrue(repository.complete(item.id, listOf(item.dueLocal), item.dueLocal).applied)
+        assertTrue(repository.complete(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal)).applied)
         val closed = database.occurrenceDao().getAll().single()
-        assertTrue(repository.move(item.id, listOf(item.dueLocal), item.dueLocal,
-            java.time.LocalDateTime.parse(item.dueLocal).plusHours(2)).stale)
-        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 5).stale)
+        assertTrue(repository.move(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal),
+            java.time.LocalDateTime.parse(requireNotNull(item.dueLocal)).plusHours(2)).stale)
+        assertTrue(repository.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 5).stale)
         assertEquals(closed, database.occurrenceDao().getAll().single())
         assertEquals(OccurrenceState.COMPLETED, closed.stateValue())
-        assertEquals(item.dueLocal, closed.originalSlot)
+        assertEquals(requireNotNull(item.dueLocal), closed.originalSlot)
         val pending = database.syncDao().pending(10).last()
         assertEquals(closed, ReminderOccurrenceCodec.decode(closed.id, pending.payload!!))
     }
@@ -137,11 +137,11 @@ class ReminderOccurrenceSyncTest {
         ReminderRepository(database).save(item)
         val clockBefore = database.syncDao().clock()
         val pendingBefore = database.syncDao().pending(10)
-        val missingOriginal = requireNotNull(ReminderDates.parseStorage(item.dueLocal))
+        val missingOriginal = requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal)))
         val missing = ReminderOccurrenceEntity(
             id = ReminderOccurrenceIdentity.id("missing", missingOriginal),
             seriesId = "missing",
-            originalSlot = item.dueLocal,
+            originalSlot = requireNotNull(item.dueLocal),
             state = OccurrenceState.SNOOZED.key,
             effectiveLocal = "2026-12-11T10:10:00"
         )
@@ -171,7 +171,7 @@ class ReminderOccurrenceSyncTest {
     @Test fun scheduleChangePrunesExceptionsAndTombstoneDeletesThem() = runBlocking {
         ReminderRepository(database).save(item)
         val repository = ReminderOccurrenceRepository(database, clock)
-        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 10).applied)
+        assertTrue(repository.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 10).applied)
         assertEquals(1, database.occurrenceDao().getForSeries(item.id).size)
 
         val shifted = item.copy(dueLocal = "2026-12-11T11:00:00", lastHandledLocal = null)
@@ -193,7 +193,7 @@ class ReminderOccurrenceSyncTest {
     @Test fun staleOccurrenceChangeCannotResurrectAnExceptionAfterScheduleEdit() = runBlocking {
         ReminderRepository(database).save(item)
         val repository = ReminderOccurrenceRepository(database, clock)
-        assertTrue(repository.snooze(item.id, listOf(item.dueLocal), item.dueLocal, 10).applied)
+        assertTrue(repository.snooze(item.id, listOf(requireNotNull(item.dueLocal)), requireNotNull(item.dueLocal), 10).applied)
         val occurrenceChange = database.syncDao().pending(20).single {
             it.collection == ReminderSyncCollections.OCCURRENCES
         }
@@ -214,12 +214,12 @@ class ReminderOccurrenceSyncTest {
         val once = item.copy(repeat = "once", dueLocal = "2026-12-11T20:00:00", lastHandledLocal = null)
         ReminderRepository(database).save(once)
         val row = occurrence(
-            slot = once.dueLocal, state = OccurrenceState.SKIPPED, effective = null
+            slot = requireNotNull(once.dueLocal), state = OccurrenceState.SKIPPED, effective = null
         )
         assertEquals(ChangeRelation.NEWER, store.applyOccurrenceRemote(change(row)))
         val stored = requireNotNull(database.reminderDao().getById(once.id))
         assertFalse(stored.active)
-        assertEquals(once.dueLocal, stored.lastHandledLocal)
+        assertEquals(requireNotNull(once.dueLocal), stored.lastHandledLocal)
         assertTrue(database.syncDao().pending(10).none { it.collection == ReminderSyncCollections.OCCURRENCES })
     }
 

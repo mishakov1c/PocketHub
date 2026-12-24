@@ -34,23 +34,32 @@ internal data class ReminderSnapshot(
     val writer: String,
     val seq: Long,
     val records: List<SyncEnvelope>,
-    val seen: Map<String, Long>
+    val seen: Map<String, Long>,
+    val gate: InboxGate? = null
 ) {
     init {
         SyncSpaceIdentity(space)
         require(writer.isNotBlank() && writer.length <= 256 && seq > 0)
         require(seen.size <= 256 && seen.all { it.key.isNotBlank() && it.value > 0L })
+        val reserved = writer.startsWith(InboxGate.CONTROL_PREFIX)
+        if (reserved) {
+            require(writer == InboxGate.controlWriter(space) && gate != null && records.isEmpty() && seen.isEmpty() &&
+                !gate.ready && ((seq == 1L && gate.phase == "prepared") || (seq == 2L && gate.phase == "active")))
+        } else if (gate != null) {
+            require(gate.proof.isEmpty() && (gate.phase != "active" || !gate.ready))
+        }
         val keys = hashSetOf<SyncRevision>()
         records.forEach {
             require(keys.add(it.revision))
             val change = it.change
+            require(change.schemaVersion == 1 || gate?.phase == "active")
             when (it.collection) {
                 ReminderSyncCollections.REMINDERS -> change.payload?.let { payload ->
-                    ReminderSyncCodec.decode(change.recordId, payload)
+                    ReminderSyncCodec.decode(change.recordId, payload, change.schemaVersion)
                     SeriesFieldMerge.revisions(change)
                 }
                 ReminderSyncCollections.OCCURRENCES -> change.payload?.let { payload ->
-                    ReminderOccurrenceCodec.decode(change.recordId, payload)
+                    ReminderOccurrenceCodec.decode(change.recordId, payload, change.schemaVersion)
                 }
                 else -> throw IllegalArgumentException("Unsupported reminder collection")
             }
@@ -64,8 +73,9 @@ internal data class ReminderSnapshot(
         seen.toSortedMap().forEach { (device, counter) ->
             clocks.put(JSONObject().put("device", device).put("counter", counter))
         }
-        return JSONObject().put("v", 2).put("space", space).put("writer", writer)
-            .put("seq", seq).put("records", values).put("seen", clocks).toString().also {
+        return JSONObject().put("v", if (gate == null) 2 else 3).put("space", space).put("writer", writer)
+            .put("seq", seq).put("records", values).put("seen", clocks)
+            .apply { gate?.let { put("gate", it.json()) } }.toString().also {
                 require(it.toByteArray().size <= MAX_BYTES) { "Snapshot too large" }
             }
     }
@@ -107,7 +117,8 @@ internal data class ReminderSnapshot(
                         reader.beginArray()
                         while (reader.hasNext()) checkFields(if (key == "records") record else clock)
                         reader.endArray()
-                    } else reader.skipValue()
+                    } else if (key == "gate") checkFields(setOf("id", "phase", "leader", "ready", "proof"))
+                    else reader.skipValue()
                 }
                 reader.endObject()
                 require(reader.peek() == JsonToken.END_DOCUMENT)
@@ -122,7 +133,12 @@ internal data class ReminderSnapshot(
             verifyStructure(body)
             val json = JSONObject(body)
             val writer = json.get("writer") as String
-            require(json.length() == 6 && json.get("v") == 2 && json.get("space") == space &&
+            val version = json.get("v") as Int
+            require(version == 2 || version == 3)
+            require(json.keys().asSequence().toSet() == setOf("v", "space", "writer", "seq", "records", "seen") +
+                if (version == 3) setOf("gate") else emptySet())
+            val gate = if (version == 3) InboxGate.decode(json.getJSONObject("gate")) else null
+            require(json.get("space") == space &&
                 key.owner == historyDigest(writer) && json.integer("seq") == key.seq) {
                 "Snapshot identity mismatch"
             }
@@ -136,9 +152,9 @@ internal data class ReminderSnapshot(
             val records = List(values.length()) { i ->
                 val item = values.getJSONObject(i)
                 val revision = SyncRevision(item.integer("counter"), item.get("deviceId") as String)
-                SyncWire.decode(SyncWire.name(revision), item.toString())
+                SyncWire.decode(SyncWire.name(revision), item.toString(), allowSchema2 = gate?.phase == "active")
             }
-            return ReminderSnapshot(space, writer, key.seq, records, seen)
+            return ReminderSnapshot(space, writer, key.seq, records, seen, gate)
         }
     }
 }
@@ -182,7 +198,7 @@ internal fun compactReminderRecords(
             continue
         }
         if (slot != null && slot.seriesId in repeats && !latest.change.isDeletion &&
-            slot.seriesId !in held && id !in held && slot.stateValue()?.isDeliverable == false &&
+            slot.scheduleEpoch == null && slot.seriesId !in held && id !in held && slot.stateValue()?.isDeliverable == false &&
             slot.originalDateTime()!!.toLocalDate() < today &&
             (slot.effectiveDateTime()?.toLocalDate() ?: LocalDate.MIN) < today &&
             rows.none { row -> row.change.payload?.let { ReminderOccurrenceCodec.decode(id, it).stateValue()?.isDeliverable } == true }

@@ -72,15 +72,15 @@ class ReminderSyncEngineTest {
             db.reminderDao().save(cats)
             engine.synchronize()
             fun pc(series: ReminderEntity, state: String, time: String, counter: Long): String {
-                val slot = requireNotNull(ReminderDates.parseStorage(series.dueLocal))
+                val slot = requireNotNull(ReminderDates.parseStorage(requireNotNull(series.dueLocal)))
                 val id = ReminderOccurrenceIdentity.id(series.id, slot)
-                val json = """{"id":"$id","seriesId":"${series.id}","originalSlot":"${series.dueLocal}","state":"$state","effectiveLocal":"$time"}"""
+                val json = """{"id":"$id","seriesId":"${series.id}","originalSlot":"${requireNotNull(series.dueLocal)}","state":"$state","effectiveLocal":"$time"}"""
                 val revision = SyncRevision(counter, "pc")
                 cloud.objects[revision] = SyncEnvelope(ReminderSyncCollections.OCCURRENCES, SyncChange(id, revision, json))
                 return id
             }
             val id = pc(book, "snoozed", "2026-12-13T21:04:00", 20)
-            pc(cats, "completed", cats.dueLocal, 21)
+            pc(cats, "completed", requireNotNull(cats.dueLocal), 21)
             assertEquals(SyncPassResult(2, 0, false), engine.synchronize())
             val actionsForAgenda = db.occurrenceDao().getAll()
             fun agenda(day: Int) = dev.mishakov.pockethub.ui.home.homeAgenda(
@@ -382,10 +382,10 @@ class ReminderSyncEngineTest {
 
     @Test fun skippedOccurrenceFromAnOlderScheduleIsHistoryAndNeverTombstoned() = runBlocking {
         val cloud = Cloud()
-        val original = requireNotNull(ReminderDates.parseStorage(item.dueLocal))
+        val original = requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal)))
         val skipped = ReminderOccurrenceEntity(
             id = ReminderOccurrenceIdentity.id(item.id, original), seriesId = item.id,
-            originalSlot = item.dueLocal, state = OccurrenceState.SKIPPED.key, effectiveLocal = null
+            originalSlot = requireNotNull(item.dueLocal), state = OccurrenceState.SKIPPED.key, effectiveLocal = null
         )
         fun remote(collection: String, id: String, counter: Long, payload: String) {
             val change = SyncEnvelope(collection, SyncChange(id, SyncRevision(counter, "remote"), payload))
@@ -422,8 +422,8 @@ class ReminderSyncEngineTest {
             val cloud = Cloud()
             val engine = ReminderSyncEngine(db, cloud)
             val row = ReminderOccurrenceEntity(
-                id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal))),
-                seriesId = item.id, originalSlot = item.dueLocal,
+                id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal)))),
+                seriesId = item.id, originalSlot = requireNotNull(item.dueLocal),
                 state = OccurrenceState.MOVED.key, effectiveLocal = "2026-12-10T11:00:00"
             )
             fun remote(collection: String, id: String, counter: Long, payload: String?) {
@@ -493,8 +493,8 @@ class ReminderSyncEngineTest {
             val cloud = Cloud()
             val other = item.copy(id = "r2")
             val orphan = ReminderOccurrenceEntity(
-                id = ReminderOccurrenceIdentity.id("missing", requireNotNull(ReminderDates.parseStorage(item.dueLocal))),
-                seriesId = "missing", originalSlot = item.dueLocal,
+                id = ReminderOccurrenceIdentity.id("missing", requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal)))),
+                seriesId = "missing", originalSlot = requireNotNull(item.dueLocal),
                 state = OccurrenceState.SKIPPED.key, effectiveLocal = null
             )
             cloud.extra = listOf(
@@ -653,7 +653,7 @@ class ReminderSyncEngineTest {
             open().useDatabase { db ->
                 val repo = ReminderRepository(db, clock)
                 val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(db, clock)
-                val slots = listOf(item.dueLocal)
+                val slots = listOf(requireNotNull(item.dueLocal))
                 val temp = item.copy(id = "later", dueLocal = "2099-01-01T10:00:00")
                 repo.save(temp)
                 repo.save(item)
@@ -668,7 +668,7 @@ class ReminderSyncEngineTest {
                     assertTrue(runCatching { engine.synchronize() }.exceptionOrNull() is IOException)
                     assertEquals(queued, db.syncDao().pending(100))
                 }
-                change { assertTrue(actions.snooze(item.id, slots, item.dueLocal, 10).applied) }
+                change { assertTrue(actions.snooze(item.id, slots, requireNotNull(item.dueLocal), 10).applied) }
                 val plan = requireNotNull(actions.plan(dev.mishakov.pockethub.data.OccurrenceTarget(
                     item.id, slots, "2026-12-10T09:25:00", item.title)))
                 val deadline = java.time.LocalDateTime.parse("2026-12-11T10:00")
@@ -677,7 +677,7 @@ class ReminderSyncEngineTest {
                     deadline, plan, confirmed = true).applied) }
                 val another = item.copy(id = "skip")
                 change { repo.save(another) }
-                change { assertTrue(actions.snooze(another.id, slots, another.dueLocal, 10).applied) }
+                change { assertTrue(actions.snooze(another.id, slots, requireNotNull(another.dueLocal), 10).applied) }
                 change { assertTrue(actions.skip(another.id, slots, "2026-12-10T09:25:00").applied) }
                 change { repo.setActive(another.id, false) }
                 change { repo.setActive(another.id, true) }

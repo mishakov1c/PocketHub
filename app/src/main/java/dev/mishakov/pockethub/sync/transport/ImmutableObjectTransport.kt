@@ -50,7 +50,7 @@ internal object SyncWire {
         .put("payload", envelope.change.payload ?: JSONObject.NULL)
         .toString()
 
-    fun decode(name: String, content: String): SyncEnvelope {
+    fun decode(name: String, content: String, allowSchema2: Boolean = false): SyncEnvelope {
         validateWireFields(content, setOf("collection", "recordId", "deviceId", "counter", "schemaVersion", "payload"))
         val json = JSONObject(content)
         val counter = when (val value = json.get("counter")) {
@@ -58,13 +58,15 @@ internal object SyncWire {
             is Long -> value
             else -> throw IllegalArgumentException("Invalid revision counter")
         }
+        val schema = json.get("schemaVersion") as Int
+        require(schema == 1 || allowSchema2 && schema == 2) { "Unsupported sync record version" }
         val envelope = SyncEnvelope(
             json.get("collection") as String,
             SyncChange(
                 json.get("recordId") as String,
                 SyncRevision(counter, json.get("deviceId") as String),
                 json.get("payload").takeUnless { it == JSONObject.NULL } as String?,
-                json.get("schemaVersion") as Int
+                schema
             )
         )
         require(SyncWire.name(envelope.revision) == name) { "Object name does not match revision" }

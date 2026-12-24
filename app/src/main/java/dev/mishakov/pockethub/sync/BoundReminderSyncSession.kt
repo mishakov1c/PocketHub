@@ -140,6 +140,31 @@ internal class BoundReminderSyncSession(
         }
     }
 
+    suspend fun inboxCommand(command: InboxCommand): InboxStatus = lock.withLock {
+        val session = requireNotNull(snapshots) { "Inbox requires snapshot exchange" }
+        val id = requireNotNull(database.syncDao().connection()).spaceId
+        active = SyncSpaceIdentity(id)
+        useVerifiedListing = true
+        try {
+            val pass = engine.synchronize(id)
+            if (command != InboxCommand.CHECK) {
+                require(pass.complete) { "Resolve pending changes and conflicts first" }
+                when (command) {
+                    InboxCommand.PREPARE -> session.prepareInbox()
+                    InboxCommand.READY -> session.setInboxReady(true)
+                    InboxCommand.WITHDRAW -> session.setInboxReady(false)
+                    InboxCommand.ACTIVATE -> session.activateInbox()
+                    InboxCommand.CHECK -> Unit
+                }
+                engine.synchronize(id)
+            }
+            session.inboxStatus()
+        } finally {
+            active = null
+            useVerifiedListing = false
+        }
+    }
+
     suspend fun resolveConflict(
         recordId: String,
         keepLocal: Boolean,

@@ -31,7 +31,7 @@ class ReminderConflictDeliveryTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val item = ReminderEntity("synthetic", "Тест", "2099-12-13T08:00:00", "daily", true, null, null)
     private val sibling = item.copy(id = "unrelated", title = "Другая запись")
-    private val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(item.dueLocal)))
+    private val id = ReminderOccurrenceIdentity.id(item.id, requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal))))
 
     private class Source : SyncConfigSource {
         var revision = UUID.randomUUID().toString()
@@ -61,7 +61,7 @@ class ReminderConflictDeliveryTest {
         val journal = SyncJournal(db)
         val base = journal.localBase(ReminderSyncCollections.OCCURRENCES, id)
         val row = ReminderOccurrenceEntity(
-            id = id, seriesId = item.id, originalSlot = item.dueLocal,
+            id = id, seriesId = item.id, originalSlot = requireNotNull(item.dueLocal),
             state = state.key, effectiveLocal = time,
             baseCounter = base?.counter, baseDevice = base?.deviceId
         )

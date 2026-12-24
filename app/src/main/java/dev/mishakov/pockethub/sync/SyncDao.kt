@@ -7,6 +7,12 @@ import androidx.room.Query
 
 @Dao
 internal interface SyncDao {
+    @Query("SELECT c.spaceId AS spaceId, r.payload AS payload FROM sync_connection c LEFT JOIN sync_records r ON r.collection = 'local_snapshot_v2' AND r.recordId = 'inbox-gate:' || c.spaceId WHERE c.id = 1")
+    suspend fun inboxBindingGate(): InboxBindingGate?
+
+    @Query("SELECT c.spaceId AS spaceId, r.payload AS payload FROM sync_connection c LEFT JOIN sync_records r ON r.collection = 'local_snapshot_v2' AND r.recordId = 'inbox-gate:' || c.spaceId WHERE c.id = 1")
+    fun observeInboxBindingGate(): kotlinx.coroutines.flow.Flow<InboxBindingGate?>
+
     @Query("SELECT * FROM sync_connection WHERE id = 1")
     suspend fun connection(): SyncConnectionEntity?
 

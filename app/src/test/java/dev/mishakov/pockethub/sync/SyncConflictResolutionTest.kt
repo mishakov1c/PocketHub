@@ -70,11 +70,11 @@ class SyncConflictResolutionTest {
         state: OccurrenceState,
         effective: String?
     ): String {
-        val slot = requireNotNull(ReminderDates.parseStorage(item.dueLocal))
+        val slot = requireNotNull(ReminderDates.parseStorage(requireNotNull(item.dueLocal)))
         val id = ReminderOccurrenceIdentity.id(item.id, slot)
         val base = syncDao().record(ReminderSyncCollections.OCCURRENCES, id)
         val row = ReminderOccurrenceEntity(
-            id = id, seriesId = item.id, originalSlot = item.dueLocal,
+            id = id, seriesId = item.id, originalSlot = requireNotNull(item.dueLocal),
             state = state.key, effectiveLocal = effective,
             baseCounter = base?.counter, baseDevice = base?.deviceId,
             changedLocal = ReminderDates.formatStorage(LocalDateTime.now())
@@ -191,10 +191,10 @@ class SyncConflictResolutionTest {
                 val id = a.action(series, OccurrenceState.SKIPPED, null)
                 val clock = Clock.fixed(Instant.parse("2026-12-12T00:00:00Z"), ZoneOffset.UTC)
                 val repository = ReminderOccurrenceRepository(b, clock)
-                val slots = listOf(series.dueLocal)
+                val slots = listOf(requireNotNull(series.dueLocal))
                 val first = "2026-12-13T18:00:00"
                 val second = "2026-12-14T08:00:00"
-                assertTrue(repository.move(series.id, slots, series.dueLocal, LocalDateTime.parse(first)).applied)
+                assertTrue(repository.move(series.id, slots, requireNotNull(series.dueLocal), LocalDateTime.parse(first)).applied)
                 val plan = requireNotNull(repository.plan(dev.mishakov.pockethub.data.OccurrenceTarget(
                     series.id, slots, first, series.title)))
                 assertTrue(plan.warnings(LocalDateTime.parse(second)).isNotEmpty())
@@ -215,7 +215,7 @@ class SyncConflictResolutionTest {
                 val received = a.occurrenceDao().getAll().single()
                 assertEquals(second, received.effectiveLocal)
                 assertNull(received.localAudit)
-                assertEquals(series.dueLocal, a.reminderDao().getById(series.id)?.dueLocal)
+                assertEquals(requireNotNull(series.dueLocal), a.reminderDao().getById(series.id)?.dueLocal)
             }
         }
     }
@@ -299,7 +299,7 @@ class SyncConflictResolutionTest {
                 // The other device changes the same action while the dialog is open.
                 left.synchronize()
                 val moved = ReminderOccurrenceEntity(
-                    id = id, seriesId = series.id, originalSlot = series.dueLocal,
+                    id = id, seriesId = series.id, originalSlot = requireNotNull(series.dueLocal),
                     state = OccurrenceState.SNOOZED.key, effectiveLocal = "2026-12-13T21:34:00"
                 )
                 SyncJournal(a).recordLocal(ReminderSyncCollections.OCCURRENCES, id) {
@@ -395,7 +395,7 @@ class SyncConflictResolutionTest {
             val localRecord = requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES, id))
             val remoteDevice = localDevice + "-conflict"
             val remote = ReminderOccurrenceEntity(
-                id = id, seriesId = series.id, originalSlot = series.dueLocal,
+                id = id, seriesId = series.id, originalSlot = requireNotNull(series.dueLocal),
                 state = OccurrenceState.COMPLETED.key, effectiveLocal = "2026-12-13T08:05:00"
             )
             val envelope = SyncEnvelope(
