@@ -15,7 +15,7 @@ interface ReminderDao {
     suspend fun getAllForBackup(): List<ReminderEntity>
 
     @Query("""
-        SELECT * FROM reminders WHERE active = 1 AND NOT EXISTS (
+        SELECT * FROM reminders WHERE active = 1 AND kind = 'scheduled' AND dueLocal IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM sync_records WHERE collection = 'local_restore_hold' AND recordId = reminders.id
         )
     """)
@@ -42,7 +42,7 @@ interface ReminderDao {
     // delivered. explicitlyActive stays as the user's explicit intent.
     @Query("""
         UPDATE reminders SET lastHandledLocal = :slot, active = 0
-        WHERE id = :id AND repeat = 'once'
+        WHERE id = :id AND kind = 'scheduled' AND repeat = 'once'
             AND (lastHandledLocal IS NULL OR lastHandledLocal <= :slot)
     """)
     suspend fun closeOnce(id: String, slot: String): Int
@@ -51,7 +51,7 @@ interface ReminderDao {
     // deliverable again on every device where the user still keeps it enabled.
     @Query("""
         UPDATE reminders SET active = 1
-        WHERE id = :id AND repeat = 'once' AND explicitlyActive = 1
+        WHERE id = :id AND kind = 'scheduled' AND repeat = 'once' AND explicitlyActive = 1
     """)
     suspend fun reopenOnce(id: String): Int
 
@@ -61,8 +61,8 @@ interface ReminderDao {
         UPDATE reminders SET
             lastHandledLocal = :slot,
             active = CASE WHEN repeat = 'once' THEN 0 ELSE active END
-        WHERE id = :id AND active = 1 AND dueLocal = :dueLocal
+        WHERE id = :id AND kind = 'scheduled' AND active = 1 AND dueLocal = :dueLocal
             AND (lastHandledLocal IS NULL OR lastHandledLocal < :slot)
     """)
-    suspend fun markHandled(id: String, dueLocal: String, slot: String): Int
+    suspend fun markHandled(id: String, dueLocal: String?, slot: String): Int
 }

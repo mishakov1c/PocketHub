@@ -17,19 +17,19 @@ internal suspend fun SyncDao.hasReminderConflict(id: String): Boolean =
     }
 
 internal fun ReminderEntity.hasClosedSlot(rows: List<ReminderOccurrenceEntity>): Boolean =
-    repeat == "once" && rows.any {
-        it.seriesId == id && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == false
+    isScheduled && repeat == "once" && rows.any {
+        it.seriesId == id && it.scheduleEpoch == scheduleEpoch && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == false
     }
 
 internal fun ReminderEntity.hasFutureException(rows: List<ReminderOccurrenceEntity>, now: java.time.LocalDateTime) =
-    rows.any { it.seriesId == id && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == true &&
+    rows.any { it.seriesId == id && it.scheduleEpoch == scheduleEpoch && it.originalSlot == dueLocal && it.stateValue()?.isDeliverable == true &&
         it.effectiveDateTime()?.isAfter(now) == true && it.deliveredLocal == null }
 
 /** An exception replaces the original deadline, including a move to an earlier day. */
 internal fun ReminderEntity.requiresFreshDeadline(
     rows: List<ReminderOccurrenceEntity>, now: java.time.LocalDateTime
 ): Boolean {
-    if (repeat != "once" || explicitlyActive) return false
-    if (rows.any { it.seriesId == id && it.originalSlot == dueLocal }) return !hasFutureException(rows, now)
+    if (!isScheduled || repeat != "once" || explicitlyActive) return false
+    if (rows.any { it.seriesId == id && it.scheduleEpoch == scheduleEpoch && it.originalSlot == dueLocal }) return !hasFutureException(rows, now)
     return lastHandledLocal != null || dev.mishakov.pockethub.model.ReminderDates.parseStorage(dueLocal)?.isAfter(now) != true
 }

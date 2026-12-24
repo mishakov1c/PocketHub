@@ -131,7 +131,7 @@ internal fun ReminderEntity.latestUnseenScheduled(
     exceptions: List<ReminderOccurrenceEntity>
 ): LocalDateTime? {
     val latest = recurrenceRange(now).latestDue ?: return null
-    if (latest in exceptions.excludedSlots()) return null
+    if (latest in exceptions.filter { it.scheduleEpoch == scheduleEpoch }.excludedSlots()) return null
     // After compaction, changing the schedule must not revive an older
     // slot whose individual terminal marker has already been discarded.
     if (repeat != "once" && latest.toLocalDate() < now.toLocalDate() && exceptions.any { row ->
@@ -151,7 +151,7 @@ internal fun ReminderEntity.nextScheduledUnseen(
     exceptions: List<ReminderOccurrenceEntity>,
     extraExcluded: Set<LocalDateTime> = emptySet()
 ): LocalDateTime? {
-    val excluded = exceptions.excludedSlots() + extraExcluded
+    val excluded = exceptions.filter { it.scheduleEpoch == scheduleEpoch }.excludedSlots() + extraExcluded
     val lastHandled = lastHandledLocal?.let(ReminderDates::parseStorage)
     var candidate = recurrenceRange(now, lastHandled).nextDue
     var steps = 0
@@ -173,6 +173,7 @@ internal fun ReminderEntity.deliveryGroups(
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>
 ): List<DeliveryGroup> {
+    if (!isScheduled) return emptyList()
     class MutableGroup(val effectiveLocal: LocalDateTime) {
         var plannedSlot: LocalDateTime? = null
         val exceptionIds = mutableListOf<String>()
@@ -191,6 +192,7 @@ internal fun ReminderEntity.deliveryGroups(
 
     val instant = now.toInstant()
     for (exception in exceptions) {
+        if (exception.scheduleEpoch != scheduleEpoch) continue
         val state = exception.stateValue() ?: continue
         if (!state.isDeliverable || exception.deliveredLocal != null) continue
         val effective = exception.effectiveDateTime() ?: continue
@@ -202,7 +204,7 @@ internal fun ReminderEntity.deliveryGroups(
 
     return groups.values.map { group ->
         val targetIds = buildSet {
-            group.plannedSlot?.let { add(ReminderOccurrenceIdentity.id(id, it)) }
+            group.plannedSlot?.let { add(ReminderOccurrenceIdentity.id(id, it, scheduleEpoch)) }
             addAll(group.exceptionIds)
         }
         DeliveryGroup(
@@ -227,13 +229,14 @@ internal fun ReminderEntity.remainingToday(
     includeDelivered: Boolean = false,
     allScheduledToday: Boolean = false
 ): List<RemainingOccurrence> {
+    if (!isScheduled) return emptyList()
     val today = now.toLocalDate()
-    val excluded = exceptions.excludedSlots()
+    val excluded = exceptions.filter { it.scheduleEpoch == scheduleEpoch }.excludedSlots()
     val seriesId = id
     val result = LinkedHashMap<String, RemainingOccurrence>()
 
     fun addPlanned(slot: LocalDateTime) {
-        val occurrenceId = ReminderOccurrenceIdentity.id(seriesId, slot)
+        val occurrenceId = ReminderOccurrenceIdentity.id(seriesId, slot, scheduleEpoch)
         result.putIfAbsent(
             occurrenceId,
             RemainingOccurrence(occurrenceId, seriesId, slot, slot, planned = true)
@@ -266,6 +269,7 @@ internal fun ReminderEntity.remainingToday(
     }
 
     for (exception in exceptions) {
+        if (exception.scheduleEpoch != scheduleEpoch) continue
         val state = exception.stateValue() ?: continue
         if (!state.isDeliverable) continue
         if (!includeDelivered && exception.deliveredLocal != null) continue
@@ -287,19 +291,19 @@ internal fun ReminderEntity.openForDay(
     day: java.time.LocalDate = now.toLocalDate(),
     carry: Boolean = true
 ): List<RemainingOccurrence> {
-    if (!explicitlyActive || hasClosedSlot(exceptions)) return emptyList()
+    if (!isScheduled || !explicitlyActive || hasClosedSlot(exceptions)) return emptyList()
     val result = mutableListOf<RemainingOccurrence>()
     fun matches(time: LocalDateTime) = time.toLocalDate() == day || (carry && time.toLocalDate() < day)
     if (repeat == "once") {
         val slot = ReminderDates.parseStorage(dueLocal)
-        if (slot != null && matches(slot) && slot !in exceptions.excludedSlots()) {
-            result += RemainingOccurrence(ReminderOccurrenceIdentity.id(id, slot), id, slot, slot, true)
+        if (slot != null && matches(slot) && slot !in exceptions.filter { it.scheduleEpoch == scheduleEpoch }.excludedSlots()) {
+            result += RemainingOccurrence(ReminderOccurrenceIdentity.id(id, slot, scheduleEpoch), id, slot, slot, true)
         }
     } else if (day >= now.toLocalDate()) {
         result += remainingToday(day.atStartOfDay(now.zone), exceptions, true, true).filter { it.planned }
     }
     for (row in exceptions) {
-        if (row.stateValue()?.isDeliverable != true || row.seriesId != id || row.occurrenceIssue() != null) continue
+        if (row.scheduleEpoch != scheduleEpoch || row.stateValue()?.isDeliverable != true || row.seriesId != id || row.occurrenceIssue() != null) continue
         val time = row.effectiveDateTime() ?: continue
         val slot = row.originalDateTime() ?: continue
         if (matches(time)) result += RemainingOccurrence(row.id, id, slot, time, false)
@@ -318,7 +322,7 @@ private fun ReminderEntity.nextOpen(
     targetSlots: Set<LocalDateTime>
 ): LocalDateTime? {
     if (repeat == "once") return null
-    val excluded = exceptions.excludedSlots() + targetSlots
+    val excluded = exceptions.filter { it.scheduleEpoch == scheduleEpoch }.excludedSlots() + targetSlots
     var scheduled = recurrenceRange(after).nextDue
     var steps = 0
     while (scheduled != null && scheduled in excluded && steps++ < excluded.size) {
@@ -357,6 +361,7 @@ internal fun ReminderEntity.snoozeTarget(
 
 /** True when [slot] belongs to the current series schedule. */
 internal fun ReminderEntity.isScheduledSlot(slot: LocalDateTime): Boolean {
+    if (!isScheduled) return false
     val anchor = ReminderDates.parseStorage(dueLocal) ?: return false
     if (slot.isBefore(anchor)) return false
     val range = ReminderRecurrence.around(
@@ -385,6 +390,7 @@ internal fun ReminderEntity.nextManageableTarget(
     now: ZonedDateTime,
     exceptions: List<ReminderOccurrenceEntity>
 ): PlannedTarget? {
+    if (!isScheduled) return null
     val candidates = mutableListOf<PlannedTarget>()
     openHandledToday(now, exceptions)?.let { candidates += PlannedTarget(it, it) }
     exceptions.forEach { row ->
@@ -414,8 +420,8 @@ internal fun reminderListEntries(
     rows: List<ReminderEntity>,
     bySeries: Map<String, List<ReminderOccurrenceEntity>>,
     now: ZonedDateTime
-): List<ReminderListEntry> = rows.map { item ->
-    val exceptions = bySeries[item.id].orEmpty()
+): List<ReminderListEntry> = rows.filter { it.isScheduled }.map { item ->
+    val exceptions = bySeries[item.id].orEmpty().filter { it.scheduleEpoch == item.scheduleEpoch }
     val target = if (item.active) item.nextManageableTarget(now, exceptions) else null
     val time = if (item.active) target?.effectiveLocal else ReminderDates.parseStorage(item.dueLocal)
     val exception = target?.let { next ->
