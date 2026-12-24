@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'codex/rem001-beta2', 'feature/rem001-week-ed']
+    branches: ['codex/ph-003-004-delivery', 'codex/pockethub-delivery-diagnostics', 'feature/sync-integration', 'feature/reminder-unifiedpush-prototype', 'feature/reminder-unifiedpush-beta19-candidate', 'feature/sync-background-diagnostics', 'feature/workout-journal', 'feature/code-wallet', 'feature/wear-wallet-send', 'feature/reminder-attention-beta21', 'feature/workout-identity-set-removal-beta21', 'feature/workout-identity-removal-beta22-candidate', 'feature/workout-per-set-weight-beta23', 'feature/diary-compact-header', 'feature/universal-personal-lists', 'feature/lists-ui-stage-1', 'feature/shared-lists-ui', 'feature/lists-personal-sync-safety', 'feature/shared-lists-core', 'feature/shared-lists-journal', 'feature/lists-beta-integration', 'fix/lists-mailru-paired', 'codex/ph-048-occurrences', 'codex/ph-048-diagnostics', 'codex/reminders-current-v2', 'fix/today-all-open-slots', 'codex/reminder-editors', 'codex/rem001-today', 'codex/rem001-beta2', 'feature/rem001-week-ed', 'prepare/rem001-week-beta1']
   workflow_dispatch:
     inputs:
       publish_beta:
@@ -23,11 +23,11 @@ on:
         default: false
 
 env:
-  BETA_VERSION: '1.2.0'
-  BETA_VERSION_CODE: '61'
-  PREVIOUS_VERSION: '1.2.0-beta.2'
-  PREVIOUS_VERSION_CODE: '60'
-  PREVIOUS_APK_SHA256: 'b210ef9c72291f70d405021823c1b0b62ee4220f190f1573ce39dd54fc2ecf74'
+  BETA_VERSION: '1.3.0-beta.1'
+  BETA_VERSION_CODE: '62'
+  PREVIOUS_VERSION: '1.2.0'
+  PREVIOUS_VERSION_CODE: '61'
+  PREVIOUS_APK_SHA256: 'df3c6e3c3d05966dc1dd2ada5634bc49bc4e94b9fc05c2ca239225bae09d6516'
 
 jobs:
   debug-build:
@@ -97,14 +97,14 @@ jobs:
           POCKETHUB_WEEK_TEST_SHOTS="$PWD/build/reminder-render-screenshots" gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
       - name: Verify exact REM-001 fixture screenshots
-        if: github.ref_name == 'feature/rem001-week-ed'
+        if: (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1')
         run: |
           for theme in dark light; do for state in Today-fixture Week-fixture Week-loaded-fixture Week-loaded-tail-fixture Week-empty-fixture; do
             test -s "build/reminder-render-screenshots/PocketHub-$state-$theme.png"
           done; done
 
       - name: Upload native reminder render screenshots
-        if: always() && github.ref_name == 'feature/rem001-week-ed'
+        if: always() && (github.ref_name == 'feature/rem001-week-ed' || github.ref_name == 'prepare/rem001-week-beta1')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketHub-rem001-week-render-screenshots
@@ -256,16 +256,16 @@ jobs:
             if adb shell test -d /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots; then adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/screenshots/ build/ui-screenshots; else echo "No full screenshots were captured"; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-ui-stage-1' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for state in 01-empty-dark 02-create-dark 03-empty-list-dark 04-completed-dark 05-reopened-light 06-menu-light 07-cloud-off-light 08-cloud-preview-dark 09-cloud-error-dark; do test -n "$(find build/ui-screenshots -name "lists-stage-one-$state.png" -size +0c -print -quit)" || exit 1; done; fi
             if [ "$GITHUB_REF_NAME" = 'codex/rem001-beta2' ] || [ "$GITHUB_REF_NAME" = 'feature/shared-lists-ui' ] || [ "$GITHUB_REF_NAME" = 'fix/lists-mailru-paired' ] || [ "$GITHUB_REF_NAME" = 'feature/lists-beta-integration' ] || [ "$GITHUB_REF_NAME" = 'feature/sync-integration' ]; then for theme in dark light; do for state in unbound unread row folder preferences privacy; do test -n "$(find build/ui-screenshots -name "shared-lists-$state-$theme.png" -size +0c -print -quit)" || exit 1; done; done; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then for state in week-home-current-top week-home-current week-future-move week-day-create week-reminders week-stress-home-last week-stress-list-last; do test -n "$(find build/ui-screenshots -name "$state.png" -size +0c -print -quit)" || exit 1; done; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ]; then for state in week-home-current-top week-home-current week-future-move week-day-create week-reminders week-stress-home-last week-stress-list-last; do test -n "$(find build/ui-screenshots -name "$state.png" -size +0c -print -quit)" || exit 1; done; fi
             adb shell wm size 720x1440
             adb shell wm density 360
             adb shell cmd uimode night no
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e moveCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#singleMoveFormValidatesTimeAndCancelsWithoutEditing' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-move.txt
             cat build/compact-move.txt
             grep -F 'OK (1 test)' build/compact-move.txt
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then set -e; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect, DESTINATION; DESTINATION.mkdir(parents=True, exist_ok=True); [collect(state + "-320") for state in ("week-move-before-scroll", "week-future-move")]'; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-day-create", "week-reminders")]'; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then set -e; adb shell am instrument -w -e class 'dev.mishakov.pockethub.PocketHubUiTest#reminderTimeWheelAndDateChoicesWorkInEditor' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-editor-wheel.txt; cat build/compact-editor-wheel.txt; grep -F 'OK (1 test)' build/compact-editor-wheel.txt; fi
-            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ]; then set -e; adb shell wm size 1440x720; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekLandscape true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/landscape-week.txt; cat build/landscape-week.txt; grep -F 'OK (1 test)' build/landscape-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-landscape") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; adb shell wm size 720x1440; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ]; then set -e; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekCompact true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-week.txt; cat build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect, DESTINATION; DESTINATION.mkdir(parents=True, exist_ok=True); [collect(state + "-320") for state in ("week-move-before-scroll", "week-future-move")]'; grep -F 'OK (1 test)' build/compact-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-320") for state in ("week-home-current-top", "week-home-current", "week-day-create", "week-reminders")]'; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ]; then set -e; adb shell am instrument -w -e class 'dev.mishakov.pockethub.PocketHubUiTest#reminderTimeWheelAndDateChoicesWorkInEditor' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-editor-wheel.txt; cat build/compact-editor-wheel.txt; grep -F 'OK (1 test)' build/compact-editor-wheel.txt; fi
+            if [ "$GITHUB_REF_NAME" = 'feature/rem001-week-ed' ] || [ "$GITHUB_REF_NAME" = 'prepare/rem001-week-beta1' ]; then set -e; adb shell wm size 1440x720; adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e weekLandscape true -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#weekInlineNavigationAndMainSectionShareFutureOccurrenceAndCreationDay' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/landscape-week.txt; cat build/landscape-week.txt; grep -F 'OK (1 test)' build/landscape-week.txt; python3 -c 'from tools.ci_collect_compact_screenshots import collect; [collect(state + "-landscape") for state in ("week-home-current-top", "week-home-current", "week-future-move", "week-day-create", "week-reminders")]'; adb shell wm size 720x1440; fi
             adb shell cmd uimode night yes
             for state in menu dialog manual ready; do test -n "$(find build/ui-screenshots -name "move-$state.png" -size +0c -print -quit)" || exit 1; done
             adb shell am instrument -w -e captureScreenshots true -e screenshotDirectory compact-screenshots -e class 'dev.mishakov.pockethub.PocketHubUiTest#tabataExerciseEditorReordersProtectsAndPersistsSparseNames,dev.mishakov.pockethub.PocketHubUiTest#tabataRingShowsCurrentThenNextExerciseFromActiveSnapshot,dev.mishakov.pockethub.PocketHubUiTest#rotationKeepsActiveTimersAndDoesNotReplaySound' dev.mishakov.pockethub.release.dev.test/androidx.test.runner.AndroidJUnitRunner > build/compact-ui-tests.txt
