@@ -1174,7 +1174,17 @@ class ReminderOccurrenceUiTest {
             awaitTag("occurrence-complete")
             compose.onNodeWithTag("occurrence-menu-title").assertTextEquals(one.title)
             compose.onNodeWithText(one.title + " · 18:00").assertDoesNotExist()
+            // Native screenshot after the platform bottom sheet has finished
+            // entering, not merely after its Compose semantics are created.
+            compose.onNodeWithTag("occurrence-menu-title").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("occurrence-complete").assertIsDisplayed()
+            android.os.SystemClock.sleep(700)
+            compose.waitForIdle()
             capture("compact-b-menu")
+            compose.onNodeWithTag("home-delete").performScrollTo().assertIsDisplayed()
+            android.os.SystemClock.sleep(400)
+            compose.waitForIdle()
+            capture("compact-b-menu-bottom")
             compose.onNodeWithText("Закрыть").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("occurrence-complete")).fetchSemanticsNodes().isEmpty() }
             runBlocking { ordinary.drop(1).forEach { reminders.delete(it.id) }; extra.forEach { reminders.delete(it.id) } }
