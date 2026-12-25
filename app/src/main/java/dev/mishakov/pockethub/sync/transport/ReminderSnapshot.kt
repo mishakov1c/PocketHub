@@ -186,7 +186,7 @@ internal fun compactReminderRecords(
             result += rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
         }
     }
-    val lastClosed = mutableMapOf<String, Pair<String, SyncEnvelope>>()
+    val lastClosed = mutableMapOf<String, Pair<String, List<SyncEnvelope>>>()
     val occurrences = unique.values.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
         .groupBy { it.change.recordId }
     for ((id, rows) in occurrences) {
@@ -203,13 +203,20 @@ internal fun compactReminderRecords(
             (slot.effectiveDateTime()?.toLocalDate() ?: LocalDate.MIN) < today &&
             rows.none { row -> row.change.payload?.let { ReminderOccurrenceCodec.decode(id, it).stateValue()?.isDeliverable } == true }
         ) {
+            // Preserve a bounded per-author witness only when the retained
+            // latest closed slot cannot prove that the other author's action
+            // is equivalent. Earlier whole slots still retire as before.
+            val perAuthor = rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
+            val witnesses = perAuthor.filter { row ->
+                row == latest || !equivalentTerminalHistoryCovered(row,perAuthor,today)
+            }
             val old = lastClosed[slot.seriesId]
-            if (old == null || old.first < slot.originalSlot) lastClosed[slot.seriesId] = slot.originalSlot to latest
+            if (old == null || old.first < slot.originalSlot) lastClosed[slot.seriesId] = slot.originalSlot to witnesses
         } else {
             result += rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
         }
     }
-    result += lastClosed.values.map { it.second }
+    result += lastClosed.values.flatMap { it.second }
     return result.sortedBy { it.revision }
 }
 

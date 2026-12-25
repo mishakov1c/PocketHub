@@ -132,10 +132,12 @@ internal fun knownHistoryConflicts(
     records: List<SyncRecordEntity>,
     pending: List<SyncOutboxEntity>,
     inventory: Map<SyncRevision, SyncEnvelope>,
-    snapshots: SnapshotSession? = null
+    snapshots: SnapshotSession? = null,
+    blockedHistory: HistoryProtection = HistoryProtection()
 ): Set<Pair<String, String>> {
     val conflicts = mutableSetOf<Pair<String, String>>()
     val pendingRevisions = pending.associateBy { SyncRevision(it.counter, it.deviceId) }
+    val protection = blockedHistory.includingPending(pending)
     for (row in pending) {
         val expected = row.toEnvelope()
         val found = inventory[expected.revision]
@@ -147,7 +149,7 @@ internal fun knownHistoryConflicts(
             SyncChange(record.recordId, revision, record.payload, record.schemaVersion))
         val found = inventory[revision]
         if ((found == null && revision !in pendingRevisions &&
-                snapshots?.covers(record, inventory.values) != true) ||
+                snapshots?.covers(record, inventory.values, protection) != true) ||
             (found != null && found != expected)) {
             conflicts.add(record.collection to record.recordId)
         }

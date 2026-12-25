@@ -74,6 +74,11 @@ internal class ReminderSyncStore(
         )
     }
 
+    private suspend fun historyProtection(dao: SyncDao): HistoryProtection = HistoryProtection(
+        occurrenceIds = dao.conflicts().mapTo(hashSetOf()) { it.recordId },
+        seriesIds = dao.seriesConflicts().mapTo(hashSetOf()) { it.recordId }
+    )
+
     /** A complete incoming batch, including legacy bootstrap, commits as one unit. */
     suspend fun applyBatch(
         reminderChanges: List<SyncChange>,
@@ -95,9 +100,8 @@ internal class ReminderSyncStore(
                     require(firstSyncStateLocked() == expectedFirstSyncState) { "Local data changed; preview again" }
                 }
                 if (inventory != null) {
-                    require(knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory, snapshots).isEmpty()) {
-                        "Cloud history is incomplete or does not match the local journal"
-                    }
+                    if (knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory, snapshots, historyProtection(dao)).isNotEmpty())
+                        throw IncompleteCloudHistory()
                 }
                 bootstrapLocked()
                 var applied = 0
@@ -1129,9 +1133,8 @@ internal class ReminderSyncStore(
                 require(dao.connection()?.spaceId == delivery.space) { "Database not bound to this cloud space" }
                 // Check the complete current history before the UI can report
                 // a durable choice, not later during the queued full exchange.
-                require(knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory, snapshots).isEmpty()) {
-                    "Cloud history is incomplete or does not match the local journal"
-                }
+                if (knownHistoryConflicts(dao.records(), dao.pending(Int.MAX_VALUE), inventory, snapshots, historyProtection(dao)).isNotEmpty())
+                    throw IncompleteCloudHistory()
             }
             val before = if (delivery != null) dao.clock() else null
             val outcome = mutate(dao)

@@ -199,11 +199,13 @@ class ReminderSnapshotSessionTest {
             seriesId = root.id, originalSlot = ReminderDates.formatStorage(day), state = "skipped")
 
     private suspend fun seedRetirement(
-        cloud: Cloud, db: ReminderDatabase, incompleteLater: Boolean = false
+        cloud: Cloud, db: ReminderDatabase, incompleteLater: Boolean = false, withBase: Boolean = false
     ): RetireFixture {
         val anchor = java.time.LocalDate.now().minusDays(10).atTime(8,0)
         val root = item.copy(dueLocal = ReminderDates.formatStorage(anchor))
-        val later = oldSkip(root,anchor.plusDays(8))
+        val later = oldSkip(root,anchor.plusDays(8)).let {
+            if (withBase) it.copy(baseCounter=17L,baseDevice="origin",changedLocal=ReminderDates.formatStorage(anchor.plusDays(8).plusHours(2))) else it
+        }
         val rootEnvelope = SyncEnvelope(ReminderSyncCollections.REMINDERS,
             SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
         val covered = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,
@@ -231,6 +233,85 @@ class ReminderSnapshotSessionTest {
             ReminderOccurrenceCodec.encode(item)
         }
         return db.syncDao().pending(Int.MAX_VALUE).single { it.counter == change.revision.counter }
+    }
+
+    @Test fun acknowledgedPastTerminalRevisionOfDifferentAuthorCanAdvanceWithExactBase() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            val cloud=Cloud(provider)
+            val db=database()
+            val fixture=seedRetirement(cloud,db,withBase=true)
+            val stale=fixture.later.copy(changedLocal=ReminderDates.formatStorage(fixture.later.originalDateTime()!!.plusMinutes(20)))
+            val dao=db.syncDao()
+            val old=SyncRecordEntity(ReminderSyncCollections.OCCURRENCES,stale.id,40,"synthetic-prior-author",
+                ReminderOccurrenceCodec.encode(stale),1)
+            dao.saveRecord(old)
+            db.occurrenceDao().save(stale)
+            val before=cloud.snapshots.toMap()
+            cloud.calls.clear()
+            assertEquals(0L,dao.outboxSize())
+            val pass=cloud.session(db).synchronize()
+            assertTrue(pass.complete)
+            assertEquals(0,pass.uploaded)
+            assertEquals(0L,dao.outboxSize())
+            val actual=requireNotNull(dao.record(old.collection,old.recordId))
+            assertEquals(fixture.covered.revision.counter,actual.counter)
+            assertEquals(fixture.covered.revision.deviceId,actual.deviceId)
+            assertEquals(fixture.covered.change.payload,actual.payload)
+            assertTrue(dao.conflicts().isEmpty())
+            assertFalse(cloud.calls.any { it.startsWith("PUT ") || it.startsWith("DELETE ") })
+            assertEquals(before,cloud.snapshots)
+        }
+    }
+
+    @Test fun acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage() = runBlocking<Unit> {
+        val cloud=Cloud()
+        val db=database()
+        val fixture=seedRetirement(cloud,db,withBase=true)
+        val stale=fixture.later.copy(baseCounter=16L,baseDevice="different-origin")
+        val dao=db.syncDao()
+        val old=SyncRecordEntity(ReminderSyncCollections.OCCURRENCES,stale.id,40,"synthetic-prior-author",
+            ReminderOccurrenceCodec.encode(stale),1)
+        dao.saveRecord(old)
+        db.occurrenceDao().save(stale)
+        val before=cloud.snapshots.toMap()
+        cloud.calls.clear()
+        val result=runCatching { cloud.session(db).synchronize() }
+        assertTrue("Different base cannot cover acknowledged history",result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Cloud history is incomplete"))
+        assertEquals(old,dao.record(old.collection,old.recordId))
+        assertEquals(stale,db.occurrenceDao().getById(stale.id))
+        assertEquals(0L,dao.outboxSize())
+        assertFalse(cloud.calls.any { it.startsWith("PUT ") || it.startsWith("DELETE ") })
+        assertEquals(before,cloud.snapshots)
+    }
+
+    @Test fun compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot() {
+        val day=java.time.LocalDate.of(2032,4,10)
+        val anchor=day.minusDays(10).atTime(8,0)
+        val root=item.copy(dueLocal=ReminderDates.formatStorage(anchor))
+        val rootEnvelope=SyncEnvelope(ReminderSyncCollections.REMINDERS,
+            SyncChange(root.id,SyncRevision(10,"root"),ReminderSyncCodec.encode(root)))
+        val prior=oldSkip(root,anchor.plusDays(7))
+        val latest=oldSkip(root,anchor.plusDays(8)).copy(baseCounter=17L,baseDevice="origin")
+        fun row(action: dev.mishakov.pockethub.data.ReminderOccurrenceEntity,counter: Long,writer: String) =
+            SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(action.id,SyncRevision(counter,writer),
+                ReminderOccurrenceCodec.encode(action)))
+        val older=row(prior,20,"old")
+        val different=row(latest.copy(state="completed"),40,"a")
+        val equivalent=row(latest,45,"b")
+        val winner=row(latest.copy(changedLocal=ReminderDates.formatStorage(anchor.plusDays(8).plusHours(1))),50,"c")
+        val compacted=compactReminderRecords(listOf(rootEnvelope,older,different,equivalent,winner),day)
+        assertTrue("Compaction may not drop a different terminal decision without proof",different in compacted)
+        assertTrue(winner in compacted)
+        assertFalse(equivalent in compacted)
+        assertFalse(older in compacted)
+        val tie=row(latest,50,"d")
+        val tied=compactReminderRecords(listOf(rootEnvelope,different,equivalent,winner,tie),day)
+        assertTrue(tie in tied && winner in tied && different in tied)
+        assertFalse(equivalent in tied)
+        val incompatibleTie=row(latest.copy(baseCounter=18L),50,"e")
+        val fork=compactReminderRecords(listOf(rootEnvelope,different,equivalent,winner,incompatibleTie),day)
+        assertTrue(fork.containsAll(listOf(different,equivalent,winner,incompatibleTie)))
     }
 
     @Test fun oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider() = runBlocking<Unit> {

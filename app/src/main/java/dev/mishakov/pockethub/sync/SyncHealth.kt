@@ -75,6 +75,7 @@ internal object SyncHealth {
     const val ERROR_STAGE = "error_stage"
     const val CLOUD_KIND = "cloud_kind"
     const val LAST_ERROR = "last_error"
+    const val ERROR_CODE = "error_code"
     const val LAST_RESULT = "last_result"
     const val FAILURE_COUNT = "failure_count"
     const val RETRY_AT = "retry_at"
@@ -143,7 +144,7 @@ internal object SyncHealth {
 
     private fun safeFailure(raw: Any?): String = when (val text = raw as? String) {
         "Нет сети", "Сетевая ошибка или сервер недоступен", "Превышено время ожидания",
-        "Проверьте настройки или формат данных облака", "Ошибка синхронизации" -> text
+        "Проверьте настройки или формат данных облака", "Ошибка синхронизации", HISTORY_INCOMPLETE_MESSAGE -> text
         else -> Regex("\\(HTTP ([1-5][0-9]{2})\\)$").find(text.orEmpty())?.value ?: "Ошибка синхронизации"
     }
 
@@ -167,9 +168,9 @@ internal object SyncHealth {
         val failures = (prefs.getInt(FAILURE_COUNT, 0) + 1).coerceIn(1, 5)
         val backoff = if (retryable(error)) now + (60_000L shl (failures - 1)).coerceAtMost(900_000L) else 0L
         prefs.edit().putString(ERRORS, history.joinToString("\n")).putLong(ERROR_AT, now)
-            .putLong(ATTEMPT, now).putString(ERROR_STAGE, stage.name).putString(LAST_ERROR, message).putInt(FAILURE_COUNT, failures).putLong(RETRY_AT, backoff)
+            .putLong(ATTEMPT, now).putString(ERROR_STAGE, stage.name).putString(LAST_ERROR, message).putString(ERROR_CODE, if (error is IncompleteCloudHistory) HISTORY_INCOMPLETE_CODE else null).putInt(FAILURE_COUNT, failures).putLong(RETRY_AT, backoff)
             .putString(STATUS, "Ошибка синхронизации · $message").putString(LAST_RESULT, "error").apply()
-        ReminderDiagnostics.record(context, "SYNC_FAILURE $message")
+        ReminderDiagnostics.record(context, if (error is IncompleteCloudHistory) "SYNC_FAILURE $HISTORY_INCOMPLETE_CODE $message" else "SYNC_FAILURE $message")
     }
 
     suspend fun exchange(context: Context, source: String, database: ReminderDatabase? = null, block: suspend () -> SyncPassResult): SyncPassResult =

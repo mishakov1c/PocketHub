@@ -3,6 +3,7 @@ package dev.mishakov.pockethub.sync
 /** Fixed messages only; exception details can contain a URL or provider response. */
 internal fun syncErrorMessage(error: Throwable): String {
     if (error is dev.mishakov.pockethub.sync.transport.LegacyReadFailure) return syncErrorMessage(error.original)
+    if (error is IncompleteCloudHistory) return HISTORY_INCOMPLETE_MESSAGE
     val status = Regex("HTTP (\\d{3})").find(error.message.orEmpty())?.groupValues?.get(1)
     return when (status) {
         "401" -> "Неверный пароль или токен (HTTP 401)"

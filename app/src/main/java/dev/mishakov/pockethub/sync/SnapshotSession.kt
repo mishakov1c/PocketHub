@@ -658,26 +658,9 @@ internal class SnapshotSession(
         }
     }
 
-    /** Reject unexplained omissions. Replacement by a newer version of the
-     * same key, or retirement of a past slot covered by a newer closed slot,
-     * is normal for state snapshots. Pending collisions are always fatal. */
-    fun covers(row: SyncRecordEntity, inventory: Collection<SyncEnvelope>): Boolean {
-        val same = inventory.filter { it.collection == row.collection && it.change.recordId == row.recordId }
-        val revision = SyncRevision(row.counter, row.deviceId)
-        if (same.any { it.revision > revision || it.change.isDeletion }) return true
-        if (row.collection != ReminderSyncCollections.OCCURRENCES || row.payload == null) return false
-        val slot = ReminderOccurrenceCodec.decode(row.recordId, row.payload)
-        if (inventory.any { it.collection == ReminderSyncCollections.REMINDERS &&
-                it.change.recordId == slot.seriesId && it.change.isDeletion }) return true
-        if (slot.scheduleEpoch != null || slot.stateValue()?.isDeliverable != false || slot.originalDateTime()!!.toLocalDate() >= LocalDate.now()) return false
-        return inventory.any { e ->
-            e.collection == row.collection && e.change.payload != null &&
-                ReminderOccurrenceCodec.decode(e.change.recordId, e.change.payload).let {
-                    it.seriesId == slot.seriesId && it.scheduleEpoch == slot.scheduleEpoch && it.stateValue()?.isDeliverable == false &&
-                        it.originalSlot > slot.originalSlot && it.originalDateTime()!!.toLocalDate() < LocalDate.now()
-                }
-        }
-    }
+    /** History coverage uses only the fully verified inventory, not receipts. */
+    fun covers(row: SyncRecordEntity, inventory: Collection<SyncEnvelope>, protection: HistoryProtection): Boolean =
+        snapshotCoversHistory(row,inventory,protection,LocalDate.now())
 
     /** A third device cannot resolve an unseen fork on behalf of its authors.
      * Keep its data unchanged until one of the editing devices makes a choice. */
