@@ -738,6 +738,43 @@ class ReminderSnapshotSessionTest {
         }
     }
 
+    @Test fun actualLegacyRecurringRootReplannedToOnceRetainsHistoricalClosureAndConvertsToInbox() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val pc = database()
+            val phone = database()
+            val date = java.time.LocalDate.now()
+            val old = date.minusDays(8).atTime(9,0)
+            val future = date.plusDays(1).atTime(9,0)
+            val root = item.copy(id = "reused-legacy",repeat = "daily",dueLocal = ReminderDates.formatStorage(old))
+            ReminderRepository(pc).save(root)
+            cloud.connect(pc); cloud.connect(phone); activatePair(cloud,pc,phone)
+            val closure = oldSkip(root,old.plusDays(4))
+            SyncJournal(phone).recordLocal(ReminderSyncCollections.OCCURRENCES,closure.id) {
+                phone.occurrenceDao().save(closure); ReminderOccurrenceCodec.encode(closure)
+            }
+            assertTrue(cloud.session(phone).synchronize().complete)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            val before = requireNotNull(pc.reminderDao().getById(root.id))
+            ReminderRepository(pc).saveEdit(before.copy(repeat = "once",dueLocal = ReminderDates.formatStorage(future)),false,before)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            assertTrue(cloud.session(phone).synchronize().complete)
+            val asOnce = requireNotNull(phone.reminderDao().getById(root.id))
+            assertEquals("once",asOnce.repeat)
+            assertEquals(ReminderDates.formatStorage(future),asOnce.dueLocal)
+            assertEquals("skipped",phone.occurrenceDao().getById(closure.id)?.state)
+            val journal = requireNotNull(phone.syncDao().record(ReminderSyncCollections.OCCURRENCES,closure.id))
+            ReminderRepository(phone).returnToInbox(asOnce)
+            assertEquals(1L,phone.syncDao().outboxSize())
+            assertTrue(cloud.session(phone).synchronize().complete)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            assertEquals("inbox",pc.reminderDao().getById(root.id)?.kind)
+            assertTrue(pc.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertTrue(phone.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertEquals(journal,phone.syncDao().record(ReminderSyncCollections.OCCURRENCES,closure.id))
+        }
+    }
+
     @Test fun successiveIndependentEditsRemainLocalWhileCloudReadIsInFlightAndStaleDraftIsRejected() = runBlocking<Unit> {
         val cloud = Cloud()
         val phone = database()
