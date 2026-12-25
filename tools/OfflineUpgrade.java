@@ -44,7 +44,9 @@ public final class OfflineUpgrade extends Instrumentation {
             require(PACKAGE.equals(target.getPackageName()), "wrong target");
             String mode = args.getString("mode");
             require("seed".equals(mode) || "verify".equals(mode), "invalid test stage");
-            result.putString("ph_offline_snapshot", exercise(target, "seed".equals(mode)));
+            String previous = args.getString("previousCode");
+            require(previous != null && previous.matches("[0-9]+"), "expected source versionCode missing");
+            result.putString("ph_offline_snapshot", exercise(target, "seed".equals(mode), Integer.parseInt(previous)));
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             result.putString("stream", "Offline preservation failed: " + failure.getClass().getSimpleName()
@@ -54,7 +56,7 @@ public final class OfflineUpgrade extends Instrumentation {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static String exercise(Context target, boolean seed) throws Exception {
+    private static String exercise(Context target, boolean seed, int previousCode) throws Exception {
         ClassLoader loader = target.getClassLoader();
         Class<?> sourceType = loader.loadClass(SYNC + "AndroidSyncConfigSource");
         Class<?> configType = loader.loadClass(SYNC + "SyncConfig");
@@ -80,9 +82,13 @@ public final class OfflineUpgrade extends Instrumentation {
                 // REM-002 must perform the real v11 -> v12 migration without changing
                 // the interpretation or identity of any existing scheduled reminder.
                 long versionCode = target.getPackageManager().getPackageInfo(PACKAGE, 0).getLongVersionCode();
-                if (seed && versionCode == 63) require(db.getVersion() == 11, "expected old Room schema 11");
-                if (seed && versionCode == 64) require(db.getVersion() == 12, "expected old Room schema 12");
-                boolean inboxFixture = seed ? versionCode == 64 : versionCode == 65;
+                require(seed ? versionCode == previousCode : versionCode > previousCode,
+                        "unexpected source or destination package versionCode");
+                if (seed && previousCode >= 61 && previousCode < 64) require(db.getVersion() == 11, "expected old Room schema 11");
+                if (seed && previousCode >= 64) require(db.getVersion() == 12, "expected Inbox Room schema 12");
+                // Verification must use the source version's required fixture,
+                // not infer from rows that a faulty migration might have lost.
+                boolean inboxFixture = previousCode >= 64;
                 if (!seed && versionCode >= 64) {
                     require(db.getVersion() == 12, "expected migrated Room schema 12");
                     require(rows(db, "SELECT id FROM reminders WHERE id <> ? AND (kind <> 'scheduled' OR dueLocal IS NULL OR inboxRank IS NOT NULL OR scheduleEpoch IS NOT NULL)", INBOX_ID).length() == 0,
