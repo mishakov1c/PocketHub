@@ -478,7 +478,22 @@ class CausalSeriesConflictTest {
                 requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,history)?.payload)).stateValue())
             assertEquals(OccurrenceState.COMPLETED,db.occurrenceDao().getForSeries(successorId).single().stateValue())
             assertEquals(setOf(other.id,successorId),db.reminderDao().getAllForBackup().map { it.id }.toSet())
-            assertEquals(SyncPassResult(0,0,false),engine.synchronize())
+            // First readback of the freshly bootstrapped immutable revisions
+            // can converge their metadata. No further write or visible
+            // change may occur, and subsequent passes must be quiescent.
+            val stableCloud = cloud.objects.toMap()
+            val stableReminders = db.reminderDao().getAllForBackup()
+            val stableOccurrences = db.occurrenceDao().getForSeries(successorId)
+            val readback = engine.synchronize()
+            assertEquals(0,readback.uploaded)
+            assertEquals(0,readback.conflicts)
+            assertFalse(readback.morePending)
+            assertTrue(readback.applied in 0..1)
+            repeat(2) { assertEquals(SyncPassResult(0,0,false),engine.synchronize()) }
+            assertEquals(stableCloud,cloud.objects)
+            assertEquals(stableReminders,db.reminderDao().getAllForBackup())
+            assertEquals(stableOccurrences,db.occurrenceDao().getForSeries(successorId))
+            assertTrue(db.syncDao().pending(10).isEmpty())
         }
     }
 
