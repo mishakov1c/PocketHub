@@ -1108,6 +1108,17 @@ class ReminderOccurrenceUiTest {
             // Touch input, not a scroll-to semantics shortcut, exercises the actual viewport.
             repeat(5) { compose.onNodeWithTag("home-scroll").performTouchInput { swipeDown() } }
         }
+        // Isolate screenshot visibility from heads-up delivery of the synthetic
+        // overdue records. Do not change the reminder scheduler or fixture rows.
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        ).bufferedReader().use { it.readText() }.trim()
+        val previousHeadsUp = shell("settings get global heads_up_notifications_enabled")
+        shell("settings put global heads_up_notifications_enabled 0")
+        fun clearFixtureNotifications() {
+            context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+            compose.waitForIdle()
+        }
         try {
             ordinary.forEach { seed(it) }
             runBlocking {
@@ -1120,6 +1131,7 @@ class ReminderOccurrenceUiTest {
             awaitCount(7)
             if (expectedVariant.isNotEmpty()) compose.onNodeWithTag("home-tiles-$expectedVariant").assertIsDisplayed()
             compose.onNodeWithText("Активных серий", substring = true).assertDoesNotExist()
+            clearFixtureNotifications()
             count("overdue", 2); count("upcoming", 5)
             state("overdue", true); state("upcoming", true)
             compose.onNodeWithTag("home-add").assertIsDisplayed()
@@ -1138,6 +1150,7 @@ class ReminderOccurrenceUiTest {
             state("overdue", false); state("upcoming", false)
             extra.forEach { seed(it) }
             awaitCount(19)
+            clearFixtureNotifications()
             count("overdue", 14); state("overdue", false); state("upcoming", false)
             tap("home-group-overdue"); tap("home-group-upcoming")
             state("overdue", true); state("upcoming", true)
@@ -1179,6 +1192,9 @@ class ReminderOccurrenceUiTest {
             capture("compact-b-empty")
         } finally {
             runBlocking { all.forEach { reminders.delete(it.id) } }
+            clearFixtureNotifications()
+            if (previousHeadsUp == "null" || previousHeadsUp.isBlank()) shell("settings delete global heads_up_notifications_enabled")
+            else shell("settings put global heads_up_notifications_enabled $previousHeadsUp")
         }
     }
 

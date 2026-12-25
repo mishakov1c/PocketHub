@@ -184,7 +184,7 @@ internal fun HomeReminders(
                 IntOffset(0, if (anchorRoot.isNaN()) 0
                     else (viewportTop + scroll.value - anchorRoot).coerceAtLeast(0f).roundToInt())
             }.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
-                .padding(horizontal = 12.dp, vertical = 6.dp).testTag("home-pinned-tabs")) {
+                .testTag("home-pinned-tabs").padding(horizontal = 12.dp, vertical = 6.dp)) {
                 AgendaTabs(agenda.today.size, week) { selected ->
                     week = selected
                     prefs.edit().putString("agenda_view", if (week) "week" else "today").apply()

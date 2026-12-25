@@ -55,6 +55,7 @@ jobs:
             adb shell cmd uimode night ${{ matrix.theme }}
             adb shell settings put system font_scale ${{ matrix.scale }}
             adb shell settings put secure show_ime_with_hard_keyboard 1
+            adb shell settings put global heads_up_notifications_enabled 0
             bash -c 'status=0; gradle :app:connectedDebugAndroidTest --no-daemon --info -Pandroid.testInstrumentationRunnerArguments.class=dev.mishakov.pockethub.ReminderOccurrenceUiTest#compactHomeVariantBRealEntryPointsStickyGroupsAndCounters -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true -Pandroid.testInstrumentationRunnerArguments.homeVariant=${{ matrix.variant }} -Pandroid.testInstrumentationRunnerArguments.screenshotDirectory=compact-b-native || status=$?; mkdir -p build/compact-b; adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-b-native/ build/compact-b/ || true; exit "$status"'
       - name: Verify exact scenario and original screenshots
         run: |
