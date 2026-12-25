@@ -20,7 +20,7 @@ jobs:
           test -z "$(git diff 56239ac2e6ee4d202fe756be5290fdfd5313a641 HEAD -- app/src/main app/build.gradle.kts)"
           git diff --name-only 56239ac2e6ee4d202fe756be5290fdfd5313a641 HEAD | while IFS= read -r f; do
             case "$f" in
-              app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/NativeInboxExchangeTest.kt|app/src/test/resources/rem002-native/*|app/src/test/resources/rem002-native-peer/*|.github/workflows/rem002-native-wire.yml) ;;
+              app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/NativeInboxExchangeTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/CausalSeriesConflictTest.kt|app/src/test/resources/rem002-native/*|app/src/test/resources/rem002-native-peer/*|.github/workflows/rem002-native-wire.yml) ;;
               *) echo "Unexpected difference: $f"; exit 1 ;;
             esac
           done
@@ -41,6 +41,7 @@ jobs:
       - name: Run native exchange through actual product codec/merge
         run: |
           export REM002_NATIVE_OUTPUT="$PWD/build/rem002-native-output"
+          export REM002_MANUAL_OUTPUT="$PWD/build/rem002-manual-output"
           export REM002_NATIVE_PEER="$PWD/app/src/test/resources/rem002-native-peer"
           gradle :app:testDebugUnitTest --tests dev.mishakov.pockethub.sync.NativeInboxExchangeTest \
             --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider' \
@@ -75,6 +76,11 @@ jobs:
               raw=p.read_bytes(); assert p.name.endswith('-'+hashlib.sha256(raw).hexdigest()+'.json')
               print('WIRE-FILE|'+p.parent.name+'|'+p.name+'|'+raw.decode('utf-8'))
           assert len(list(Path('build/rem002-native-output').glob('*/*.json')))==4
+          manual=list(Path('build/rem002-manual-output').glob('*/*.json'))
+          assert {p.parent.name for p in manual}=={'restore-root','restore-slot-local','restore-slot-cloud'}
+          for p in manual:
+              raw=p.read_bytes(); assert p.name.endswith('-'+hashlib.sha256(raw).hexdigest()+'.json')
+              print('MANUAL-WIRE|'+p.parent.name+'|'+p.name+'|'+raw.decode('utf-8'))
           queue=ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.xml')).getroot()
           expected=["oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider","retirementNeverTreatsOneHeadAsProofOrIgnoresMissingKnownSnapshot","noRetirementOfCurrentFutureOrOpenActionsOrAmbiguousChain","legacyQueueReconciliationAlsoWorksAfterCompletedActivationWithoutRetiringExplicitEpoch","changedHeadDuringRetirementProofLeavesExactPendingUntouched","unprovenLegacyTerminalIsHeldWhileLaterLegitimateEditPublishesAndRestartDoesNotInventReceipt","realAdapterCountsWithoutEtagsAndThirdDevice","inboxEpochRoundTripWithHistoricalTerminalAndCurrentMovedSlotDoesNotProduceTombstoneConflicts","deliveredUnclosedPreviousOnceRequiresExplicitFutureDeadlineChoiceAndProtectsConcurrentAction","explicitlyClosedPastOnceAutomaticallyAcceptsOnlyVerifiedCausalFutureReplan","actualLegacyRecurringRootReplannedToOnceRetainsHistoricalClosureAndConvertsToInbox","successiveIndependentEditsRemainLocalWhileCloudReadIsInFlightAndStaleDraftIsRejected","manualScheduleChoiceClosesOnlyIncompatibleOpenSlotAndPreservesIndependentQueue","explicitReviewedDeletionConvergesOnSnapshotPeersWithClosedHistory"]
           assert queue.attrib['tests']==str(len(expected)) and queue.attrib['failures']=='0' and queue.attrib['errors']=='0' and queue.attrib['skipped']=='0', queue.attrib
@@ -87,6 +93,7 @@ jobs:
           name: REM002-Android-native-wire
           path: |
             build/rem002-native-output/*/*.json
+            build/rem002-manual-output/*/*.json
             app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.NativeInboxExchangeTest.xml
             app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.xml
           if-no-files-found: error

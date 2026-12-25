@@ -29,6 +29,25 @@ class CausalSeriesConflictTest {
         "book", "Книга", "2026-12-13T08:00:00", "daily", true, null, null
     )
 
+    private suspend fun emitManualFixture(db: ReminderDatabase, scenario: String) {
+        val output = System.getenv("REM002_MANUAL_OUTPUT")?.let { java.io.File(it) } ?: return
+        val dao = db.syncDao()
+        val writer = requireNotNull(dao.clock()).deviceId
+        val rows = dao.records().filter { it.collection == ReminderSyncCollections.REMINDERS ||
+            it.collection == ReminderSyncCollections.OCCURRENCES }.map { record ->
+                SyncEnvelope(record.collection,SyncChange(record.recordId,SyncRevision(record.counter,record.deviceId),
+                    record.payload,record.schemaVersion))
+            }.sortedBy { it.revision }
+        val snapshot = dev.mishakov.pockethub.sync.transport.ReminderSnapshot(
+            "11111111-1111-4111-8111-111111111111",writer,1,rows,
+            rows.groupBy { it.revision.deviceId }.mapValues { (_,rows) -> rows.maxOf { it.revision.counter } })
+        val body = snapshot.encode()
+        val file = java.io.File(output,scenario).apply { mkdirs() }.resolve(snapshot.key(body).name)
+        file.writeText(body,Charsets.UTF_8)
+        assertEquals(snapshot,dev.mishakov.pockethub.sync.transport.ReminderSnapshot.decode(snapshot.space,file.name,body))
+        println("MANUAL-WIRE|$scenario|${file.name}|$body")
+    }
+
     private fun restored(id: String) = "restore-" + dev.mishakov.pockethub.sync.transport.historyDigest("reminder-conflict-restore-v1\n$id")
 
     private fun database() = Room.inMemoryDatabaseBuilder(
@@ -285,6 +304,7 @@ class CausalSeriesConflictTest {
                 assertEquals(0, quiet.uploaded)
                 assertEquals(restored(book.id),a.reminderDao().getById(restored(book.id))?.id)
                 assertTrue(cloud.objects.values.any { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == restored(book.id) && it.change.payload != null })
+                emitManualFixture(a,"restore-root")
             }
         }
     }
@@ -539,6 +559,7 @@ class CausalSeriesConflictTest {
                 assertEquals(if (keep) "moved" else "snoozed",action.state)
                 assertEquals(ConflictOutcome.MISSING,store.resolveOccurrenceConflict(inventory,id,keep,conflict.expectation).outcome)
                 assertEquals(1,db.reminderDao().getAllForBackup().count { it.id == successorId })
+                emitManualFixture(db,if (keep) "restore-slot-local" else "restore-slot-cloud")
                 // The receiving peer applies the identical deterministic
                 // successor payload; overdue open action must not ring again.
                 database().use { peer ->
