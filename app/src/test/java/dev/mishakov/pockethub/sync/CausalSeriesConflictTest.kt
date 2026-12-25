@@ -456,16 +456,29 @@ class CausalSeriesConflictTest {
             // first-sync preview counts that one remote fact, not a new open item.
             assertEquals(1, preview.occurrencesToDownload)
             assertEquals(0, preview.occurrencesToUpload)
+            val beforeReconnect = cloud.objects.toMap()
+            val successorId = restored(book.id)
+            val successorOccurrence = db.occurrenceDao().getForSeries(successorId).single()
             val pass = engine.confirmFirstSync(preview)
-            assertEquals(1, pass.uploaded)
+            // Dropping the old journal deliberately bootstraps all local
+            // synchronizable records on reconnect. The recovered root and its
+            // one completed child are normal records, no longer local-only.
+            assertEquals(3, pass.uploaded)
             assertEquals(0, pass.conflicts)
+            assertTrue(beforeReconnect.all { (revision,row) -> cloud.objects[revision] == row })
+            val fresh = cloud.objects.filterKeys { it !in beforeReconnect }.values
+            assertEquals(setOf(other.id, successorId, successorOccurrence.id),fresh.map { it.change.recordId }.toSet())
+            assertTrue(fresh.all { it.change.payload != null })
+            assertEquals(OccurrenceState.COMPLETED,ReminderOccurrenceCodec.decode(successorOccurrence.id,
+                requireNotNull(fresh.single { it.change.recordId == successorOccurrence.id }.change.payload)).stateValue())
             assertNull(db.reminderDao().getById(book.id))
-            assertFalse(requireNotNull(db.reminderDao().getById(restored(book.id))).syncLocalOnly)
+            assertFalse(requireNotNull(db.reminderDao().getById(successorId)).syncLocalOnly)
             assertNull(db.occurrenceDao().getById(history))
             assertEquals(OccurrenceState.COMPLETED,ReminderOccurrenceCodec.decode(history,
                 requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,history)?.payload)).stateValue())
-            assertEquals(OccurrenceState.COMPLETED,db.occurrenceDao().getForSeries(restored(book.id)).single().stateValue())
-            assertEquals(other.id, cloud.objects.values.last().change.recordId)
+            assertEquals(OccurrenceState.COMPLETED,db.occurrenceDao().getForSeries(successorId).single().stateValue())
+            assertEquals(setOf(other.id,successorId),db.reminderDao().getAllForBackup().map { it.id }.toSet())
+            assertEquals(SyncPassResult(0,0,false),engine.synchronize())
         }
     }
 
