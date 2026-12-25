@@ -12,7 +12,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.*
 import androidx.room.withTransaction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -45,7 +44,6 @@ class ReminderNotificationTapTest {
     private val db get() = ReminderDatabase.getInstance(context)
     private val manager get() = context.getSystemService(NotificationManager::class.java)
     private val fixtureIds = mutableListOf<String>()
-    private var activity: ActivityScenario<MainActivity>? = null
     private var darkWas = false
     private fun stamp(time: LocalDateTime) = ReminderDates.formatStorage(time)
     private fun currentMinute() = LocalDateTime.now().withSecond(0).withNano(0)
@@ -102,35 +100,126 @@ class ReminderNotificationTapTest {
         compose.onNodeWithText("СРАБАТЫВАНИЕ").assertIsDisplayed()
     }
     private fun closeMenu() { compose.onNodeWithText("Закрыть").performClick(); compose.waitForIdle() }
+    private fun startWarm() {
+        // External notification intents can create a new task/activity;
+        // ActivityScenario tracks the original instance only. Use actual
+        // instrumentation launch so teardown can close all task instances.
+        instrumentation.startActivitySync(Intent(context,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        instrumentation.waitForIdleSync()
+    }
     private fun closeAnyActivity() {
-        activity?.close()
-        activity = null
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
         instrumentation.runOnMainSync {
-            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                .filterIsInstance<MainActivity>().forEach { it.finish() }
+            listOf(Stage.RESUMED,Stage.PAUSED,Stage.STARTED,Stage.STOPPED,Stage.CREATED)
+                .flatMap { monitor.getActivitiesInStage(it) }.distinct()
+                .filterIsInstance<MainActivity>().forEach {
+                    if (!it.isFinishing && !it.isDestroyed) it.finishAndRemoveTask()
+                }
         }
         instrumentation.waitForIdleSync()
+        val until = SystemClock.uptimeMillis() + 10000
+        var active = true
+        while (active && SystemClock.uptimeMillis() < until) {
+            instrumentation.runOnMainSync {
+                active = listOf(Stage.RESUMED,Stage.PAUSED,Stage.STARTED,Stage.STOPPED,Stage.CREATED)
+                    .flatMap { monitor.getActivitiesInStage(it) }.distinct()
+                    .filterIsInstance<MainActivity>().any { !it.isFinishing && !it.isDestroyed }
+            }
+            if (active) SystemClock.sleep(100)
+        }
+        assertFalse("No live MainActivity before cold notification or after test",active)
     }
     /** Drive the actual OS notification row rather than constructing an app intent. */
     private fun tapShadeBody(title: String) {
-        instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").close()
-        val until = SystemClock.uptimeMillis() + 15000
-        var clicked = false
-        while (!clicked && SystemClock.uptimeMillis() < until) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            val nodes = root?.findAccessibilityNodeInfosByText(title).orEmpty()
-            for (node in nodes) {
-                var target: AccessibilityNodeInfo? = node
-                repeat(10) {
-                    val current = target ?: return@repeat
-                    if (!clicked && current.isClickable) clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    target = if (clicked) null else current.parent
-                }
-                if (clicked) break
+        val automation = instrumentation.uiAutomation
+        val initial = automation.serviceInfo
+        val oldFlags = initial.flags
+        // In Android 35 the notification shade may be a separate interactive
+        // SystemUI window instead of rootInActiveWindow.
+        initial.flags = oldFlags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = initial
+        fun roots(): List<AccessibilityNodeInfo> = (
+            listOfNotNull(automation.rootInActiveWindow) + automation.windows.mapNotNull { it.root }
+        ).distinctBy { it.windowId }
+        fun visit(root: AccessibilityNodeInfo, action: (AccessibilityNodeInfo) -> Unit) {
+            val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var count = 0
+            while (queue.isNotEmpty() && count++ < 1500) {
+                val node = queue.removeFirst()
+                action(node)
+                for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
             }
-            if (!clicked) SystemClock.sleep(150)
         }
-        assertTrue("Actual notification body is accessible in Android shade",clicked)
+        fun dumpFailure() {
+            val summary = StringBuilder()
+            for (root in roots()) visit(root) { node ->
+                val value = node.text?.toString().orEmpty()
+                val description = node.contentDescription?.toString().orEmpty()
+                if (value.isNotBlank() || description.isNotBlank() || node.isClickable) {
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                    if (summary.length < 12000) summary.append(node.packageName).append(" ")
+                        .append(node.className).append(" ").append(bounds).append(" click=").append(node.isClickable)
+                        .append(" text=").append(value.take(120)).append(" desc=").append(description.take(120)).append('\n')
+                }
+            }
+            android.util.Log.e("NotificationTapTest","Shade hierarchy:\n$summary")
+            val bmp = automation.takeScreenshot() ?: return
+            try {
+                File(requireNotNull(context.getExternalFilesDir("push-route-screenshots")),
+                    "notification-shade-diagnostic.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+            } finally { bmp.recycle() }
+        }
+        try {
+            // Wait for the heads-up banner to settle before opening the shade.
+            SystemClock.sleep(6500)
+            automation.executeShellCommand("cmd statusbar collapse").close()
+            SystemClock.sleep(400)
+            if (!automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
+                automation.executeShellCommand("cmd statusbar expand-notifications").close()
+            val until = SystemClock.uptimeMillis() + 20000
+            var clicked = false
+            var scrolled = false
+            while (!clicked && SystemClock.uptimeMillis() < until) {
+                var matching: AccessibilityNodeInfo? = null
+                var list: AccessibilityNodeInfo? = null
+                for (root in roots()) {
+                    visit(root) { node ->
+                        if (node.packageName?.toString() == "com.android.systemui" && node.isVisibleToUser) {
+                            if (node.text?.toString()?.contains(title) == true ||
+                                node.contentDescription?.toString()?.contains(title) == true) matching = node
+                            if (node.isScrollable) list = node
+                        }
+                    }
+                }
+                val matched = matching
+                if (matched != null) {
+                    // Tap the observed title bounds, not an invented screen
+                    // coordinate or another row's expanding header.
+                    val bounds = android.graphics.Rect().also(matched::getBoundsInScreen)
+                    if (!bounds.isEmpty) {
+                        val x = bounds.exactCenterX(); val y = bounds.exactCenterY()
+                        val at = SystemClock.uptimeMillis()
+                        val down = android.view.MotionEvent.obtain(at,at,android.view.MotionEvent.ACTION_DOWN,x,y,0)
+                        val up = android.view.MotionEvent.obtain(at,at+50,android.view.MotionEvent.ACTION_UP,x,y,0)
+                        down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        try { clicked = automation.injectInputEvent(down,true) && automation.injectInputEvent(up,true) }
+                        finally { down.recycle(); up.recycle() }
+                    }
+                } else if (!scrolled && list != null) {
+                    scrolled = list!!.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                }
+                if (!clicked) SystemClock.sleep(200)
+            }
+            if (!clicked) dumpFailure()
+            assertTrue("Actual exact notification title found and tapped in Android shade",clicked)
+        } finally {
+            val current = automation.serviceInfo
+            current.flags = oldFlags
+            automation.serviceInfo = current
+        }
     }
     @Before fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName,Manifest.permission.POST_NOTIFICATIONS)
@@ -170,7 +259,7 @@ class ReminderNotificationTapTest {
     @Test fun warmActualContentIntentMovesConcreteRecurringSlotAndRejectsItsOldNotification() {
         val slot = currentMinute()
         val row = root("Тест пуша — ежедневное дело",slot,"daily",handled = stamp(slot))
-        activity = ActivityScenario.launch(MainActivity::class.java)
+        startWarm()
         val pending = post(row,slot,slot)
         pending.send() // exact immutable contentIntent of the posted OS notification
         assertMenu()
@@ -255,7 +344,7 @@ class ReminderNotificationTapTest {
         val action = ReminderOccurrenceEntity(id,row.id,stamp(original),"snoozed",stamp(effective),
             deliveredLocal = stamp(effective),scheduleEpoch = epoch)
         runBlocking { db.occurrenceDao().save(action) }
-        activity = ActivityScenario.launch(MainActivity::class.java)
+        startWarm()
         post(row,effective,original,action).send()
         assertMenu()
         compose.onNodeWithTag("notification-original-slot").assertTextContains("Исходный срок:",substring = true)
@@ -291,7 +380,7 @@ class ReminderNotificationTapTest {
         val refreshed = awaitNotice(row.id) { (it.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 }
         assertEquals(19,refreshed.id)
         assertTrue((refreshed.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
-        activity = ActivityScenario.launch(MainActivity::class.java)
+        startWarm()
         requireNotNull(refreshed.notification.contentIntent).send()
         assertMenu(); closeMenu()
         old.send()
