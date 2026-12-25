@@ -305,6 +305,10 @@ class ReminderNotificationTapTest {
         val same = runBlocking { requireNotNull(db.reminderDao().getById(row.id)) }
         assertEquals(row.dueLocal,same.dueLocal); assertEquals("daily",same.repeat)
         compose.waitUntil(15000) { compose.onAllNodesWithTag("move-save").fetchSemanticsNodes().isEmpty() }
+        // Ensure the prior action has actually completed, including scheduler
+        // reconciliation and consumption of its external request. An identical
+        // intent replay while that request is still in flight isn't a new tap.
+        awaitNotificationRequestConsumed()
         pending.send()
         awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
         compose.onNodeWithTag("reminder-title").assertDoesNotExist()

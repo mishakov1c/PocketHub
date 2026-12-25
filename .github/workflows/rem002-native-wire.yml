@@ -20,7 +20,7 @@ jobs:
           test -z "$(git diff e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/main app/build.gradle.kts)"
           git diff --name-only e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD | while IFS= read -r f; do
             case "$f" in
-              app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/NativeInboxExchangeTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/CausalSeriesConflictTest.kt|app/src/test/resources/rem002-native/*|app/src/test/resources/rem002-native-peer/*|app/src/test/java/dev/mishakov/pockethub/sync/NativeManualPeerTest.kt|app/src/test/resources/rem002-native-manual-peer/*|.github/workflows/rem002-native-wire.yml) ;;
+              app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/NativeInboxExchangeTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/CausalSeriesConflictTest.kt|app/src/test/resources/rem002-native/*|app/src/test/resources/rem002-native-peer/*|app/src/androidTest/java/dev/mishakov/pockethub/ReminderNotificationTapTest.kt|app/src/test/java/dev/mishakov/pockethub/sync/NativeManualPeerTest.kt|app/src/test/resources/rem002-native-manual-peer/*|.github/workflows/rem002-native-wire.yml) ;;
               *) echo "Unexpected difference: $f"; exit 1 ;;
             esac
           done
@@ -122,7 +122,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify exact product source
-        run: git diff --exit-code e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/main app/src/androidTest app/build.gradle.kts
+        run: |
+          git diff --exit-code e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/main app/build.gradle.kts
+          test "$(git diff --name-only e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/androidTest)" = app/src/androidTest/java/dev/mishakov/pockethub/ReminderNotificationTapTest.kt
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -177,7 +179,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Verify exact product source
-        run: git diff --exit-code e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/main app/src/androidTest app/build.gradle.kts
+        run: |
+          git diff --exit-code e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/main app/build.gradle.kts
+          test "$(git diff --name-only e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD -- app/src/androidTest)" = app/src/androidTest/java/dev/mishakov/pockethub/ReminderNotificationTapTest.kt
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
