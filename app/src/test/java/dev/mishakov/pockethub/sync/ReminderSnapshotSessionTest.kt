@@ -16,6 +16,10 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.Dispatchers
 import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +57,7 @@ class ReminderSnapshotSessionTest {
         var loseReceipt = false
         var afterPut: (() -> Unit)? = null
         var afterGet: ((String) -> Unit)? = null
+        var afterGetSuspending: (suspend (String) -> Unit)? = null
         var failBeforePut = false
         var failRetire = false
         var hide: String? = null
@@ -168,7 +173,7 @@ class ReminderSnapshotSessionTest {
                         throw java.net.SocketTimeoutException("Cloud request timed out")
                     }
                     SyncHttpResponse(200, files.getValue(name) +
-                        if (corruptRead && SnapshotKey.allows(name)) "x" else "").also { afterGet?.invoke(name) }
+                        if (corruptRead && SnapshotKey.allows(name)) "x" else "").also { afterGet?.invoke(name); afterGetSuspending?.invoke(name) }
                 }
                 "DELETE" -> {
                     require(SnapshotKey.allows(name))
@@ -521,6 +526,186 @@ class ReminderSnapshotSessionTest {
             assertTrue(beforeRace.all { (name, bytes) -> cloud.files[name] == bytes })
             assertFalse(inboxMutationAllowed(b))
         }
+    }
+
+    private suspend fun activatePair(cloud: Cloud, a: ReminderDatabase, b: ReminderDatabase) {
+        cloud.session(a).inboxCommand(InboxCommand.PREPARE)
+        cloud.session(b).inboxCommand(InboxCommand.CHECK)
+        cloud.session(b).inboxCommand(InboxCommand.READY)
+        cloud.session(a).inboxCommand(InboxCommand.READY)
+        assertTrue(cloud.session(a).inboxCommand(InboxCommand.CHECK).allReady)
+        assertEquals("active",cloud.session(a).inboxCommand(InboxCommand.ACTIVATE).phase)
+        assertTrue(cloud.session(b).synchronize().complete)
+        assertTrue(inboxMutationAllowed(a) && inboxMutationAllowed(b))
+    }
+
+    @Test fun inboxEpochRoundTripWithHistoricalTerminalAndCurrentMovedSlotDoesNotProduceTombstoneConflicts() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val a = database()
+            val b = database()
+            val today = java.time.LocalDate.now()
+            val due = today.plusDays(2).atTime(12,25)
+            val root = item.copy(id = "old-history", repeat = "once", dueLocal = ReminderDates.formatStorage(due))
+            ReminderRepository(b).save(root)
+            cloud.connect(b)
+            cloud.connect(a)
+            activatePair(cloud,a,b)
+            // A migrated once-only root shares its identity with past schedules.
+            val historical = (1L..5L).map { oldSkip(root,today.minusDays(it).atTime(12,25)) }
+            val journalB = SyncJournal(b)
+            for (slot in historical) journalB.recordLocal(ReminderSyncCollections.OCCURRENCES,slot.id) {
+                b.occurrenceDao().save(slot); ReminderOccurrenceCodec.encode(slot)
+            }
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertEquals(5,a.occurrenceDao().getForSeries(root.id).size)
+            // A concrete still-open moved occurrence is known to both sides.
+            val dueText = ReminderDates.formatStorage(due)
+            val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(b)
+            assertTrue(actions.move(root.id,listOf(dueText),dueText,due.plusHours(1)).applied)
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            val stale = historical.first()
+            val origin = requireNotNull(b.syncDao().record(ReminderSyncCollections.OCCURRENCES,stale.id))
+            // A newer terminal from a formerly scheduled slot, not observed by A
+            // before the local conversion; preserve its genuine history.
+            val terminal = stale.copy(state = "completed", effectiveLocal = stale.originalSlot,
+                baseCounter = origin.counter, baseDevice = origin.deviceId)
+            journalB.recordLocal(ReminderSyncCollections.OCCURRENCES,terminal.id) {
+                b.occurrenceDao().save(terminal); ReminderOccurrenceCodec.encode(terminal)
+            }
+            assertTrue(cloud.session(b).synchronize().complete)
+            val expected = requireNotNull(a.reminderDao().getById(root.id))
+            ReminderRepository(a).returnToInbox(expected)
+            assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty())
+            val pending = a.syncDao().pending(Int.MAX_VALUE)
+            assertEquals("Only a new generation root, not historical tombstones",1,pending.size)
+            assertEquals(ReminderSyncCollections.REMINDERS,pending.single().collection)
+            assertEquals(2,pending.single().schemaVersion)
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertEquals("inbox", b.reminderDao().getById(root.id)?.kind)
+            assertTrue(b.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertEquals(0L,b.syncDao().outboxSize())
+            val accepted = requireNotNull(a.syncDao().record(ReminderSyncCollections.OCCURRENCES,terminal.id))
+            assertEquals("completed",ReminderOccurrenceCodec.decode(terminal.id,requireNotNull(accepted.payload)).state)
+            val firstEpoch = requireNotNull(b.reminderDao().getById(root.id)).scheduleEpoch
+            ReminderRepository(b).scheduleInbox(requireNotNull(b.reminderDao().getById(root.id)),due.plusDays(1))
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            val next = requireNotNull(a.reminderDao().getById(root.id))
+            assertEquals("scheduled",next.kind)
+            assertNotEquals(firstEpoch,next.scheduleEpoch)
+            assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertTrue(b.occurrenceDao().getForSeries(root.id).isEmpty())
+            ReminderRepository(b).returnToInbox(requireNotNull(b.reminderDao().getById(root.id)))
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertEquals("inbox",a.reminderDao().getById(root.id)?.kind)
+            assertEquals(0L,a.syncDao().outboxSize())
+        }
+    }
+
+    @Test fun deliveredPreviousOnceCanAcceptCausallyNewFutureDeadlineButConcurrentActionStaysProtected() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val pc = database()
+            val phone = database()
+            val date = java.time.LocalDate.now()
+            val previous = date.minusDays(12).atTime(12,25)
+            val future = date.plusDays(1).atTime(12,25)
+            val root = item.copy(id = "legacy-once",repeat = "once",dueLocal = ReminderDates.formatStorage(previous))
+            ReminderRepository(pc).save(root)
+            cloud.connect(pc)
+            cloud.connect(phone)
+            activatePair(cloud,pc,phone)
+            // Exact legacy local delivery marker (never sent to cloud).
+            assertEquals(1,phone.reminderDao().markHandled(root.id,requireNotNull(root.dueLocal),requireNotNull(root.dueLocal)))
+            assertFalse(requireNotNull(phone.reminderDao().getById(root.id)).active)
+            val old = requireNotNull(pc.reminderDao().getById(root.id))
+            ReminderRepository(pc).saveEdit(old.copy(dueLocal = ReminderDates.formatStorage(future)),false,old)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            // This is the exact persistent conflict shape produced by beta.1:
+            // the user already chose “resolve later”, with both revisions saved.
+            val localRevision = requireNotNull(phone.syncDao().record(ReminderSyncCollections.REMINDERS,root.id))
+            val remoteRevision = requireNotNull(pc.syncDao().record(ReminderSyncCollections.REMINDERS,root.id))
+            val localProjection = requireNotNull(phone.reminderDao().getById(root.id))
+            val persisted = SeriesConflictSnapshot(root.id,SeriesConflictCodec.SCHEDULE,
+                ReminderSyncCodec.encode(localProjection),remoteRevision.payload,
+                remoteRevision.counter,remoteRevision.deviceId,localRevision.counter,localRevision.deviceId,
+                System.currentTimeMillis(), historyDigest(""))
+            phone.syncDao().saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,root.id,
+                remoteRevision.counter,remoteRevision.deviceId,SeriesConflictCodec.encode(persisted),1))
+            assertEquals(1,phone.syncDao().seriesConflicts().size)
+            assertTrue("Past local delivery must not veto an observed new future schedule",cloud.session(phone).synchronize().complete)
+            val replanned = requireNotNull(phone.reminderDao().getById(root.id))
+            assertEquals(ReminderDates.formatStorage(future),replanned.dueLocal)
+            assertNull(replanned.lastHandledLocal)
+            assertTrue(replanned.active)
+            assertEquals(0L,phone.syncDao().outboxSize())
+            assertTrue(phone.syncDao().seriesConflicts().isEmpty())
+
+            // A genuinely unobserved concurrent action on the current slot
+            // is not swept away by a remote schedule edit.
+            val slot = requireNotNull(replanned.dueLocal)
+            val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(phone)
+            assertTrue(actions.move(root.id,listOf(slot),slot,future.plusHours(2)).applied)
+            val queued = phone.syncDao().pending(Int.MAX_VALUE)
+            val pcCurrent = requireNotNull(pc.reminderDao().getById(root.id))
+            ReminderRepository(pc).saveEdit(pcCurrent.copy(dueLocal = ReminderDates.formatStorage(future.plusDays(1))),false,pcCurrent)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            val held = cloud.session(phone).synchronize()
+            assertFalse(held.complete)
+            assertTrue(phone.syncDao().seriesConflicts().isNotEmpty())
+            assertTrue(phone.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+            assertEquals(replanned.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
+        }
+    }
+
+    @Test fun successiveIndependentEditsRemainLocalWhileCloudReadIsInFlightAndStaleDraftIsRejected() = runBlocking<Unit> {
+        val cloud = Cloud()
+        val phone = database()
+        val pc = database()
+        val repo = ReminderRepository(phone)
+        val one = item.copy(id = "first")
+        val two = item.copy(id = "second")
+        repo.save(one); repo.save(two)
+        cloud.connect(phone); cloud.connect(pc)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        cloud.afterGetSuspending = { name ->
+            if (SnapshotKey.allows(name) && !entered.isCompleted) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        val syncing = async(Dispatchers.IO) { cloud.session(phone).synchronize() }
+        try {
+            withTimeout(10000) { entered.await() }
+            // Network I/O must not hold the local reminder mutation lock.
+            withTimeout(10000) {
+                repo.saveEdit(one.copy(title = "First local edit"),false,one)
+                repo.saveEdit(two.copy(title = "Second local edit"),false,two)
+            }
+            assertEquals("First local edit",phone.reminderDao().getById(one.id)?.title)
+            assertEquals("Second local edit",phone.reminderDao().getById(two.id)?.title)
+            assertEquals(2L,phone.syncDao().outboxSize())
+        } finally { release.complete(Unit) }
+        syncing.await()
+        cloud.afterGetSuspending = null
+        assertTrue(cloud.session(phone).synchronize().complete)
+        assertTrue(cloud.session(pc).synchronize().complete)
+        assertEquals("Second local edit",pc.reminderDao().getById(two.id)?.title)
+        val staleDraft = requireNotNull(phone.reminderDao().getById(one.id))
+        val pcBase = requireNotNull(pc.reminderDao().getById(one.id))
+        ReminderRepository(pc).saveEdit(pcBase.copy(title = "New remote title"),false,pcBase)
+        assertTrue(cloud.session(pc).synchronize().complete)
+        assertTrue(cloud.session(phone).synchronize().complete)
+        val rejection = runCatching { repo.saveEdit(staleDraft.copy(title = "Unsaved draft"),false,staleDraft) }
+        assertTrue(rejection.exceptionOrNull() is dev.mishakov.pockethub.data.ReminderChangeBlocked)
+        assertEquals("New remote title",phone.reminderDao().getById(one.id)?.title)
+        assertEquals(0L,phone.syncDao().outboxSize())
     }
 
     @Test fun disappearingLateV2WithUnrepresentedRevisionCannotClearStickyBlocker() = runBlocking<Unit> {
