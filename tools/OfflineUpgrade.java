@@ -26,6 +26,9 @@ public final class OfflineUpgrade extends Instrumentation {
     private static final LocalDateTime SLOT = LocalDateTime.of(2025, 2, 3, 10, 0);
     private static final LocalDateTime OPEN_SLOT = LocalDateTime.of(2030, 2, 4, 10, 0);
     private static final String TITLE = "CIReminderBeforeUpdate";
+    private static final String INBOX_ID = "ci-inbox-beta2";
+    private static final String INBOX_EPOCH = "73311111-1111-4111-8111-111111111111";
+    private static final String INBOX_HOLD = "inbox-hold:reminders:" + INBOX_ID;
     private Bundle args;
 
     @Override public void onCreate(Bundle args) {
@@ -79,9 +82,10 @@ public final class OfflineUpgrade extends Instrumentation {
                 long versionCode = target.getPackageManager().getPackageInfo(PACKAGE, 0).getLongVersionCode();
                 if (seed && versionCode == 63) require(db.getVersion() == 11, "expected old Room schema 11");
                 if (seed && versionCode == 64) require(db.getVersion() == 12, "expected old Room schema 12");
+                boolean inboxFixture = seed ? versionCode == 64 : versionCode == 65;
                 if (!seed && versionCode >= 64) {
                     require(db.getVersion() == 12, "expected migrated Room schema 12");
-                    require(rows(db, "SELECT id FROM reminders WHERE kind <> 'scheduled' OR dueLocal IS NULL OR inboxRank IS NOT NULL OR scheduleEpoch IS NOT NULL").length() == 0,
+                    require(rows(db, "SELECT id FROM reminders WHERE id <> ? AND (kind <> 'scheduled' OR dueLocal IS NULL OR inboxRank IS NOT NULL OR scheduleEpoch IS NOT NULL)", INBOX_ID).length() == 0,
                             "legacy scheduled reminder metadata changed");
                     require(rows(db, "SELECT id FROM reminder_occurrences WHERE scheduleEpoch IS NOT NULL").length() == 0,
                             "legacy occurrence generation changed");
@@ -120,6 +124,24 @@ public final class OfflineUpgrade extends Instrumentation {
                             new Object[]{COLLECTION,openId,counter+1,device,openPayload});
                     db.execSQL("INSERT INTO sync_outbox(deviceId,counter,collection,recordId,payload,schemaVersion) VALUES(?,?,?,?,?,1)",
                             new Object[]{device,counter+1,COLLECTION,openId,openPayload});
+                    if (inboxFixture) {
+                        long rank = 2048L, inboxRevision = counter + 2;
+                        String stamp = inboxRevision + ":" + java.util.Base64.getEncoder().encodeToString(device.getBytes(StandardCharsets.UTF_8));
+                        String inboxPayload = new JSONObject().put("id",INBOX_ID).put("title","CI Inbox before update").put("dueLocal",JSONObject.NULL)
+                                .put("repeat","once").put("active",true).put("repeatDay",JSONObject.NULL).put("repeatMonth",JSONObject.NULL)
+                                .put("hourInterval",JSONObject.NULL).put("repeatWeekdays",JSONObject.NULL).put("quietStartHour",JSONObject.NULL)
+                                .put("quietEndHour",JSONObject.NULL).put("kind","inbox").put("inboxRank",Long.toString(rank))
+                                .put("scheduleEpoch",INBOX_EPOCH).put("rankRevision",stamp).put("fieldRevisions",stamp+";"+stamp+";"+stamp).toString();
+                        db.execSQL("INSERT INTO reminders(id,title,dueLocal,repeat,active,explicitlyActive,kind,inboxRank,scheduleEpoch) VALUES(?,?,NULL,'once',1,1,'inbox',?,?)",
+                                new Object[]{INBOX_ID,"CI Inbox before update",rank,INBOX_EPOCH});
+                        db.execSQL("INSERT INTO sync_records(collection,recordId,counter,deviceId,payload,schemaVersion) VALUES('reminders',?,?,?,?,2)",
+                                new Object[]{INBOX_ID,inboxRevision,device,inboxPayload});
+                        db.execSQL("INSERT INTO sync_outbox(deviceId,counter,collection,recordId,payload,schemaVersion) VALUES(?,?,'reminders',?,?,2)",
+                                new Object[]{device,inboxRevision,INBOX_ID,inboxPayload});
+                        db.execSQL("INSERT INTO sync_records(collection,recordId,counter,deviceId,payload,schemaVersion) VALUES('local_snapshot_v2',?,?,?,NULL,3)",
+                                new Object[]{INBOX_HOLD,inboxRevision,device});
+                        db.execSQL("UPDATE sync_clock SET counter=? WHERE id=1",new Object[]{inboxRevision});
+                    }
                 }
                 require(SPACE.equals(only(rows(db, "SELECT spaceId FROM sync_connection WHERE id=1"), "space").getString(0)),
                         "wrong cloud space");
@@ -134,9 +156,23 @@ public final class OfflineUpgrade extends Instrumentation {
                 JSONArray openEvent = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_outbox WHERE collection=? AND recordId=?", COLLECTION,openId), "pending move");
                 JSONArray openRecord = only(rows(db, "SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_records WHERE collection=? AND recordId=?", COLLECTION,openId), "move revision");
                 require(openPayload.equals(openEvent.getString(4)) && openEvent.toString().equals(openRecord.toString()), "pending move revision changed");
-                require(rows(db,"SELECT recordId FROM sync_records WHERE collection='local_snapshot_v2'").length() == 0, "migration started without confirmation");
+                JSONArray inbox = new JSONArray();
+                if (inboxFixture) {
+                    JSONArray reminder = only(rows(db,"SELECT id,title,dueLocal,repeat,active,explicitlyActive,kind,inboxRank,scheduleEpoch FROM reminders WHERE id=?",INBOX_ID),"existing inbox");
+                    require(reminder.isNull(2) && "inbox".equals(reminder.getString(6)) && "2048".equals(reminder.getString(7)) && INBOX_EPOCH.equals(reminder.getString(8)),"Inbox schedule or rank changed");
+                    JSONArray queued = only(rows(db,"SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_outbox WHERE collection='reminders' AND recordId=?",INBOX_ID),"held Inbox outbox");
+                    JSONArray stored = only(rows(db,"SELECT deviceId,counter,collection,recordId,payload,schemaVersion FROM sync_records WHERE collection='reminders' AND recordId=?",INBOX_ID),"Inbox journal");
+                    require(queued.toString().equals(stored.toString()) && "2".equals(queued.getString(5)), "Inbox revision changed");
+                    JSONArray held = only(rows(db,"SELECT recordId,counter,deviceId,payload,schemaVersion FROM sync_records WHERE collection='local_snapshot_v2'"),"Inbox hold only");
+                    require(INBOX_HOLD.equals(held.getString(0)) && held.getString(1).equals(queued.getString(1)) && held.getString(2).equals(queued.getString(0)) && held.isNull(3) && "3".equals(held.getString(4)),"Inbox hold changed");
+                    inbox.put(reminder).put(queued).put(stored).put(held);
+                } else {
+                    require(rows(db,"SELECT recordId FROM sync_records WHERE collection='local_snapshot_v2'").length() == 0, "migration started without confirmation");
+                }
                 JSONArray clock = rows(db, "SELECT deviceId,counter FROM sync_clock WHERE id=1");
-                String snapshot = new JSONArray().put(SPACE).put(revision).put(series).put(history).put(queue).put(record).put(openOccurrence).put(openEvent).put(openRecord).put(clock).toString();
+                JSONArray state = new JSONArray().put(SPACE).put(revision).put(series).put(history).put(queue).put(record).put(openOccurrence).put(openEvent).put(openRecord).put(clock);
+                if (inboxFixture) state.put(inbox);
+                String snapshot = state.toString();
                 if (seed) db.setTransactionSuccessful();
                 byte[] hash = MessageDigest.getInstance("SHA-256").digest(snapshot.getBytes(StandardCharsets.UTF_8));
                 StringBuilder result = new StringBuilder();

@@ -377,6 +377,32 @@ internal class SnapshotSession(
         }
     }
 
+    // Android previously sent an orphan before its settled schedule anchor.
+    // If the complete retirement proof is absent, keep that exact terminal
+    // edit pending: publishing it can recreate a permanently unmatched action
+    // on the peer. This is not an acknowledgement or a conflict resolution.
+    suspend fun deferUnprovenLegacyTerminal(row: SyncOutboxEntity): Boolean {
+        if (initial || importingLegacy || missing || row.collection != ReminderSyncCollections.OCCURRENCES || row.schemaVersion != 1 ||
+            row.payload == null || row.deviceId != dao.clock()?.deviceId ||
+            database.occurrenceDao().getById(row.recordId) != null ||
+            dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,row.deliveryKey()) != null) return false
+        val action = ReminderOccurrenceCodec.decode(row.recordId,row.payload,1)
+        if (!oldTerminal(action,LocalDate.now())) return false
+        val root = dao.record(ReminderSyncCollections.REMINDERS,action.seriesId) ?: return false
+        if (root.payload == null || root.schemaVersion != 1) return false
+        val rule = ReminderSyncCodec.decode(action.seriesId,root.payload,1)
+        val current = database.reminderDao().getById(action.seriesId) ?: return false
+        if (rule.repeat == "once" || rule.kind != "scheduled" || rule.scheduleEpoch != null ||
+            current.syncLocalOnly || !current.hasSameSchedule(rule)) return false
+        val latest = dao.record(row.collection,row.recordId) ?: return false
+        if (SyncEnvelope(row.collection,SyncChange(row.recordId,SyncRevision(latest.counter,latest.deviceId),
+                latest.payload,latest.schemaVersion)) != row.toEnvelope() ||
+            dao.pending(Int.MAX_VALUE).count { it.collection == row.collection && it.recordId == row.recordId } != 1) return false
+        val anchor = requireNotNull(dev.mishakov.pockethub.model.ReminderDates.parseStorage(rule.dueLocal))
+        val original = requireNotNull(action.originalDateTime())
+        return original < anchor && (action.effectiveDateTime() ?: original) < anchor
+    }
+
     suspend fun mayPublish(row: SyncOutboxEntity): Boolean {
         if (inbox.activePhase) return true
         if (dao.inboxHeld(row)) return false

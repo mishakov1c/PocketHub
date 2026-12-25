@@ -262,10 +262,17 @@ internal class ReminderSyncEngine(
             else dao.pending(Int.MAX_VALUE).asSequence().takeWhile { it.counter <= throughCounter }
                 .filter { mayUpload(it) && !blocked(it) }.take(limit).toList()
         if (snapshots == null && pendingCandidates.any { it.schemaVersion == 2 || dao.inboxHeld(it) }) throw InboxTransitionRequired()
-        val pending = if (snapshots == null) pendingCandidates else pendingCandidates.filter { snapshots.mayPublish(it) }
+        val eligible = if (snapshots == null) pendingCandidates else pendingCandidates.filter { snapshots.mayPublish(it) }
+        val deferred = if (snapshots != null && authorized == null)
+            eligible.filter { snapshots.deferUnprovenLegacyTerminal(it) } else emptyList()
+        val pending = eligible - deferred.toSet()
         if (snapshots != null) {
             progress?.stage = DeliveryStage.UPLOAD
-            snapshots.publish(pending, applied.conflicts + applied.heldChildren, authorized != null, ::acknowledge)
+            // Protect any existing cloud evidence, but do not include the
+            // unproved legacy terminal as a new outgoing revision. The still
+            // pending row continues to make the pass incomplete.
+            snapshots.publish(pending, applied.conflicts + applied.heldChildren +
+                deferred.map { it.recordId }, authorized != null, ::acknowledge)
         } else for (row in pending) {
             progress?.stage = DeliveryStage.UPLOAD
             val envelope = row.toEnvelope()

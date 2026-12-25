@@ -273,9 +273,16 @@ class ReminderSnapshotSessionTest {
             val day = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal)).minusDays(2)
             val row = queueOrphan(db,oldSkip(fixture.root,day))
             val journal = db.syncDao().record(row.collection,row.recordId)
-            if (incompleteLater) cloud.failBeforePut = true else cloud.hide = fixture.missingHead
-            // Existing failure/receipt path must preserve an unproven edit.
-            assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+            if (incompleteLater) {
+                // A missing terminal witness is not a receipt: partial pass,
+                // exact old queue intact, and no outgoing obsolete revision.
+                val pass = cloud.session(db).synchronize()
+                assertFalse(pass.complete)
+                assertEquals(0,pass.uploaded)
+            } else {
+                cloud.hide = fixture.missingHead
+                assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+            }
             assertTrue(row in db.syncDao().pending(Int.MAX_VALUE))
             assertEquals(journal,db.syncDao().record(row.collection,row.recordId))
             assertEquals(fixture.root,db.reminderDao().getById(fixture.root.id))
@@ -306,7 +313,8 @@ class ReminderSnapshotSessionTest {
             }
             cloud.failBeforePut = true
             val before = db.syncDao().pending(Int.MAX_VALUE)
-            assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+            val attempt = runCatching { cloud.session(db).synchronize() }
+            assertTrue(attempt.isFailure || attempt.getOrThrow().morePending)
             assertTrue("$kind lost queue",db.syncDao().pending(Int.MAX_VALUE).containsAll(before))
             assertEquals("$kind lost journal",action.id,
                 db.syncDao().record(row.collection,row.recordId)?.recordId)
@@ -365,6 +373,48 @@ class ReminderSnapshotSessionTest {
         assertEquals(row.payload,db.syncDao().record(row.collection,row.recordId)?.payload)
         assertTrue(cloud.session(db).synchronize().complete)
         assertEquals(0L,db.syncDao().outboxSize())
+    }
+
+    @Test fun unprovenLegacyTerminalIsHeldWhileLaterLegitimateEditPublishesAndRestartDoesNotInventReceipt() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val file = "terminal-queue-reopen-" + UUID.randomUUID()
+            val db = database(file)
+            val fixture = seedRetirement(cloud,db,incompleteLater = true)
+            val anchor = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal))
+            val row = queueOrphan(db,oldSkip(fixture.root,anchor.minusDays(2)))
+            val exact = db.syncDao().record(row.collection,row.recordId)
+            val valid = fixture.root.copy(id="new-scheduled",title="Новое обычное напоминание",
+                dueLocal=ReminderDates.formatStorage(java.time.LocalDate.now().plusDays(1).atTime(9,0)))
+            ReminderRepository(db).save(valid)
+            val pass = cloud.session(db).synchronize()
+            assertFalse(pass.complete)
+            assertTrue(pass.morePending)
+            assertEquals(1,pass.uploaded)
+            assertEquals(listOf(row),db.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(exact,db.syncDao().record(row.collection,row.recordId))
+            assertNull(db.occurrenceDao().getById(row.recordId))
+            val all = cloud.snapshots.map { (name,raw) -> ReminderSnapshot.decode(legacyIdentity.id,name,raw) }
+                .flatMap { it.records }
+            assertFalse(all.any { it.change.recordId == row.recordId })
+            assertTrue(all.any { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == valid.id })
+            assertEquals(1,cloud.session(db).inboxCommand(InboxCommand.CHECK).pending)
+            assertTrue(runCatching { cloud.session(db).inboxCommand(InboxCommand.PREPARE) }.isFailure)
+            databases.remove(db)
+            db.close()
+            val reopened = database(file)
+            val after = cloud.snapshots.toMap()
+            cloud.calls.clear()
+            val retry = cloud.session(reopened).synchronize()
+            assertFalse(retry.complete)
+            assertEquals(0,retry.uploaded)
+            assertEquals(listOf(row),reopened.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(exact,reopened.syncDao().record(row.collection,row.recordId))
+            assertEquals(valid,reopened.reminderDao().getById(valid.id))
+            assertNull(reopened.occurrenceDao().getById(row.recordId))
+            assertEquals(after,cloud.snapshots)
+            assertFalse(cloud.calls.any { it.startsWith("PUT ") || it.startsWith("DELETE ") })
+        }
     }
 
     @Test fun realAdapterCountsWithoutEtagsAndThirdDevice() = runBlocking<Unit> {
