@@ -45,9 +45,13 @@ jobs:
           assert len(cases)==3 and {c.get("name") for c in cases}==expected
           assert not any(c.find("error") is not None or c.find("skipped") is not None for c in cases)
           assert failing=={"acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage","compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot"}, failing
+          expected_messages={"acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage":"Different base cannot cover acknowledged history","compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot":"Compaction may not drop a different terminal decision without proof"}
           for c in cases:
               if c.find("failure") is not None:
-                  print(c.get("name"), c.find("failure").get("message"))
+                  message=c.find("failure").get("message","")
+                  assert message.startswith("java.lang.AssertionError:"), message
+                  assert expected_messages[c.get("name")] in message, message
+                  print(c.get("name"), message)
           print("OLD FAILURE reproduced: invalid base was accepted; divergent terminal witness dropped. Equivalent case already passed on Android.")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
