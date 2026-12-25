@@ -78,7 +78,8 @@ public final class OfflineUpgrade extends Instrumentation {
                 // the interpretation or identity of any existing scheduled reminder.
                 long versionCode = target.getPackageManager().getPackageInfo(PACKAGE, 0).getLongVersionCode();
                 if (seed && versionCode == 63) require(db.getVersion() == 11, "expected old Room schema 11");
-                if (!seed && versionCode == 64) {
+                if (seed && versionCode == 64) require(db.getVersion() == 12, "expected old Room schema 12");
+                if (!seed && versionCode >= 64) {
                     require(db.getVersion() == 12, "expected migrated Room schema 12");
                     require(rows(db, "SELECT id FROM reminders WHERE kind <> 'scheduled' OR dueLocal IS NULL OR inboxRank IS NOT NULL OR scheduleEpoch IS NOT NULL").length() == 0,
                             "legacy scheduled reminder metadata changed");

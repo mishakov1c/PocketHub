@@ -239,6 +239,7 @@ internal class ReminderSyncEngine(
             val fresh = exchange(readInventory(), spaceId = spaceId, authorized = authorized)
             return fresh.copy(uploaded = sent + fresh.uploaded)
         }
+        if (expectedFirstSyncState == null && authorized == null) snapshots?.verifyLegacyRetirements()
         val (applied, throughCounter) = applyInventory(inventory, expectedFirstSyncState, spaceId)
         progress?.stage = DeliveryStage.QUEUE
         currentCoroutineContext().ensureActive()

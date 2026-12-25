@@ -52,6 +52,7 @@ class ReminderSnapshotSessionTest {
         var forbidLegacy = false
         var loseReceipt = false
         var afterPut: (() -> Unit)? = null
+        var afterGet: ((String) -> Unit)? = null
         var failBeforePut = false
         var failRetire = false
         var hide: String? = null
@@ -167,7 +168,7 @@ class ReminderSnapshotSessionTest {
                         throw java.net.SocketTimeoutException("Cloud request timed out")
                     }
                     SyncHttpResponse(200, files.getValue(name) +
-                        if (corruptRead && SnapshotKey.allows(name)) "x" else "")
+                        if (corruptRead && SnapshotKey.allows(name)) "x" else "").also { afterGet?.invoke(name) }
                 }
                 "DELETE" -> {
                     require(SnapshotKey.allows(name))
@@ -178,6 +179,192 @@ class ReminderSnapshotSessionTest {
                 else -> error(method)
             }
         }
+    }
+
+    // A synthetic representation of the old terminal queue left by schedule
+    // edits/compaction. Two peer heads and the local authored snapshot are real
+    // v2 objects, not mocked journal receipts. No user data is used.
+    private data class RetireFixture(val root: ReminderEntity,
+        val later: dev.mishakov.pockethub.data.ReminderOccurrenceEntity,
+        val covered: SyncEnvelope, val missingHead: String?)
+
+    private fun oldSkip(root: ReminderEntity, day: java.time.LocalDateTime) =
+        dev.mishakov.pockethub.data.ReminderOccurrenceEntity(
+            id = dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id, day),
+            seriesId = root.id, originalSlot = ReminderDates.formatStorage(day), state = "skipped")
+
+    private suspend fun seedRetirement(
+        cloud: Cloud, db: ReminderDatabase, incompleteLater: Boolean = false
+    ): RetireFixture {
+        val anchor = java.time.LocalDate.now().minusDays(10).atTime(8,0)
+        val root = item.copy(dueLocal = ReminderDates.formatStorage(anchor))
+        val later = oldSkip(root,anchor.plusDays(8))
+        val rootEnvelope = SyncEnvelope(ReminderSyncCollections.REMINDERS,
+            SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
+        val covered = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,
+            SyncChange(later.id,SyncRevision(50,"peer-b"),ReminderOccurrenceCodec.encode(later)))
+        val space = legacyIdentity.id
+        cloud.files[SyncSpaceIdentity.OBJECT_NAME] = legacyIdentity.encode()
+        var missing: String? = null
+        for (writer in listOf("peer-a","peer-b")) {
+            val rows = if (incompleteLater && writer == "peer-b") listOf(rootEnvelope) else listOf(rootEnvelope,covered)
+            val snap = ReminderSnapshot(space,writer,1,rows,mapOf("peer-a" to 10L,"peer-b" to 50L))
+            val raw = snap.encode()
+            val name = snap.key(raw).name
+            cloud.files[name] = raw
+            if (writer == "peer-b") missing = name
+        }
+        cloud.hasChild = true
+        cloud.connect(db)
+        assertEquals(root,db.reminderDao().getById(root.id))
+        assertEquals(0L,db.syncDao().outboxSize())
+        return RetireFixture(root,later,covered,missing)
+    }
+
+    private suspend fun queueOrphan(db: ReminderDatabase, item: dev.mishakov.pockethub.data.ReminderOccurrenceEntity): SyncOutboxEntity {
+        val change = SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES,item.id) {
+            ReminderOccurrenceCodec.encode(item)
+        }
+        return db.syncDao().pending(Int.MAX_VALUE).single { it.counter == change.revision.counter }
+    }
+
+    @Test fun oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val db = database()
+            val fixture = seedRetirement(cloud,db)
+            val dao = db.syncDao()
+            val anchor = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal))
+            val orphanRows = (1L..3L).map { day -> queueOrphan(db,oldSkip(fixture.root,anchor.minusDays(day))) }
+            // A compacted terminal action is already covered by every head,
+            // but the local queue retained a prior semantically equal action.
+            db.occurrenceDao().delete(fixture.later.id)
+            val localWriter = requireNotNull(dao.clock()).deviceId
+            val retry = SyncOutboxEntity(localWriter,40,ReminderSyncCollections.OCCURRENCES,fixture.later.id,
+                ReminderOccurrenceCodec.encode(fixture.later.copy(changedLocal = ReminderDates.formatStorage(anchor))),1)
+            dao.enqueue(retry)
+            assertEquals(4L,dao.outboxSize())
+            val before = cloud.snapshots.toMap()
+            cloud.calls.clear()
+            val pass = cloud.session(db).synchronize()
+            assertTrue(pass.complete)
+            assertEquals(0,pass.uploaded)
+            assertEquals(0L,dao.outboxSize())
+            assertFalse(cloud.calls.toString(), cloud.calls.any { it.startsWith("PUT ") || it.startsWith("DELETE ") })
+            assertEquals(before,cloud.snapshots)
+            assertEquals(fixture.root,db.reminderDao().getById(fixture.root.id))
+            assertTrue(orphanRows.all { dao.record(it.collection,it.recordId) == null })
+            val actual = requireNotNull(dao.record(retry.collection,retry.recordId))
+            assertEquals(fixture.covered.revision.counter,actual.counter)
+            assertEquals(fixture.covered.revision.deviceId,actual.deviceId)
+            assertEquals(fixture.covered.change.payload,actual.payload)
+            assertNull(db.occurrenceDao().getById(retry.recordId))
+            val ready = cloud.session(db).inboxCommand(InboxCommand.CHECK)
+            assertEquals(0,ready.pending)
+            assertEquals("prepared", cloud.session(db).inboxCommand(InboxCommand.PREPARE).phase)
+        }
+    }
+
+    @Test fun retirementNeverTreatsOneHeadAsProofOrIgnoresMissingKnownSnapshot() = runBlocking<Unit> {
+        for (incompleteLater in listOf(true,false)) {
+            val cloud = Cloud()
+            val db = database()
+            val fixture = seedRetirement(cloud,db,incompleteLater)
+            val day = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal)).minusDays(2)
+            val row = queueOrphan(db,oldSkip(fixture.root,day))
+            val journal = db.syncDao().record(row.collection,row.recordId)
+            if (incompleteLater) cloud.failBeforePut = true else cloud.hide = fixture.missingHead
+            // Existing failure/receipt path must preserve an unproven edit.
+            assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+            assertTrue(row in db.syncDao().pending(Int.MAX_VALUE))
+            assertEquals(journal,db.syncDao().record(row.collection,row.recordId))
+            assertEquals(fixture.root,db.reminderDao().getById(fixture.root.id))
+        }
+    }
+
+    @Test fun noRetirementOfCurrentFutureOrOpenActionsOrAmbiguousChain() = runBlocking<Unit> {
+        for (kind in listOf("current","future","open","chain","local-slot","root-edit","local-delivery")) {
+            val cloud = Cloud()
+            val db = database()
+            val fixture = seedRetirement(cloud,db)
+            val anchor = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal))
+            val old = oldSkip(fixture.root,anchor.minusDays(2))
+            val action = when (kind) {
+                "current" -> oldSkip(fixture.root,java.time.LocalDate.now().atTime(8,0))
+                "future" -> oldSkip(fixture.root,java.time.LocalDate.now().plusDays(1).atTime(8,0))
+                "open" -> old.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(java.time.LocalDate.now().plusDays(2).atTime(12,0)))
+                else -> old
+            }
+            val row = queueOrphan(db,action)
+            when (kind) {
+                "chain" -> queueOrphan(db,action.copy(changedLocal=ReminderDates.formatStorage(anchor)))
+                "local-slot" -> db.occurrenceDao().save(action)
+                "root-edit" -> ReminderRepository(db).save(fixture.root.copy(title="Тест изменения"))
+                "local-delivery" -> db.syncDao().saveRecord(SyncRecordEntity(
+                    ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,row.deliveryKey(),row.counter,row.deviceId,
+                    "test:test:QUEUED",1))
+            }
+            cloud.failBeforePut = true
+            val before = db.syncDao().pending(Int.MAX_VALUE)
+            assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+            assertTrue("$kind lost queue",db.syncDao().pending(Int.MAX_VALUE).containsAll(before))
+            assertEquals("$kind lost journal",action.id,
+                db.syncDao().record(row.collection,row.recordId)?.recordId)
+        }
+    }
+
+    @Test fun legacyQueueReconciliationAlsoWorksAfterCompletedActivationWithoutRetiringExplicitEpoch() = runBlocking<Unit> {
+        val cloud = Cloud()
+        val db = database()
+        val anchor = java.time.LocalDate.now().minusDays(10).atTime(8,0)
+        val root = item.copy(dueLocal=ReminderDates.formatStorage(anchor))
+        ReminderRepository(db).save(root)
+        cloud.connect(db)
+        val later = oldSkip(root,anchor.plusDays(8))
+        queueOrphan(db,later)
+        assertTrue(cloud.session(db).synchronize().complete)
+        cloud.session(db).inboxCommand(InboxCommand.PREPARE)
+        cloud.session(db).inboxCommand(InboxCommand.READY)
+        assertEquals("active",cloud.session(db).inboxCommand(InboxCommand.ACTIVATE).phase)
+        val old = queueOrphan(db,oldSkip(root,anchor.minusDays(2)))
+        val before = cloud.snapshots.toMap()
+        val pass = cloud.session(db).synchronize()
+        assertTrue(pass.complete)
+        assertEquals(0,pass.uploaded)
+        assertEquals(0L,db.syncDao().outboxSize())
+        assertNull(db.syncDao().record(old.collection,old.recordId))
+        assertEquals(before,cloud.snapshots)
+        val epoch = UUID.randomUUID().toString()
+        val day = anchor.minusDays(3)
+        val stale = oldSkip(root,day).copy(scheduleEpoch=epoch,
+            id=dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id,day,epoch))
+        val pending = queueOrphan(db,stale)
+        cloud.failBeforePut = true
+        assertTrue(runCatching { cloud.session(db).synchronize() }.isFailure)
+        assertTrue(pending in db.syncDao().pending(Int.MAX_VALUE))
+    }
+
+    @Test fun changedHeadDuringRetirementProofLeavesExactPendingUntouched() = runBlocking<Unit> {
+        val cloud = Cloud()
+        val db = database()
+        val fixture = seedRetirement(cloud,db)
+        val anchor = requireNotNull(ReminderDates.parseStorage(fixture.root.dueLocal))
+        val row = queueOrphan(db,oldSkip(fixture.root,anchor.minusDays(2)))
+        val head = requireNotNull(fixture.missingHead)
+        val current = ReminderSnapshot.decode(legacyIdentity.id,head,cloud.files.getValue(head))
+        cloud.afterGet = { name -> if (name == head) {
+            cloud.afterGet = null
+            val next = current.copy(seq = current.seq+1)
+            val raw = next.encode()
+            cloud.files.remove(name)
+            cloud.files[next.key(raw).name] = raw
+        } }
+        val failure = runCatching { cloud.session(db).synchronize() }.exceptionOrNull()
+        assertTrue(failure.toString(),failure is SnapshotPending)
+        assertTrue(row in db.syncDao().pending(Int.MAX_VALUE))
+        assertEquals(row.payload,db.syncDao().record(row.collection,row.recordId)?.payload)
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertEquals(0L,db.syncDao().outboxSize())
     }
 
     @Test fun realAdapterCountsWithoutEtagsAndThirdDevice() = runBlocking<Unit> {

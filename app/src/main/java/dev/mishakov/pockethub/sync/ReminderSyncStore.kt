@@ -178,6 +178,7 @@ internal class ReminderSyncStore(
                         affected.add(id)
                     }
                 }
+                snapshots?.retireVerifiedLegacyQueue(conflicts)
                 val pending = dao.pending(Int.MAX_VALUE)
                     .filter { it.collection == ReminderSyncCollections.OCCURRENCES }
                     .associateBy { it.recordId }
