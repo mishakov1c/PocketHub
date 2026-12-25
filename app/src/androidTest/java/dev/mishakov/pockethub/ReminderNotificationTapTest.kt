@@ -100,6 +100,21 @@ class ReminderNotificationTapTest {
         compose.onNodeWithText("СРАБАТЫВАНИЕ").assertIsDisplayed()
     }
     private fun closeMenu() { compose.onNodeWithText("Закрыть").performClick(); compose.waitForIdle() }
+    private fun awaitNotificationRequestConsumed() {
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        // The action transaction can commit before scheduler reconciliation and
+        // onFinished clear the current request. Replaying an identical intent
+        // during that in-flight interval is not a new notification tap.
+        compose.waitUntil(15000) {
+            var consumed = false
+            instrumentation.runOnMainSync {
+                val resumed = monitor.getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+                consumed = resumed.size == 1 && resumed.single().intent
+                    ?.hasExtra(MainActivity.EXTRA_REMINDER_ACTION) == false
+            }
+            consumed && compose.onAllNodesWithTag("notification-occurrence-menu").fetchSemanticsNodes().isEmpty()
+        }
+    }
     private fun startWarm() {
         // External notification intents can create a new task/activity;
         // ActivityScenario tracks the original instance only. Use actual
@@ -320,11 +335,14 @@ class ReminderNotificationTapTest {
         assertEquals(epoch,completed.scheduleEpoch)
         assertEquals(stamp(original),completed.originalSlot)
         assertEquals(row.dueLocal,runBlocking { db.reminderDao().getById(row.id)?.dueLocal })
+        // Wait for the first delivery to finish, not only the data transaction.
+        awaitNotificationRequestConsumed()
         // The previously captured exact contentIntent cannot reopen a closed firing.
         pending.send()
         awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
         compose.onNodeWithTag("reminder-title").assertDoesNotExist()
         compose.onNodeWithText("Закрыть").performClick()
+        awaitNotificationRequestConsumed()
         // A new explicit epoch under the same root must not be mistaken for it.
         runBlocking { db.reminderDao().save(row.copy(scheduleEpoch = UUID.randomUUID().toString(),
             dueLocal = stamp(effective.plusDays(2)),lastHandledLocal = null)) }
