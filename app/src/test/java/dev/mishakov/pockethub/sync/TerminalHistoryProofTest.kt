@@ -23,7 +23,7 @@ class TerminalHistoryProofTest {
     private val collection = ReminderSyncCollections.OCCURRENCES
 
     private fun action(slot: LocalDateTime = past, id: String = "synthetic-series", state: String = "skipped",
-        effective: String? = null, generation: String? = null, baseCounter: Long? = 17L, baseDevice: String? = "origin",
+        effective: String? = if (state == "completed") ReminderDates.formatStorage(slot) else null, generation: String? = null, baseCounter: Long? = 17L, baseDevice: String? = "origin",
         changed: LocalDateTime = slot.plusMinutes(4)): ReminderOccurrenceEntity =
         ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(id,slot,generation),id,ReminderDates.formatStorage(slot),
             state,effective,baseCounter=baseCounter,baseDevice=baseDevice,changedLocal=ReminderDates.formatStorage(changed),
@@ -48,14 +48,21 @@ class TerminalHistoryProofTest {
             assertFalse(covers(old,listOf(newer.copy(change=newer.change.copy(revision=SyncRevision(39,"second"))))))
             assertFalse(covers(old,listOf(wire(source.copy(baseCounter=18L,baseDevice="other"),50,"second"))))
             val changedState=if(source.state=="skipped") "completed" else "skipped"
-            assertFalse(covers(old,listOf(wire(source.copy(state=changedState),50,"second"))))
+            val distinct=source.copy(state=changedState,effectiveLocal=if(changedState=="completed") source.originalSlot else null)
+            assertFalse(covers(old,listOf(wire(distinct,50,"second"))))
+            if(source.state=="completed") {
+                val changedEffective=source.copy(effectiveLocal=ReminderDates.formatStorage(past.plusHours(1)))
+                assertFalse(covers(old,listOf(wire(changedEffective,50,"second"))))
+                val futureEffective=source.copy(effectiveLocal=ReminderDates.formatStorage(today.plusDays(1).atTime(9,0)))
+                assertFalse(covers(wire(futureEffective,40,"first"),listOf(wire(futureEffective,50,"second"))))
+            }
             val moved = source.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(today.atTime(10,0)))
             assertFalse(covers(old,listOf(wire(moved,50,"second"))))
             assertFalse(covers(old,listOf(newer),HistoryProtection(occurrenceIds=setOf(source.id))))
             assertFalse(covers(old,listOf(newer),HistoryProtection(seriesIds=setOf(source.seriesId))))
-            val incompatible = wire(source.copy(state=changedState),51,"third")
+            val incompatible = wire(distinct,51,"third")
             assertFalse(covers(old,listOf(newer,incompatible)))
-            val tied = wire(source.copy(state=changedState),50,"third")
+            val tied = wire(distinct,50,"third")
             assertFalse(covers(old,listOf(newer,tied)))
             assertTrue(covers(old,listOf(newer,wire(source.copy(changedLocal=ReminderDates.formatStorage(past.plusMinutes(9))),50,"third"))))
             assertFalse(equivalentTerminalHistoryCovered(old,listOf(wire(source,50,"first")),today))

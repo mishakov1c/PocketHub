@@ -297,7 +297,7 @@ class ReminderSnapshotSessionTest {
             SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(action.id,SyncRevision(counter,writer),
                 ReminderOccurrenceCodec.encode(action)))
         val older=row(prior,20,"old")
-        val different=row(latest.copy(state="completed"),40,"a")
+        val different=row(latest.copy(state="completed",effectiveLocal=latest.originalSlot),40,"a")
         val equivalent=row(latest,45,"b")
         val winner=row(latest.copy(changedLocal=ReminderDates.formatStorage(anchor.plusDays(8).plusHours(1))),50,"c")
         val compacted=compactReminderRecords(listOf(rootEnvelope,older,different,equivalent,winner),day)
