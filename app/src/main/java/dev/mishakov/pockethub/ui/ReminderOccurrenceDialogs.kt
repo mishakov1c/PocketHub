@@ -157,8 +157,8 @@ internal fun ReminderOccurrenceDialogs(
                 else Modifier
             ).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                 Row(Modifier.fillMaxWidth()) {
-                    Text(plan.series.title + " · " + selected.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
-                        style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text(if (listTarget != null) plan.series.title else plan.series.title + " · " + selected.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
+                        style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).testTag("occurrence-menu-title"))
                     TextButton(onClick = close) { Text("Закрыть") }
                 }
                 Text(format(selected), style = MaterialTheme.typography.bodyMedium,

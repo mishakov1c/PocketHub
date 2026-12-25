@@ -1,7 +1,13 @@
 package dev.mishakov.pockethub.ui.home
 
 import android.content.Context
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -150,7 +156,9 @@ internal fun HomeReminders(
     rows: List<ReminderEntity>,
     controller: ReminderOccurrenceController,
     revision: Int,
-    series: ReminderSeriesActions
+    series: ReminderSeriesActions,
+    scroll: ScrollState,
+    viewportTop: Float
 ) {
     val context = LocalContext.current
     // Query actual today regardless of the selected week; future exceptions and
@@ -163,13 +171,28 @@ internal fun HomeReminders(
     val prefs = remember(context) { context.getSharedPreferences("home_reminders", Context.MODE_PRIVATE) }
     // Do not reuse the old "stars" setting as Week. On upgrade it falls back to Today.
     var week by key("home-agenda-view-v2") { rememberSaveable { mutableStateOf(prefs.getString("agenda_view", "today") == "week") } }
-    HubCard(Modifier.fillMaxWidth().testTag("home-reminders")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-            AgendaTabs(agenda.today.size, week) { selected ->
-                week = selected
-                prefs.edit().putString("agenda_view", if (week) "week" else "today").apply()
+    // Keep the real tabs in the one scroll container: the anchor retains its
+    // normal space, while the tabs alone translate to the viewport top.
+    // No duplicate controls, nested scrolling, or independent scroll offsets.
+    var anchorRoot by remember { mutableFloatStateOf(Float.NaN) }
+    Column(Modifier.fillMaxWidth().testTag("home-reminders").zIndex(1f)
+        .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)) {
+        Box(Modifier.fillMaxWidth().zIndex(1f).onGloballyPositioned {
+            anchorRoot = it.positionInRoot().y + scroll.value
+        }) {
+            Column(Modifier.fillMaxWidth().offset {
+                IntOffset(0, if (anchorRoot.isNaN()) 0
+                    else (viewportTop + scroll.value - anchorRoot).coerceAtLeast(0f).roundToInt())
+            }.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
+                .padding(horizontal = 12.dp, vertical = 6.dp).testTag("home-pinned-tabs")) {
+                AgendaTabs(agenda.today.size, week) { selected ->
+                    week = selected
+                    prefs.edit().putString("agenda_view", if (week) "week" else "today").apply()
+                }
             }
-            ReminderAgenda(rows, actions, now, week, controller, series, agenda.today)
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
+            ReminderAgenda(rows, actions, now, week, controller, series, agenda.today, prefs)
         }
     }
 }
@@ -189,7 +212,8 @@ internal fun AgendaTabs(todayCount: Int, week: Boolean, onSelect: (Boolean) -> U
 internal fun ReminderAgenda(
     rows: List<ReminderEntity>, actions: List<ReminderOccurrenceEntity>, now: ZonedDateTime,
     week: Boolean, controller: ReminderOccurrenceController, series: ReminderSeriesActions,
-    todayFromHeader: List<HomeSlot>? = null
+    todayFromHeader: List<HomeSlot>? = null,
+    homePrefs: android.content.SharedPreferences? = null
 ) {
     val current = weekMonday(now.toLocalDate())
     var future by rememberSaveable { mutableStateOf<String?>(null) }
@@ -239,8 +263,14 @@ internal fun ReminderAgenda(
             finally { busy = false }
         }
     }
+    var overdueCollapsed by remember { mutableStateOf(homePrefs?.getBoolean("overdue_collapsed", false) ?: false) }
+    var upcomingCollapsed by remember { mutableStateOf(homePrefs?.getBoolean("upcoming_collapsed", false) ?: false) }
+    val overdue = today.filter { it.isDue(now) }
+    val upcoming = today.filterNot { it.isDue(now) }
+    val visibleToday = (if (overdueCollapsed) emptyList() else overdue) +
+        (if (upcomingCollapsed) emptyList() else upcoming)
     val visible = if (plan != null) plan.overdue + plan.days
-        .filterNot { it.date.toString() in collapsedDays }.flatMap { it.slots } else today
+        .filterNot { it.date.toString() in collapsedDays }.flatMap { it.slots } else visibleToday
     val keys = visible.map { it.item.id to it.slot }
     val enabled = !busy && menu == null
     var keyboardTarget by remember { mutableStateOf<Pair<String, LocalDateTime>?>(null) }
@@ -290,17 +320,26 @@ internal fun ReminderAgenda(
         if (today.isEmpty()) Text("На сегодня дел нет", style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(vertical = 8.dp))
         if (today.isNotEmpty()) {
-            val overdue = today.filter { it.isDue(now) }
             if (overdue.isNotEmpty()) {
-                Text("Просроченные ${overdue.size}", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp))
-                // Keep Today labels unchanged (past days show the date, today's time alone).
-                overdue.forEach { renderSlots(listOf(it), it.time.toLocalDate() != now.toLocalDate()) }
+                TodayGroupHeader("Просроченные", overdue.size, "overdue", !overdueCollapsed, enabled,
+                    overdue = true, onToggle = {
+                        keyboardTarget = null
+                        overdueCollapsed = !overdueCollapsed
+                        homePrefs?.edit()?.putBoolean("overdue_collapsed", overdueCollapsed)?.apply()
+                    })
+                if (!overdueCollapsed)
+                    overdue.forEach { renderSlots(listOf(it), it.time.toLocalDate() != now.toLocalDate()) }
             }
-            val upcoming = today.filterNot { it.isDue(now) }
-            Text("Предстоящие ${upcoming.size}", style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(vertical = 6.dp))
-            renderSlots(upcoming, false)
+            if (upcoming.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                TodayGroupHeader("Предстоящие", upcoming.size, "upcoming", !upcomingCollapsed, enabled,
+                    overdue = false, onToggle = {
+                        keyboardTarget = null
+                        upcomingCollapsed = !upcomingCollapsed
+                        homePrefs?.edit()?.putBoolean("upcoming_collapsed", upcomingCollapsed)?.apply()
+                    })
+                if (!upcomingCollapsed) renderSlots(upcoming, false)
+            }
         }
     } else {
         WeekHeader(plan.monday, current, onSelect = {
@@ -333,6 +372,26 @@ internal fun ReminderAgenda(
             series.snackbar.showSnackbar(error)
             if (message == error) message = null
         }
+    }
+}
+
+/** Same visual language as Week day groups. Both groups default to expanded. */
+@Composable
+private fun TodayGroupHeader(title: String, count: Int, id: String, expanded: Boolean,
+    enabled: Boolean, overdue: Boolean, onToggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val titleColor = if (overdue) colors.error else colors.onSurface
+    Row(Modifier.fillMaxWidth().testTag("home-group-$id").heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainerHigh)
+        .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
+        .clickable(enabled = enabled, role = Role.Button,
+            onClickLabel = if (expanded) "Свернуть $title" else "Развернуть $title", onClick = onToggle)
+        .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlineIcon(if (expanded) HubIcon.DOWN else HubIcon.CHEVRON, color = titleColor, size = 20.dp)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = titleColor)
+        Text(count.toString(), style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant, modifier = Modifier.testTag("home-count-$id"))
     }
 }
 

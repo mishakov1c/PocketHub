@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +30,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +40,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -95,12 +106,12 @@ internal fun HomeScreen(
     }
     series.DeleteDialog()
     series.ReturnToInboxDialog()
-    val activeReminderCount = rows?.count { it.active && it.kind == "scheduled" && it.dueLocal != null }
     val activeTimers = remember(sessions, timersEnabled) {
         if (timersEnabled) sessions.filter { it.isActive }.sortedBy { it.kind } else emptyList()
     }
     val clock = rememberTimerClock(activeTimers)
     val frames = rememberProgressFrames(activeTimers.any { it.isRunning })
+    var viewportTop by remember { mutableFloatStateOf(0f) }
     Scaffold(snackbarHost = { SnackbarHost(series.snackbar) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets)) {
             HubHeader("PocketHub", leading = {
@@ -113,30 +124,14 @@ internal fun HomeScreen(
                 IconButton(onClick = onOpenSettings) { OutlineIcon(HubIcon.SETTINGS, "Настройки") }
             }
             Column(
-                Modifier.fillMaxWidth().verticalScroll(scroll)
+                Modifier.fillMaxWidth().testTag("home-scroll").onGloballyPositioned { viewportTop = it.positionInRoot().y }.verticalScroll(scroll)
                     .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
                 verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
             ) {
-                ModuleTile(
-                    "Напоминания", HubIcon.BELL,
-                    activeReminderCount?.let { "Активных серий: $it" } ?: "Расписание и уведомления",
-                    highlighted = (activeReminderCount ?: 0) > 0,
-                    onClick = onOpenReminders,
-                    trailing = {
-                        IconButton(onClick = { series.edit() }, modifier = Modifier.testTag("home-add")) {
-                            OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                )
-                ModuleTile(
-                    "Таймеры", HubIcon.TIMER,
-                    when {
-                        !timersEnabled -> "Выключены"
-                        activeTimers.isNotEmpty() -> "Активных: ${activeTimers.size}"
-                        else -> "Помодоро и Табата"
-                    },
-                    highlighted = activeTimers.isNotEmpty(),
-                    onClick = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
+                CompactTopTiles(
+                    timersEnabled = timersEnabled, activeTimerCount = activeTimers.size,
+                    onOpenReminders = onOpenReminders, onAdd = { series.edit() },
+                    onOpenTimers = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
                 )
                 if (onOpenWorkout != null) {
                     ModuleTile(
@@ -158,7 +153,7 @@ internal fun HomeScreen(
                 }
                 HomeSyncConflicts()
                 reminderState.SaveableStateProvider("home-reminders") {
-                    HomeReminders(rows.orEmpty(), occurrenceController, permissionRevision, series)
+                    HomeReminders(rows.orEmpty(), occurrenceController, permissionRevision, series, scroll, viewportTop)
                 }
                 if (activeTimers.isNotEmpty()) {
                     Text(
@@ -212,6 +207,104 @@ internal fun syncConflictLabel(count: Int, compact: Boolean = false): String {
         else -> "конфликтов"
     }
     return if (compact) "$count $noun" else "$count $noun синхронизации"
+}
+
+/** Variant B when both titles actually fit; keep separate 48 dp add/navigation targets. */
+@Composable
+private fun CompactTopTiles(
+    timersEnabled: Boolean, activeTimerCount: Int,
+    onOpenReminders: () -> Unit, onAdd: () -> Unit, onOpenTimers: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val status = when {
+        !timersEnabled -> "Выключены"
+        activeTimerCount > 0 -> "Активных: $activeTimerCount"
+        else -> "Помодоро и Табата"
+    }
+    val brief = when {
+        !timersEnabled -> "Выкл."
+        activeTimerCount > 0 -> "$activeTimerCount акт."
+        else -> "Готовы"
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val half = (maxWidth - 8.dp) / 2
+        val labelWidth = with(density) { (half - 64.dp).roundToPx() }
+        val timerWidth = with(density) { (half - 20.dp).roundToPx() }
+        val titlesFit = maxWidth + HubSpacing.page * 2 >= 360.dp &&
+            measurer.measure("Напоминания", MaterialTheme.typography.titleSmall, maxLines = 1).size.width <= labelWidth &&
+            measurer.measure("Таймеры", MaterialTheme.typography.titleSmall, maxLines = 1).size.width +
+                measurer.measure(brief, MaterialTheme.typography.bodySmall, maxLines = 1).size.width +
+                with(density) { 6.dp.roundToPx() } <= timerWidth &&
+            density.fontScale <= 1.3f
+        if (titlesFit) {
+            Row(Modifier.fillMaxWidth().testTag("home-tiles-b"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HubCard(Modifier.weight(1f).height(78.dp).testTag("home-reminder-tile"),
+                    bordered = true, borderColor = colors.primary.copy(alpha = .65f)) {
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onOpenReminders)
+                            .padding(start = 8.dp, top = 7.dp, bottom = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                            HubIconTile(HubIcon.BELL, modifier = Modifier.size(32.dp))
+                            Text("Напоминания", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        }
+                        IconButton(onClick = onAdd, modifier = Modifier.testTag("home-add")) {
+                            OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary)
+                        }
+                    }
+                }
+                HubCard(Modifier.weight(1f).height(78.dp).testTag("home-timer-tile"),
+                    bordered = activeTimerCount > 0, borderColor = colors.primary.copy(alpha = .65f)) {
+                    Column(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onOpenTimers)
+                        .semantics { stateDescription = status }.padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            HubIconTile(HubIcon.TIMER, modifier = Modifier.size(32.dp))
+                            OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Таймеры", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(brief, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().testTag("home-tiles-a"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HubCard(Modifier.fillMaxWidth().testTag("home-reminder-tile"), bordered = true,
+                    borderColor = colors.primary.copy(alpha = .65f)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).heightIn(min = 58.dp)
+                            .clickable(role = Role.Button, onClick = onOpenReminders).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HubIconTile(HubIcon.BELL, modifier = Modifier.size(36.dp))
+                            Text("Напоминания", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        }
+                        IconButton(onClick = onAdd, modifier = Modifier.testTag("home-add")) {
+                            OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary)
+                        }
+                    }
+                }
+                HubCard(Modifier.fillMaxWidth().testTag("home-timer-tile"), bordered = activeTimerCount > 0,
+                    borderColor = colors.primary.copy(alpha = .65f)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                        .clickable(role = Role.Button, onClick = onOpenTimers)
+                        .semantics { stateDescription = status }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HubIconTile(HubIcon.TIMER, modifier = Modifier.size(36.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Таймеры", style = MaterialTheme.typography.titleSmall)
+                            Text(status, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                        OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

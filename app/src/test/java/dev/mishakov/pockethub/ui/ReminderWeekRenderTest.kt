@@ -125,8 +125,8 @@ class ReminderWeekRenderTest {
                             }
                         }
                     }
-                val today = renderAgenda("Today-fixture", false, fixture.rows, "Просроченные 2")
-                assertTrue(today.any { "Предстоящие 3" in it })
+                val today = renderAgenda("Today-fixture", false, fixture.rows, "Просроченные")
+                assertTrue(today.any { it == "Предстоящие" } && today.any { it == "3" } && today.any { it == "2" })
                 val week = renderAgenda("Week-fixture", true, fixture.rows, "Просроченные · 2")
                 assertTrue(week.any { "План следующей недели" in it })
                 assertTrue(week.none { "Избранные" in it })
@@ -136,7 +136,7 @@ class ReminderWeekRenderTest {
                 val upcomingOnly = ReminderEntity("upcoming-only", "Предстоящее дело",
                     dev.mishakov.pockethub.model.ReminderDates.formatStorage(fixture.now.toLocalDateTime().plusHours(1)),
                     "once", true, null, null)
-                val nonEmptyToday = renderAgenda("Today-no-overdue-fixture", false, listOf(upcomingOnly), "Предстоящие 1")
+                val nonEmptyToday = renderAgenda("Today-no-overdue-fixture", false, listOf(upcomingOnly), "Предстоящие")
                 assertTrue(nonEmptyToday.any { "Сегодня · 1" in it })
                 assertTrue(nonEmptyToday.none { "Просроченные" in it })
                 val emptyToday = renderAgenda("Today-empty-fixture", false, emptyList(), "На сегодня дел нет")

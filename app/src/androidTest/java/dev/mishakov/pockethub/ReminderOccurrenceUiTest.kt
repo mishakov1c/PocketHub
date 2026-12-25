@@ -25,6 +25,12 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -88,7 +94,7 @@ class ReminderOccurrenceUiTest {
         context.getSharedPreferences("reminder_list_ui", Context.MODE_PRIVATE).edit().clear().commit()
         originalStars = homePrefs.getBoolean("stars", false)
         originalAgenda = homePrefs.getString("agenda_view", null)
-        homePrefs.edit().remove("agenda_view").commit()
+        homePrefs.edit().remove("agenda_view").remove("overdue_collapsed").remove("upcoming_collapsed").commit()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(
             context.packageName, Manifest.permission.POST_NOTIFICATIONS
@@ -104,7 +110,8 @@ class ReminderOccurrenceUiTest {
     @After
     fun cleanUp() {
         if (::activity.isInitialized) activity.close()
-        homePrefs.edit().putBoolean("stars", originalStars).putString("agenda_view", originalAgenda).commit()
+        homePrefs.edit().putBoolean("stars", originalStars).putString("agenda_view", originalAgenda)
+            .remove("overdue_collapsed").remove("upcoming_collapsed").commit()
         snoozeStore.restoreDefaults()
         runBlocking { fixtureIds.forEach { reminders.delete(it) } }
     }
@@ -130,7 +137,8 @@ class ReminderOccurrenceUiTest {
         fun futureToday() {
             if (upcomingToday) {
                 compose.onNodeWithText("Сегодня · 1").assertExists()
-                compose.onNodeWithText("Предстоящие 1").assertExists()
+                compose.onNodeWithTag("home-group-upcoming").assertExists()
+                compose.onNodeWithTag("home-count-upcoming", useUnmergedTree = true).assertTextEquals("1")
                 awaitTag("home-actions-$futureId-$upcoming")
             } else {
                 compose.onNodeWithText("Сегодня · 0").assertExists()
@@ -148,8 +156,11 @@ class ReminderOccurrenceUiTest {
             val id = pastIds[index]
             seed(ReminderEntity(id, "Проверка просрочки", ReminderDates.formatStorage(overdue), "once", true, null, null))
             awaitTag("home-done-$id-$overdue")
-            val header = if (week) "Просроченные · 1" else "Просроченные 1"
-            compose.onNodeWithText(header).performScrollTo().assertIsDisplayed()
+            if (week) compose.onNodeWithText("Просроченные · 1").performScrollTo().assertIsDisplayed()
+            else {
+                compose.onNodeWithTag("home-group-overdue").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("home-count-overdue", useUnmergedTree = true).assertTextEquals("1")
+            }
             capture("empty-overdue-$index-open")
             tap("home-done-$id-$overdue")
             noOverdue()
@@ -1068,6 +1079,110 @@ class ReminderOccurrenceUiTest {
 
 
     @Test
+    fun compactHomeVariantBRealEntryPointsStickyGroupsAndCounters() {
+        val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
+        val today = now.toLocalDate()
+        check(now.plusMinutes(55).toLocalDate() == today) { "CI fixture needs 55 minutes before midnight" }
+        fun item(key: String, title: String, due: java.time.LocalDateTime, repeat: String = "once") =
+            ReminderEntity("compact-b-$key", title, ReminderDates.formatStorage(due), repeat, true, null, null)
+        val one = item("carry", "Позвонить в сервис", today.minusDays(1).atTime(18, 0))
+        val past = item("past", "Оплатить интернет", now.minusMinutes(20))
+        val daily = item("daily", "Выпить витамины", now.plusMinutes(10), "daily")
+        val defer = item("defer", "Полить цветы", now.minusMinutes(15))
+        val mail = item("mail", "Проверить почту", now.plusMinutes(30))
+        val move = item("move", "Забрать заказ", today.plusDays(1).atTime(10, 0))
+        val long = item("long", "Подготовить документы для встречи и проверить все вложения перед отправкой", now.plusMinutes(50))
+        val ordinary = listOf(one, past, daily, defer, mail, move, long)
+        val extra = (1..12).map { item("extra-$it", "Дело %02d".format(it), today.minusDays(1).atTime(9, it)) }
+        val all = ordinary + extra
+        val expectedVariant = InstrumentationRegistry.getArguments().getString("homeVariant") ?: ""
+        fun count(id: String, value: Int) =
+            compose.onNodeWithTag("home-count-$id", useUnmergedTree = true).assertTextEquals(value.toString())
+        fun state(id: String, expanded: Boolean) =
+            compose.onNodeWithTag("home-group-$id").assert(SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription, if (expanded) "Развёрнуто" else "Свёрнуто"))
+        fun awaitCount(value: Int) = compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Сегодня · $value")).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun scrollTop() {
+            // Touch input, not a scroll-to semantics shortcut, exercises the actual viewport.
+            repeat(5) { compose.onNodeWithTag("home-scroll").performTouchInput { swipeDown() } }
+        }
+        try {
+            ordinary.forEach { seed(it) }
+            runBlocking {
+                database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(defer.id, now.minusMinutes(15)),
+                    defer.id, ReminderDates.formatStorage(now.minusMinutes(15)), "snoozed", ReminderDates.formatStorage(now.plusMinutes(20))))
+                database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(move.id, today.plusDays(1).atTime(10, 0)),
+                    move.id, ReminderDates.formatStorage(today.plusDays(1).atTime(10, 0)), "moved", ReminderDates.formatStorage(now.plusMinutes(40))))
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            awaitCount(7)
+            if (expectedVariant.isNotEmpty()) compose.onNodeWithTag("home-tiles-$expectedVariant").assertIsDisplayed()
+            compose.onNodeWithText("Активных серий", substring = true).assertDoesNotExist()
+            count("overdue", 2); count("upcoming", 5)
+            state("overdue", true); state("upcoming", true)
+            compose.onNodeWithTag("home-add").assertIsDisplayed()
+            capture("compact-b-ordinary")
+            tap("home-group-overdue")
+            state("overdue", false); state("upcoming", true)
+            count("overdue", 2)
+            compose.onNodeWithTag("home-actions-${one.id}-${today.minusDays(1).atTime(18,0)}").assertDoesNotExist()
+            capture("compact-b-overdue-collapsed")
+            tap("home-group-upcoming")
+            state("upcoming", false); state("overdue", false)
+            count("upcoming", 5)
+            capture("compact-b-both-collapsed")
+            activity.recreate()
+            awaitCount(7)
+            state("overdue", false); state("upcoming", false)
+            extra.forEach { seed(it) }
+            awaitCount(19)
+            count("overdue", 14); state("overdue", false); state("upcoming", false)
+            tap("home-group-overdue"); tap("home-group-upcoming")
+            state("overdue", true); state("upcoming", true)
+            scrollTop()
+            capture("compact-b-loaded")
+            compose.onNodeWithTag("home-scroll").performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            val header = compose.onNodeWithTag("home-pinned-tabs").fetchSemanticsNode()
+            val scroll = compose.onNodeWithTag("home-scroll").fetchSemanticsNode()
+            assertTrue("Sticky tabs must be under the header: ${header.positionInRoot.y} / ${scroll.positionInRoot.y}",
+                kotlin.math.abs(header.positionInRoot.y - scroll.positionInRoot.y) <= 3f)
+            compose.onNodeWithTag("home-tab-1").assertIsDisplayed().performTouchInput { click(center) }
+            compose.onNodeWithTag("home-tab-1").assertIsSelected()
+            capture("compact-b-week-pinned")
+            compose.onNodeWithTag("home-tab-0").assertIsDisplayed().performTouchInput { click(center) }
+            compose.onNodeWithTag("home-tab-0").assertIsSelected()
+            capture("compact-b-today-pinned")
+            scrollTop()
+            compose.onNodeWithTag("home-add").assertIsDisplayed()
+            tap("home-more-${one.id}-${today.minusDays(1).atTime(18,0)}")
+            awaitTag("occurrence-complete")
+            compose.onNodeWithTag("occurrence-menu-title").assertTextEquals(one.title)
+            compose.onNodeWithText(one.title + " · 18:00").assertDoesNotExist()
+            capture("compact-b-menu")
+            compose.onNodeWithText("Закрыть").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("occurrence-complete")).fetchSemanticsNodes().isEmpty() }
+            runBlocking { ordinary.drop(1).forEach { reminders.delete(it.id) }; extra.forEach { reminders.delete(it.id) } }
+            awaitCount(1)
+            compose.onNodeWithTag("home-group-upcoming").assertDoesNotExist()
+            count("overdue", 1)
+            scrollTop()
+            capture("compact-b-only-overdue")
+            runBlocking { reminders.delete(one.id) }
+            awaitCount(0)
+            compose.onNodeWithTag("home-group-overdue").assertDoesNotExist()
+            compose.onNodeWithTag("home-group-upcoming").assertDoesNotExist()
+            compose.onNodeWithText("На сегодня дел нет").assertExists()
+            scrollTop()
+            capture("compact-b-empty")
+        } finally {
+            runBlocking { all.forEach { reminders.delete(it.id) } }
+        }
+    }
+
+    @Test
     fun compactInboxMenuBelongsToReminderAcrossHomeTodayBothWeeksAndList() {
         val day = LocalDate.now()
         val onceSlot = day.minusDays(2).atTime(12, 0)
@@ -1155,7 +1270,8 @@ class ReminderOccurrenceUiTest {
             tap("home-tab-0")
             assertCarryOver()
             awaitText("Сегодня · 4")
-            compose.onNodeWithText("Просроченные 4").assertExists()
+            compose.onNodeWithTag("home-group-overdue").assertExists()
+            compose.onNodeWithTag("home-count-overdue", useUnmergedTree = true).assertTextEquals("4")
             openAndCheck(one, onceSlot, true, "home-today")
             openAndCheck(repeating, openRecurringSlot, false, "home-today-series")
             tap("home-tab-1")
