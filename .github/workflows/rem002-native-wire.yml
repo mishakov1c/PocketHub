@@ -1,0 +1,83 @@
+name: REM-002 Android native cross-platform wire (test-only)
+on:
+  push:
+    branches: ['test/rem002-native-interop-8775057']
+permissions:
+  contents: read
+jobs:
+  native-wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact candidate source
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 8775057d8c4febc775e44c179bcbb07a396102d1 HEAD
+          test -z "$(git diff 8775057d8c4febc775e44c179bcbb07a396102d1 HEAD -- app/src/main app/build.gradle.kts)"
+          git diff --name-only 8775057d8c4febc775e44c179bcbb07a396102d1 HEAD | while IFS= read -r f; do
+            case "$f" in
+              app/src/test/java/dev/mishakov/pockethub/sync/NativeInboxExchangeTest.kt|app/src/test/resources/rem002-native/*|app/src/test/resources/rem002-native-peer/*|.github/workflows/rem002-native-wire.yml) ;;
+              *) echo "Unexpected difference: $f"; exit 1 ;;
+            esac
+          done
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+      - run: bash tools/ci_prepare_robolectric_sdks.sh
+      - name: Run native exchange through actual product codec/merge
+        run: |
+          export REM002_NATIVE_OUTPUT="$PWD/build/rem002-native-output"
+          export REM002_NATIVE_PEER="$PWD/app/src/test/resources/rem002-native-peer"
+          gradle :app:testDebugUnitTest --tests dev.mishakov.pockethub.sync.NativeInboxExchangeTest \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.retirementNeverTreatsOneHeadAsProofOrIgnoresMissingKnownSnapshot' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.noRetirementOfCurrentFutureOrOpenActionsOrAmbiguousChain' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.legacyQueueReconciliationAlsoWorksAfterCompletedActivationWithoutRetiringExplicitEpoch' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.changedHeadDuringRetirementProofLeavesExactPendingUntouched' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.unprovenLegacyTerminalIsHeldWhileLaterLegitimateEditPublishesAndRestartDoesNotInventReceipt' \
+            --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.realAdapterCountsWithoutEtagsAndThirdDevice' \
+            --no-daemon
+      - name: Verify exact test and native byte hashes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,xml.etree.ElementTree as ET
+          xml=Path('app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.NativeInboxExchangeTest.xml')
+          r=ET.parse(xml).getroot()
+          assert r.attrib['tests']=='1' and r.attrib['failures']=='0' and r.attrib['errors']=='0' and r.attrib['skipped']=='0'
+          assert r.find('testcase').attrib['name']=='nativeSnapshots'
+          actual=r.findtext('system-out') or ''
+          assert 'PASS Android consumed exact Windows-native snapshots' in actual, actual
+          for p in sorted(Path('build/rem002-native-output').glob('*/*.json')):
+              raw=p.read_bytes(); assert p.name.endswith('-'+hashlib.sha256(raw).hexdigest()+'.json')
+              print('WIRE-FILE|'+p.parent.name+'|'+p.name+'|'+raw.decode('utf-8'))
+          assert len(list(Path('build/rem002-native-output').glob('*/*.json')))==4
+          queue=ET.parse(Path('app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.xml')).getroot()
+          expected=["oldTerminalOrphansAndAlreadyCoveredRetryAreRetiredWithoutAnUploadOnEveryProvider","retirementNeverTreatsOneHeadAsProofOrIgnoresMissingKnownSnapshot","noRetirementOfCurrentFutureOrOpenActionsOrAmbiguousChain","legacyQueueReconciliationAlsoWorksAfterCompletedActivationWithoutRetiringExplicitEpoch","changedHeadDuringRetirementProofLeavesExactPendingUntouched","unprovenLegacyTerminalIsHeldWhileLaterLegitimateEditPublishesAndRestartDoesNotInventReceipt","realAdapterCountsWithoutEtagsAndThirdDevice"]
+          assert queue.attrib['tests']==str(len(expected)) and queue.attrib['failures']=='0' and queue.attrib['errors']=='0' and queue.attrib['skipped']=='0', queue.attrib
+          assert set(expected)=={t.attrib['name'] for t in queue.findall('testcase')}
+          print('PASS exact queue regression: v2 and active v3, all provider simulators, unresolved pending mixed edits, restart, missing/changing heads and unchanged normal request budget.')
+          print('PASS Android native peer exchange validated exact hashes and cross-platform merges.')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: REM002-Android-native-wire
+          path: |
+            build/rem002-native-output/*/*.json
+            app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.NativeInboxExchangeTest.xml
+            app/build/test-results/testDebugUnitTest/TEST-dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.xml
+          if-no-files-found: error
