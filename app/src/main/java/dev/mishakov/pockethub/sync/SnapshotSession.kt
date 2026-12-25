@@ -357,6 +357,13 @@ internal class SnapshotSession(
         legacyRetirementProofs = candidates
     }
 
+    /** A user decision must use the currently verified complete heads, not
+     * just the inventory that happened to create the displayed conflict. */
+    suspend fun verifyManualResolutionInventory() {
+        checkInbox()
+        validate()
+    }
+
     // Called inside the existing mutation lock and merge transaction. A local
     // edit after preflight, including a new occurrence, invalidates the proof.
     suspend fun retireVerifiedLegacyQueue(conflicts: Set<String>) {

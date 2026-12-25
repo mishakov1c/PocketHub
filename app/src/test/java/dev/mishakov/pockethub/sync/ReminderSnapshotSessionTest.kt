@@ -689,13 +689,89 @@ class ReminderSnapshotSessionTest {
             assertTrue(phone.syncDao().seriesConflicts().isNotEmpty())
             assertTrue(phone.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
             assertEquals(replanned.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
-            val blocked = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
-            assertTrue(blocked.deletionBlocked)
-            assertTrue(blocked.cloudUnavailableReason?.contains("ещё открыто") == true)
-            val blockedScope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
-            assertEquals(ConflictOutcome.UNSUPPORTED,cloud.session(phone).resolveSeriesConflict(root.id,false,
-                requireNotNull(blocked.series),blockedScope,{}, { true }).outcome)
-            assertTrue(phone.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+            val displayed = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
+            assertFalse("A conscious choice is allowed; automatic merge was held",displayed.deletionBlocked)
+            val explicitScope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            assertEquals(ConflictOutcome.RESOLVED,cloud.session(phone).resolveSeriesConflict(root.id,false,
+                requireNotNull(displayed.series),explicitScope,{}, { true }).outcome)
+            assertEquals(ReminderDates.formatStorage(future.plusDays(1)),phone.reminderDao().getById(root.id)?.dueLocal)
+            assertEquals("skipped",phone.occurrenceDao().getById(movedId)?.state)
+            assertTrue(phone.syncDao().pending(Int.MAX_VALUE).none { it in queued })
+            assertTrue(cloud.session(phone).synchronize().complete)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            assertTrue(phone.syncDao().seriesConflicts().isEmpty())
+        }
+    }
+
+    @Test fun manualScheduleChoiceClosesOnlyIncompatibleOpenSlotAndPreservesIndependentQueue() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            for (keep in listOf(false,true)) {
+                val cloud = Cloud(provider)
+                val pc = database(); val phone = database()
+                val today = java.time.LocalDate.now()
+                val oldDue = today.minusDays(4).atTime(10,0)
+                val slot = today.atTime(10,0)
+                val effective = today.atTime(11,14)
+                val nextDay = today.plusDays((java.time.DayOfWeek.SATURDAY.value - today.dayOfWeek.value + 6L) % 7L + 1L)
+                val newDue = nextDay.atTime(20,0)
+                val root = item.copy(id = "manual-live",dueLocal = ReminderDates.formatStorage(oldDue))
+                val other = item.copy(id = "unrelated",title = "Независимая запись")
+                ReminderRepository(pc).save(root); ReminderRepository(pc).save(other)
+                cloud.connect(pc); cloud.connect(phone); activatePair(cloud,pc,phone)
+                val oid = dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id,slot)
+                val action = dev.mishakov.pockethub.data.ReminderOccurrenceEntity(oid,root.id,
+                    ReminderDates.formatStorage(slot),"snoozed",ReminderDates.formatStorage(effective))
+                val old = SyncJournal(pc).recordLocal(ReminderSyncCollections.OCCURRENCES,oid) {
+                    pc.occurrenceDao().save(action); ReminderOccurrenceCodec.encode(action)
+                }
+                assertTrue(cloud.session(pc).synchronize().complete)
+                assertTrue(cloud.session(phone).synchronize().complete)
+                assertEquals(1,phone.occurrenceDao().markDelivered(oid,action.effectiveLocal!!))
+                val revised = root.copy(dueLocal = ReminderDates.formatStorage(newDue),repeat = "custom_weekdays",
+                    repeatWeekdays = 2 or 8 or 32)
+                SyncJournal(pc).recordLocal(ReminderSyncCollections.REMINDERS,root.id,stampFields = true) {
+                    pc.reminderDao().save(revised); ReminderSyncCodec.encode(revised)
+                }
+                assertTrue(cloud.session(pc).synchronize().complete)
+                // A desktop has a current-day terminal after replan that was
+                // not yet delivered to the verified cloud head.
+                val pcSkip = action.copy(state = "skipped",effectiveLocal = null,baseCounter = old.revision.counter,
+                    baseDevice = old.revision.deviceId)
+                SyncJournal(pc).recordLocal(ReminderSyncCollections.OCCURRENCES,oid) {
+                    pc.occurrenceDao().delete(oid); ReminderOccurrenceCodec.encode(pcSkip)
+                }
+                assertFalse(cloud.session(phone).synchronize().complete)
+                val displayed = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
+                assertFalse(displayed.deletionBlocked)
+                // Independent edit is made after the displayed conflict;
+                // it must not be removed by the explicit decision.
+                val originalOther = requireNotNull(phone.reminderDao().getById(other.id))
+                ReminderRepository(phone).saveEdit(originalOther.copy(title = "Не потерять"),false,originalOther)
+                val unrelated = phone.syncDao().pending(Int.MAX_VALUE).single { it.recordId == other.id }
+                val scope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+                val before = phone.reminderDao().getById(root.id)
+                val hidden = cloud.snapshots.keys.first()
+                cloud.hide = hidden
+                assertTrue(runCatching { cloud.session(phone).resolveSeriesConflict(root.id,keep,requireNotNull(displayed.series),scope,{}, { true }) }.isFailure)
+                cloud.hide = null
+                assertEquals(before,phone.reminderDao().getById(root.id))
+                val resolved = cloud.session(phone).resolveSeriesConflict(root.id,keep,requireNotNull(displayed.series),scope,{}, { true })
+                assertEquals(ConflictOutcome.RESOLVED,resolved.outcome)
+                assertTrue(phone.syncDao().pending(Int.MAX_VALUE).contains(unrelated))
+                val selected = if (keep) root else revised
+                assertEquals(selected.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
+                if (!keep) assertEquals("skipped",phone.occurrenceDao().getById(oid)?.state)
+                else assertEquals("snoozed",phone.occurrenceDao().getById(oid)?.state)
+                repeat(3) { cloud.session(phone).synchronize(); cloud.session(pc).synchronize() }
+                assertEquals(selected.dueLocal,pc.reminderDao().getById(root.id)?.dueLocal)
+                assertEquals(selected.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
+                assertEquals("Не потерять",pc.reminderDao().getById(other.id)?.title)
+                assertTrue(phone.syncDao().seriesConflicts().isEmpty())
+                assertTrue(pc.syncDao().seriesConflicts().isEmpty())
+                assertEquals(0L,phone.syncDao().outboxSize())
+                assertEquals(0L,pc.syncDao().outboxSize())
+                assertFalse(phone.occurrenceDao().getForSeries(root.id).any { it.id == oid && it.stateValue()?.isDeliverable == true })
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.data.isScheduledSlot
 import dev.mishakov.pockethub.model.ReminderDates
 import java.time.Instant
 import java.time.LocalDateTime
@@ -28,11 +29,12 @@ internal data class SyncConflictSnapshot(
     val remoteDevice: String,
     val detectedAt: Long,
     val localChanged: String? = null,
-    val remoteChanged: String? = null
+    val remoteChanged: String? = null,
+    val parent: String? = null
 ) {
     val expectation: SyncConflictExpectation
         get() = SyncConflictExpectation(
-            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice
+            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice, parent
         )
 }
 
@@ -43,7 +45,8 @@ internal data class SyncConflictExpectation(
     val localDevice: String,
     val remotePayload: String?,
     val remoteCounter: Long,
-    val remoteDevice: String
+    val remoteDevice: String,
+    val parent: String? = null
 )
 
 internal object SyncConflictCodec {
@@ -58,12 +61,13 @@ internal object SyncConflictCodec {
         .apply {
             value.localChanged?.let { put("localChanged", it) }
             value.remoteChanged?.let { put("remoteChanged", it) }
+            value.parent?.let { put("parent",it) }
         }
         .toString()
 
     fun decode(recordId: String, payload: String): SyncConflictSnapshot {
         val json = JSONObject(payload)
-        require(json.length() in setOf(7, 8, 9)) { "Unexpected conflict record" }
+        require(json.length() in 7..10 && json.keys().asSequence().all { it in setOf("localPayload","localCounter","localDevice","remotePayload","remoteCounter","remoteDevice","detectedAt","localChanged","remoteChanged","parent") }) { "Unexpected conflict record" }
         val localPayload = json.get("localPayload") as String
         val localDevice = json.get("localDevice") as String
         val remoteDevice = json.get("remoteDevice") as String
@@ -78,7 +82,8 @@ internal object SyncConflictCodec {
             remoteDevice = remoteDevice,
             detectedAt = json.getLong("detectedAt"),
             localChanged = if (json.has("localChanged")) json.get("localChanged") as String else null,
-            remoteChanged = if (json.has("remoteChanged")) json.get("remoteChanged") as String else null
+            remoteChanged = if (json.has("remoteChanged")) json.get("remoteChanged") as String else null,
+            parent = json.opt("parent") as? String
         ).also {
             require(localPayload.isNotBlank() && localDevice.isNotBlank() &&
                 remoteDevice.isNotBlank() && it.localCounter > 0 && it.remoteCounter > 0 &&
@@ -109,7 +114,10 @@ internal data class SyncConflictView(
     val localAction: ReminderOccurrenceEntity? = null,
     val remoteAction: ReminderOccurrenceEntity? = null,
     val deletionBlocked: Boolean = false,
-    val cloudUnavailableReason: String? = null
+    val cloudUnavailableReason: String? = null,
+    val detachedLocal: Boolean = false,
+    val detachedCloud: Boolean = false,
+    val invalidOccurrence: Boolean = false
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
@@ -163,6 +171,9 @@ private suspend fun conflictViews(
         }.getOrNull()
         val original = decode(snapshot.localPayload)
         val remote = snapshot.remotePayload?.let(::decode)
+        val root = original?.let { reminders.getById(it.seriesId) }
+        val invalid = original != null && (root == null || root.syncLocalOnly || root.kind != "scheduled" ||
+            root.scheduleEpoch != original.scheduleEpoch || original.originalDateTime()?.let(root::isScheduledSlot) != true)
         SyncConflictView(
             kind = ConflictKind.OCCURRENCE,
             recordId = snapshot.recordId,
@@ -178,7 +189,10 @@ private suspend fun conflictViews(
             remoteChanged = describeChanged(snapshot.remoteChanged),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            consequence = "Решение отправится всем устройствам. Расписание серии, история и сами напоминания не удаляются."
+            consequence = "Решение отправится всем устройствам. Расписание серии не изменится.",
+            detachedLocal = invalid && original?.stateValue()?.isDeliverable == true,
+            detachedCloud = invalid && remote?.stateValue()?.isDeliverable == true,
+            invalidOccurrence = invalid
         )
     }
     val seriesViews = series.mapNotNull { row ->
@@ -198,10 +212,6 @@ private suspend fun conflictViews(
         fun description(item: dev.mishakov.pockethub.data.ReminderEntity?): String =
             if (item == null) "нет данных" else listOf(item.title, scheduleText(item),
                 if (item.explicitlyActive) "включено" else "выключено").joinToString(", ")
-        val current = reminders.getById(row.recordId)
-        val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE && current?.scheduleEpoch == remote?.scheduleEpoch &&
-            (current?.lastHandledLocal != null || rows.any { it.scheduleEpoch == current?.scheduleEpoch && it.deliveredLocal != null }) &&
-            !canExplicitlyAcceptPastDeliveryReplan(database,current,remote)
         val localText = if (fields) description(local) else if (queuedDeletion) "удаление приостановлено"
         else if (deletion)
             "напоминание${occurrenceSuffix(open)}"
@@ -221,30 +231,14 @@ private suspend fun conflictViews(
             remoteChanged = describeChanged(null),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            deletionBlocked = scheduleBlocked,
-            cloudUnavailableReason = if (!scheduleBlocked) null else when {
-                rows.any { it.scheduleEpoch == current?.scheduleEpoch && it.deliveredLocal != null &&
-                    it.stateValue()?.isDeliverable == true } ->
-                    "Срабатывание ещё открыто. Замена срока может его потерять. Оставьте местный вариант или решите позже."
-                current != null && current.repeat == "once" && current.lastHandledLocal != null &&
-                    rows.none { it.scheduleEpoch == current.scheduleEpoch && it.originalSlot == current.dueLocal &&
-                        it.stateValue()?.isDeliverable == false } ->
-                    "Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже."
-                else ->
-                    "Срок связан с обработанным срабатыванием. Оставьте местный вариант или проверьте обмен позже."
-            },
             consequence = if (fields)
                 "Выберите вариант для совпадающих полей. Независимые правки сохранятся."
             else if (queuedDeletion)
-                "Удаление приостановлено из-за расхождения версий. Можно отменить его и восстановить напоминание со срабатываниями из облака."
-            else if (scheduleBlocked)
-                "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание."
+                "Выберите: удалить напоминание на всех устройствах либо отменить местное удаление и восстановить облачную версию."
             else if (deletion)
-                "При принятии удаления напоминание будет удалено на всех устройствах. " +
-                    "Оставить здесь: напоминание останется только на этом устройстве и перестанет синхронизироваться."
+                "При принятии удаления напоминание останется удалённым. Если оставить местную версию, она будет восстановлена отдельной синхронизируемой записью."
             else
-                "Принять облачное расписание: незавершённые срабатывания вне нового расписания будут отменены, " +
-                    "местное расписание будет заменено. Если оставить местное расписание, оно появится на других устройствах."
+                "Выбранное расписание будет отправлено всем устройствам; несовместимые открытые срабатывания будут отменены."
         )
     }
     return occurrenceViews + seriesViews

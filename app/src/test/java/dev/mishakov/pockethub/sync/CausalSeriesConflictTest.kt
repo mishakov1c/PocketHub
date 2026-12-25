@@ -29,6 +29,8 @@ class CausalSeriesConflictTest {
         "book", "Книга", "2026-12-13T08:00:00", "daily", true, null, null
     )
 
+    private fun restored(id: String) = "restore-" + dev.mishakov.pockethub.sync.transport.historyDigest("reminder-conflict-restore-v1\n$id")
+
     private fun database() = Room.inMemoryDatabaseBuilder(
         RuntimeEnvironment.getApplication(), ReminderDatabase::class.java
     ).build()
@@ -243,13 +245,13 @@ class CausalSeriesConflictTest {
                 assertEquals(ConflictOutcome.RESOLVED,
                     left.resolveSeriesConflict(book.id, false, view!!.series!!).outcome)
                 assertEquals("2026-12-14T09:00:00", a.reminderDao().getById(book.id)?.dueLocal)
-                assertNull(a.occurrenceDao().getById(id))
+                assertEquals(OccurrenceState.SKIPPED,a.occurrenceDao().getById(id)?.stateValue())
                 assertNotNull("closed history", a.occurrenceDao().getById(history.first))
             }
         }
     }
 
-    @Test fun rejectingARemoteDeletionKeepsTheSeriesLocallyOnly() = runBlocking {
+    @Test fun rejectingARemoteDeletionRestoresDeterministicSynchronizedSuccessor() = runBlocking {
         database().use { a ->
             database().use { b ->
                 val cloud = Cloud()
@@ -273,14 +275,16 @@ class CausalSeriesConflictTest {
                 assertNotNull("deletion series view", view)
                 assertEquals(ConflictOutcome.RESOLVED,
                     left.resolveSeriesConflict(book.id, true, view!!.series!!).outcome)
-                assertTrue(a.reminderDao().getById(book.id)!!.syncLocalOnly)
+                assertNull(a.reminderDao().getById(book.id))
+                assertFalse(requireNotNull(a.reminderDao().getById(restored(book.id))).syncLocalOnly)
                 val quiet = left.synchronize()
                 assertEquals("quiet conflicts ${quiet.conflicts} ${a.conflictViews().map { it.kind }} " +
                     "records=${a.syncDao().conflicts().map { it.recordId }} " +
-                    "localOnly=${a.reminderDao().getById(book.id)?.syncLocalOnly}",
+                    "successor=${a.reminderDao().getById(restored(book.id))?.id}",
                     0, quiet.conflicts)
                 assertEquals(0, quiet.uploaded)
-                assertEquals(book.id, a.reminderDao().getById(book.id)?.id)
+                assertEquals(restored(book.id),a.reminderDao().getById(restored(book.id))?.id)
+                assertTrue(cloud.objects.values.any { it.collection == ReminderSyncCollections.REMINDERS && it.change.recordId == restored(book.id) && it.change.payload != null })
             }
         }
     }
@@ -306,8 +310,10 @@ class CausalSeriesConflictTest {
                     engine.resolveSeriesConflict(book.id, keep, snapshot).outcome)
                 assertEquals(0, engine.synchronize().conflicts)
                 if (keep) {
-                    assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
-                    assertNotNull(db.occurrenceDao().getById(history))
+                    assertNull(db.reminderDao().getById(book.id))
+                    assertFalse(requireNotNull(db.reminderDao().getById(restored(book.id))).syncLocalOnly)
+                    assertNull(db.occurrenceDao().getById(history))
+                    assertTrue(db.occurrenceDao().getForSeries(restored(book.id)).any { it.stateValue() == OccurrenceState.COMPLETED })
                 } else {
                     assertNull(db.reminderDao().getById(book.id))
                     assertNull(db.occurrenceDao().getById(history))
@@ -354,8 +360,11 @@ class CausalSeriesConflictTest {
                     val replay = receiver.synchronize()
                     assertEquals(0, replay.uploaded)
                     assertEquals(0, replay.conflicts)
-                    assertEquals(completion, phone.occurrenceDao().getById(id))
-                    assertTrue(requireNotNull(phone.reminderDao().getById(book.id)).syncLocalOnly)
+                    assertNull(phone.occurrenceDao().getById(id))
+                    val recovered = phone.occurrenceDao().getForSeries(restored(book.id)).single()
+                    assertEquals(completion.state,recovered.state)
+                    assertEquals(completion.originalSlot,recovered.originalSlot)
+                    assertFalse(requireNotNull(phone.reminderDao().getById(restored(book.id))).syncLocalOnly)
                 }
                 sender.synchronize()
                 assertNull(old.reminderDao().getById(book.id))
@@ -378,7 +387,8 @@ class CausalSeriesConflictTest {
             assertFalse(view.deletionBlocked)
             assertEquals(requireNotNull(book.dueLocal), db.reminderDao().getById(book.id)?.lastHandledLocal)
             assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, requireNotNull(view.series)).outcome)
-            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
+            assertNull(db.reminderDao().getById(book.id))
+            assertFalse(requireNotNull(db.reminderDao().getById(restored(book.id))).syncLocalOnly)
         }
     }
 
@@ -418,7 +428,7 @@ class CausalSeriesConflictTest {
         }
     }
 
-    @Test fun reconnectSkipsRetainedSeriesAndItsHistoryButStillChecksUnrelatedReminders() = runBlocking {
+    @Test fun reconnectRetainsRecoveredSeriesAndItsHistoryWithUnrelatedReminders() = runBlocking {
         database().use { db ->
             val cloud = Cloud()
             val engine = ReminderSyncEngine(db, cloud)
@@ -429,7 +439,7 @@ class CausalSeriesConflictTest {
             engine.synchronize()
             val conflict = requireNotNull(db.conflictViews().single { it.kind == ConflictKind.SERIES }.series)
             assertEquals(ConflictOutcome.RESOLVED, engine.resolveSeriesConflict(book.id, true, conflict).outcome)
-            // Disconnect drops the old space's journal, but retains local-only data.
+            // Disconnect drops the old space's journal, but the recovered record is a normal synchronized reminder.
             val dao = db.syncDao()
             assertTrue(dao.pending(1).isEmpty())
             dao.forgetRecords()
@@ -437,8 +447,8 @@ class CausalSeriesConflictTest {
             val other = book.copy(id = "other", title = "Прогулка")
             db.reminderDao().save(other)
             val empty = ReminderSyncEngine(db, Cloud()).prepareFirstSync()
-            assertEquals(1, empty.remindersToUpload)
-            assertEquals(0, empty.occurrencesToUpload)
+            assertEquals(2, empty.remindersToUpload)
+            assertEquals(1, empty.occurrencesToUpload)
             val preview = engine.prepareFirstSync()
             assertTrue(preview.conflicts.isEmpty())
             assertEquals(1, preview.remindersToUpload)
@@ -447,8 +457,10 @@ class CausalSeriesConflictTest {
             val pass = engine.confirmFirstSync(preview)
             assertEquals(1, pass.uploaded)
             assertEquals(0, pass.conflicts)
-            assertTrue(db.reminderDao().getById(book.id)!!.syncLocalOnly)
-            assertNotNull(db.occurrenceDao().getById(history))
+            assertNull(db.reminderDao().getById(book.id))
+            assertFalse(requireNotNull(db.reminderDao().getById(restored(book.id))).syncLocalOnly)
+            assertNull(db.occurrenceDao().getById(history))
+            assertEquals(OccurrenceState.COMPLETED,db.occurrenceDao().getForSeries(restored(book.id)).single().stateValue())
             assertEquals(other.id, cloud.objects.values.last().change.recordId)
         }
     }
@@ -478,4 +490,67 @@ class CausalSeriesConflictTest {
             throw AssertionError("Non-text origin counter was accepted")
         } catch (_: IllegalArgumentException) {}
     }
+    @Test fun invalidOldSlotExplicitOpenChoiceCreatesOneDeterministicOverdueSuccessor() = runBlocking {
+        for (keep in listOf(true,false)) {
+            database().use { db ->
+                val now = LocalDateTime.now().withSecond(0).withNano(0)
+                val oldSlot = now.minusDays(1)
+                val currentRoot = book.copy(dueLocal = ReminderDates.formatStorage(now.plusDays(2)),repeat = "once")
+                ReminderRepository(db).save(currentRoot)
+                val id = ReminderOccurrenceIdentity.id(book.id,oldSlot)
+                val local = ReminderOccurrenceEntity(id,book.id,ReminderDates.formatStorage(oldSlot),"moved",
+                    ReminderDates.formatStorage(now.minusMinutes(20)),deliveredLocal = ReminderDates.formatStorage(now.minusMinutes(20)))
+                val mine = SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES,id) {
+                    db.occurrenceDao().save(local); ReminderOccurrenceCodec.encode(local)
+                }
+                val cloud = local.copy(state = "snoozed",effectiveLocal = ReminderDates.formatStorage(now.minusMinutes(10)),deliveredLocal = null)
+                val remote = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(id,SyncRevision(100,"peer"),ReminderOccurrenceCodec.encode(cloud)))
+                val conflict = SyncConflictSnapshot(id,requireNotNull(mine.payload),mine.revision.counter,mine.revision.deviceId,
+                    remote.change.payload,remote.revision.counter,remote.revision.deviceId,System.currentTimeMillis())
+                db.syncDao().saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT,id,
+                    remote.revision.counter,remote.revision.deviceId,SyncConflictCodec.encode(conflict),1))
+                val successorId = "restore-slot-" + dev.mishakov.pockethub.sync.transport.historyDigest("reminder-conflict-restore-slot-v1\n$id")
+                val inventory = mapOf(remote.revision to remote)
+                val store = ReminderSyncStore(db)
+                val incompatible = currentRoot.copy(id = successorId,title = "Другая сохранённая запись")
+                db.reminderDao().save(incompatible)
+                val savedBefore = db.syncDao().pending(Int.MAX_VALUE)
+                assertEquals(ConflictOutcome.STALE,store.resolveOccurrenceConflict(inventory,id,keep,conflict.expectation).outcome)
+                assertEquals(savedBefore,db.syncDao().pending(Int.MAX_VALUE))
+                assertEquals(incompatible,db.reminderDao().getById(successorId))
+                db.reminderDao().delete(successorId)
+                assertEquals(ConflictOutcome.RESOLVED,store.resolveOccurrenceConflict(inventory,id,keep,conflict.expectation).outcome)
+                assertEquals(currentRoot,db.reminderDao().getById(book.id))
+                assertEquals("skipped",db.occurrenceDao().getById(id)?.state)
+                val due = if (keep) local.effectiveLocal else cloud.effectiveLocal
+                val successor = requireNotNull(db.reminderDao().getById(successorId))
+                assertEquals(due,successor.dueLocal)
+                assertEquals("once",successor.repeat)
+                assertTrue(successor.explicitlyActive)
+                val action = db.occurrenceDao().getForSeries(successorId).single()
+                assertEquals(due,action.originalSlot)
+                assertEquals(due,action.effectiveLocal)
+                assertEquals(due,action.deliveredLocal)
+                assertTrue(action.stateValue()!!.isDeliverable)
+                assertEquals(if (keep) "moved" else "snoozed",action.state)
+                assertEquals(ConflictOutcome.MISSING,store.resolveOccurrenceConflict(inventory,id,keep,conflict.expectation).outcome)
+                assertEquals(1,db.reminderDao().getAllForBackup().count { it.id == successorId })
+                // The receiving peer applies the identical deterministic
+                // successor payload; overdue open action must not ring again.
+                database().use { peer ->
+                    val rows = db.syncDao().pending(Int.MAX_VALUE).filter { it.recordId == successorId || it.recordId == action.id }
+                    val rootEnvelope = rows.single { it.recordId == successorId }.toEnvelope()
+                    val slotEnvelope = rows.single { it.recordId == action.id }.toEnvelope()
+                    val receiving = ReminderSyncStore(peer)
+                    receiving.applyRemote(rootEnvelope.change)
+                    receiving.applyOccurrenceRemote(slotEnvelope.change)
+                    val remoteAction = requireNotNull(peer.occurrenceDao().getById(action.id))
+                    assertEquals(due,remoteAction.deliveredLocal)
+                    assertEquals(due,remoteAction.effectiveLocal)
+                    assertTrue(remoteAction.stateValue()!!.isDeliverable)
+                }
+            }
+        }
+    }
+
 }
