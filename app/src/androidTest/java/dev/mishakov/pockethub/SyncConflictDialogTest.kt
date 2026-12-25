@@ -138,7 +138,8 @@ class SyncConflictDialogTest {
             ReminderSyncCodec.encode(local),ReminderSyncCodec.encode(remote),20L,"cloud-peer",10L,"local-peer",1L)
         val seed = SyncConflictView(ConflictKind.SERIES,"series",null,snapshot,local.title,"Изменение расписания",
             "расписание 13 декабря", "расписание 26 декабря", "—","—","cloud-peer","25 декабря, 09:30",
-            "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание.",deletionBlocked = true)
+            "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание.",deletionBlocked = true,
+            cloudUnavailableReason = "Напоминание уже сработало на этом устройстве. Сейчас нельзя безопасно заменить его срок. Оставьте местный вариант или решите позже и проверьте обмен.")
         val view = mutableStateOf(seed)
         val dark = mutableStateOf(true)
         val decisions = mutableListOf<Boolean>()
@@ -161,7 +162,7 @@ class SyncConflictDialogTest {
             compose.onNodeWithText("Название").assertDoesNotExist()
             compose.onNodeWithText("Активность").assertDoesNotExist()
             cloudCard.assertIsNotEnabled()
-            cloudCard.assertTextContains("Расписание нельзя заменить: на этом устройстве есть отметка доставки.")
+            cloudCard.assertTextContains("Напоминание уже сработало на этом устройстве. Сейчас нельзя безопасно заменить его срок. Оставьте местный вариант или решите позже и проверьте обмен.")
             apply.assertIsNotEnabled()
             capture("sync-conflict-series-dark-blocked")
             compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()

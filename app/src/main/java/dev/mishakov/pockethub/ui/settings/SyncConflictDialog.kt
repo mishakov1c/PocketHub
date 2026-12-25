@@ -125,7 +125,8 @@ internal fun SyncConflictDialog(
                         ) { selected = true }
                         VersionBlock("В облаке", pair.cloud, false, selected == false,
                             !busy && cloudAvailable,
-                            if (!cloudAvailable) "Расписание нельзя заменить: на этом устройстве есть отметка доставки." else null
+                            if (!cloudAvailable) conflict.cloudUnavailableReason
+                                ?: "Сейчас нельзя безопасно заменить местный срок. Оставьте местный вариант или решите позже и проверьте обмен." else null
                         ) { selected = false }
                     }
                     if (deletion && selected != null) Text(

@@ -691,6 +691,7 @@ class ReminderSnapshotSessionTest {
             assertEquals(replanned.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
             val blocked = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
             assertTrue(blocked.deletionBlocked)
+            assertTrue(blocked.cloudUnavailableReason?.contains("ещё открыто") == true)
             val blockedScope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
             assertEquals(ConflictOutcome.UNSUPPORTED,cloud.session(phone).resolveSeriesConflict(root.id,false,
                 requireNotNull(blocked.series),blockedScope,{}, { true }).outcome)

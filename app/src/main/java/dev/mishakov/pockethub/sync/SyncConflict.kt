@@ -108,7 +108,8 @@ internal data class SyncConflictView(
     val consequence: String,
     val localAction: ReminderOccurrenceEntity? = null,
     val remoteAction: ReminderOccurrenceEntity? = null,
-    val deletionBlocked: Boolean = false
+    val deletionBlocked: Boolean = false,
+    val cloudUnavailableReason: String? = null
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
@@ -221,6 +222,17 @@ private suspend fun conflictViews(
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
             deletionBlocked = scheduleBlocked,
+            cloudUnavailableReason = if (!scheduleBlocked) null else when {
+                rows.any { it.scheduleEpoch == current?.scheduleEpoch && it.deliveredLocal != null &&
+                    it.stateValue()?.isDeliverable == true } ->
+                    "Напоминание уже появлялось на этом устройстве, и это срабатывание ещё открыто. Замена срока может его потерять. Оставьте местный вариант или решите позже."
+                current != null && current.repeat == "once" && current.lastHandledLocal != null &&
+                    rows.none { it.scheduleEpoch == current.scheduleEpoch && it.originalSlot == current.dueLocal &&
+                        it.stateValue()?.isDeliverable == false } ->
+                    "Напоминание уже сработало на этом устройстве. Сейчас нельзя безопасно заменить его срок. Оставьте местный вариант или решите позже и проверьте обмен."
+                else ->
+                    "Срок уже связан с обработанным срабатыванием. Приложение пока не может безопасно заменить его. Оставьте местный вариант или решите позже и проверьте обмен."
+            },
             consequence = if (fields)
                 "Выберите вариант для совпадающих полей. Независимые правки сохранятся."
             else if (queuedDeletion)
