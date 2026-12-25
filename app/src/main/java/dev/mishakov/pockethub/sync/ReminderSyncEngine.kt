@@ -106,6 +106,7 @@ internal class ReminderSyncEngine(
         if (snapshots != null && spaceId != null && SnapshotSession.unfinished(dao,spaceId)) throw SnapshotPending()
         val inventory = readInventory()
         verifyPendingReceipts(inventory)
+        snapshots?.verifyManualResolutionInventory()
         currentCoroutineContext().ensureActive()
         phase(ConflictProgress.APPLYING)
         if (delivery == null) {

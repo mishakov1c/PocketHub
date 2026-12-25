@@ -133,7 +133,7 @@ class SyncConflictDialogTest {
         }
     }
 
-    @Test fun seriesVersionCardsShowOnlyDifferencesAndDisabledReasonInBothThemes() {
+    @Test fun seriesVersionCardsOfferBothChoicesAndExplainConsequencesInBothThemes() {
         val local = ReminderEntity("series","Оплатить коммунальные услуги", "2026-12-13T12:25:00","once",true,null,null)
         val remote = local.copy(dueLocal = "2026-12-26T12:25:00")
         val snapshot = SeriesConflictSnapshot("series",SeriesConflictCodec.SCHEDULE,
@@ -163,10 +163,9 @@ class SyncConflictDialogTest {
             compose.onNodeWithText("Повторение:", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Название:", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Активность:", substring = true).assertDoesNotExist()
-            cloudCard.assertIsNotEnabled()
-            cloudCard.assertTextContains("Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже.")
+            localCard.assertIsEnabled(); cloudCard.assertIsEnabled()
             apply.assertIsNotEnabled()
-            capture("sync-conflict-series-dark-blocked")
+            capture("sync-conflict-series-dark-verified")
             compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()
             compose.onNodeWithText("Другое устройство · cloud-peer").performScrollTo().assertIsDisplayed()
             capture("sync-conflict-series-dark-details")
@@ -185,21 +184,26 @@ class SyncConflictDialogTest {
             cloudCard.performScrollTo().assertIsEnabled().performClick()
             cloudCard.assertIsSelected()
             compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+            compose.onNodeWithText("Выбранное расписание будет отправлено всем устройствам. Несовместимые открытые срабатывания отменятся.").performScrollTo().assertIsDisplayed()
             capture("sync-conflict-series-light-selected")
             apply.performScrollTo().performClick()
             compose.runOnIdle { assertEquals(listOf(false),decisions) }
-            // Queued deletion is still cancellable, but never confirmable as a new deletion.
+            // A previously held local deletion and its cloud alternative are both explicit decisions.
             compose.runOnIdle {
                 view.value = seed.copy(series = snapshot.copy(kind = SeriesConflictCodec.QUEUED_DELETE,
                     localPayload = null),local = "удаление приостановлено",remote = "напоминание в облаке",deletionBlocked = false)
             }
-            localCard.assertIsNotEnabled()
+            localCard.assertIsEnabled(); cloudCard.assertIsEnabled()
             apply.assertIsNotEnabled()
-            cloudCard.performScrollTo().performClick()
-            apply.performScrollTo().assertIsEnabled()
+            localCard.performScrollTo().performClick()
+            compose.onNodeWithText("Напоминание будет удалено на всех устройствах.").performScrollTo().assertIsDisplayed()
             capture("sync-conflict-queued-delete-light")
+            apply.performScrollTo().assertIsEnabled().performClick()
+            compose.runOnIdle { assertEquals(listOf(false,true),decisions) }
+            cloudCard.performScrollTo().performClick()
+            compose.onNodeWithText("Облачная версия восстановит напоминание; местное удаление отменится.").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
-            compose.runOnIdle { assertTrue(later); assertEquals(listOf(false),decisions) }
+            compose.runOnIdle { assertTrue(later); assertEquals(listOf(false,true),decisions) }
         }
     }
 
@@ -231,4 +235,32 @@ class SyncConflictDialogTest {
             compose.runOnIdle { assertEquals(listOf(true),decisions) }
         }
     }
+    @Test fun invalidOccurrenceChoiceExplainsStandaloneAndCanChooseEither() {
+        val local = ReminderOccurrenceEntity("occ","work","2026-12-25T12:00:00","moved","2099-12-25T14:00:00")
+        val cloud = local.copy(state = "snoozed",effectiveLocal = "2099-12-25T13:30:00")
+        val view = SyncConflictView(ConflictKind.OCCURRENCE,"occ",null,null,"Проверить Inbox",
+            "25 декабря, 12:00","перенесено","отложено","—","—","peer","25 декабря, 09:05",
+            "Серия не изменится.",local,cloud,detachedLocal = true,detachedCloud = true,invalidOccurrence = true)
+        val decisions = mutableListOf<Boolean>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { PocketHubTheme(dark = true) {
+                    SyncConflictDialog(view,false,onResolve = { decisions.add(it) },onDismiss = {},
+                        modifier = Modifier.sizeIn(maxWidth = comparisonWidth))
+                } }
+            }
+            val apply = compose.onNodeWithTag("sync-conflict-apply")
+            apply.assertIsNotEnabled()
+            for ((tag,choice) in listOf("sync-conflict-keep" to true,"sync-conflict-accept" to false)) {
+                val card = compose.onNodeWithTag(tag).performScrollTo().assertIsEnabled()
+                card.performClick(); card.assertIsSelected()
+                compose.onNodeWithText("Выбранный срок сохранится как отдельное одноразовое напоминание. Старое срабатывание закроется; серия не изменится.")
+                    .performScrollTo().assertIsDisplayed()
+                capture(if (choice) "sync-conflict-detached-local" else "sync-conflict-detached-cloud")
+                apply.performScrollTo().assertIsEnabled().performClick()
+            }
+            compose.runOnIdle { assertEquals(listOf(true,false),decisions) }
+        }
+    }
+
 }

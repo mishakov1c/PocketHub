@@ -104,6 +104,8 @@ class ReminderDeletionSafetyTest {
         return session(db).resolveSeriesConflict(item.id, keep, view, scope, {}, { true }).outcome
     }
 
+    private fun restored(id: String) = "restore-" + dev.mishakov.pockethub.sync.transport.historyDigest("reminder-conflict-restore-v1\n$id")
+
     private suspend fun conflict(db: ReminderDatabase) =
         requireNotNull(loadSyncConflictViews(db).single { it.kind == ConflictKind.SERIES }.series)
 
@@ -127,7 +129,7 @@ class ReminderDeletionSafetyTest {
         assertEquals(0, session(restarted).synchronize().uploaded)
         val view = conflict(restarted)
         assertEquals(SeriesConflictCodec.QUEUED_DELETE, view.kind)
-        assertEquals(ConflictOutcome.UNSUPPORTED, resolve(restarted, true, view))
+        assertFalse(loadSyncConflictViews(restarted).single { it.kind == ConflictKind.SERIES }.deletionBlocked)
         ReminderRepository(source).setFavorite(item.id, true)
         session(source).synchronize()
         assertEquals(ConflictOutcome.STALE, resolve(restarted, false, view))
@@ -136,14 +138,48 @@ class ReminderDeletionSafetyTest {
         assertEquals(ConflictOutcome.RESOLVED, resolve(restarted, false, conflict(restarted)))
         assertTrue(restarted.reminderDao().getById(item.id)!!.favorite)
         assertEquals("completed", restarted.occurrenceDao().getForSeries(item.id).single().state)
+        assertTrue(restarted.syncDao().pending(10).all { it.recordId == item.id && it.payload != null })
+        assertEquals(1, session(restarted).synchronize().uploaded)
         assertTrue(restarted.syncDao().pending(10).isEmpty())
-        assertEquals(0, session(restarted).synchronize().uploaded)
         assertTrue(transport.readAll().none { it.change.isDeletion })
         reconcile(restarted)
         assertEquals(listOf(other.id), alerts)
     }
 
-    @Test fun offlineCompletionIsHeldUntilExplicitLocalChoiceAndNeverUploaded() = runBlocking {
+    @Test fun userCanConfirmPreviouslyHeldDeletionAfterExactCloudReview() = runBlocking {
+        val source = seed()
+        val phone = database()
+        connect(phone)
+        legacyDelete(phone)
+        complete(source)
+        session(source).synchronize()
+        val before = phone.syncDao().pending(10)
+        assertTrue(before.isNotEmpty())
+        assertTrue(session(phone).synchronize().conflicts > 0)
+        val shown = conflict(phone)
+        assertEquals(SeriesConflictCodec.QUEUED_DELETE,shown.kind)
+        assertEquals(ConflictOutcome.RESOLVED,resolve(phone,true,shown))
+        assertNull(phone.reminderDao().getById(item.id))
+        val replacement = phone.syncDao().pending(10).single()
+        assertTrue(replacement.payload == null && replacement.recordId == item.id)
+        assertTrue(replacement.counter > before.maxOf { it.counter })
+        assertEquals(1,session(phone).synchronize().uploaded)
+        assertTrue(phone.syncDao().pending(10).isEmpty())
+        // Pre-snapshot immutable transport lacks peer review proof and
+        // deliberately retains the old automatic history-protection guard.
+        assertEquals(1,session(source).synchronize().conflicts)
+        assertNotNull(source.reminderDao().getById(item.id))
+        val remoteDelete = conflict(source)
+        assertEquals(SeriesConflictCodec.DELETE,remoteDelete.kind)
+        assertFalse(loadSyncConflictViews(source).single { it.kind == ConflictKind.SERIES }.deletionBlocked)
+        assertEquals(ConflictOutcome.RESOLVED,resolve(source,false,remoteDelete))
+        assertNull(source.reminderDao().getById(item.id))
+        assertTrue(source.occurrenceDao().getForSeries(item.id).isEmpty())
+        assertEquals(0,session(source).synchronize().conflicts)
+        assertTrue(source.syncDao().pending(10).isEmpty())
+    }
+
+    @Test fun offlineCompletionIsHeldUntilExplicitLocalChoiceRestoresSuccessor() = runBlocking {
         val deleter = seed()
         val phone = database()
         connect(phone)
@@ -158,11 +194,15 @@ class ReminderDeletionSafetyTest {
         val view = conflict(phone)
         assertEquals(SeriesConflictCodec.DELETE, view.kind)
         assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, view))
-        assertTrue(phone.reminderDao().getById(item.id)!!.syncLocalOnly)
+        assertNull(phone.reminderDao().getById(item.id))
+        val successor = restored(item.id)
+        assertFalse(requireNotNull(phone.reminderDao().getById(successor)).syncLocalOnly)
+        assertTrue(phone.syncDao().pending(10).all { it.recordId != item.id })
+        assertEquals(2, session(phone).synchronize().uploaded)
         assertTrue(phone.syncDao().pending(10).isEmpty())
-        assertEquals(0, session(phone).synchronize().uploaded)
-        assertEquals("completed", phone.occurrenceDao().getForSeries(item.id).single().state)
-        assertEquals(2, transport.readAll().size)
+        assertEquals("completed", phone.occurrenceDao().getForSeries(successor).single().state)
+        assertEquals(4, transport.readAll().size)
+        assertTrue(transport.readAll().any { it.change.recordId == item.id && it.change.isDeletion })
     }
 
     @Test fun completionReceivedBeforePendingDeletionProtectsBothSides() = runBlocking {
@@ -243,7 +283,7 @@ class ReminderDeletionSafetyTest {
         assertEquals(listOf(item.id), alerts)
     }
 
-    @Test fun deliveredScheduleCannotBeOverwrittenOrAcceptedAfterSync() = runBlocking {
+    @Test fun deliveredScheduleRequiresExplicitChoiceButEitherVersionCanBeAccepted() = runBlocking {
         val source = seed()
         val phone = database()
         connect(phone)
@@ -258,9 +298,11 @@ class ReminderDeletionSafetyTest {
         assertEquals(1, session(phone).synchronize().conflicts)
         val view = conflict(phone)
         assertEquals(SeriesConflictCodec.SCHEDULE, view.kind)
-        assertEquals(ConflictOutcome.UNSUPPORTED, resolve(phone, false, view))
-        assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, view))
-        assertEquals(requireNotNull(item.dueLocal), phone.reminderDao().getById(item.id)?.lastHandledLocal)
+        assertFalse(loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }.deletionBlocked)
+        assertEquals(ConflictOutcome.RESOLVED, resolve(phone, false, view))
+        assertEquals(changed.dueLocal,phone.reminderDao().getById(item.id)?.dueLocal)
+        assertNull(phone.reminderDao().getById(item.id)?.lastHandledLocal)
+        assertEquals(1,session(phone).synchronize().uploaded)
         reconcile(phone)
         assertEquals(listOf(item.id), alerts)
     }
@@ -280,7 +322,8 @@ class ReminderDeletionSafetyTest {
         assertEquals(1, session(phone).synchronize().conflicts)
         assertEquals("Edited", phone.reminderDao().getById(item.id)?.title)
         assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, conflict(phone)))
-        assertTrue(phone.reminderDao().getById(item.id)!!.syncLocalOnly)
+        assertNull(phone.reminderDao().getById(item.id))
+        assertFalse(requireNotNull(phone.reminderDao().getById(restored(item.id))).syncLocalOnly)
     }
 
     @Test fun oldDeletionWithoutRemoteRecordNeverUploadsAtFirstConnectionOrRetry() = runBlocking {
@@ -373,8 +416,9 @@ class ReminderDeletionSafetyTest {
         }
         assertEquals(ConflictOutcome.RESOLVED, resolve(phone, true, conflict(phone)))
         assertEquals(0, session(phone).synchronize().conflicts)
-        val kept = requireNotNull(phone.reminderDao().getById(item.id))
-        assertTrue(kept.syncLocalOnly)
+        assertNull(phone.reminderDao().getById(item.id))
+        val kept = requireNotNull(phone.reminderDao().getById(restored(item.id)))
+        assertFalse(kept.syncLocalOnly)
         assertEquals("Phone edit", kept.title)
     }
 

@@ -17,7 +17,8 @@ internal data class SeriesConflictSnapshot(
     val localCounter: Long?,
     val localDevice: String?,
     val detectedAt: Long,
-    val children: String? = null
+    val children: String? = null,
+    val remoteChildren: String? = null
 ) {
     val remoteRevision: SyncRevision get() = SyncRevision(remoteCounter, remoteDevice)
 }
@@ -38,11 +39,14 @@ internal object SeriesConflictCodec {
         .put("localDevice", value.localDevice ?: JSONObject.NULL)
         .put("detectedAt", value.detectedAt)
         .put("children", value.children)
+        .put("remoteChildren", value.remoteChildren)
         .toString()
 
     fun decode(recordId: String, payload: String): SeriesConflictSnapshot {
         val json = JSONObject(payload)
-        require(json.length() == 8 || (json.length() == 9 && json.has("children"))) { "Unexpected series conflict record" }
+        require(json.length() in 8..10 && json.keys().asSequence().all { it in setOf(
+            "kind","localPayload","remotePayload","remoteCounter","remoteDevice","localCounter","localDevice",
+            "detectedAt","children","remoteChildren") }) { "Unexpected series conflict record" }
         val kind = json.get("kind") as String
         require(kind == FIELDS || kind == SCHEDULE || kind == DELETE || kind == QUEUED_DELETE) { "Invalid series conflict kind" }
         val localCounter = (json.get("localCounter") as? Number)?.toLong()
@@ -58,7 +62,8 @@ internal object SeriesConflictCodec {
             localCounter = localCounter,
             localDevice = localDevice,
             detectedAt = json.getLong("detectedAt"),
-            children = json.opt("children") as? String
+            children = json.opt("children") as? String,
+            remoteChildren = json.opt("remoteChildren") as? String
         )
     }
 }

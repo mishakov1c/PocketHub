@@ -78,8 +78,10 @@ internal fun SyncConflictDialog(
     val occurrence = conflict.kind == ConflictKind.OCCURRENCE
     val queuedDeletion = conflict.series?.kind == SeriesConflictCodec.QUEUED_DELETE
     val deletion = conflict.series?.kind == SeriesConflictCodec.DELETE
-    val localAvailable = !queuedDeletion
-    val cloudAvailable = !conflict.deletionBlocked
+    // A verified conflict always offers both actual versions. Only a stale
+    // or unverified version can require refresh after Apply.
+    val localAvailable = true
+    val cloudAvailable = true
     var selected by remember(conflict) { mutableStateOf<Boolean?>(null) }
     var expanded by remember(conflict) { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -129,28 +131,30 @@ internal fun SyncConflictDialog(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         VersionBlock("На этом устройстве", pair.local, true, selected == true,
-                            !busy && localAvailable,
-                            if (!localAvailable) "Удаление не подтверждено облаком. Здесь его нельзя продолжить." else null
+                            !busy && localAvailable, null
                         ) { selected = true }
                         VersionBlock("В облаке", pair.cloud, false, selected == false,
-                            !busy && cloudAvailable,
-                            if (!cloudAvailable) conflict.cloudUnavailableReason
-                                ?: "Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже." else null
+                            !busy && cloudAvailable, null
                         ) { selected = false }
                     }
-                    if (deletion && selected != null) Text(
-                        if (selected == true) "Напоминание останется только на этом устройстве и больше не будет синхронизироваться."
-                        else "Напоминание будет удалено на всех устройствах.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    ) else if (queuedDeletion) Text("Облачная версия восстановит напоминание и его срабатывания.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else if (conflict.series?.kind == SeriesConflictCodec.SCHEDULE && selected != null) Text(
-                        if (selected == false) "Облачный срок заменит местный. Несовместимые открытые срабатывания отменятся."
-                        else "Местный срок будет отправлен в облако.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else if (conflict.series?.kind == SeriesConflictCodec.FIELDS) Text(
-                        "Независимые правки сохранятся.", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val selectedConsequence = when {
+                        occurrence && selected != null && ((selected == true && conflict.detachedLocal) ||
+                            (selected == false && conflict.detachedCloud)) ->
+                            "Выбранный срок сохранится как отдельное одноразовое напоминание. Старое срабатывание закроется; серия не изменится."
+                        occurrence && selected != null && conflict.invalidOccurrence ->
+                            "Старое срабатывание закроется. Расписание серии не изменится."
+                        deletion && selected == true ->
+                            "Местное напоминание восстановится отдельной синхронизируемой записью. Прежнее удаление сохранится."
+                        deletion && selected == false -> "Напоминание останется удалённым на всех устройствах."
+                        queuedDeletion && selected == true -> "Напоминание будет удалено на всех устройствах."
+                        queuedDeletion && selected == false -> "Облачная версия восстановит напоминание; местное удаление отменится."
+                        conflict.series?.kind == SeriesConflictCodec.SCHEDULE && selected != null ->
+                            "Выбранное расписание будет отправлено всем устройствам. Несовместимые открытые срабатывания отменятся."
+                        conflict.series?.kind == SeriesConflictCodec.FIELDS -> "Независимые правки сохранятся."
+                        else -> null
+                    }
+                    selectedConsequence?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     TextButton(onClick = { expanded = !expanded }, enabled = !busy,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("sync-conflict-details"),
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
