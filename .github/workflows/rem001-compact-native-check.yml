@@ -27,6 +27,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code bbb47c5916737dd2648451e8a3375a9ec0ab26ed HEAD -- app/src/main app/build.gradle.kts
           grep -F 'versionName = "1.5.0-beta.1"' app/build.gradle.kts
           grep -F 'versionCode = 68' app/build.gradle.kts
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
@@ -64,7 +65,7 @@ jobs:
           import xml.etree.ElementTree as ET
           cases=[c for p in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
           assert len(cases)==1 and cases[0].attrib["name"]=="compactHomeVariantBRealEntryPointsStickyGroupsAndCounters" and not any(cases[0].find(k) is not None for k in ("failure","error","skipped"))
-          names=("ordinary","overdue-collapsed","both-collapsed","loaded","today-pinned","week-pinned","menu","only-overdue","empty")
+          names=("ordinary","overdue-collapsed","both-collapsed","loaded","today-pinned","week-pinned","menu","menu-bottom","only-overdue","empty")
           for name in names:
               matches=list(Path("build/compact-b").rglob("compact-b-"+name+".png"))
               assert len(matches)==1 and matches[0].stat().st_size>0, name
