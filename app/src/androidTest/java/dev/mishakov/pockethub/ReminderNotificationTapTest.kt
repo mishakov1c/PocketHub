@@ -1,0 +1,303 @@
+package dev.mishakov.pockethub
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.test.*
+import androidx.room.withTransaction
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
+import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
+import dev.mishakov.pockethub.notifications.ReminderDelivery
+import dev.mishakov.pockethub.notifications.ReminderNotifications
+import dev.mishakov.pockethub.notifications.ReminderScheduler
+import dev.mishakov.pockethub.sync.ReminderSyncCollections
+import dev.mishakov.pockethub.sync.SnapshotSession
+import dev.mishakov.pockethub.sync.heldInboxKey
+import dev.mishakov.pockethub.sync.snapshotBaseId
+import java.io.File
+import java.time.LocalDateTime
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ReminderNotificationTapTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context: Context get() = instrumentation.targetContext
+    private val db get() = ReminderDatabase.getInstance(context)
+    private val manager get() = context.getSystemService(NotificationManager::class.java)
+    private val fixtureIds = mutableListOf<String>()
+    private var activity: ActivityScenario<MainActivity>? = null
+    private var darkWas = false
+    private fun stamp(time: LocalDateTime) = ReminderDates.formatStorage(time)
+    private fun currentMinute() = LocalDateTime.now().withSecond(0).withNano(0)
+    private fun awaitTag(tag: String) = compose.waitUntil(15000) {
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    }
+    private fun awaitText(text: String) = compose.waitUntil(15000) {
+        compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    }
+    private fun tap(tag: String) { awaitTag(tag); compose.onNodeWithTag(tag).performClick() }
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
+        compose.waitForIdle()
+        val bmp = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            val folder = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+            File(requireNotNull(context.getExternalFilesDir(folder)), "$name.png").outputStream().use {
+                check(bmp.compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        } finally { bmp.recycle() }
+    }
+    private fun root(title: String, due: LocalDateTime, repeat: String,
+        epoch: String? = null, handled: String? = null): ReminderEntity {
+        val id = "notification-tap-" + UUID.randomUUID()
+        val row = ReminderEntity(id,title,stamp(due),repeat,true,null,null,
+            lastHandledLocal = handled, scheduleEpoch = epoch)
+        fixtureIds += id
+        runBlocking { db.reminderDao().save(row) }
+        return row
+    }
+    private fun post(row: ReminderEntity, effective: LocalDateTime, original: LocalDateTime,
+        exception: ReminderOccurrenceEntity? = null): PendingIntent {
+        ReminderNotifications.show(context,row,ReminderDelivery(effective,listOf(original),
+            if (exception == null) original else null,
+            listOfNotNull(exception?.id), false, listOf(15,30),"instrumentation"))
+        val notice = awaitNotice(row.id) { it.notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT) == stamp(effective) }
+        assertEquals(listOf(stamp(original)),notice.notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+        assertEquals(row.scheduleEpoch,notice.notification.extras.getString(ReminderNotifications.EXTRA_EPOCH))
+        return requireNotNull(notice.notification.contentIntent)
+    }
+    private fun awaitNotice(id: String, predicate: (android.service.notification.StatusBarNotification) -> Boolean):
+        android.service.notification.StatusBarNotification {
+        val until = SystemClock.uptimeMillis() + 10000
+        while (SystemClock.uptimeMillis() < until) {
+            manager.activeNotifications.firstOrNull { it.tag == ReminderNotifications.tag(id) && predicate(it) }?.let { return it }
+            SystemClock.sleep(100)
+        }
+        error("Expected actual Android notification was not posted")
+    }
+    private fun assertMenu() {
+        awaitTag("notification-occurrence-menu")
+        compose.onNodeWithTag("occurrence-move").assertIsDisplayed()
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        compose.onNodeWithText("СРАБАТЫВАНИЕ").assertIsDisplayed()
+    }
+    private fun closeMenu() { compose.onNodeWithText("Закрыть").performClick(); compose.waitForIdle() }
+    private fun closeAnyActivity() {
+        activity?.close()
+        activity = null
+        instrumentation.runOnMainSync {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().forEach { it.finish() }
+        }
+        instrumentation.waitForIdleSync()
+    }
+    /** Drive the actual OS notification row rather than constructing an app intent. */
+    private fun tapShadeBody(title: String) {
+        instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").close()
+        val until = SystemClock.uptimeMillis() + 15000
+        var clicked = false
+        while (!clicked && SystemClock.uptimeMillis() < until) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow
+            val nodes = root?.findAccessibilityNodeInfosByText(title).orEmpty()
+            for (node in nodes) {
+                var target: AccessibilityNodeInfo? = node
+                repeat(10) {
+                    val current = target ?: return@repeat
+                    if (!clicked && current.isClickable) clicked = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    target = if (clicked) null else current.parent
+                }
+                if (clicked) break
+            }
+            if (!clicked) SystemClock.sleep(150)
+        }
+        assertTrue("Actual notification body is accessible in Android shade",clicked)
+    }
+    @Before fun setUp() {
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName,Manifest.permission.POST_NOTIFICATIONS)
+        darkWas = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        instrumentation.uiAutomation.executeShellCommand("cmd uimode night yes").close()
+        ReminderNotifications.createChannel(context)
+    }
+    @After fun tearDown() {
+        instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
+        closeAnyActivity()
+        for (id in fixtureIds) ReminderNotifications.cancelSeries(context,id)
+        // This is a disposable instrumentation fixture; remove only rows
+        // belonging to our synthetic roots, including their authored queue.
+        runBlocking { db.withTransaction {
+            val dao = db.syncDao()
+            for (rootId in fixtureIds) {
+                val keys = db.occurrenceDao().getForSeries(rootId).map {
+                    ReminderSyncCollections.OCCURRENCES to it.id
+                } + (ReminderSyncCollections.REMINDERS to rootId)
+                for ((collection,id) in keys) {
+                    dao.deleteOutbox(collection,id)
+                    dao.deleteRecord(collection,id)
+                    dao.deleteRecord(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,id)
+                    dao.deleteRecord(ReminderSyncCollections.LOCAL_CONFLICT,id)
+                    dao.deleteRecord(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,id)
+                    dao.deleteRecord(SnapshotSession.LOCAL,snapshotBaseId(collection,id))
+                    dao.deleteRecord(SnapshotSession.LOCAL,heldInboxKey(collection,id))
+                }
+                db.occurrenceDao().deleteForSeries(rootId)
+                db.reminderDao().delete(rootId)
+            }
+        } }
+        instrumentation.uiAutomation.executeShellCommand("cmd uimode night " + if (darkWas) "yes" else "no").close()
+    }
+
+    @Test fun warmActualContentIntentMovesConcreteRecurringSlotAndRejectsItsOldNotification() {
+        val slot = currentMinute()
+        val row = root("Тест пуша — ежедневное дело",slot,"daily",handled = stamp(slot))
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        val pending = post(row,slot,slot)
+        pending.send() // exact immutable contentIntent of the posted OS notification
+        assertMenu()
+        capture("notification-occurrence-warm-recurring")
+        tap("occurrence-move")
+        awaitTag("move-save")
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        compose.onNodeWithTag("date-tomorrow").performClick()
+        tap("time-manual-toggle")
+        compose.onNodeWithTag("manual-hour").performTextClearance()
+        compose.onNodeWithTag("manual-hour").performTextInput("14")
+        compose.onNodeWithTag("manual-minute").performTextClearance()
+        compose.onNodeWithTag("manual-minute").performTextInput("20")
+        tap("time-manual-toggle")
+        capture("notification-occurrence-move")
+        tap("move-save")
+        // The existing transfer warning is shown only if another cycle is crossed.
+        compose.waitUntil(15000) {
+            compose.onAllNodesWithTag("move-confirm").fetchSemanticsNodes().isNotEmpty() ||
+                runBlocking { db.occurrenceDao().getForSeries(row.id).isNotEmpty() }
+        }
+        if (compose.onAllNodesWithTag("move-confirm").fetchSemanticsNodes().isNotEmpty()) tap("move-confirm")
+        compose.waitUntil(15000) { runBlocking { db.occurrenceDao().getForSeries(row.id).singleOrNull()?.state == "moved" } }
+        val moved = runBlocking { db.occurrenceDao().getForSeries(row.id).single() }
+        assertEquals(ReminderOccurrenceIdentity.id(row.id,slot),moved.id)
+        assertEquals(stamp(slot),moved.originalSlot)
+        assertEquals(stamp(slot.toLocalDate().plusDays(1).atTime(14,20)),moved.effectiveLocal)
+        val same = runBlocking { requireNotNull(db.reminderDao().getById(row.id)) }
+        assertEquals(row.dueLocal,same.dueLocal); assertEquals("daily",same.repeat)
+        compose.waitUntil(15000) { compose.onAllNodesWithTag("move-save").fetchSemanticsNodes().isEmpty() }
+        pending.send()
+        awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        capture("notification-occurrence-stale")
+        compose.onNodeWithText("Закрыть").performClick()
+        assertEquals(moved,runBlocking { db.occurrenceDao().getForSeries(row.id).single() })
+    }
+
+    @Test fun coldActualShadeTapOpensMovedOneOffByOriginalEpochAndClosesOnlyThatSlot() {
+        val effective = currentMinute()
+        val original = effective.minusDays(1)
+        val epoch = UUID.randomUUID().toString()
+        val row = root("Тест пуша — перенесённое дело",original,"once",epoch)
+        val id = ReminderOccurrenceIdentity.id(row.id,original,epoch)
+        val action = ReminderOccurrenceEntity(id,row.id,stamp(original),"moved",stamp(effective),
+            deliveredLocal = stamp(effective),scheduleEpoch = epoch)
+        runBlocking { db.occurrenceDao().save(action) }
+        // No activity is running and this is a genuine posted notification.
+        closeAnyActivity()
+        val pending = post(row,effective,original,action)
+        tapShadeBody(row.title)
+        assertMenu()
+        compose.onNodeWithTag("notification-original-slot").assertTextContains("Исходный срок:",substring = true)
+        capture("notification-occurrence-cold-moved")
+        tap("occurrence-complete")
+        compose.waitUntil(15000) { runBlocking { db.occurrenceDao().getById(id)?.state == "completed" } }
+        val completed = runBlocking { requireNotNull(db.occurrenceDao().getById(id)) }
+        assertEquals(epoch,completed.scheduleEpoch)
+        assertEquals(stamp(original),completed.originalSlot)
+        assertEquals(row.dueLocal,runBlocking { db.reminderDao().getById(row.id)?.dueLocal })
+        // The previously captured exact contentIntent cannot reopen a closed firing.
+        pending.send()
+        awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        compose.onNodeWithText("Закрыть").performClick()
+        // A new explicit epoch under the same root must not be mistaken for it.
+        runBlocking { db.reminderDao().save(row.copy(scheduleEpoch = UUID.randomUUID().toString(),
+            dueLocal = stamp(effective.plusDays(2)),lastHandledLocal = null)) }
+        pending.send()
+        awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        compose.onNodeWithText("Закрыть").performClick()
+        assertEquals(completed,runBlocking { db.occurrenceDao().getById(id) })
+    }
+
+    @Test fun snoozedRecurringBodyKeepsOriginalSlotAndDoesNotTouchNextCycle() {
+        val effective = currentMinute()
+        val original = effective.minusMinutes(30)
+        val epoch = UUID.randomUUID().toString()
+        val row = root("Тест пуша — отложенное дело",original,"daily",epoch,stamp(original))
+        val id = ReminderOccurrenceIdentity.id(row.id,original,epoch)
+        val action = ReminderOccurrenceEntity(id,row.id,stamp(original),"snoozed",stamp(effective),
+            deliveredLocal = stamp(effective),scheduleEpoch = epoch)
+        runBlocking { db.occurrenceDao().save(action) }
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        post(row,effective,original,action).send()
+        assertMenu()
+        compose.onNodeWithTag("notification-original-slot").assertTextContains("Исходный срок:",substring = true)
+        capture("notification-occurrence-deferred")
+        tap("occurrence-skip")
+        compose.waitUntil(15000) { runBlocking { db.occurrenceDao().getById(id)?.state == "skipped" } }
+        val skipped = runBlocking { requireNotNull(db.occurrenceDao().getById(id)) }
+        assertEquals(stamp(original),skipped.originalSlot); assertEquals(epoch,skipped.scheduleEpoch)
+        val unchanged = runBlocking { requireNotNull(db.reminderDao().getById(row.id)) }
+        assertEquals(row.dueLocal,unchanged.dueLocal); assertEquals(row.repeat,unchanged.repeat)
+        assertNotNull(runBlocking { db.reminderDao().getById(row.id) })
+    }
+
+    @Test fun legacyVisibleNotificationIsRefreshedInPlaceAndOldSeriesOnlyIntentNeverEditsSeries() {
+        val slot = currentMinute()
+        val row = root("Тест пуша — старый формат",slot,"daily",handled = stamp(slot))
+        val oldIntent = Intent(context,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN_REMINDERS,true)
+            .putExtra(MainActivity.EXTRA_REMINDER_ID,row.id)
+        val old = PendingIntent.getActivity(context,row.id.hashCode(),oldIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notice = Notification.Builder(context,ReminderNotifications.CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(row.title)
+            .setContentIntent(old).addExtras(android.os.Bundle().apply {
+                putString(ReminderNotifications.EXTRA_SERIES_ID,row.id)
+                putString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT,stamp(slot))
+                putStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS,arrayListOf(stamp(slot)))
+            }).build()
+        manager.notify(ReminderNotifications.tag(row.id),19,notice)
+        // This is exactly the scheduler's existing on-resume refresh path.
+        runBlocking { ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("tap-test-refresh") }
+        val refreshed = awaitNotice(row.id) { (it.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 }
+        assertEquals(19,refreshed.id)
+        assertTrue((refreshed.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+        activity = ActivityScenario.launch(MainActivity::class.java)
+        requireNotNull(refreshed.notification.contentIntent).send()
+        assertMenu(); closeMenu()
+        old.send()
+        awaitText("Это уведомление не содержит точного срока. Откройте нужное срабатывание в списке.")
+        compose.onNodeWithTag("reminder-title").assertDoesNotExist()
+        compose.onNodeWithText("Закрыть").performClick()
+        assertTrue(runBlocking { db.occurrenceDao().getForSeries(row.id).isEmpty() })
+    }
+}

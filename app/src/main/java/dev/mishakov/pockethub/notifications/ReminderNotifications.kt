@@ -18,11 +18,13 @@ import java.util.Locale
 
 object ReminderNotifications {
     internal const val CHANNEL_ID = "pockethub_reminders_v1"
+    private const val EXTRA_CONTENT_ROUTE = "dev.mishakov.pockethub.CONTENT_ROUTE"
     private const val EXTRA_OCCURRENCE = "dev.mishakov.pockethub.OCCURRENCE"
     const val EXTRA_EPOCH = "dev.mishakov.pockethub.SCHEDULE_EPOCH"
     const val EXTRA_SERIES_ID = "dev.mishakov.pockethub.SERIES_ID"
     const val EXTRA_OCCURRENCE_SLOTS = "dev.mishakov.pockethub.OCCURRENCE_SLOTS"
     const val EXTRA_EFFECTIVE_SLOT = "dev.mishakov.pockethub.EFFECTIVE_SLOT"
+    const val ACTION_OPEN = "dev.mishakov.pockethub.action.OPEN_OCCURRENCE"
     const val ACTION_SNOOZE = "dev.mishakov.pockethub.action.SNOOZE_OCCURRENCE"
     const val ACTION_MOVE = "dev.mishakov.pockethub.action.MOVE_OCCURRENCE"
     const val ACTION_SKIP = "dev.mishakov.pockethub.action.SKIP_OCCURRENCE"
@@ -81,18 +83,10 @@ object ReminderNotifications {
             it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot
         }?.id ?: if (visible.none { it.id == 0 }) 0 else
             generateSequence(1) { it + 1 }.first { candidate -> visible.none { it.id == candidate } }
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
-            putExtra(MainActivity.EXTRA_REMINDER_ID, item.id)
-            putExtra(EXTRA_EPOCH, item.scheduleEpoch)
-        }
-        val pending = PendingIntent.getActivity(
-            context,
-            requestCode(item.id, "open", slot + item.scheduleEpoch.orEmpty()),
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        // The notification already identifies a concrete effective delivery
+        // and every original slot in its coincidence group. Body taps must
+        // open that same occurrence control, never the base-series editor.
+        val pending = occurrenceIntent(context, item.id, originalSlots, slot, ACTION_OPEN, item.scheduleEpoch)
         val actions = mutableListOf<Notification.Action>()
         if (delivery.snoozeIntervals.isNotEmpty()) {
             actions += Notification.Action.Builder(
@@ -129,6 +123,7 @@ object ReminderNotifications {
             .setOnlyAlertOnce(refreshId != null)
             .setCategory(Notification.CATEGORY_REMINDER)
             .addExtras(Bundle().apply {
+                putInt(EXTRA_CONTENT_ROUTE, 2)
                 putString(EXTRA_OCCURRENCE, slot)
                 putString(EXTRA_EFFECTIVE_SLOT, slot)
                 putString(EXTRA_SERIES_ID, item.id)
@@ -185,7 +180,7 @@ object ReminderNotifications {
                 else row.stateValue()?.isDeliverable == true && row.effectiveDateTime() == effective
             }
             if (remaining.isEmpty()) manager.cancel(visible.tag, visible.id)
-            else if (remaining != slots) {
+            else if (remaining != slots || extras.getInt(EXTRA_CONTENT_ROUTE) != 2) {
                 val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
                 val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
                 show(context, item, ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals), refreshId = visible.id)
@@ -216,6 +211,7 @@ object ReminderNotifications {
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = occurrenceUri(seriesId, action, slots, effective, epoch)
             putExtra(MainActivity.EXTRA_OPEN_REMINDERS, true)
             putExtra(MainActivity.EXTRA_REMINDER_ACTION, action)
             putExtra(MainActivity.EXTRA_REMINDER_SERIES_ID, seriesId)
@@ -239,6 +235,7 @@ object ReminderNotifications {
     ): PendingIntent {
         val intent = Intent(context, ReminderActionReceiver::class.java).apply {
             action = ACTION_SKIP
+            data = occurrenceUri(seriesId, ACTION_SKIP, slots, effective, epoch)
             putExtra(EXTRA_SERIES_ID, seriesId)
             putStringArrayListExtra(EXTRA_OCCURRENCE_SLOTS, ArrayList(slots))
             putExtra(EXTRA_EFFECTIVE_SLOT, effective)
@@ -251,6 +248,14 @@ object ReminderNotifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
     }
+
+    // PendingIntent equality ignores extras. A URI with the complete
+    // immutable target prevents request-code collisions or a stale group
+    // from reusing another slot after a notification update.
+    private fun occurrenceUri(seriesId: String, action: String, slots: List<String>, effective: String, epoch: String?) =
+        android.net.Uri.Builder().scheme("pockethub-reminder").authority("notification")
+            .appendPath(action).appendPath(seriesId).appendPath(epoch ?: "legacy")
+            .appendPath(effective).apply { slots.forEach { appendPath(it) } }.build()
 
     private fun requestCode(seriesId: String, action: String, effective: String): Int =
         String.format(Locale.ROOT, "%s|%s|%s", seriesId, action, effective).hashCode()

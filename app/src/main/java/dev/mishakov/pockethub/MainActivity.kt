@@ -60,7 +60,6 @@ class MainActivity : ComponentActivity() {
     private var cloudSend: Job? = null
     private var navigation: NavigationState? = null
     private val permissionRevision = mutableIntStateOf(0)
-    private val openReminderId = mutableStateOf<String?>(null)
     private val reminderAction = mutableStateOf<ReminderActionRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,11 +73,11 @@ class MainActivity : ComponentActivity() {
         val repository = ReminderRepository(database)
         val occurrenceController = ReminderOccurrenceController(applicationContext, database)
         timerRepository = TimerRepository(database.timerDao())
-        openReminderFromIntent(intent)
         reminderAction.value = parseReminderAction(intent)
 
         val navigation = savedInstanceState?.getStringArrayList(NAVIGATION_STATE)
             ?.let { NavigationState.restore(it) } ?: NavigationState(initialDestination(intent))
+        if (reminderAction.value != null) navigation.openFromExternal(PocketHubDestination.Reminders)
         this.navigation = navigation
         val versionName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
         val updates = UpdateController.get(this, versionName)
@@ -94,11 +93,8 @@ class MainActivity : ComponentActivity() {
                     permissionRevision = permissionRevision.intValue,
                     versionName = versionName,
                     updates = updates,
-                    openReminderId = openReminderId.value,
-                    onOpenReminderHandled = {
-                        openReminderId.value = null
-                        intent?.removeExtra(EXTRA_REMINDER_ID)
-                    },
+                    openReminderId = null,
+                    onOpenReminderHandled = {},
                     reminderAction = reminderAction.value,
                     onReminderActionHandled = {
                         reminderAction.value = null
@@ -112,7 +108,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openReminderFromIntent(intent)
         reminderAction.value = parseReminderAction(intent)
         when {
             intent.getBooleanExtra(EXTRA_OPEN_REMINDERS, false) || reminderAction.value != null ->
@@ -215,30 +210,32 @@ class MainActivity : ComponentActivity() {
         else -> PocketHubDestination.Home
     }
 
-    private fun openReminderFromIntent(incoming: Intent?) {
-        openReminderId.value = null
-        val id = incoming?.getStringExtra(EXTRA_REMINDER_ID) ?: return
-        val epoch = incoming.getStringExtra(ReminderNotifications.EXTRA_EPOCH)
-        lifecycleScope.launch {
-            val current = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                ReminderDatabase.getInstance(applicationContext).reminderDao().getById(id)
-            }
-            if (intent === incoming && current?.kind == "scheduled" && current.scheduleEpoch == epoch) openReminderId.value = id
-        }
-    }
     private fun parseReminderAction(intent: Intent?): ReminderActionRequest? {
         if (intent == null) return null
         val kind = when (intent.getStringExtra(EXTRA_REMINDER_ACTION)) {
+            ReminderNotifications.ACTION_OPEN -> ReminderActionRequest.Kind.OPEN
             ReminderNotifications.ACTION_SNOOZE -> ReminderActionRequest.Kind.SNOOZE
             ReminderNotifications.ACTION_MOVE -> ReminderActionRequest.Kind.MOVE
             ReminderNotifications.ACTION_SKIP -> ReminderActionRequest.Kind.SKIP
-            else -> return null
+            else -> {
+                // A notification posted by the preceding version carries
+                // only the series ID; the original slot cannot be guessed.
+                val legacy = intent.getStringExtra(EXTRA_REMINDER_ID)
+                return legacy?.takeIf { intent.getBooleanExtra(EXTRA_OPEN_REMINDERS,false) }?.let {
+                    ReminderActionRequest(ReminderActionRequest.Kind.LEGACY_OPEN,it,emptyList(),null)
+                }
+            }
         }
         val seriesId = intent.getStringExtra(EXTRA_REMINDER_SERIES_ID) ?: return null
         val slots = intent.getStringArrayListExtra(EXTRA_REMINDER_SLOTS)
             ?.filter { it.isNotBlank() }
             .orEmpty()
-        if (seriesId.isBlank() || slots.isEmpty()) return null
+        if (seriesId.isBlank() || slots.isEmpty() ||
+            kind == ReminderActionRequest.Kind.OPEN && intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE).isNullOrBlank()) {
+            return if (kind == ReminderActionRequest.Kind.OPEN)
+                ReminderActionRequest(ReminderActionRequest.Kind.LEGACY_OPEN,seriesId,emptyList(),null)
+            else null
+        }
         return ReminderActionRequest(
             kind = kind,
             seriesId = seriesId,
@@ -249,6 +246,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearReminderActionExtras() {
+        intent?.removeExtra(EXTRA_REMINDER_ID)
         intent?.removeExtra(EXTRA_REMINDER_ACTION)
         intent?.removeExtra(EXTRA_REMINDER_SERIES_ID)
         intent?.removeExtra(EXTRA_REMINDER_SLOTS)
