@@ -2306,8 +2306,8 @@ class PocketHubUiTest {
             compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
             compose.onNodeWithText("Напоминание").performClick()
             compose.onNodeWithTag("sync-conflict-title").assertTextEquals("Напоминание").assertIsDisplayed()
-            compose.onNodeWithTag("sync-conflict-keep").assertTextContains("Выполнено")
-            compose.onNodeWithTag("sync-conflict-accept").assertTextContains("Пропущено")
+            compose.onNodeWithTag("sync-conflict-keep").assertTextContains("Действие: Выполнено")
+            compose.onNodeWithTag("sync-conflict-accept").assertTextContains("Действие: Пропущено")
             compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
 
             // Both choices were deferred. Another sync can clear the records while the picker is open.
