@@ -806,10 +806,50 @@ internal class SnapshotSession(
         val newDue = dev.mishakov.pockethub.model.ReminderDates.parseStorage(next.dueLocal) ?: return false
         val handled = local.lastHandledLocal?.let(dev.mishakov.pockethub.model.ReminderDates::parseStorage) ?: return false
         val now = LocalDateTime.now()
-        return local.kind == "scheduled" && next.kind == "scheduled" && local.repeat == "once" &&
-            next.repeat == "once" && !local.active && next.explicitlyActive &&
-            handled == oldDue && oldDue.toLocalDate() < now.toLocalDate() && newDue > now &&
-            currentOpen.isEmpty() && slots.none { it.scheduleEpoch == local.scheduleEpoch && it.stateValue()?.isDeliverable == true }
+        if (local.kind != "scheduled" || next.kind != "scheduled" || local.repeat != "once" ||
+            next.repeat != "once" || local.active || !next.explicitlyActive ||
+            handled != oldDue || oldDue.toLocalDate() >= now.toLocalDate() || newDue <= now ||
+            currentOpen.isNotEmpty() || slots.any { it.scheduleEpoch == local.scheduleEpoch && it.stateValue()?.isDeliverable == true })
+            return false
+        // A locally delivered notification is not a completed task. Accept
+        // automatically only an explicitly closed old slot, proven by every
+        // current head and the exact local journal. The user can explicitly
+        // choose the newer future date for an unclosed delivered task.
+        val closed = slots.singleOrNull { it.scheduleEpoch == null &&
+            it.originalDateTime() == oldDue && oldTerminal(it,now.toLocalDate()) } ?: return false
+        val record = dao.record(ReminderSyncCollections.OCCURRENCES,closed.id) ?: return false
+        if (record.payload == null || record.schemaVersion != 1) return false
+        val winner = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,
+            SyncChange(closed.id,SyncRevision(record.counter,record.deviceId),record.payload,record.schemaVersion))
+        if (terminal(winner,now.toLocalDate())?.let { sameTerminal(closed,it,now.toLocalDate()) } != true ||
+            authors.values.any { winner !in it }) return false
+        val versions = history.filter { it.change.recordId == closed.id }.distinct()
+        if (versions.isEmpty() || versions.winningEnvelope() != winner) return false
+        val chain = versions.associateBy { it.revision }
+        fun provenAncestor(earlier: SyncEnvelope): Boolean {
+            var node = winner
+            repeat(512) {
+                if (node == earlier) return true
+                val action = node.change.payload?.let {
+                    ReminderOccurrenceCodec.decode(node.change.recordId,it,node.change.schemaVersion)
+                } ?: return false
+                val counter = action.baseCounter ?: return false
+                val device = action.baseDevice ?: return false
+                val parent = chain[SyncRevision(counter,device)] ?: return false
+                if (parent.revision >= node.revision) return false
+                node = parent
+            }
+            return false
+        }
+        // Include tombstones in the same-slot review (the history list above
+        // intentionally contains only payload-bearing actions).
+        val sameSlot = authors.values.flatten().filter { it.collection == ReminderSyncCollections.OCCURRENCES &&
+            it.change.recordId == closed.id }
+        return sameSlot.all { version ->
+            version.change.payload != null && (terminal(version,now.toLocalDate())?.let {
+                sameTerminal(closed,it,now.toLocalDate())
+            } == true || provenAncestor(version))
+        }
     }
 
     private fun verifyCoverage(rows: List<SyncOutboxEntity>, target: ReminderSnapshot) {

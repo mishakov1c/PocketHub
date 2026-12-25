@@ -134,6 +134,10 @@ internal fun SyncConflictDialog(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     ) else if (queuedDeletion) Text("Облачная версия восстановит напоминание и его срабатывания.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (conflict.series?.kind == SeriesConflictCodec.SCHEDULE && selected != null) Text(
+                        if (selected == false) "Будет применён срок из облака. Несовместимые открытые срабатывания будут отменены."
+                        else "Останется срок на этом устройстве; он будет отправлен в облако.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else if (conflict.series?.kind == SeriesConflictCodec.FIELDS) Text(
                         "Независимые правки сохранятся.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -624,7 +624,7 @@ class ReminderSnapshotSessionTest {
         }
     }
 
-    @Test fun deliveredPreviousOnceCanAcceptCausallyNewFutureDeadlineButConcurrentActionStaysProtected() = runBlocking<Unit> {
+    @Test fun deliveredUnclosedPreviousOnceRequiresExplicitFutureDeadlineChoiceAndProtectsConcurrentAction() = runBlocking<Unit> {
         for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
             val cloud = Cloud(provider)
             val pc = database()
@@ -655,13 +655,16 @@ class ReminderSnapshotSessionTest {
             phone.syncDao().saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,root.id,
                 remoteRevision.counter,remoteRevision.deviceId,SeriesConflictCodec.encode(persisted),1))
             assertEquals(1,phone.syncDao().seriesConflicts().size)
-            assertFalse(loadSyncConflictViews(phone).single().deletionBlocked)
-            if (provider == SyncProvider.YANDEX) {
-                val scope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
-                val chosen = cloud.session(phone).resolveSeriesConflict(root.id,false,persisted,scope,{}, { true })
-                assertEquals(ConflictOutcome.RESOLVED,chosen.outcome)
-            }
-            assertTrue("Past local delivery must not veto an observed new future schedule",cloud.session(phone).synchronize().complete)
+            // A delivered notification alone does not prove completion; a
+            // retry must preserve that choice instead of deciding for the user.
+            assertFalse(cloud.session(phone).synchronize().complete)
+            val shown = loadSyncConflictViews(phone).single()
+            assertFalse("Safe explicit future replan should be offered",shown.deletionBlocked)
+            assertEquals(root.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
+            val scope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            val chosen = cloud.session(phone).resolveSeriesConflict(root.id,false,requireNotNull(shown.series),scope,{}, { true })
+            assertEquals(ConflictOutcome.RESOLVED,chosen.outcome)
+            assertTrue("Explicit future replan must be delivered",cloud.session(phone).synchronize().complete)
             assertTrue(cloud.session(pc).synchronize().complete)
             val replanned = requireNotNull(phone.reminderDao().getById(root.id))
             assertEquals(ReminderDates.formatStorage(future),replanned.dueLocal)
@@ -675,6 +678,8 @@ class ReminderSnapshotSessionTest {
             val slot = requireNotNull(replanned.dueLocal)
             val actions = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(phone)
             assertTrue(actions.move(root.id,listOf(slot),slot,future.plusHours(2)).applied)
+            val movedId = dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id,future)
+            assertEquals(1,phone.occurrenceDao().markDelivered(movedId,ReminderDates.formatStorage(future.plusHours(2))))
             val queued = phone.syncDao().pending(Int.MAX_VALUE)
             val pcCurrent = requireNotNull(pc.reminderDao().getById(root.id))
             ReminderRepository(pc).saveEdit(pcCurrent.copy(dueLocal = ReminderDates.formatStorage(future.plusDays(1))),false,pcCurrent)
@@ -684,6 +689,52 @@ class ReminderSnapshotSessionTest {
             assertTrue(phone.syncDao().seriesConflicts().isNotEmpty())
             assertTrue(phone.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
             assertEquals(replanned.dueLocal,phone.reminderDao().getById(root.id)?.dueLocal)
+            val blocked = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
+            assertTrue(blocked.deletionBlocked)
+            val blockedScope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            assertEquals(ConflictOutcome.UNSUPPORTED,cloud.session(phone).resolveSeriesConflict(root.id,false,
+                requireNotNull(blocked.series),blockedScope,{}, { true }).outcome)
+            assertTrue(phone.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+        }
+    }
+
+    @Test fun explicitlyClosedPastOnceAutomaticallyAcceptsOnlyVerifiedCausalFutureReplan() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val pc = database()
+            val phone = database()
+            val date = java.time.LocalDate.now()
+            val previous = date.minusDays(12).atTime(12,25)
+            val future = date.plusDays(1).atTime(12,25)
+            val root = item.copy(id = "closed-legacy-once",repeat = "once",dueLocal = ReminderDates.formatStorage(previous))
+            ReminderRepository(pc).save(root)
+            cloud.connect(pc); cloud.connect(phone); activatePair(cloud,pc,phone)
+            val closed = oldSkip(root,previous)
+            SyncJournal(phone).recordLocal(ReminderSyncCollections.OCCURRENCES,closed.id) {
+                phone.occurrenceDao().save(closed)
+                phone.reminderDao().closeOnce(root.id,closed.originalSlot)
+                ReminderOccurrenceCodec.encode(closed)
+            }
+            assertTrue(cloud.session(phone).synchronize().complete)
+            assertTrue(cloud.session(pc).synchronize().complete)
+            assertTrue(cloud.session(phone).synchronize().complete)
+            val accepted = requireNotNull(phone.syncDao().record(ReminderSyncCollections.OCCURRENCES,closed.id))
+            // Simulate a newer authoritative desktop schedule on the very same
+            // ID, after it observed the exact old terminal closure.
+            SyncJournal(pc).recordLocal(ReminderSyncCollections.REMINDERS,root.id,stampFields = true) {
+                val newSchedule = root.copy(dueLocal = ReminderDates.formatStorage(future),active = true,lastHandledLocal = null)
+                pc.reminderDao().save(newSchedule)
+                ReminderSyncCodec.encode(newSchedule)
+            }
+            assertTrue(cloud.session(pc).synchronize().complete)
+            assertTrue(cloud.session(phone).synchronize().complete)
+            val replanned = requireNotNull(phone.reminderDao().getById(root.id))
+            assertEquals(ReminderDates.formatStorage(future),replanned.dueLocal)
+            assertNull(replanned.lastHandledLocal)
+            assertTrue(replanned.active)
+            assertEquals(accepted,phone.syncDao().record(ReminderSyncCollections.OCCURRENCES,closed.id))
+            assertTrue(phone.syncDao().seriesConflicts().isEmpty())
+            assertEquals(0L,phone.syncDao().outboxSize())
         }
     }
 
