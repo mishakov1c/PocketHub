@@ -1,0 +1,58 @@
+name: REM-002 Android old terminal history regression (test-only)
+on:
+  push:
+    branches: ['verify/rem002-terminal-history-baseline-android']
+permissions:
+  contents: read
+jobs:
+  reproduce-old:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm unchanged old source
+        run: git diff --exit-code c7c976fb44108e6a622a6a374700d6abd3cb6252 HEAD -- app/src/main app/build.gradle.kts
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - name: Prepare verified Robolectric SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+      - name: Reproduce old overly broad coverage and overcompaction
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest --no-daemon \
+            --tests '*ReminderSnapshotSessionTest.acknowledgedPastTerminalRevisionOfDifferentAuthorCanAdvanceWithExactBase' \
+            --tests '*ReminderSnapshotSessionTest.acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage' \
+            --tests '*ReminderSnapshotSessionTest.compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot'
+          status=$?
+          set -e
+          test "$status" -ne 0
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          cases=[x for p in Path("app/build/test-results/testDebugUnitTest").rglob("TEST-*.xml") for x in ET.parse(p).iter("testcase")]
+          expected={"acknowledgedPastTerminalRevisionOfDifferentAuthorCanAdvanceWithExactBase","acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage","compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot"}
+          failing={c.get("name") for c in cases if c.find("failure") is not None}
+          assert len(cases)==3 and {c.get("name") for c in cases}==expected
+          assert not any(c.find("error") is not None or c.find("skipped") is not None for c in cases)
+          assert failing=={"acknowledgedPastTerminalRevisionWithDifferentBaseIsNotCoverage","compactionPreservesOnlyNecessaryPerAuthorWitnessesForLatestClosedSlot"}, failing
+          for c in cases:
+              if c.find("failure") is not None:
+                  print(c.get("name"), c.find("failure").get("message"))
+          print("OLD FAILURE reproduced: invalid base was accepted; divergent terminal witness dropped. Equivalent case already passed on Android.")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: REM002-Android-old-failure
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
