@@ -447,9 +447,9 @@ def tabata_voice_switch(checked):
                 and node.get("checkable") == "true" and node.get("checked") == checked), None))
 
 
-def offline_snapshot(mode):
+def offline_snapshot(mode, previous_code):
     component = "dev.mishakov.pockethub.offlinetest/.OfflineUpgrade"
-    out = adb("shell", "am", "instrument", "-w", "-e", "mode", mode, component)
+    out = adb("shell", "am", "instrument", "-w", "-e", "mode", mode, "-e", "previousCode", str(previous_code), component)
     hashes = re.findall(r"(?m)^INSTRUMENTATION_RESULT: ph_offline_snapshot=([0-9a-f]{64})\s*$", out)
     if len(hashes) != 1 or not re.search(r"(?m)^INSTRUMENTATION_CODE: -1\s*$", out):
         raise RuntimeError(f"Offline {mode} probe failed:\n{out}")
@@ -478,7 +478,7 @@ if __name__ == "__main__":
         seed_existing_reminder()
     if offline_probe:
         print(adb("install", "-t", offline_probe).strip())
-        before_snapshot = offline_snapshot("seed")
+        before_snapshot = offline_snapshot("seed", previous_code)
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("install", "-r", candidate).strip())
     check_version(candidate_version, candidate_code)
@@ -514,7 +514,11 @@ if __name__ == "__main__":
     if int(previous_code) >= 31:
         verify_existing_reminder()
     if offline_probe:
-        if offline_snapshot("verify") != before_snapshot:
+        if offline_snapshot("verify", previous_code) != before_snapshot:
             raise RuntimeError("Offline history, queue, clock, or cloud binding changed on update")
         print("PASS: exact pending completion, current moved occurrence, outbox, logical clock and cloud binding retained; no unconfirmed migration; Keystore credential still readable")
+        if int(previous_code) >= 64:
+            print("PASS: exact undated Inbox record, rank, epoch, journal, held outbox and migration hold retained")
+        elif int(previous_code) >= 61:
+            print("PASS: Room 11 to 12 migrated legacy scheduled rows without inventing Inbox or changing identities")
     print(f"Upgraded {previous_version} to {candidate_version}; the timer module stayed enabled")
