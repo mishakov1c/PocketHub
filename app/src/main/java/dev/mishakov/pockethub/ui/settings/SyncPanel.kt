@@ -579,42 +579,7 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
             finally { busy = false }
         }
     }
-    HubCard {
-        Column(Modifier.padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
-            Text("Совместимость напоминаний без срока", style = MaterialTheme.typography.titleSmall)
-            Text(when {
-                local.stale.isNotEmpty() -> "Обнаружено устройство со старой версией. Обновите его. Обмен временно приостановлен, данные и очередь сохранены."
-                local.blocked -> "Обнаружено несовместимое состояние. Обмен приостановлен; данные и очередь сохранены."
-                local.active != null -> "Новый формат активирован."
-                local.prepared != null -> "Подготовка устройств. После готовности изменения временно недоступны."
-                else -> "Для облачных напоминаний без срока требуется согласованный переход всех устройств."
-            }, style = MaterialTheme.typography.bodySmall)
-            status?.let {
-                Text("Устройств: ${it.devices}; готовы: ${it.readyDevices}; локально ожидают: ${it.held}",
-                    style = MaterialTheme.typography.bodySmall)
-                for (device in it.known) Text("${device.label}: ${device.state}",
-                    style = MaterialTheme.typography.bodySmall)
-                Text("Очередь: ${it.pending}; конфликты: ${it.conflicts}" +
-                    if (it.unfinished) "; есть незавершённая отправка" else "",
-                    style = MaterialTheme.typography.bodySmall)
-                if (it.backupVerified) Text("Проверенная резервная копия сохранена.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(enabled = enabled, onClick = { run(InboxCommand.CHECK) }) { Text("Проверить готовность") }
-            if (local.stale.isNotEmpty()) TextButton(enabled = enabled, onClick = { confirm = InboxCommand.RECOVER }) {
-                Text("Проверить восстановление")
-            }
-            if (local.prepared == null && !local.blocked) {
-                TextButton(enabled = enabled, onClick = { confirm = InboxCommand.PREPARE }) { Text("Начать подготовку") }
-            } else if (local.active == null && !local.blocked) {
-                if (local.readyIntent) TextButton(enabled = enabled, onClick = { run(InboxCommand.WITHDRAW) }) { Text("Отозвать готовность") }
-                else TextButton(enabled = enabled, onClick = { confirm = InboxCommand.READY }) { Text("Подтвердить готовность") }
-                if (status?.leader == true && status?.allReady == true)
-                    TextButton(enabled = enabled, onClick = { confirm = InboxCommand.ACTIVATE }) { Text("Активировать новый формат") }
-            }
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        }
-    }
+    InboxTransitionCard(local, status, enabled, message, ::run) { confirm = it }
     confirm?.let { command ->
         AlertDialog(onDismissRequest = { confirm = null },
             title = { Text("Переход формата напоминаний") },
@@ -626,5 +591,50 @@ private fun InboxTransitionPanel(database: ReminderDatabase,
             }) },
             confirmButton = { TextButton(onClick = { confirm = null; run(command) }) { Text("Подтвердить") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Отмена") } })
+    }
+}
+
+@Composable
+internal fun InboxTransitionCard(local: InboxLocalState, status: InboxStatus?, enabled: Boolean,
+    message: String?, run: (InboxCommand) -> Unit, confirm: (InboxCommand) -> Unit) {
+    val healthyActive = local.active != null && !local.blocked && !local.withdrawing && local.stale.isEmpty()
+    HubCard(Modifier.fillMaxWidth().padding(horizontal = HubSpacing.page)) {
+        Column(Modifier.fillMaxWidth().testTag("inbox-compatibility-card").padding(HubSpacing.card), verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)) {
+            Text("Совместимость напоминаний без срока", style = MaterialTheme.typography.titleSmall)
+            Text(when {
+                local.stale.isNotEmpty() -> "Обнаружено устройство со старой версией. Обновите его. Обмен временно приостановлен, данные и очередь сохранены."
+                local.blocked -> "Обнаружено несовместимое состояние. Обмен приостановлен; данные и очередь сохранены."
+                local.withdrawing -> "Проверяем отзыв готовности. Дождитесь завершения обмена."
+                local.active != null -> "Новый формат активирован."
+                local.prepared != null -> "Подготовка устройств. После готовности изменения временно недоступны."
+                else -> "Для облачных напоминаний без срока требуется согласованный переход всех устройств."
+            }, style = MaterialTheme.typography.bodySmall)
+            if (!healthyActive) status?.let {
+                Text("Устройств: ${it.devices}; готовы: ${it.readyDevices}; локально ожидают: ${it.held}",
+                    style = MaterialTheme.typography.bodySmall)
+                for (device in it.known) Text("${device.label}: ${device.state}",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("Очередь: ${it.pending}; конфликты: ${it.conflicts}" +
+                    if (it.unfinished) "; есть незавершённая отправка" else "",
+                    style = MaterialTheme.typography.bodySmall)
+                if (it.backupVerified) Text("Проверенная резервная копия сохранена.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (!healthyActive) TextButton(enabled = enabled, onClick = { run(InboxCommand.CHECK) }) {
+                Text(if (local.active != null) "Проверить совместимость" else "Проверить готовность")
+            }
+            if (local.stale.isNotEmpty()) TextButton(enabled = enabled, onClick = { confirm(InboxCommand.RECOVER) }) {
+                Text("Проверить восстановление")
+            }
+            if (local.active == null && local.prepared == null && !local.blocked) {
+                TextButton(enabled = enabled, onClick = { confirm(InboxCommand.PREPARE) }) { Text("Начать подготовку") }
+            } else if (local.active == null && !local.blocked) {
+                if (local.readyIntent) TextButton(enabled = enabled, onClick = { run(InboxCommand.WITHDRAW) }) { Text("Отозвать готовность") }
+                else TextButton(enabled = enabled, onClick = { confirm(InboxCommand.READY) }) { Text("Подтвердить готовность") }
+                if (status?.leader == true && status?.allReady == true)
+                    TextButton(enabled = enabled, onClick = { confirm(InboxCommand.ACTIVATE) }) { Text("Активировать новый формат") }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
     }
 }

@@ -1,7 +1,7 @@
 name: Verify REM-002 Inbox upgrade from 1.4.0-beta.1 (isolated disposable key)
 on:
   push:
-    branches: ['fix/rem002-inbox-queue-ed']
+    branches: ['fix/rem002-inbox-queue-ed', 'fix/rem002-inbox-transfer-ui-ed']
 permissions:
   contents: read
 jobs:

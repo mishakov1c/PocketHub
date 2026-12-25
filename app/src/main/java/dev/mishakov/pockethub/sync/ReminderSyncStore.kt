@@ -290,7 +290,12 @@ internal class ReminderSyncStore(
                 // Exceptions refer to concrete slots of one schedule. A remote
                 // schedule change drops only slots that no longer exist.
                 if (current != null && !current.hasSameSchedule(incoming)) {
-                    tombstoneOccurrences(change.recordId, keepValidFor = incoming)
+                    if (current.scheduleEpoch != incoming.scheduleEpoch) {
+                        // The explicit new generation is authoritative for
+                        // projections. Keep the immutable old journal/outbox;
+                        // never invent per-slot deletions on a type transition.
+                        occurrences.deleteForSeries(change.recordId)
+                    } else tombstoneOccurrences(change.recordId, keepValidFor = incoming)
                 }
                 val handled = current?.takeIf { it.hasSameSchedule(incoming) }?.lastHandledLocal
                 // A reopened once-only occurrence stays deliverable after a
@@ -345,6 +350,15 @@ internal class ReminderSyncStore(
                     require(retireInvalidSlot && parent != null) {
                         if (series == null) "Unknown reminder series"
                         else "Occurrence does not belong to the current schedule"
+                    }
+                    // An explicit newer generation already makes every old
+                    // action non-deliverable. Preserve the immutable remote
+                    // fact; a synthetic child tombstone would be a new
+                    // deletion choice and could create a spurious conflict.
+                    if (series != null && series.scheduleEpoch != null &&
+                        (series.kind != "scheduled" || series.scheduleEpoch != incoming.scheduleEpoch)) {
+                        occurrences.delete(change.recordId)
+                        return@applyRemote
                     }
                     // A closed action may arrive after its series was deleted
                     // elsewhere. Keep the original revision in the journal.
@@ -410,6 +424,21 @@ internal class ReminderSyncStore(
             val open = occurrences.getForSeries(change.recordId)
                 .any { it.stateValue()?.isDeliverable == true }
             if (!open && !local.syncLocalOnly && local.lastHandledLocal == null) return null
+            // A verified causal schedule change can replace a consumed past
+            // one-off without resurrecting its old delivery. Explicit epoch
+            // transitions additionally require exact observation of each
+            // still-open current action. Genuine pending edits remain held.
+            if (!pending && current != null &&
+                snapshots?.canAcceptObservedScheduleAdvance(local, current, change) == true) {
+                // A persisted beta.1 conflict is safe to clear only when it
+                // still describes the exact local/remote choice now verified.
+                val saved = database.syncDao().record(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,local.id)
+                val old = saved?.payload?.let { SeriesConflictCodec.decode(local.id,it) }
+                if (old == null || old.kind == SeriesConflictCodec.SCHEDULE &&
+                    old.localCounter == current.revision.counter && old.localDevice == current.revision.deviceId &&
+                    old.localPayload == ReminderSyncCodec.encode(local) && old.remotePayload == change.payload &&
+                    old.children == childDigest(local.id)) return null
+            }
             kind = SeriesConflictCodec.SCHEDULE
         }
         return SeriesConflictSnapshot(
@@ -518,7 +547,13 @@ internal class ReminderSyncStore(
         val remoteEpoch = stored.remotePayload?.let { ReminderSyncCodec.decode(recordId, it).scheduleEpoch }
         if (!keepLocal && stored.kind == SeriesConflictCodec.SCHEDULE && local.scheduleEpoch == remoteEpoch &&
             (local.lastHandledLocal != null || occurrences.getForSeries(recordId).any { it.scheduleEpoch == local.scheduleEpoch && it.deliveredLocal != null })
-        ) return@commitResolution ConflictOutcome.UNSUPPORTED
+        ) {
+            val oldDeliveryCanBeReplanned = snapshots != null && canExplicitlyAcceptPastDeliveryReplan(database,local,
+                merged.payload?.let { ReminderSyncCodec.decode(recordId,it,merged.schemaVersion) })
+            if (!oldDeliveryCanBeReplanned &&
+                (currentChange == null || snapshots?.canAcceptObservedScheduleAdvance(local,currentChange,merged) != true))
+                return@commitResolution ConflictOutcome.UNSUPPORTED
+        }
         val journal = SyncJournal(database)
         dao.deleteOutbox(ReminderSyncCollections.REMINDERS, recordId)
         dao.deleteRecord(ReminderSyncCollections.REMINDERS, recordId)

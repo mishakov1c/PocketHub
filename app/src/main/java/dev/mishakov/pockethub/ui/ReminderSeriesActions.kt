@@ -117,10 +117,8 @@ internal class ReminderSeriesActions(
     }
     @Composable fun ReturnToInboxDialog() {
         val item = returning ?: return
-        AlertDialog(onDismissRequest = { returning = null }, title = { Text("Переместить в Inbox?") },
-            text = { Text("Срок и уведомление будут отменены.") },
-            confirmButton = { TextButton(onClick = { returning = null; inboxChange(item.id) { repository.returnToInbox(item) } }) { Text("В Inbox") } },
-            dismissButton = { TextButton(onClick = { returning = null }) { Text("Отмена") } })
+        ConfirmReturnToInbox(onDismiss = { returning = null },
+            onConfirm = { returning = null; inboxChange(item.id) { repository.returnToInbox(item) } })
     }
 
     fun changeFromHome(action: suspend () -> Unit) { scope.launch { action() } }
@@ -272,4 +270,12 @@ internal class ReminderSeriesActions(
             }
         )
     }
+}
+
+@Composable
+internal fun ConfirmReturnToInbox(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Перенести в Inbox?") },
+        text = { Text("Срок и уведомление будут сняты.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("В Inbox") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }

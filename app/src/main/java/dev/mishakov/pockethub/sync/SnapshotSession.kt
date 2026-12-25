@@ -8,6 +8,7 @@ import dev.mishakov.pockethub.sync.transport.*
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -734,6 +735,81 @@ internal class SnapshotSession(
             ReminderSyncCodec.decode(local.recordId, requireNotNull(local.payload)).kind !=
             ReminderSyncCodec.decode(peer.recordId, requireNotNull(peer.payload)).kind) selected.add(1)
         return peer to selected
+    }
+
+    /**
+     * A schedule conflict normally protects local actions and delivery
+     * markers. A past consumed one-off is different: a causally observed,
+     * newer future schedule must not be vetoed by an old local-only marker.
+     * A new explicit epoch likewise retires only projections when the peer
+     * demonstrably observed all current actions. Never infer observation
+     * from an unrelated Lamport counter or a cached/unverified inventory.
+     */
+    suspend fun canAcceptObservedScheduleAdvance(
+        local: dev.mishakov.pockethub.data.ReminderEntity, previous: SyncChange, incoming: SyncChange
+    ): Boolean {
+        if (initial || importingLegacy || missing || competingFields || heads.isEmpty() ||
+            heads.values.any { it.name !in fresh } || dao.connection()?.spaceId != space ||
+            unfinished(dao,space) || prepared(dao,space) || dao.record(LOCAL, gatePlanKey(space)) != null ||
+            local.syncLocalOnly || previous.payload == null || incoming.payload == null ||
+            dao.record(ReminderSyncCollections.LOCAL_RESTORE_HOLD,local.id) != null) return false
+        val gate = dao.inboxLocalState(space)
+        if (gate.blocked || gate.withdrawing || gate.readyIntent || gate.stale.isNotEmpty()) return false
+        val epochChange = local.scheduleEpoch != ReminderSyncCodec.decode(local.id,incoming.payload,incoming.schemaVersion).scheduleEpoch
+        if (inbox.gate == null) {
+            if (epochChange || gate.active != null || gate.prepared != null) return false
+        } else if (!inbox.activePhase || gate.active != inbox.active?.first?.name ||
+            inbox.regular.values.any { it.second.gate?.phase != "active" }) return false
+        val old = ReminderSyncCodec.decode(local.id,previous.payload,previous.schemaVersion)
+        val next = ReminderSyncCodec.decode(local.id,incoming.payload,incoming.schemaVersion)
+        if (!local.hasSameSchedule(old) || local.explicitlyActive != old.explicitlyActive ||
+            local.kind != old.kind || local.scheduleEpoch != old.scheduleEpoch) return false
+        val from = SeriesFieldMerge.revisions(previous)[1]
+        val to = SeriesFieldMerge.revisions(incoming)[1]
+        if (to.counter <= from.counter) return false
+        val observed = authors[to.deviceId] ?: return false
+        val roots = observed.filter { it.collection == ReminderSyncCollections.REMINDERS &&
+            it.change.recordId == local.id && it.change.payload != null }.map { it.change }
+        if (roots.none { SeriesFieldMerge.revisions(it)[1] == to && SeriesFieldMerge.sameField(it,incoming,1) } ||
+            (from.deviceId != to.deviceId && roots.none { SeriesFieldMerge.revisions(it)[1] == from &&
+                SeriesFieldMerge.sameField(it,previous,1) })) return false
+        val slots = database.occurrenceDao().getForSeries(local.id)
+        val knownIds = slots.mapTo(hashSetOf()) { it.id }
+        val history = authors.values.flatten().filter { it.collection == ReminderSyncCollections.OCCURRENCES &&
+            it.change.payload != null }
+        for (entry in history) {
+            if (ReminderOccurrenceCodec.decode(entry.change.recordId,entry.change.payload!!,entry.change.schemaVersion).seriesId == local.id)
+                knownIds.add(entry.change.recordId)
+        }
+        if (dao.conflicts().any { it.recordId in knownIds } ||
+            dao.pending(Int.MAX_VALUE).any { row ->
+                (row.collection == ReminderSyncCollections.REMINDERS && row.recordId == local.id) ||
+                (row.collection == ReminderSyncCollections.OCCURRENCES && (row.recordId in knownIds ||
+                    row.payload?.let { ReminderOccurrenceCodec.decode(row.recordId,it,row.schemaVersion).seriesId == local.id } == true))
+            }) return false
+        val currentOpen = slots.filter { it.scheduleEpoch == local.scheduleEpoch &&
+            it.originalDateTime()?.let(local::isScheduledSlot) == true && it.stateValue()?.isDeliverable == true }
+        if (epochChange) {
+            if (next.scheduleEpoch == null || next.kind == "scheduled" && next.repeat != "once") return false
+            // Keep old immutable actions; do not require the peer to know
+            // local notification metadata, which is not a synchronized action.
+            return currentOpen.all { slot ->
+                val record = dao.record(ReminderSyncCollections.OCCURRENCES,slot.id) ?: return@all false
+                record.payload != null && observed.any { envelope ->
+                    envelope.collection == record.collection && envelope.change.recordId == slot.id &&
+                        envelope.revision == SyncRevision(record.counter,record.deviceId) &&
+                        envelope.change.payload == record.payload && envelope.change.schemaVersion == record.schemaVersion
+                }
+            }
+        }
+        val oldDue = dev.mishakov.pockethub.model.ReminderDates.parseStorage(local.dueLocal) ?: return false
+        val newDue = dev.mishakov.pockethub.model.ReminderDates.parseStorage(next.dueLocal) ?: return false
+        val handled = local.lastHandledLocal?.let(dev.mishakov.pockethub.model.ReminderDates::parseStorage) ?: return false
+        val now = LocalDateTime.now()
+        return local.kind == "scheduled" && next.kind == "scheduled" && local.repeat == "once" &&
+            next.repeat == "once" && !local.active && next.explicitlyActive &&
+            handled == oldDue && oldDue.toLocalDate() < now.toLocalDate() && newDue > now &&
+            currentOpen.isEmpty() && slots.none { it.scheduleEpoch == local.scheduleEpoch && it.stateValue()?.isDeliverable == true }
     }
 
     private fun verifyCoverage(rows: List<SyncOutboxEntity>, target: ReminderSnapshot) {

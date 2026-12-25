@@ -199,7 +199,8 @@ private suspend fun conflictViews(
                 if (item.explicitlyActive) "включено" else "выключено").joinToString(", ")
         val current = reminders.getById(row.recordId)
         val scheduleBlocked = snapshot.kind == SeriesConflictCodec.SCHEDULE && current?.scheduleEpoch == remote?.scheduleEpoch &&
-            (current?.lastHandledLocal != null || rows.any { it.deliveredLocal != null })
+            (current?.lastHandledLocal != null || rows.any { it.scheduleEpoch == current?.scheduleEpoch && it.deliveredLocal != null }) &&
+            !canExplicitlyAcceptPastDeliveryReplan(database,current,remote)
         val localText = if (fields) description(local) else if (queuedDeletion) "удаление приостановлено"
         else if (deletion)
             "напоминание${occurrenceSuffix(open)}"
@@ -235,6 +236,49 @@ private suspend fun conflictViews(
         )
     }
     return occurrenceViews + seriesViews
+}
+
+/**
+ * An explicit choice of a future deadline may replace a consumed old
+ * one-off delivery even when a causal auto-merge proof is unavailable.
+ * No current/unsent action, local-only record, or restore guard is waived.
+ * The resolution backend rechecks the same predicate on the verified
+ * inventory inside its existing mutation transaction.
+ */
+internal suspend fun canExplicitlyAcceptPastDeliveryReplan(
+    database: ReminderDatabase, local: dev.mishakov.pockethub.data.ReminderEntity?,
+    remote: dev.mishakov.pockethub.data.ReminderEntity?
+): Boolean {
+    if (local == null || remote == null || local.id != remote.id || local.syncLocalOnly ||
+        local.kind != "scheduled" || remote.kind != "scheduled" ||
+        local.scheduleEpoch != null || remote.scheduleEpoch != null ||
+        local.repeat != "once" || remote.repeat != "once" ||
+        local.active || !remote.explicitlyActive) return false
+    val oldDue = ReminderDates.parseStorage(local.dueLocal) ?: return false
+    val nextDue = ReminderDates.parseStorage(remote.dueLocal) ?: return false
+    val handled = local.lastHandledLocal?.let(ReminderDates::parseStorage) ?: return false
+    val now = LocalDateTime.now()
+    if (handled != oldDue || oldDue.toLocalDate() >= now.toLocalDate() || nextDue <= now) return false
+    val dao = database.syncDao()
+    val binding = dao.connection() ?: return false
+    if (!SnapshotSession.initialized(dao,binding.spaceId)) return false
+    val rows = database.occurrenceDao().getForSeries(local.id)
+    if (rows.any { it.scheduleEpoch == local.scheduleEpoch && it.stateValue()?.isDeliverable == true } ||
+        dao.record(ReminderSyncCollections.LOCAL_RESTORE_HOLD,local.id) != null) return false
+    val ids = rows.mapTo(hashSetOf()) { it.id }
+    // Include journal-only actions whose old projections were pruned. A
+    // tombstone whose parent cannot be identified remains a blocker.
+    for (row in dao.records()) if (row.collection == ReminderSyncCollections.OCCURRENCES && row.payload != null) {
+        val decoded = runCatching { ReminderOccurrenceCodec.decode(row.recordId,row.payload,row.schemaVersion) }.getOrNull() ?: return false
+        if (decoded.seriesId == local.id) ids.add(row.recordId)
+    }
+    if (dao.conflicts().any { it.recordId in ids }) return false
+    return dao.pending(Int.MAX_VALUE).none { row ->
+        row.collection == ReminderSyncCollections.REMINDERS && row.recordId == local.id ||
+        row.collection == ReminderSyncCollections.OCCURRENCES &&
+            (row.recordId in ids || row.payload == null ||
+                runCatching { ReminderOccurrenceCodec.decode(row.recordId,row.payload,row.schemaVersion).seriesId == local.id }.getOrDefault(true))
+    }
 }
 
 private fun occurrenceSuffix(open: Int): String {

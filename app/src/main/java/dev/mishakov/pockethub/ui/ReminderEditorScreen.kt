@@ -435,10 +435,8 @@ internal fun ReminderEditorScreen(
         }
     }
 
-    if (confirmInbox) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmInbox = false }, title = { Text("Переместить в Inbox?") },
-        text = { Text("Срок и уведомление будут отменены.") },
-        confirmButton = { TextButton(onClick = { confirmInbox = false; save(true) }) { Text("В Inbox") } },
-        dismissButton = { TextButton(onClick = { confirmInbox = false }) { Text("Отмена") } })
+    if (confirmInbox) ConfirmReturnToInbox(onDismiss = { confirmInbox = false },
+        onConfirm = { confirmInbox = false; save(true) })
     if (settings) QuickTimesSettings(choices, dismiss = { settings = false }) { updated ->
         prefs.edit().putString("times", QuickTime.encode(updated)).apply()
         choices = updated
