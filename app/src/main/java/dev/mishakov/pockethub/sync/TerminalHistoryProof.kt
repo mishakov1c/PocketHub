@@ -78,7 +78,7 @@ internal fun equivalentTerminalHistoryCovered(
 }
 
 /** Coverage from an already verified complete inventory. Same-author
- * supersession, explicit newer tombstones, root deletion and retired legacy
+ * supersession (including tombstones), root deletion and retired legacy
  * recurrence have their own original semantics. The additional different-
  * author proof is intentionally limited to equivalent terminal past actions. */
 internal fun snapshotCoversHistory(
@@ -93,9 +93,9 @@ internal fun snapshotCoversHistory(
     if (row.collection != ReminderSyncCollections.OCCURRENCES)
         return same.any { it.revision > revision || it.change.isDeletion }
     if (same.any { it.revision.deviceId == row.deviceId && it.revision.counter > row.counter }) return true
-    // Explicit occurrence tombstones from rescheduling/deleting a slot stay
-    // legitimate, but an older/equal unrelated tombstone cannot prove coverage.
-    if (same.any { it.change.isDeletion && it.revision.counter > row.counter }) return true
+    // A cross-author slot tombstone is not history proof by itself. Normal
+    // reschedule/delete compaction retains the prior per-author revision;
+    // explicit same-author supersession and verified root deletion remain valid.
     val payload = row.payload ?: return false
     val slot = runCatching { ReminderOccurrenceCodec.decode(row.recordId,payload,row.schemaVersion) }.getOrNull()
         ?: return false

@@ -75,8 +75,16 @@ class TerminalHistoryProofTest {
     @Test fun tombstonesSameAuthorAndWholeSlotRetirementStaySeparateFromEquivalence() {
         val old = wire(action(),40,"first")
         val tombstone = SyncEnvelope(collection,SyncChange(old.change.recordId,SyncRevision(50,"second"),null))
-        assertTrue(covers(old,listOf(tombstone)))
+        assertFalse(covers(old,listOf(tombstone)))
+        val sameAuthorTombstone=tombstone.copy(change=tombstone.change.copy(revision=SyncRevision(50,"first")))
+        assertTrue(covers(old,listOf(sameAuthorTombstone)))
         assertFalse(equivalentTerminalHistoryCovered(old,listOf(tombstone),today))
+        // A legitimate explicit reschedule tombstone retains both author
+        // revisions in compaction, so the acknowledged older action remains exact.
+        val root=ReminderEntity("synthetic-series","Тест",ReminderDates.formatStorage(past.minusDays(3)),"daily",true,null,null)
+        val rootEnvelope=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"root"),ReminderSyncCodec.encode(root)))
+        val retained=compactReminderRecords(listOf(rootEnvelope,old,tombstone),today)
+        assertTrue(old in retained && tombstone in retained)
         assertFalse(covers(old,listOf(tombstone.copy(change=tombstone.change.copy(revision=SyncRevision(39,"second"))))))
         val rootDeletion=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange("synthetic-series",SyncRevision(51,"root"),null))
         assertTrue(covers(old,listOf(rootDeletion)))

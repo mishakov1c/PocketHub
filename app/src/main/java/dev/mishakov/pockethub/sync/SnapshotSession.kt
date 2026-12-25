@@ -1009,7 +1009,8 @@ internal class SnapshotSession(
             if (row.id in keep || row.seriesId in conflicts || row.id in conflicts ||
                 row.stateValue()?.isDeliverable != false) continue
             val record = dao.record(ReminderSyncCollections.OCCURRENCES, row.id) ?: continue
-            if (verified.any { it.change.recordId == row.id } || !covers(record, verified)) continue
+            // Same-slot revisions are never pruned here. This is the existing retirement path only.
+            if (verified.any { it.change.recordId == row.id } || !covers(record, verified, HistoryProtection())) continue
             slots.delete(row.id)
             dao.deleteRecord(ReminderSyncCollections.OCCURRENCES, row.id)
             dao.deleteRecord(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.id)
