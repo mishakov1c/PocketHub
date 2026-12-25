@@ -20,7 +20,7 @@ env:
 jobs:
   signed-upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -35,6 +35,11 @@ jobs:
           git diff --exit-code "$CANDIDATE_COMMIT" HEAD -- app wear tools build.gradle.kts settings.gradle.kts gradle
           for run in "$REGRESSION_RUN" "$NATIVE_RUN"; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = "$CANDIDATE_COMMIT"
+            for attempt in $(seq 1 40); do
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
+              if [ "$status" = completed ]; then break; fi
+              sleep 30
+            done
             test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
           done
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REGRESSION_RUN/artifacts" --jq '[.artifacts[] | select(.name == "PocketHub-beta-unsigned" and .expired == false)] | length')" = 1
