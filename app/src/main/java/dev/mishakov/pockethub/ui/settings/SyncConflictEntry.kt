@@ -125,7 +125,9 @@ internal fun SyncConflictEntry(
                             else "Запись изменилась. Показан актуальный конфликт."
                     }
                     ConflictOutcome.UNSUPPORTED -> {
-                        feedback = "Срабатывание больше не входит в расписание. Примите облачный вариант."
+                        feedback = if (conflict.kind == ConflictKind.SERIES)
+                            "Этот вариант пока нельзя применить безопасно. Решение не сохранено; проверьте синхронизацию."
+                        else "Срабатывание больше не входит в расписание. Примите облачный вариант."
                     }
                 }
             } catch (cancelled: CancellationException) {

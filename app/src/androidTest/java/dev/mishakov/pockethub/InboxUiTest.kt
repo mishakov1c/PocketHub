@@ -144,14 +144,37 @@ class InboxUiTest {
         compose.onNodeWithTag(convertedTag).assertIsDisplayed()
         compose.onNodeWithText(titles[0]).assertIsDisplayed().performClick(); awaitTag("reminder-title")
         compose.onNodeWithTag("editor-inbox").performClick(); capture("inbox-editor")
-        compose.onNodeWithText("Сохранить").performClick(); awaitTitle("Переместить в Inbox?")
+        compose.onNodeWithText("Сохранить").performClick(); awaitTitle("Перенести в Inbox?")
         capture("inbox-return"); compose.onNodeWithText("В Inbox").performClick()
         compose.waitUntil(15000) { runBlocking { database.reminderDao().getById(first.id)?.kind == "inbox" } }
         assertNull(row(titles[0]).dueLocal); assertEquals(first.id, row(titles[0]).id)
+        compose.onNodeWithText("Перенести в Inbox?").assertDoesNotExist()
         awaitTag("reminder-mode-2"); compose.onNodeWithTag("reminder-mode-2").performClick()
         val done = row(titles[1]); compose.onNode(hasContentDescription("Выполнить").and(hasAnyAncestor(hasTestTag("inbox-row-${done.id}")))).performClick()
         compose.waitUntil(15000) { runBlocking { database.reminderDao().getById(done.id) == null } }
     }
+    @Test fun listMenuReturnToInboxAsksExactlyOnceAndKeepsIdentity() {
+        theme(true)
+        runBlocking { repository.createInbox(titles[0]) }
+        open()
+        val before = row(titles[0])
+        val tag = "inbox-row-${before.id}"
+        compose.onNode(hasContentDescription("Назначить срок").and(hasAnyAncestor(hasTestTag(tag)))).performClick()
+        awaitTitle("Выбрать дату и время…")
+        compose.onNodeWithText("Завтра,", substring = true).performClick()
+        compose.waitUntil(15000) { row(titles[0]).kind == "scheduled" }
+        compose.onNodeWithTag("reminder-mode-0").performClick(); awaitTag("reminder-list")
+        compose.onNodeWithTag("reminder-list").performScrollToNode(hasTestTag("reminder-card-${before.id}"))
+        compose.onNodeWithTag("reminder-menu-${before.id}").performClick()
+        awaitTitle("В Inbox"); compose.onNodeWithText("В Inbox").performClick()
+        awaitTitle("Перенести в Inbox?")
+        compose.onNodeWithText("Срок и уведомление будут сняты.").assertIsDisplayed(); capture("inbox-return-menu")
+        compose.onNodeWithText("В Inbox").performClick()
+        compose.waitUntil(15000) { row(titles[0]).kind == "inbox" }
+        compose.onNodeWithText("Перенести в Inbox?").assertDoesNotExist()
+        val after = row(titles[0]); assertEquals(before.id,after.id); assertNull(after.dueLocal)
+    }
+
     @Test fun lightThemeShowsCompactOpenRowsAndOrder() {
         theme(false)
         runBlocking { titles.take(3).forEach { repository.createInbox(it) } }

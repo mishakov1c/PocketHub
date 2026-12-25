@@ -182,7 +182,10 @@ class ReminderRepository private constructor(
                 throw ReminderChangeBlocked("Выберите допустимый будущий срок.")
         }
         transaction {
-            deleteOccurrenceRows(current.id)
+            // A fresh epoch invalidates all old projections. No child
+            // tombstones are needed: they could conflict with a peer's valid
+            // historical action and are not an explicit user deletion.
+            occurrences?.deleteForSeries(current.id)
             val next = current.copy(title = name, dueLocal = due, kind = if (due == null) "inbox" else "scheduled",
                 inboxRank = if (due == null) appendRank() else null, scheduleEpoch = newEpoch(), repeat = "once",
                 active = true, explicitlyActive = true, repeatDay = null, repeatMonth = null, hourInterval = null,

@@ -1,5 +1,6 @@
 package dev.mishakov.pockethub
 
+import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.CompositionLocalProvider
@@ -8,26 +9,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.sync.ConflictProgress
 import dev.mishakov.pockethub.sync.ConflictKind
 import dev.mishakov.pockethub.sync.SyncConflictView
+import dev.mishakov.pockethub.sync.SeriesConflictCodec
+import dev.mishakov.pockethub.sync.SeriesConflictSnapshot
+import dev.mishakov.pockethub.sync.ReminderSyncCodec
 import dev.mishakov.pockethub.ui.settings.SyncConflictDialog
 import dev.mishakov.pockethub.ui.theme.PocketHubTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,6 +36,21 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SyncConflictDialogTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    private val comparisonWidth get() = if (InstrumentationRegistry.getArguments().getString("conflictWidth430") == "true") 430.dp else 320.dp
+
+    private fun capture(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
+        compose.waitForIdle()
+        val bmp = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            val folder = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
+            File(requireNotNull(instrumentation.targetContext.getExternalFilesDir(folder)), "$name.png").outputStream().use {
+                check(bmp.compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        } finally { bmp.recycle() }
+    }
 
     @Test
     fun compactDialogScrollsToEveryActionAndShowsProgressAndFeedback() {
@@ -61,10 +75,8 @@ class SyncConflictDialogTest {
                     PocketHubTheme {
                         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                             SyncConflictDialog(
-                                conflict = conflict,
-                                busy = busy.value,
-                                progress = phase.value,
-                                feedback = feedback.value,
+                                conflict = conflict, busy = busy.value,
+                                progress = phase.value, feedback = feedback.value,
                                 modifier = Modifier.sizeIn(maxWidth = 280.dp, maxHeight = 280.dp),
                                 onResolve = {
                                     decisions.add(it)
@@ -78,16 +90,19 @@ class SyncConflictDialogTest {
                     }
                 }
             }
-
             val keep = compose.onNodeWithTag("sync-conflict-keep")
             val accept = compose.onNodeWithTag("sync-conflict-accept")
+            val apply = compose.onNodeWithTag("sync-conflict-apply")
             val later = compose.onNodeWithTag("sync-conflict-later")
-            keep.assertTextEquals("Оставить отсрочку", "Телефон · до 14 декабря 2099, 21:04")
-            accept.assertTextEquals("Отметить выполненным", "Облако")
+            keep.assertTextContains("На этом устройстве")
+            keep.assertTextContains("Действие: Отложено")
+            accept.assertTextContains("Действие: Выполнено")
+            accept.assertTextContains("В облаке")
             later.assertTextEquals("Решить позже")
+            apply.assertIsNotEnabled()
             val metadata = compose.onNodeWithText("Изменено на телефоне · 14 декабря, 12:00")
             metadata.assertDoesNotExist()
-            compose.onNodeWithText("Подробности").performScrollTo().performClick()
+            compose.onNodeWithText("Подробнее").performScrollTo().performClick()
             metadata.performScrollTo().assertIsDisplayed()
             compose.onNodeWithText(conflict.consequence).performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Скрыть подробности").performScrollTo().performClick()
@@ -95,6 +110,9 @@ class SyncConflictDialogTest {
             compose.runOnIdle { assertTrue(decisions.isEmpty() && !deferred) }
             for ((button, error) in listOf(keep to "Запись изменилась.", accept to "Нет связи с облаком.")) {
                 button.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+                button.assertIsSelected()
+                compose.runOnIdle { assertEquals(if (button == keep) 0 else 1,decisions.size) }
+                apply.performScrollTo().assertIsEnabled().performTouchInput { click() }
                 for ((step, label) in listOf(
                     ConflictProgress.WAITING to "Ждём завершения другого обмена…",
                     ConflictProgress.CHECKING to "Проверяем изменения в облаке…",
@@ -103,20 +121,114 @@ class SyncConflictDialogTest {
                     compose.runOnIdle { phase.value = step }
                     val progress = compose.onNodeWithText(label).assertIsDisplayed()
                     assertEquals(LiveRegionMode.Polite, progress.fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
-                    listOf(keep, accept, later).forEach { it.assertIsNotEnabled() }
+                    listOf(keep, accept, later, apply).forEach { it.assertIsNotEnabled() }
                 }
-                compose.runOnIdle {
-                    feedback.value = error
-                    busy.value = false
-                }
+                compose.runOnIdle { feedback.value = error; busy.value = false }
                 compose.onNodeWithText(error).assertIsDisplayed()
                 compose.onNodeWithText("Сохраняем решение на телефоне…").assertDoesNotExist()
+                apply.assertIsNotEnabled()
             }
             later.performScrollTo().assertIsDisplayed().performTouchInput { click() }
-            compose.runOnIdle {
-                assertTrue(deferred)
-                assertEquals(listOf(true, false), decisions)
+            compose.runOnIdle { assertTrue(deferred); assertEquals(listOf(true,false),decisions) }
+        }
+    }
+
+    @Test fun seriesVersionCardsShowOnlyDifferencesAndDisabledReasonInBothThemes() {
+        val local = ReminderEntity("series","Оплатить коммунальные услуги", "2026-12-13T12:25:00","once",true,null,null)
+        val remote = local.copy(dueLocal = "2026-12-26T12:25:00")
+        val snapshot = SeriesConflictSnapshot("series",SeriesConflictCodec.SCHEDULE,
+            ReminderSyncCodec.encode(local),ReminderSyncCodec.encode(remote),20L,"cloud-peer",10L,"local-peer",1L)
+        val seed = SyncConflictView(ConflictKind.SERIES,"series",null,snapshot,local.title,"Изменение расписания",
+            "расписание 13 декабря", "расписание 26 декабря", "—","—","cloud-peer","25 декабря, 09:30",
+            "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание.",deletionBlocked = true,
+            cloudUnavailableReason = "Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже.")
+        val view = mutableStateOf(seed)
+        val dark = mutableStateOf(true)
+        val decisions = mutableListOf<Boolean>()
+        var later = false
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { PocketHubTheme(dark = dark.value) {
+                    SyncConflictDialog(view.value,false,
+                        onResolve = { decisions.add(it) },onDismiss = { later = true },
+                        modifier = Modifier.sizeIn(maxWidth = comparisonWidth))
+                } }
             }
+            val localCard = compose.onNodeWithTag("sync-conflict-keep")
+            val cloudCard = compose.onNodeWithTag("sync-conflict-accept")
+            val apply = compose.onNodeWithTag("sync-conflict-apply")
+            compose.onNodeWithTag("sync-conflict-title").assertTextEquals(local.title)
+            localCard.assertTextContains("Срок: 13 декабря 2026, 12:25")
+            cloudCard.assertTextContains("Срок: 26 декабря 2026, 12:25")
+            compose.onNodeWithText("Повторение:", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Название:", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Активность:", substring = true).assertDoesNotExist()
+            cloudCard.assertIsNotEnabled()
+            cloudCard.assertTextContains("Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже.")
+            apply.assertIsNotEnabled()
+            capture("sync-conflict-series-dark-blocked")
+            compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()
+            compose.onNodeWithText("Другое устройство · cloud-peer").performScrollTo().assertIsDisplayed()
+            capture("sync-conflict-series-dark-details")
+            compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()
+            compose.runOnIdle { view.value = seed.copy(deletionBlocked = false) }
+            localCard.assertIsEnabled(); cloudCard.assertIsEnabled()
+            // A normal one-field conflict fits in one compact portrait dialog.
+            // At the standard font size the 48dp controls share one footer row.
+            compose.onNodeWithTag("sync-conflict-title").performScrollTo()
+            capture("sync-conflict-series-dark-normal")
+            val laterButton = compose.onNodeWithTag("sync-conflict-later")
+            val applyBounds = apply.performScrollTo().fetchSemanticsNode().boundsInRoot
+            val laterBounds = laterButton.fetchSemanticsNode().boundsInRoot
+            assertTrue("Footer actions share a horizontal row at normal font size", kotlin.math.abs(applyBounds.top - laterBounds.top) < 2f && laterBounds.right <= applyBounds.left)
+            compose.runOnIdle { dark.value = false }
+            cloudCard.performScrollTo().assertIsEnabled().performClick()
+            cloudCard.assertIsSelected()
+            compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+            capture("sync-conflict-series-light-selected")
+            apply.performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(listOf(false),decisions) }
+            // Queued deletion is still cancellable, but never confirmable as a new deletion.
+            compose.runOnIdle {
+                view.value = seed.copy(series = snapshot.copy(kind = SeriesConflictCodec.QUEUED_DELETE,
+                    localPayload = null),local = "удаление приостановлено",remote = "напоминание в облаке",deletionBlocked = false)
+            }
+            localCard.assertIsNotEnabled()
+            apply.assertIsNotEnabled()
+            cloudCard.performScrollTo().performClick()
+            apply.performScrollTo().assertIsEnabled()
+            capture("sync-conflict-queued-delete-light")
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+            compose.runOnIdle { assertTrue(later); assertEquals(listOf(false),decisions) }
+        }
+    }
+
+    @Test fun ordinaryOccurrenceComparisonUsesSingleApplyAndCompactScreenshots() {
+        val local = ReminderOccurrenceEntity("occ","work","2026-12-25T12:00:00","moved","2099-12-25T14:00:00")
+        val cloud = local.copy(state = "snoozed",effectiveLocal = "2099-12-25T13:30:00")
+        val view = SyncConflictView(ConflictKind.OCCURRENCE,"occ",null,null,"Позвонить в мастерскую",
+            "25 декабря, 12:00","перенесено","отложено","25 декабря, 09:00","25 декабря, 09:01","peer","25 декабря, 09:05",
+            "Решение отправится всем устройствам.",local,cloud)
+        val dark = mutableStateOf(true)
+        val decisions = mutableListOf<Boolean>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { PocketHubTheme(dark = dark.value) {
+                    SyncConflictDialog(view,false,onResolve = { decisions.add(it) },onDismiss = {},
+                        modifier = Modifier.sizeIn(maxWidth = comparisonWidth))
+                } }
+            }
+            val keep = compose.onNodeWithTag("sync-conflict-keep")
+            val accept = compose.onNodeWithTag("sync-conflict-accept")
+            keep.assertTextContains("Действие: Перенесено"); accept.assertTextContains("Действие: Отложено")
+            capture("sync-conflict-occurrence-dark")
+            compose.runOnIdle { dark.value = false }
+            keep.performScrollTo().performClick()
+            keep.assertIsSelected()
+            capture("sync-conflict-occurrence-light-selected")
+            compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(listOf(true),decisions) }
         }
     }
 }

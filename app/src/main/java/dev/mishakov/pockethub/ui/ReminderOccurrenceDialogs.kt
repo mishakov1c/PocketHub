@@ -88,6 +88,12 @@ internal fun ReminderOccurrenceDialogs(
     details: ReminderOccurrenceDetails? = null,
     onFinished: () -> Unit
 ) {
+    if (notificationRequest?.kind == ReminderActionRequest.Kind.LEGACY_OPEN) {
+        AlertDialog(onDismissRequest = onFinished, title = { Text("Напоминание") },
+            text = { Text("Это уведомление не содержит точного срока. Откройте нужное срабатывание в списке.") },
+            confirmButton = { TextButton(onClick = onFinished) { Text("Закрыть") } })
+        return
+    }
     val target = listTarget ?: notificationRequest?.let {
         OccurrenceTarget(it.seriesId, it.slots, it.expectedEffective, "", expectedEpoch = it.expectedEpoch)
     } ?: return
@@ -121,6 +127,8 @@ internal fun ReminderOccurrenceDialogs(
         }
         snapshot = current
         when (notificationRequest?.kind) {
+            ReminderActionRequest.Kind.OPEN -> stage = Stage.MENU
+            ReminderActionRequest.Kind.LEGACY_OPEN -> Unit
             ReminderActionRequest.Kind.SNOOZE -> stage = Stage.SNOOZE
             ReminderActionRequest.Kind.MOVE -> stage = Stage.MOVE
             ReminderActionRequest.Kind.SKIP -> if (current.canSkipRemaining) stage = Stage.SKIP
@@ -144,7 +152,10 @@ internal fun ReminderOccurrenceDialogs(
     when (stage) {
         Stage.MENU -> ModalBottomSheet(onDismissRequest = close,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Column(Modifier.fillMaxWidth().then(
+                if (notificationRequest?.kind == ReminderActionRequest.Kind.OPEN) Modifier.testTag("notification-occurrence-menu")
+                else Modifier
+            ).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                 Row(Modifier.fillMaxWidth()) {
                     Text(plan.series.title + " · " + selected.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
                         style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -152,6 +163,13 @@ internal fun ReminderOccurrenceDialogs(
                 }
                 Text(format(selected), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (notificationRequest?.kind == ReminderActionRequest.Kind.OPEN) {
+                    if (plan.slots.size > 1) Text("Совпавших срабатываний: ${plan.slots.size}",
+                        style = MaterialTheme.typography.bodyMedium)
+                    if (plan.slots.any { it != selected }) Text("Исходный срок: " + plan.slots.sorted().joinToString("; ",transform = ::format),
+                        modifier = Modifier.testTag("notification-original-slot"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (scheduleSummary != null) Text(scheduleSummary, modifier = Modifier.testTag("occurrence-schedule"),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("СРАБАТЫВАНИЕ", style = MaterialTheme.typography.labelMedium,
@@ -164,8 +182,10 @@ internal fun ReminderOccurrenceDialogs(
                     "Пропустить оставшиеся до конца дня") { stage = Stage.SKIP }
                 if (details != null) AgendaCommand(HubIcon.INFO, "occurrence-details",
                     "Сведения о напоминании") { stage = Stage.DETAILS }
-                HorizontalDivider()
-                seriesActions?.invoke(plan)
+                if (seriesActions != null) {
+                    HorizontalDivider()
+                    seriesActions.invoke(plan)
+                }
             }
         }
         Stage.DETAILS -> AlertDialog(

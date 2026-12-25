@@ -31,6 +31,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -2091,7 +2092,7 @@ class PocketHubUiTest {
                 compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
                 compose.onNodeWithText(title).performClick()
                 compose.onNodeWithText(title).assertIsDisplayed()
-                compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Оставить здесь")
+                compose.onNodeWithTag("sync-conflict-keep").assertTextContains("На этом устройстве")
                 compose.onNodeWithText("Решить позже").performScrollTo().assertIsDisplayed().performClick()
             }
             assertEquals(2, runBlocking { database.syncDao().seriesConflicts().size })
@@ -2305,8 +2306,8 @@ class PocketHubUiTest {
             compose.onNodeWithText("Выберите конфликт").assertIsDisplayed()
             compose.onNodeWithText("Напоминание").performClick()
             compose.onNodeWithTag("sync-conflict-title").assertTextEquals("Напоминание").assertIsDisplayed()
-            compose.onNodeWithTag("sync-conflict-keep").assertTextEquals("Отметить выполненным", "Телефон")
-            compose.onNodeWithTag("sync-conflict-accept").assertTextEquals("Пропустить это напоминание", "Облако")
+            compose.onNodeWithTag("sync-conflict-keep").assertTextContains("Действие: Выполнено")
+            compose.onNodeWithTag("sync-conflict-accept").assertTextContains("Действие: Пропущено")
             compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
 
             // Both choices were deferred. Another sync can clear the records while the picker is open.
@@ -2374,6 +2375,8 @@ class PocketHubUiTest {
             }
             compose.onNodeWithTag("home-sync-conflicts").performScrollTo().performClick()
             compose.onNodeWithTag("sync-conflict-keep").performScrollTo().assertIsDisplayed()
+                .performTouchInput { click() }
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().assertIsDisplayed()
                 .performTouchInput { click() }
             // v2 runs the composable action scope on the controlled scheduler.
             // Pump it while observing the deliberately suspended fake request.

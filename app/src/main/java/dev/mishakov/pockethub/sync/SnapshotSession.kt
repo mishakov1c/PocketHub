@@ -2,10 +2,13 @@ package dev.mishakov.pockethub.sync
 
 import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.hasSameSchedule
+import dev.mishakov.pockethub.data.isScheduledSlot
 import dev.mishakov.pockethub.sync.transport.*
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
@@ -222,6 +225,185 @@ internal class SnapshotSession(
         return current
     }
 
+    // The normal outbox remains authoritative. Only retire an old terminal
+    // revision when the current, fully verified heads prove that no edit is
+    // lost. This is local bookkeeping, never a fabricated upload receipt.
+    private data class LegacyRetirement(
+        val row: SyncOutboxEntity,
+        val root: SyncRecordEntity,
+        val current: SyncRecordEntity,
+        val covered: SyncEnvelope?
+    )
+    private var legacyRetirementProofs = emptyList<LegacyRetirement>()
+
+    private fun oldTerminal(action: dev.mishakov.pockethub.data.ReminderOccurrenceEntity, today: LocalDate): Boolean =
+        action.scheduleEpoch == null && action.stateValue()?.isDeliverable == false &&
+            action.originalDateTime()!!.toLocalDate() < today &&
+            (action.effectiveDateTime()?.toLocalDate() ?: LocalDate.MIN) < today
+
+    private fun sameTerminal(
+        a: dev.mishakov.pockethub.data.ReminderOccurrenceEntity,
+        b: dev.mishakov.pockethub.data.ReminderOccurrenceEntity,
+        today: LocalDate
+    ): Boolean = oldTerminal(a, today) && oldTerminal(b, today) &&
+        a.id == b.id && a.seriesId == b.seriesId && a.originalSlot == b.originalSlot &&
+        a.state == b.state && a.effectiveLocal == b.effectiveLocal
+
+    private fun terminal(envelope: SyncEnvelope, today: LocalDate): dev.mishakov.pockethub.data.ReminderOccurrenceEntity? =
+        envelope.change.payload?.takeIf { envelope.change.schemaVersion == 1 }?.let {
+            ReminderOccurrenceCodec.decode(envelope.change.recordId, it, 1).takeIf { action -> oldTerminal(action, today) }
+        }
+
+    private suspend fun legacyRetirements(): List<LegacyRetirement> {
+        if (initial || importingLegacy || missing || competingFields || inbox.regular.isEmpty() ||
+            dao.connection()?.spaceId != space || unfinished(dao, space) || prepared(dao, space) ||
+            dao.record(LOCAL, gatePlanKey(space)) != null || dao.conflicts().isNotEmpty() ||
+            dao.seriesConflicts().isNotEmpty() || dao.unverifiedRestores().isNotEmpty()) return emptyList()
+        val gate = dao.inboxLocalState(space)
+        if (gate.blocked || gate.withdrawing || gate.readyIntent || gate.stale.isNotEmpty()) return emptyList()
+        if (inbox.gate == null) {
+            if (gate.active != null || gate.prepared != null) return emptyList()
+        } else {
+            if (!inbox.activePhase || gate.active != inbox.active?.first?.name ||
+                inbox.regular.values.any { it.second.gate?.phase != "active" }) return emptyList()
+        }
+        // Every current head must have been fetched and content-validated in
+        // this inventory; names or old cache files alone are not evidence.
+        if (heads.values.any { it.name !in fresh }) return emptyList()
+        val pending = dao.pending(Int.MAX_VALUE)
+        val writer = dao.clock()?.deviceId ?: return emptyList()
+        val today = LocalDate.now()
+        val collection = ReminderSyncCollections.OCCURRENCES
+        val seriesCollection = ReminderSyncCollections.REMINDERS
+        val byHead = inbox.regular.values.map { it.second.records }
+        val allSlots = byHead.flatten().filter { it.collection == collection }
+            .groupBy { it.change.recordId }
+        val proved = mutableListOf<LegacyRetirement>()
+        for ((id, rows) in pending.filter { it.collection == collection }.groupBy { it.recordId }) {
+            val row = rows.singleOrNull() ?: continue
+            val payload = row.payload ?: continue
+            if (row.schemaVersion != 1 || row.deviceId != writer ||
+                database.occurrenceDao().getById(id) != null || dao.inboxHeld(row) ||
+                dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE, row.deliveryKey()) != null) continue
+            val action = ReminderOccurrenceCodec.decode(id, payload, 1)
+            if (!oldTerminal(action, today)) continue
+            val rootId = action.seriesId
+            if (pending.any { it.collection == seriesCollection && it.recordId == rootId } ||
+                dao.record(LOCAL, heldInboxKey(seriesCollection, rootId)) != null) continue
+            val root = dao.record(seriesCollection, rootId) ?: continue
+            if (root.schemaVersion != 1 || root.payload == null) continue
+            val expectedRoot = SyncEnvelope(seriesCollection, SyncChange(rootId,
+                SyncRevision(root.counter, root.deviceId), root.payload, root.schemaVersion))
+            val scheduled = ReminderSyncCodec.decode(rootId, root.payload, 1)
+            val actual = database.reminderDao().getById(rootId) ?: continue
+            if (scheduled.repeat == "once" || scheduled.scheduleEpoch != null || scheduled.kind != "scheduled" ||
+                actual.syncLocalOnly || actual.explicitlyActive != scheduled.explicitlyActive ||
+                !actual.hasSameSchedule(scheduled)) continue
+            if (byHead.any { records ->
+                    val rootRows = records.filter { it.collection == seriesCollection && it.change.recordId == rootId }
+                    rootRows.isEmpty() || rootRows.any { it.change.payload == null || it.change.schemaVersion != 1 } ||
+                        SeriesFieldMerge.merge(rootRows.map { it.change }).let { it.derived || it.change != expectedRoot.change }
+                }) continue
+            val current = dao.record(collection, id) ?: continue
+            val currentEnvelope = SyncEnvelope(collection, SyncChange(id, SyncRevision(current.counter,current.deviceId),
+                current.payload,current.schemaVersion))
+            val anchor = requireNotNull(dev.mishakov.pockethub.model.ReminderDates.parseStorage(scheduled.dueLocal))
+            val original = requireNotNull(action.originalDateTime())
+            val onHeads = allSlots[id].orEmpty()
+            if (onHeads.isEmpty()) {
+                // The exact local journal action is now outside an agreed
+                // recurring schedule. A later unambiguous terminal occurrence
+                // of this generation must cover retired history in EVERY head.
+                if (currentEnvelope != row.toEnvelope() || action.baseCounter != null ||
+                    original >= anchor || (action.effectiveDateTime() ?: original) >= anchor) continue
+                if (dao.record(LOCAL, snapshotBaseId(collection, id)) != null) continue
+                val commonLater = allSlots.values.any { candidates ->
+                    val later = terminal(candidates.winningEnvelope(),today)
+                    later != null && later.seriesId == rootId && later.originalDateTime()!! > original &&
+                        scheduled.isScheduledSlot(later.originalDateTime()!!) &&
+                        candidates.all { terminal(it,today)?.let { remote -> sameTerminal(later,remote,today) } == true } &&
+                        byHead.all { records -> records.any { it.collection == collection && it.change.recordId == later.id } } &&
+                        pending.filter { it.collection == collection && it.recordId == later.id }.all { sibling ->
+                            terminal(sibling.toEnvelope(),today)?.let { sameTerminal(later,it,today) } == true
+                        }
+                }
+                if (!commonLater) continue
+                proved += LegacyRetirement(row,root,current,null)
+            } else {
+                // A covered retry must match the actual semantic action, not
+                // just a Lamport clock. Require a single strictly newer winner
+                // present in all verified heads and no competing slot choice.
+                if (!scheduled.isScheduledSlot(original) || onHeads.any {
+                        terminal(it,today)?.let { remote -> sameTerminal(action,remote,today) } != true
+                    }) continue
+                val newer = onHeads.winningEnvelope()
+                if (newer.revision.counter <= row.counter ||
+                    byHead.any { records -> newer !in records } ||
+                    (currentEnvelope != row.toEnvelope() && currentEnvelope != newer)) continue
+                proved += LegacyRetirement(row,root,current,newer)
+            }
+        }
+        return proved
+    }
+
+    // Network stays outside the Room transaction. A second fresh inventory is
+    // only needed when an actionable proof exists; any head race fails closed.
+    suspend fun verifyLegacyRetirements() {
+        legacyRetirementProofs = emptyList()
+        val candidates = legacyRetirements()
+        if (candidates.isEmpty()) return
+        checkInbox()
+        validate()
+        legacyRetirementProofs = candidates
+    }
+
+    // Called inside the existing mutation lock and merge transaction. A local
+    // edit after preflight, including a new occurrence, invalidates the proof.
+    suspend fun retireVerifiedLegacyQueue(conflicts: Set<String>) {
+        val expected = legacyRetirementProofs
+        legacyRetirementProofs = emptyList()
+        if (expected.isEmpty() || conflicts.isNotEmpty()) return
+        for (proof in legacyRetirements().filter { it in expected }) {
+            val row = proof.row
+            val replacement = proof.covered
+            if (replacement == null) {
+                require(dao.deleteRecord(row.collection,row.recordId) == 1)
+            } else {
+                dao.saveRecord(SyncRecordEntity(row.collection,row.recordId,replacement.revision.counter,
+                    replacement.revision.deviceId,replacement.change.payload,replacement.change.schemaVersion))
+            }
+            require(dao.acknowledge(row.deviceId,row.counter) == 1)
+            dao.deleteRecord(LOCAL, snapshotBaseId(row.collection,row.recordId))
+            dao.deleteRecord(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,row.recordId)
+        }
+    }
+
+    // Android previously sent an orphan before its settled schedule anchor.
+    // If the complete retirement proof is absent, keep that exact terminal
+    // edit pending: publishing it can recreate a permanently unmatched action
+    // on the peer. This is not an acknowledgement or a conflict resolution.
+    suspend fun deferUnprovenLegacyTerminal(row: SyncOutboxEntity): Boolean {
+        if (initial || importingLegacy || missing || row.collection != ReminderSyncCollections.OCCURRENCES || row.schemaVersion != 1 ||
+            row.payload == null || row.deviceId != dao.clock()?.deviceId ||
+            database.occurrenceDao().getById(row.recordId) != null ||
+            dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,row.deliveryKey()) != null) return false
+        val action = ReminderOccurrenceCodec.decode(row.recordId,row.payload,1)
+        if (!oldTerminal(action,LocalDate.now())) return false
+        val root = dao.record(ReminderSyncCollections.REMINDERS,action.seriesId) ?: return false
+        if (root.payload == null || root.schemaVersion != 1) return false
+        val rule = ReminderSyncCodec.decode(action.seriesId,root.payload,1)
+        val current = database.reminderDao().getById(action.seriesId) ?: return false
+        if (rule.repeat == "once" || rule.kind != "scheduled" || rule.scheduleEpoch != null ||
+            current.syncLocalOnly || !current.hasSameSchedule(rule)) return false
+        val latest = dao.record(row.collection,row.recordId) ?: return false
+        if (SyncEnvelope(row.collection,SyncChange(row.recordId,SyncRevision(latest.counter,latest.deviceId),
+                latest.payload,latest.schemaVersion)) != row.toEnvelope() ||
+            dao.pending(Int.MAX_VALUE).count { it.collection == row.collection && it.recordId == row.recordId } != 1) return false
+        val anchor = requireNotNull(dev.mishakov.pockethub.model.ReminderDates.parseStorage(rule.dueLocal))
+        val original = requireNotNull(action.originalDateTime())
+        return original < anchor && (action.effectiveDateTime() ?: original) < anchor
+    }
+
     suspend fun mayPublish(row: SyncOutboxEntity): Boolean {
         if (inbox.activePhase) return true
         if (dao.inboxHeld(row)) return false
@@ -357,6 +539,7 @@ internal class SnapshotSession(
     suspend fun read(id: String, preview: Boolean): List<SyncEnvelope> = withContext(Dispatchers.IO) {
         validate()
         space = id
+        legacyRetirementProofs = emptyList()
         val old = pinned()
         initial = !initialized(dao, id)
         val connected = dao.connection() != null
@@ -552,6 +735,121 @@ internal class SnapshotSession(
             ReminderSyncCodec.decode(local.recordId, requireNotNull(local.payload)).kind !=
             ReminderSyncCodec.decode(peer.recordId, requireNotNull(peer.payload)).kind) selected.add(1)
         return peer to selected
+    }
+
+    /**
+     * A schedule conflict normally protects local actions and delivery
+     * markers. A past consumed one-off is different: a causally observed,
+     * newer future schedule must not be vetoed by an old local-only marker.
+     * A new explicit epoch likewise retires only projections when the peer
+     * demonstrably observed all current actions. Never infer observation
+     * from an unrelated Lamport counter or a cached/unverified inventory.
+     */
+    suspend fun canAcceptObservedScheduleAdvance(
+        local: dev.mishakov.pockethub.data.ReminderEntity, previous: SyncChange, incoming: SyncChange
+    ): Boolean {
+        if (initial || importingLegacy || missing || competingFields || heads.isEmpty() ||
+            heads.values.any { it.name !in fresh } || dao.connection()?.spaceId != space ||
+            unfinished(dao,space) || prepared(dao,space) || dao.record(LOCAL, gatePlanKey(space)) != null ||
+            local.syncLocalOnly || previous.payload == null || incoming.payload == null ||
+            dao.record(ReminderSyncCollections.LOCAL_RESTORE_HOLD,local.id) != null) return false
+        val gate = dao.inboxLocalState(space)
+        if (gate.blocked || gate.withdrawing || gate.readyIntent || gate.stale.isNotEmpty()) return false
+        val epochChange = local.scheduleEpoch != ReminderSyncCodec.decode(local.id,incoming.payload,incoming.schemaVersion).scheduleEpoch
+        if (inbox.gate == null) {
+            if (epochChange || gate.active != null || gate.prepared != null) return false
+        } else if (!inbox.activePhase || gate.active != inbox.active?.first?.name ||
+            inbox.regular.values.any { it.second.gate?.phase != "active" }) return false
+        val old = ReminderSyncCodec.decode(local.id,previous.payload,previous.schemaVersion)
+        val next = ReminderSyncCodec.decode(local.id,incoming.payload,incoming.schemaVersion)
+        if (!local.hasSameSchedule(old) || local.explicitlyActive != old.explicitlyActive ||
+            local.kind != old.kind || local.scheduleEpoch != old.scheduleEpoch) return false
+        val from = SeriesFieldMerge.revisions(previous)[1]
+        val to = SeriesFieldMerge.revisions(incoming)[1]
+        if (to.counter <= from.counter) return false
+        val observed = authors[to.deviceId] ?: return false
+        val roots = observed.filter { it.collection == ReminderSyncCollections.REMINDERS &&
+            it.change.recordId == local.id && it.change.payload != null }.map { it.change }
+        if (roots.none { SeriesFieldMerge.revisions(it)[1] == to && SeriesFieldMerge.sameField(it,incoming,1) } ||
+            (from.deviceId != to.deviceId && roots.none { SeriesFieldMerge.revisions(it)[1] == from &&
+                SeriesFieldMerge.sameField(it,previous,1) })) return false
+        val slots = database.occurrenceDao().getForSeries(local.id)
+        val knownIds = slots.mapTo(hashSetOf()) { it.id }
+        val history = authors.values.flatten().filter { it.collection == ReminderSyncCollections.OCCURRENCES &&
+            it.change.payload != null }
+        for (entry in history) {
+            if (ReminderOccurrenceCodec.decode(entry.change.recordId,entry.change.payload!!,entry.change.schemaVersion).seriesId == local.id)
+                knownIds.add(entry.change.recordId)
+        }
+        if (dao.conflicts().any { it.recordId in knownIds } ||
+            dao.pending(Int.MAX_VALUE).any { row ->
+                (row.collection == ReminderSyncCollections.REMINDERS && row.recordId == local.id) ||
+                (row.collection == ReminderSyncCollections.OCCURRENCES && (row.recordId in knownIds ||
+                    row.payload?.let { ReminderOccurrenceCodec.decode(row.recordId,it,row.schemaVersion).seriesId == local.id } == true))
+            }) return false
+        val currentOpen = slots.filter { it.scheduleEpoch == local.scheduleEpoch &&
+            it.originalDateTime()?.let(local::isScheduledSlot) == true && it.stateValue()?.isDeliverable == true }
+        if (epochChange) {
+            if (next.scheduleEpoch == null || next.kind == "scheduled" && next.repeat != "once") return false
+            // Keep old immutable actions; do not require the peer to know
+            // local notification metadata, which is not a synchronized action.
+            return currentOpen.all { slot ->
+                val record = dao.record(ReminderSyncCollections.OCCURRENCES,slot.id) ?: return@all false
+                record.payload != null && observed.any { envelope ->
+                    envelope.collection == record.collection && envelope.change.recordId == slot.id &&
+                        envelope.revision == SyncRevision(record.counter,record.deviceId) &&
+                        envelope.change.payload == record.payload && envelope.change.schemaVersion == record.schemaVersion
+                }
+            }
+        }
+        val oldDue = dev.mishakov.pockethub.model.ReminderDates.parseStorage(local.dueLocal) ?: return false
+        val newDue = dev.mishakov.pockethub.model.ReminderDates.parseStorage(next.dueLocal) ?: return false
+        val handled = local.lastHandledLocal?.let(dev.mishakov.pockethub.model.ReminderDates::parseStorage) ?: return false
+        val now = LocalDateTime.now()
+        if (local.kind != "scheduled" || next.kind != "scheduled" || local.repeat != "once" ||
+            next.repeat != "once" || local.active || !next.explicitlyActive ||
+            handled != oldDue || oldDue.toLocalDate() >= now.toLocalDate() || newDue <= now ||
+            currentOpen.isNotEmpty() || slots.any { it.scheduleEpoch == local.scheduleEpoch && it.stateValue()?.isDeliverable == true })
+            return false
+        // A locally delivered notification is not a completed task. Accept
+        // automatically only an explicitly closed old slot, proven by every
+        // current head and the exact local journal. The user can explicitly
+        // choose the newer future date for an unclosed delivered task.
+        val closed = slots.singleOrNull { it.scheduleEpoch == null &&
+            it.originalDateTime() == oldDue && oldTerminal(it,now.toLocalDate()) } ?: return false
+        val record = dao.record(ReminderSyncCollections.OCCURRENCES,closed.id) ?: return false
+        if (record.payload == null || record.schemaVersion != 1) return false
+        val winner = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,
+            SyncChange(closed.id,SyncRevision(record.counter,record.deviceId),record.payload,record.schemaVersion))
+        if (terminal(winner,now.toLocalDate())?.let { sameTerminal(closed,it,now.toLocalDate()) } != true ||
+            authors.values.any { winner !in it }) return false
+        val versions = history.filter { it.change.recordId == closed.id }.distinct()
+        if (versions.isEmpty() || versions.winningEnvelope() != winner) return false
+        val chain = versions.associateBy { it.revision }
+        fun provenAncestor(earlier: SyncEnvelope): Boolean {
+            var node = winner
+            repeat(512) {
+                if (node == earlier) return true
+                val action = node.change.payload?.let {
+                    ReminderOccurrenceCodec.decode(node.change.recordId,it,node.change.schemaVersion)
+                } ?: return false
+                val counter = action.baseCounter ?: return false
+                val device = action.baseDevice ?: return false
+                val parent = chain[SyncRevision(counter,device)] ?: return false
+                if (parent.revision >= node.revision) return false
+                node = parent
+            }
+            return false
+        }
+        // Include tombstones in the same-slot review (the history list above
+        // intentionally contains only payload-bearing actions).
+        val sameSlot = authors.values.flatten().filter { it.collection == ReminderSyncCollections.OCCURRENCES &&
+            it.change.recordId == closed.id }
+        return sameSlot.all { version ->
+            version.change.payload != null && (terminal(version,now.toLocalDate())?.let {
+                sameTerminal(closed,it,now.toLocalDate())
+            } == true || provenAncestor(version))
+        }
     }
 
     private fun verifyCoverage(rows: List<SyncOutboxEntity>, target: ReminderSnapshot) {

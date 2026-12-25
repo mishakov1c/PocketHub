@@ -1,0 +1,180 @@
+name: Prepare exact REM-002 beta.2 private draft only
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/prepare-rem002-inbox-beta2-private.yml]
+
+jobs:
+  prepare-private-draft:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[prepare-rem002-inbox-beta2-private] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: pockethub-beta-publication
+      cancel-in-progress: false
+    env:
+      TARGET_SHA: '77faf48815dee4bca9dc15e9625b679df31f38d3'
+      BETA_VERSION: '1.4.0-beta.2'
+      BETA_VERSION_CODE: '65'
+      PREVIOUS_VERSION: '1.4.0-beta.1'
+      PREVIOUS_VERSION_CODE: '64'
+      PREVIOUS_APK_SHA256: '7816cc25a19a37b484a5c816b53213bc283fd769d6c387c3f72801ea3625d9aa'
+      APK: PocketHub-1.4.0-beta.2.apk
+      TAG: v1.4.0-beta.2
+      PREVIOUS_APK: PocketHub-1.4.0-beta.1.apk
+      PREVIOUS_TAG: v1.4.0-beta.1
+      UNSIGNED_RUN: '51730423725'
+      UNSIGNED_ARTIFACT: '17827553165'
+      UNSIGNED_BYTES: '15635924'
+      UNSIGNED_SHA256: '905c28854ce209429a8c78342ab494653bcc6a91736f4afbd936cc04516a05f1'
+      NATIVE_RUN: '51730526248'
+      NATIVE_SHA: '6bfb83802379f3b5f7e662cfd362cf693830f221'
+      UPGRADE_RUN: '51730423773'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: '77faf48815dee4bca9dc15e9625b679df31f38d3'
+      - name: Verify exact fully tested product, preserve existing publication state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[].filename] | sort | join(" ")')" = '.github/workflows/prepare-rem002-inbox-beta2-private.yml .github/workflows/publish-rem002-inbox-beta1.yml .github/workflows/publish-rem002-inbox-feed.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNSIGNED_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UPGRADE_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN" --jq '.head_sha + " " + .conclusion')" = "$NATIVE_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'compact-conflicts native-wire notification-tap'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51726766224" --jq '.head_sha + " " + .conclusion')" = 'aba1437490bec4b744e93d7419af4c47325c0963 success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51726960633" --jq '.head_sha + " " + .conclusion')" = 'b816a9141e8d45be30dfe7406efd37f9679330fd success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51726960633/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'native-wire'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNSIGNED_RUN/artifacts" --jq "[.artifacts[] | select(.name == \"PocketHub-beta-unsigned\" and .id == $UNSIGNED_ARTIFACT and .expired == false)] | length")" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-before.txt"
+          gh run download "$UNSIGNED_RUN" --repo "$GITHUB_REPOSITORY" --name PocketHub-beta-unsigned --dir candidate
+          test "$(stat -c %s candidate/app-release-unsigned.apk)" = "$UNSIGNED_BYTES"
+          echo "$UNSIGNED_SHA256  candidate/app-release-unsigned.apk" | sha256sum --check
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install APK signing tools
+        run: sdkmanager 'build-tools;36.0.0'
+
+      - name: Build ephemeral test probe before release credentials are available
+        run: |
+          sdkmanager "platforms;android-37.0"
+          bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+
+      - name: Sign and verify the release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/pockethub.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          test "$EXPECTED_CERT" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$(gh release view "$PREVIOUS_TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIOUS_TAG" --jq .object.sha)" = 2a5114c19f82b0b44117369df96526fe66de4404
+          gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PREVIOUS_APK"
+          test "$(stat -c %s "$PREVIOUS_APK")" = 15657115
+          echo "$PREVIOUS_APK_SHA256  $PREVIOUS_APK" | sha256sum --check
+          certificate_of() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
+          }
+          previous_certificate=$(certificate_of "$PREVIOUS_APK")
+          test "$previous_certificate" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$PREVIOUS_APK" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_VERSION_CODE' versionName='$PREVIOUS_VERSION'"
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+          "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
+          certificate=$(certificate_of "$APK")
+          test "$certificate" = "$previous_certificate"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$RUNNER_TEMP/ph-offline-probe.apk" "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+          test "$(certificate_of "$RUNNER_TEMP/ph-offline-probe.apk")" = "$previous_certificate"
+          "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
+          echo "Сертификат SHA-256: $certificate"
+
+      - name: Verify absence of retired UnifiedPush runtime in the signed APK
+        run: python3 tools/ci_verify_no_push_runtime.py "$APK"
+
+      - name: Enable KVM for the signed upgrade test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify signed in-place upgrade and offline preservation on stock Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            python3 tools/ci_verify_beta_upgrade.py "$PREVIOUS_APK" "$APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE" "$RUNNER_TEMP/ph-offline-probe.apk"
+
+      - name: Stage verified private draft only (no public tag, feed or release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$TAG" = v1.4.0-beta.2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          if gh release view "$TAG" --json isDraft,targetCommitish >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+            test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          else
+            cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          Совместимая бета AppShelf 2.42.0-beta.2 и PocketHub 1.4.0-beta.2.
+          - Исправлено освобождение доказанно устаревших закрытых действий обмена. Неоднозначные изменения защищены и не мешают отправлять независимые новые правки.
+          - Inbox: исправлено отображение настроек после активации; для снятия срока одно подтверждение. При переносе сохраняется запись, старые уведомления не возвращаются.
+          - Конфликты: компактное сравнение различий, явный выбор местной или облачной версии, пояснение ограничений и подробности по запросу.
+          - Касание уведомления открывает управление конкретным срабатыванием, а не редактор серии. Устаревшее уведомление не подменяется другим срабатыванием.
+          - Существующий формат обмена сохранён. Перед установкой беты сохраните резервные копии и обновите обе платформы; не подключайте к активному Inbox предыдущие несовместимые версии.
+          NOTES
+            gh release create "$TAG" "$APK" --target "$TARGET_SHA" --title "PocketHub ${TAG#v}" --draft --prerelease --latest=false --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" = 1
+          gh release download "$TAG" --pattern "$APK" --dir draft-download
+          cmp "$APK" "draft-download/$APK"
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.2.0
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-after.txt"
+          cmp "$RUNNER_TEMP/feed-before.txt" "$RUNNER_TEMP/feed-after.txt"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          certificate=$("$tools/apksigner" verify --print-certs "draft-download/$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          test "$certificate" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          {
+            echo "Verified private draft only: $TAG"
+            echo "Certificate SHA-256: $certificate"
+            echo "Target: $TARGET_SHA"
+            echo "APK bytes: $(stat -c %s "$APK")"
+            sha256sum "$APK"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

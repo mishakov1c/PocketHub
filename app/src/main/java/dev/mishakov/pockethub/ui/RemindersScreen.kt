@@ -188,7 +188,7 @@ fun RemindersScreen(
         }
     }
 
-    if (reminderAction != null) {
+    if (reminderAction != null) key(reminderAction) {
         ReminderOccurrenceDialogs(
             controller = occurrenceController,
             listTarget = null,
