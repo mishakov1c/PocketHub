@@ -2,6 +2,9 @@ package dev.mishakov.pockethub.ui.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,14 +29,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.mishakov.pockethub.sync.ConflictKind
@@ -86,7 +95,7 @@ internal fun SyncConflictDialog(
         Surface(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 .then(modifier).widthIn(max = 560.dp).fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Column {
@@ -104,8 +113,8 @@ internal fun SyncConflictDialog(
                     )
                 }
                 Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (!busy && feedback != null) Text(feedback,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -115,18 +124,18 @@ internal fun SyncConflictDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(conflict.title,
                         modifier = Modifier.testTag("sync-conflict-title").semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge)
-                    Text(if (occurrence) "Выберите действие для этого срабатывания." else conflict.original,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, lineHeight = 24.sp))
+                    Text(if (occurrence) "Выберите действие для срабатывания." else conflict.original,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         VersionBlock("На этом устройстве", pair.local, true, selected == true,
                             !busy && localAvailable,
-                            if (!localAvailable) "Удаление не подтверждено облаком. Его нельзя продолжить из этого окна." else null
+                            if (!localAvailable) "Удаление не подтверждено облаком. Здесь его нельзя продолжить." else null
                         ) { selected = true }
                         VersionBlock("В облаке", pair.cloud, false, selected == false,
                             !busy && cloudAvailable,
                             if (!cloudAvailable) conflict.cloudUnavailableReason
-                                ?: "Сейчас нельзя безопасно заменить местный срок. Оставьте местный вариант или решите позже и проверьте обмен." else null
+                                ?: "Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже." else null
                         ) { selected = false }
                     }
                     if (deletion && selected != null) Text(
@@ -136,14 +145,15 @@ internal fun SyncConflictDialog(
                     ) else if (queuedDeletion) Text("Облачная версия восстановит напоминание и его срабатывания.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else if (conflict.series?.kind == SeriesConflictCodec.SCHEDULE && selected != null) Text(
-                        if (selected == false) "Будет применён срок из облака. Несовместимые открытые срабатывания будут отменены."
-                        else "Останется срок на этом устройстве; он будет отправлен в облако.",
+                        if (selected == false) "Облачный срок заменит местный. Несовместимые открытые срабатывания отменятся."
+                        else "Местный срок будет отправлен в облако.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else if (conflict.series?.kind == SeriesConflictCodec.FIELDS) Text(
                         "Независимые правки сохранятся.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { expanded = !expanded }, enabled = !busy,
-                        modifier = Modifier.testTag("sync-conflict-details")) {
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("sync-conflict-details"),
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
                         OutlineIcon(if (expanded) HubIcon.UP else HubIcon.CHEVRON, size = 16.dp)
                         Text(if (expanded) "Скрыть подробности" else "Подробнее")
                     }
@@ -160,13 +170,36 @@ internal fun SyncConflictDialog(
                     }
                     // The same single scroll range keeps actions reachable in
                     // a narrow dialog, landscape, and large system font sizes.
-                    Button(enabled = !busy && selectedValid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .testTag("sync-conflict-apply"), onClick = {
-                            val choice = selected
-                            if (choice != null && selectedValid && !busy) onResolve(choice)
-                        }) { Text("Применить") }
-                    TextButton(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .testTag("sync-conflict-later"), onClick = onDismiss) { Text("Решить позже") }
+                    val apply: @Composable (Modifier) -> Unit = { buttonModifier ->
+                        Button(enabled = !busy && selectedValid,
+                            modifier = buttonModifier.heightIn(min = 48.dp).testTag("sync-conflict-apply"),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            onClick = {
+                                val choice = selected
+                                if (choice != null && selectedValid && !busy) onResolve(choice)
+                            }) { Text("Применить") }
+                    }
+                    val later: @Composable (Modifier) -> Unit = { buttonModifier ->
+                        TextButton(enabled = !busy,
+                            modifier = buttonModifier.heightIn(min = 48.dp).testTag("sync-conflict-later"),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            onClick = onDismiss) { Text("Решить позже") }
+                    }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        if (maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.25f) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                later(Modifier.weight(1f))
+                                apply(Modifier.weight(1f))
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                apply(Modifier.fillMaxWidth())
+                                later(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -177,23 +210,27 @@ internal fun SyncConflictDialog(
 private fun VersionBlock(label: String, values: List<VersionValue>, local: Boolean, selected: Boolean,
     enabled: Boolean, reason: String?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth().testTag(if (local) "sync-conflict-keep" else "sync-conflict-accept")
+        modifier = Modifier.fillMaxWidth().clip(shape).testTag(if (local) "sync-conflict-keep" else "sync-conflict-accept")
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
+        shape = shape,
         color = if (selected) colors.primaryContainer else colors.surface,
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant)
     ) {
-        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             RadioButton(selected = selected, onClick = null, enabled = enabled)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(label, style = MaterialTheme.typography.titleSmall,
                     color = if (selected) colors.onPrimaryContainer else colors.onSurface)
                 for (value in values) {
-                    Text(value.field, style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant)
-                    Text(value.value, style = MaterialTheme.typography.bodyMedium,
+                    // Keep labels and values on the same line when possible;
+                    // long text wraps naturally and no data is ellipsized.
+                    Text(buildAnnotatedString {
+                        withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(value.field + ": ") }
+                        append(value.value)
+                    }, style = MaterialTheme.typography.bodyMedium,
                         color = if (selected) colors.onPrimaryContainer else colors.onSurface)
                 }
                 reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }

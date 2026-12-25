@@ -37,6 +37,8 @@ import org.junit.runner.RunWith
 class SyncConflictDialogTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    private val comparisonWidth get() = if (InstrumentationRegistry.getArguments().getString("conflictWidth430") == "true") 430.dp else 320.dp
+
     private fun capture(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
@@ -93,8 +95,8 @@ class SyncConflictDialogTest {
             val apply = compose.onNodeWithTag("sync-conflict-apply")
             val later = compose.onNodeWithTag("sync-conflict-later")
             keep.assertTextContains("На этом устройстве")
-            keep.assertTextContains("Отложено")
-            accept.assertTextContains("Выполнено")
+            keep.assertTextContains("Действие: Отложено")
+            accept.assertTextContains("Действие: Выполнено")
             accept.assertTextContains("В облаке")
             later.assertTextEquals("Решить позже")
             apply.assertIsNotEnabled()
@@ -139,7 +141,7 @@ class SyncConflictDialogTest {
         val seed = SyncConflictView(ConflictKind.SERIES,"series",null,snapshot,local.title,"Изменение расписания",
             "расписание 13 декабря", "расписание 26 декабря", "—","—","cloud-peer","25 декабря, 09:30",
             "Нельзя заменить расписание с отметкой доставки. Можно оставить местное расписание.",deletionBlocked = true,
-            cloudUnavailableReason = "Напоминание уже сработало на этом устройстве. Сейчас нельзя безопасно заменить его срок. Оставьте местный вариант или решите позже и проверьте обмен.")
+            cloudUnavailableReason = "Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже.")
         val view = mutableStateOf(seed)
         val dark = mutableStateOf(true)
         val decisions = mutableListOf<Boolean>()
@@ -149,27 +151,37 @@ class SyncConflictDialogTest {
                 activity.setContent { PocketHubTheme(dark = dark.value) {
                     SyncConflictDialog(view.value,false,
                         onResolve = { decisions.add(it) },onDismiss = { later = true },
-                        modifier = Modifier.sizeIn(maxWidth = 320.dp))
+                        modifier = Modifier.sizeIn(maxWidth = comparisonWidth))
                 } }
             }
             val localCard = compose.onNodeWithTag("sync-conflict-keep")
             val cloudCard = compose.onNodeWithTag("sync-conflict-accept")
             val apply = compose.onNodeWithTag("sync-conflict-apply")
             compose.onNodeWithTag("sync-conflict-title").assertTextEquals(local.title)
-            localCard.assertTextContains("13 декабря 2026, 12:25")
-            cloudCard.assertTextContains("26 декабря 2026, 12:25")
-            compose.onNodeWithText("Повторение").assertDoesNotExist()
-            compose.onNodeWithText("Название").assertDoesNotExist()
-            compose.onNodeWithText("Активность").assertDoesNotExist()
+            localCard.assertTextContains("Срок: 13 декабря 2026, 12:25")
+            cloudCard.assertTextContains("Срок: 26 декабря 2026, 12:25")
+            compose.onNodeWithText("Повторение:", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Название:", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Активность:", substring = true).assertDoesNotExist()
             cloudCard.assertIsNotEnabled()
-            cloudCard.assertTextContains("Напоминание уже сработало на этом устройстве. Сейчас нельзя безопасно заменить его срок. Оставьте местный вариант или решите позже и проверьте обмен.")
+            cloudCard.assertTextContains("Уведомление уже показано. Нельзя безопасно заменить срок. Оставьте местный вариант или проверьте обмен позже.")
             apply.assertIsNotEnabled()
             capture("sync-conflict-series-dark-blocked")
             compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()
             compose.onNodeWithText("Другое устройство · cloud-peer").performScrollTo().assertIsDisplayed()
             capture("sync-conflict-series-dark-details")
             compose.onNodeWithTag("sync-conflict-details").performScrollTo().performClick()
-            compose.runOnIdle { view.value = seed.copy(deletionBlocked = false); dark.value = false }
+            compose.runOnIdle { view.value = seed.copy(deletionBlocked = false) }
+            localCard.assertIsEnabled(); cloudCard.assertIsEnabled()
+            // A normal one-field conflict fits in one compact portrait dialog.
+            // At the standard font size the 48dp controls share one footer row.
+            compose.onNodeWithTag("sync-conflict-title").performScrollTo()
+            capture("sync-conflict-series-dark-normal")
+            val laterButton = compose.onNodeWithTag("sync-conflict-later")
+            val applyBounds = apply.performScrollTo().fetchSemanticsNode().boundsInRoot
+            val laterBounds = laterButton.fetchSemanticsNode().boundsInRoot
+            assertTrue("Footer actions share a horizontal row at normal font size", kotlin.math.abs(applyBounds.top - laterBounds.top) < 2f && laterBounds.right <= applyBounds.left)
+            compose.runOnIdle { dark.value = false }
             cloudCard.performScrollTo().assertIsEnabled().performClick()
             cloudCard.assertIsSelected()
             compose.runOnIdle { assertTrue(decisions.isEmpty()) }
@@ -203,12 +215,12 @@ class SyncConflictDialogTest {
             scenario.onActivity { activity ->
                 activity.setContent { PocketHubTheme(dark = dark.value) {
                     SyncConflictDialog(view,false,onResolve = { decisions.add(it) },onDismiss = {},
-                        modifier = Modifier.sizeIn(maxWidth = 320.dp))
+                        modifier = Modifier.sizeIn(maxWidth = comparisonWidth))
                 } }
             }
             val keep = compose.onNodeWithTag("sync-conflict-keep")
             val accept = compose.onNodeWithTag("sync-conflict-accept")
-            keep.assertTextContains("Перенесено"); accept.assertTextContains("Отложено")
+            keep.assertTextContains("Действие: Перенесено"); accept.assertTextContains("Действие: Отложено")
             capture("sync-conflict-occurrence-dark")
             compose.runOnIdle { dark.value = false }
             keep.performScrollTo().performClick()
