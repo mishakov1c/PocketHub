@@ -1066,6 +1066,151 @@ class ReminderOccurrenceUiTest {
         }
     }
 
+
+    @Test
+    fun compactInboxMenuBelongsToReminderAcrossHomeTodayBothWeeksAndList() {
+        val day = LocalDate.now()
+        val onceSlot = day.minusDays(2).atTime(12, 0)
+        val openRecurringSlot = day.atStartOfDay()
+        val movedSlot = day.minusDays(4).atTime(9, 0)
+        val snoozedSlot = day.minusDays(3).atTime(9, 0)
+        val closedSlot = day.minusDays(2).atTime(15, 0)
+        val dueLater = day.plusDays(8).atTime(16, 0)
+        val prefix = "ui-compact-menu-"
+        fun item(key: String, title: String, slot: java.time.LocalDateTime,
+                 repeat: String = "once", active: Boolean = true) =
+            ReminderEntity(prefix + key, title, ReminderDates.formatStorage(slot), repeat, active, null, null)
+        val one = item("one", "Просроченное разовое", onceSlot)
+        val repeating = item("daily", "Ежедневное дело", openRecurringSlot, "daily")
+        val moved = item("moved", "Перенесённое разовое", movedSlot)
+        val snoozed = item("snoozed", "Отложенное разовое", snoozedSlot)
+        val closed = item("closed", "Завершённое разовое", closedSlot)
+        val disabled = item("disabled", "Выключенное разовое", closedSlot, active = false)
+        val future = item("future", "Будущее разовое", dueLater)
+        val fixtures = listOf(one, repeating, moved, snoozed, closed, disabled, future)
+        var inboxId: String? = null
+        val suffix = if (InstrumentationRegistry.getArguments().getString("weekCompact") == "true") "-320" else ""
+        fun rowTag(row: ReminderEntity, slot: java.time.LocalDateTime) = "home-actions-${row.id}-$slot"
+        fun awaitText(text: String) = compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun closeMenu() {
+            compose.onNodeWithText("Закрыть").performScrollTo().assertIsDisplayed().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("home-edit")).fetchSemanticsNodes().isEmpty() }
+        }
+        fun tagY(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+        fun textY(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        fun openAndCheck(row: ReminderEntity, slot: java.time.LocalDateTime, eligible: Boolean, label: String) {
+            tap("home-more-${row.id}-$slot")
+            awaitTag("home-edit")
+            if (eligible) awaitTag("home-inbox")
+            val group = if (row.repeat == "once") "НАПОМИНАНИЕ" else "СЕРИЯ"
+            compose.onNodeWithText("СРАБАТЫВАНИЕ").assertExists()
+            compose.onNodeWithText(group).assertExists()
+            // All commands live in a single scrolling column of the native sheet.
+            // positionInRoot is un-clipped, so semantic order remains verifiable on 320dp.
+            assertTrue("Occurrence actions must precede the reminder/series group", textY("СРАБАТЫВАНИЕ") < tagY("occurrence-complete"))
+            assertTrue("Specific firing operations must precede the reminder/series group", tagY("occurrence-skip") < textY(group))
+            assertTrue("Series editing belongs after the group heading", textY(group) < tagY("home-edit"))
+            assertTrue("Deletion belongs after reminder/series operations", tagY("home-edit") < tagY("home-delete"))
+            if (eligible) {
+                assertTrue(tagY("home-disable") < tagY("home-inbox") && tagY("home-inbox") < tagY("home-delete"))
+                compose.onNodeWithTag("home-inbox").performScrollTo().assertIsDisplayed()
+                capture("compact-inbox-menu-$label$suffix")
+                compose.onNodeWithTag("home-inbox").performClick()
+                awaitText("Перенести в Inbox?")
+                compose.onNodeWithText("Срок и уведомление будут сняты.").assertIsDisplayed()
+                compose.onNodeWithText("Отмена").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Перенести в Inbox?")).fetchSemanticsNodes().isEmpty() }
+                assertEquals(row.id, runBlocking { database.reminderDao().getById(row.id)!!.id })
+                assertEquals("scheduled", runBlocking { database.reminderDao().getById(row.id)!!.kind })
+            } else {
+                compose.onNodeWithTag("home-inbox").assertDoesNotExist()
+                compose.onNodeWithText("В Inbox").assertDoesNotExist()
+                closeMenu()
+            }
+        }
+        fun assertCarryOver() {
+            listOf(one to onceSlot, repeating to openRecurringSlot, moved to movedSlot, snoozed to snoozedSlot).forEach { (row, slot) ->
+                awaitTag(rowTag(row, slot))
+            }
+            compose.onNodeWithTag(rowTag(closed, closedSlot)).assertDoesNotExist()
+            compose.onNodeWithTag(rowTag(disabled, closedSlot)).assertDoesNotExist()
+            compose.onNodeWithText("Незапланированное дело").assertDoesNotExist()
+        }
+        try {
+            // Fresh isolated emulator rows, explicit older moved/deferred revisions, and a closed row.
+            fixtures.forEach { seed(it) }
+            runBlocking {
+                database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(moved.id, movedSlot),
+                    moved.id, ReminderDates.formatStorage(movedSlot), "moved", ReminderDates.formatStorage(day.minusDays(1).atTime(12, 0))))
+                database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(snoozed.id, snoozedSlot),
+                    snoozed.id, ReminderDates.formatStorage(snoozedSlot), "snoozed", ReminderDates.formatStorage(day.minusDays(3).atTime(10, 0))))
+                database.occurrenceDao().save(ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(closed.id, closedSlot),
+                    closed.id, ReminderDates.formatStorage(closedSlot), "completed", null))
+                reminders.createInbox("Незапланированное дело")
+                inboxId = database.reminderDao().getAllForBackup().single { it.title == "Незапланированное дело" }.id
+            }
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            tap("home-tab-0")
+            assertCarryOver()
+            awaitText("Сегодня · 4")
+            compose.onNodeWithText("Просроченные 4").assertExists()
+            openAndCheck(one, onceSlot, true, "home-today")
+            openAndCheck(repeating, openRecurringSlot, false, "home-today-series")
+            tap("home-tab-1")
+            assertCarryOver()
+            compose.onNodeWithText("Просроченные · 4").assertExists()
+            openAndCheck(moved, movedSlot, true, "home-week")
+            openAndCheck(repeating, openRecurringSlot, false, "home-week-series")
+            compose.onNodeWithText("Напоминания").performScrollTo().performClick()
+            awaitTag("reminder-mode-1")
+            compose.onNodeWithTag("reminder-mode-1").performClick()
+            assertCarryOver()
+            compose.onNodeWithText("Просроченные · 4").assertExists()
+            openAndCheck(snoozed, snoozedSlot, true, "main-week")
+            openAndCheck(repeating, openRecurringSlot, false, "main-week-series")
+            compose.onNodeWithTag("reminder-mode-0").performClick()
+            awaitTag("reminder-list")
+            val list = compose.onNodeWithTag("reminder-list")
+            fun openList(row: ReminderEntity) {
+                list.performScrollToNode(hasTestTag("reminder-card-${row.id}"))
+                compose.onNodeWithTag("reminder-menu-${row.id}").performClick()
+                awaitText("Редактировать")
+            }
+            openList(future)
+            awaitText("В Inbox")
+            assertTrue(textY("Редактировать") < textY("В Inbox") && textY("Выключить") < textY("В Inbox") && textY("В Inbox") < textY("Удалить"))
+            capture("compact-inbox-menu-list$suffix")
+            compose.onNodeWithText("В Inbox").performClick()
+            awaitText("Перенести в Inbox?")
+            compose.onNodeWithText("Срок и уведомление будут сняты.").assertIsDisplayed()
+            compose.onNodeWithText("В Inbox").performClick()
+            compose.waitUntil(10_000) { runBlocking { database.reminderDao().getById(future.id)?.kind == "inbox" } }
+            val converted = runBlocking { database.reminderDao().getById(future.id)!! }
+            assertEquals(future.id, converted.id)
+            assertNull(converted.dueLocal)
+            compose.onNodeWithText("Перенести в Inbox?").assertDoesNotExist()
+            openList(repeating)
+            compose.onNodeWithText("В Inbox").assertDoesNotExist()
+            compose.onNodeWithText("Редактировать").performClick()
+            awaitTag("reminder-title")
+            compose.onNodeWithContentDescription("Назад").performClick()
+            tap("reminder-tab-DISABLED")
+            for (unavailable in listOf(disabled, closed)) {
+                openList(unavailable)
+                compose.onNodeWithText("В Inbox").assertDoesNotExist()
+                compose.onNodeWithText("Редактировать").performClick()
+                awaitTag("reminder-title")
+                compose.onNodeWithContentDescription("Назад").performClick()
+            }
+            assertTrue(runBlocking { database.occurrenceDao().getForSeries(closed.id).any { it.state == "completed" } })
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking { fixtures.forEach { reminders.delete(it.id) }; inboxId?.let { reminders.delete(it) } }
+        }
+    }
+
     private fun seed(item: ReminderEntity) = runBlocking { reminders.save(item) }
 
     private fun openReminders(title: String) {
