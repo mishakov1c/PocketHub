@@ -478,9 +478,51 @@ class ReminderOccurrenceUiTest {
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private var landscapeNavProbe = 0
+
     private fun tap(tag: String) {
         awaitTag(tag)
-        compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
+        val target = compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        val isHomeNavigation = tag in setOf("week-next", "week-previous", "week-current") ||
+            tag.startsWith("home-actions-") || tag.startsWith("home-more-") ||
+            tag.startsWith("home-done-") || tag.startsWith("week-add-") || tag.startsWith("week-toggle-")
+        if (!isHomeNavigation || compose.onAllNodes(hasTestTag("home-pinned-tabs")).fetchSemanticsNodes().isEmpty()) {
+            target.performClick()
+            return
+        }
+        // ScrollTo brings a Compose node into the viewport but knows nothing
+        // about the new, intentionally overlapping pinned Today/Week header.
+        // Never inject a tap into a hidden part of an underlying action. Verify
+        // its physical geometry; if needed, reveal it using an ordinary swipe.
+        val pinned = compose.onNodeWithTag("home-pinned-tabs")
+        val scroll = compose.onNodeWithTag("home-scroll")
+        val landscape = InstrumentationRegistry.getArguments().getString("weekLandscape") == "true"
+        val isDateNav = tag in setOf("week-next", "week-previous", "week-current")
+        val probe = if (landscape && isDateNav) ++landscapeNavProbe else 0
+        fun geometry(): Pair<Float, Float> =
+            target.fetchSemanticsNode().boundsInRoot.top to pinned.fetchSemanticsNode().boundsInRoot.bottom
+        fun record(stage: String, swipes: Int) {
+            if (probe == 0) return
+            val (top, bottom) = geometry()
+            val directory = requireNotNull(context.getExternalFilesDir(
+                InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"))
+            File(directory, "week-navigation-bounds.txt").appendText(
+                "$probe $tag $stage: actionTop=$top pinnedBottom=$bottom swipes=$swipes\n")
+            android.os.SystemClock.sleep(250)
+            capture("week-navigation-$probe-$stage")
+        }
+        record("before", 0)
+        var swipes = 0
+        while (geometry().let { (top, bottom) -> top < bottom - 1f } && swipes < 5) {
+            scroll.performTouchInput { swipeDown() }
+            compose.waitForIdle()
+            target.performScrollTo().assertIsDisplayed()
+            swipes++
+        }
+        record("visible", swipes)
+        val (top, bottom) = geometry()
+        assertTrue("Action $tag must be fully visible below pinned tabs: top=$top bottom=$bottom", top >= bottom - 1f)
+        target.performTouchInput { click(center) }
     }
 
     @Test
