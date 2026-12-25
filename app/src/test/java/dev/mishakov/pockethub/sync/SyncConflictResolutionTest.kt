@@ -278,7 +278,20 @@ class SyncConflictResolutionTest {
                 assertEquals(OccurrenceState.SNOOZED.key, a.occurrenceDao().getById(id)?.state)
                 assertEquals("2026-12-13T21:04:00", a.occurrenceDao().getById(id)?.effectiveLocal)
                 assertEquals(series, b.reminderDao().getById(series.id))
-                assertEquals(before, cloud.objects)
+                // Explicitly choosing either verified version now writes an
+                // authoritative newer causal revision. All previous immutable
+                // events must remain intact and exactly one new action appears.
+                assertTrue(before.all { (key,value) -> cloud.objects[key] == value })
+                val decision = cloud.objects.filterKeys { it !in before }.values.single()
+                assertEquals(id,decision.change.recordId)
+                val chosen = ReminderOccurrenceCodec.decode(id,requireNotNull(decision.change.payload))
+                assertEquals(OccurrenceState.SNOOZED.key,chosen.state)
+                assertEquals("2026-12-13T21:04:00",chosen.effectiveLocal)
+                val causalBase = before.values.filter { it.change.recordId == id }.maxBy { it.revision }.revision
+                assertEquals(causalBase.counter,chosen.baseCounter)
+                assertEquals(causalBase.deviceId,chosen.baseDevice)
+                assertTrue(decision.revision > causalBase)
+                assertEquals(1,result.pass?.uploaded)
                 assertEquals(SyncPassResult(0, 0, false), right.synchronize())
             }
         }

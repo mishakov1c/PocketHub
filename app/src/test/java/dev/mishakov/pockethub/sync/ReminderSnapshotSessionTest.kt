@@ -1432,4 +1432,49 @@ class ReminderSnapshotSessionTest {
         assertEquals("Книга 505",db.reminderDao().getById(item.id)?.title)
         assertEquals(local,db.reminderDao().getById(local.id))
     }
+
+    @Test fun explicitReviewedDeletionConvergesOnSnapshotPeersWithClosedHistory() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            for (activeV3 in listOf(false,true)) {
+                val cloud = Cloud(provider)
+                val pc = database(); val phone = database()
+                val now = java.time.LocalDate.now().atTime(10,0)
+                val root = item.copy(id = "delete-review",dueLocal = ReminderDates.formatStorage(now),repeat = "once")
+                ReminderRepository(pc).save(root)
+                cloud.connect(pc); cloud.connect(phone)
+                if (activeV3) activatePair(cloud,pc,phone)
+                // Unverified old queued delete on phone; desktop completes
+                // this occurrence before receiving the deletion.
+                ReminderRepository(phone).delete(root.id)
+                for (row in phone.syncDao().pending(Int.MAX_VALUE).filter { it.payload == null }) {
+                    val proof = row.deletionOrigin()
+                    phone.syncDao().deleteRecord(proof.collection,proof.recordId)
+                }
+                val closed = oldSkip(root,now).copy(state = "completed",effectiveLocal = ReminderDates.formatStorage(now))
+                SyncJournal(pc).recordLocal(ReminderSyncCollections.OCCURRENCES,closed.id) {
+                    pc.occurrenceDao().save(closed)
+                    pc.reminderDao().closeOnce(root.id,closed.originalSlot)
+                    ReminderOccurrenceCodec.encode(closed)
+                }
+                assertTrue(cloud.session(pc).synchronize().complete)
+                assertFalse(cloud.session(phone).synchronize().complete)
+                val shown = loadSyncConflictViews(phone).single { it.kind == ConflictKind.SERIES }
+                assertEquals(SeriesConflictCodec.QUEUED_DELETE,shown.series?.kind)
+                val scope = ConflictDeliveryScope(requireNotNull(phone.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+                assertEquals(ConflictOutcome.RESOLVED,cloud.session(phone).resolveSeriesConflict(root.id,true,
+                    requireNotNull(shown.series),scope,{}, { true }).outcome)
+                repeat(3) { cloud.session(phone).synchronize(); cloud.session(pc).synchronize() }
+                assertNull(phone.reminderDao().getById(root.id))
+                assertNull(pc.reminderDao().getById(root.id))
+                assertTrue(phone.occurrenceDao().getForSeries(root.id).isEmpty())
+                assertTrue(pc.occurrenceDao().getForSeries(root.id).isEmpty())
+                assertTrue(phone.syncDao().seriesConflicts().isEmpty())
+                assertTrue(pc.syncDao().seriesConflicts().isEmpty())
+                assertEquals(0L,phone.syncDao().outboxSize())
+                assertEquals(0L,pc.syncDao().outboxSize())
+                assertNull(requireNotNull(pc.syncDao().record(ReminderSyncCollections.REMINDERS,root.id)).payload)
+            }
+        }
+    }
+
 }

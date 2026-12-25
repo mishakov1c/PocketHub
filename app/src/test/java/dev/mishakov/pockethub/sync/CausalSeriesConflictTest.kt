@@ -452,7 +452,9 @@ class CausalSeriesConflictTest {
             val preview = engine.prepareFirstSync()
             assertTrue(preview.conflicts.isEmpty())
             assertEquals(1, preview.remindersToUpload)
-            assertEquals(0, preview.occurrencesToDownload)
+            // Cloud retains the old terminal as immutable journal evidence;
+            // first-sync preview counts that one remote fact, not a new open item.
+            assertEquals(1, preview.occurrencesToDownload)
             assertEquals(0, preview.occurrencesToUpload)
             val pass = engine.confirmFirstSync(preview)
             assertEquals(1, pass.uploaded)
@@ -460,6 +462,8 @@ class CausalSeriesConflictTest {
             assertNull(db.reminderDao().getById(book.id))
             assertFalse(requireNotNull(db.reminderDao().getById(restored(book.id))).syncLocalOnly)
             assertNull(db.occurrenceDao().getById(history))
+            assertEquals(OccurrenceState.COMPLETED,ReminderOccurrenceCodec.decode(history,
+                requireNotNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,history)?.payload)).stateValue())
             assertEquals(OccurrenceState.COMPLETED,db.occurrenceDao().getForSeries(restored(book.id)).single().stateValue())
             assertEquals(other.id, cloud.objects.values.last().change.recordId)
         }

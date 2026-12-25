@@ -165,8 +165,18 @@ class ReminderDeletionSafetyTest {
         assertTrue(replacement.counter > before.maxOf { it.counter })
         assertEquals(1,session(phone).synchronize().uploaded)
         assertTrue(phone.syncDao().pending(10).isEmpty())
-        assertEquals(0,session(source).synchronize().conflicts)
+        // Pre-snapshot immutable transport lacks peer review proof and
+        // deliberately retains the old automatic history-protection guard.
+        assertEquals(1,session(source).synchronize().conflicts)
+        assertNotNull(source.reminderDao().getById(item.id))
+        val remoteDelete = conflict(source)
+        assertEquals(SeriesConflictCodec.DELETE,remoteDelete.kind)
+        assertFalse(loadSyncConflictViews(source).single { it.kind == ConflictKind.SERIES }.deletionBlocked)
+        assertEquals(ConflictOutcome.RESOLVED,resolve(source,false,remoteDelete))
         assertNull(source.reminderDao().getById(item.id))
+        assertTrue(source.occurrenceDao().getForSeries(item.id).isEmpty())
+        assertEquals(0,session(source).synchronize().conflicts)
+        assertTrue(source.syncDao().pending(10).isEmpty())
     }
 
     @Test fun offlineCompletionIsHeldUntilExplicitLocalChoiceRestoresSuccessor() = runBlocking {
