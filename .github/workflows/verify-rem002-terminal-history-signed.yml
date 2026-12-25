@@ -1,0 +1,123 @@
+name: REM-002 exact signed candidate upgrade (never publish)
+on:
+  push:
+    branches: ['verify/rem002-terminal-history-signed-ed']
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE_COMMIT: '95b3e379223d5feca7de4255058e042b4d4b3ce7'
+  REGRESSION_RUN: '51825694023'
+  NATIVE_RUN: '51825694006'
+  PREVIOUS: '1.4.0'
+  PREVIOUS_CODE: '67'
+  PREVIOUS_TARGET: 'e34967b3b8747f862e43499a9a87797d3e4752b6'
+  PREVIOUS_SHA256: '4412ea5b8de349d8fb45aaac8f85b13bd9b7c13efa2c5ca8ff2858eee46cb3e9'
+  PREVIOUS_BYTES: '15706267'
+  CANDIDATE_VERSION: '1.5.0-beta.2'
+  CANDIDATE_CODE: '69'
+  APK: 'PocketHub-1.5.0-beta.2.apk'
+jobs:
+  signed-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pin exact tested source and the two successful runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" HEAD
+          git diff --exit-code "$CANDIDATE_COMMIT" HEAD -- app wear tools build.gradle.kts settings.gradle.kts gradle
+          for run in "$REGRESSION_RUN" "$NATIVE_RUN"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = "$CANDIDATE_COMMIT"
+            for attempt in $(seq 1 60); do
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
+              if [ "$status" = completed ]; then break; fi
+              sleep 30
+            done
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REGRESSION_RUN/artifacts" --jq '[.artifacts[] | select(.name == "PocketHub-beta-unsigned" and .expired == false)] | length')" = 1
+          mkdir -p candidate
+          gh run download "$REGRESSION_RUN" --repo "$GITHUB_REPOSITORY" --name PocketHub-beta-unsigned --dir candidate
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+          test "$(gh release view "v$PREVIOUS" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$PREVIOUS" --jq .object.sha)" = "$PREVIOUS_TARGET"
+          gh release download "v$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern "PocketHub-$PREVIOUS.apk"
+          test "$(stat -c %s "PocketHub-$PREVIOUS.apk")" = "$PREVIOUS_BYTES"
+          echo "$PREVIOUS_SHA256  PocketHub-$PREVIOUS.apk" | sha256sum --check
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - name: Build the isolated offline upgrade probe before signing
+        run: bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+      - name: Verify release identity; sign only the exact tested unsigned APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/pockethub-sign.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          test "$EXPECTED_CERT" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          certificate_of() {
+            "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}'
+          }
+          test "$(certificate_of "PocketHub-$PREVIOUS.apk")" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "PocketHub-$PREVIOUS.apk" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_CODE' versionName='$PREVIOUS'"
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+          "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
+          test "$(certificate_of "$APK")" = "$EXPECTED_CERT"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD --out "$RUNNER_TEMP/ph-offline-probe.apk" "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+          test "$(certificate_of "$RUNNER_TEMP/ph-offline-probe.apk")" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$APK" > badging.txt
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$CANDIDATE_CODE' versionName='$CANDIDATE_VERSION'" badging.txt
+          ! grep -q '^application-debuggable' badging.txt
+          printf '%s\n' "$EXPECTED_CERT" > certificate.sha256
+          sha256sum "$APK" | tee SHA256SUMS
+          sha256sum candidate/app-release-unsigned.apk | tee unsigned-sha256.txt
+          printf 'Product commit: %s\nRegression run: %s\nNative matrix: %s\n' "$CANDIDATE_COMMIT" "$REGRESSION_RUN" "$NATIVE_RUN" > provenance.txt
+      - name: Verify retired runtime is absent from the signed APK
+        run: python3 tools/ci_verify_no_push_runtime.py "$APK"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual signed in-place update from stable 1.4.0 preserving the offline Inbox and sync state
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            bash -o pipefail -c 'python3 tools/ci_verify_beta_upgrade.py "PocketHub-$PREVIOUS.apk" "$APK" "$PREVIOUS" "$PREVIOUS_CODE" "$CANDIDATE_VERSION" "$CANDIDATE_CODE" "$RUNNER_TEMP/ph-offline-probe.apk" | tee upgrade.txt'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PocketHub-1.5.0-beta.2-signed-unpublished
+          path: |
+            PocketHub-1.5.0-beta.2.apk
+            SHA256SUMS
+            certificate.sha256
+            unsigned-sha256.txt
+            provenance.txt
+            badging.txt
+            upgrade.txt
+          retention-days: 7
+          if-no-files-found: error
