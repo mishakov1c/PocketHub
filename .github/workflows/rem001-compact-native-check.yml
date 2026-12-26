@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor 95b3e379223d5feca7de4255058e042b4d4b3ce7 HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git diff --name-only 95b3e379223d5feca7de4255058e042b4d4b3ce7 HEAD -- app/src/main | sort | paste -sd ' ' -)" = 'app/src/main/java/dev/mishakov/pockethub/data/ReminderChangeGuard.kt app/src/main/java/dev/mishakov/pockethub/data/ReminderRepository.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderEditorScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderListControls.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderSeriesActions.kt app/src/main/java/dev/mishakov/pockethub/ui/RemindersScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeReminders.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeScreen.kt'
+          test "$(git diff --name-only 95b3e379223d5feca7de4255058e042b4d4b3ce7 HEAD -- app/src/main | sort | paste -sd ' ' -)" = 'app/src/main/java/dev/mishakov/pockethub/data/ReminderChangeGuard.kt app/src/main/java/dev/mishakov/pockethub/data/ReminderRepository.kt app/src/main/java/dev/mishakov/pockethub/sync/SnapshotSession.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderEditorScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderListControls.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderSeriesActions.kt app/src/main/java/dev/mishakov/pockethub/ui/RemindersScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeReminders.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeScreen.kt'
           grep -F 'versionName = "1.5.0-beta.3"' app/build.gradle.kts
           grep -F 'versionCode = 70' app/build.gradle.kts
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3

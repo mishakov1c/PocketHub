@@ -3,6 +3,8 @@ package dev.mishakov.pockethub.sync
 import androidx.room.withTransaction
 import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.hasSameSchedule
+import dev.mishakov.pockethub.data.canReturnToInbox
+import dev.mishakov.pockethub.data.scheduleIssue
 import dev.mishakov.pockethub.data.isScheduledSlot
 import dev.mishakov.pockethub.sync.transport.*
 import java.io.File
@@ -771,12 +773,31 @@ internal class SnapshotSession(
             if (ReminderOccurrenceCodec.decode(entry.change.recordId,entry.change.payload!!,entry.change.schemaVersion).seriesId == local.id)
                 knownIds.add(entry.change.recordId)
         }
-        if (dao.conflicts().any { it.recordId in knownIds } ||
-            dao.pending(Int.MAX_VALUE).any { row ->
-                (row.collection == ReminderSyncCollections.REMINDERS && row.recordId == local.id) ||
-                (row.collection == ReminderSyncCollections.OCCURRENCES && (row.recordId in knownIds ||
-                    row.payload?.let { ReminderOccurrenceCodec.decode(row.recordId,it,row.schemaVersion).seriesId == local.id } == true))
-            }) return false
+        if (dao.conflicts().any { it.recordId in knownIds }) return false
+        val pending = dao.pending(Int.MAX_VALUE)
+        fun belongsToSeries(row: SyncOutboxEntity): Boolean =
+            row.collection == ReminderSyncCollections.OCCURRENCES && (row.recordId in knownIds ||
+                row.payload?.let { ReminderOccurrenceCodec.decode(row.recordId,it,row.schemaVersion).seriesId == local.id } == true)
+        if (pending.any { it.collection == ReminderSyncCollections.REMINDERS && it.recordId == local.id }) return false
+        // A deliberate whole recurring-series conversion is defined by its
+        // new kind/epoch and causally verified root, not by individually
+        // deleting occurrences. Offline old-generation actions may still
+        // queue on the other peer until it sees that conversion. Preserve
+        // those journal envelopes and receipts, but do not project them.
+        if (epochChange && local.repeat != "once" && next.kind == "inbox") {
+            if (!local.canReturnToInbox(false) || incoming.schemaVersion != 2 || next.scheduleEpoch == null ||
+                next.scheduleIssue() != null || dao.record(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,local.id) != null ||
+                slots.any { it.scheduleEpoch != local.scheduleEpoch }) return false
+            return pending.filter(::belongsToSeries).all { row ->
+                val payload = row.payload ?: return@all false
+                val action = ReminderOccurrenceCodec.decode(row.recordId,payload,row.schemaVersion)
+                action.seriesId == local.id && action.scheduleEpoch == local.scheduleEpoch &&
+                    action.originalDateTime()?.let(local::isScheduledSlot) == true
+            }
+        }
+        // Every other schedule advance, including the existing once-to-Inbox
+        // transition, retains the previous open-action proof and queue guard.
+        if (pending.any(::belongsToSeries)) return false
         val currentOpen = slots.filter { it.scheduleEpoch == local.scheduleEpoch &&
             it.originalDateTime()?.let(local::isScheduledSlot) == true && it.stateValue()?.isDeliverable == true }
         if (epochChange) {
