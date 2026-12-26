@@ -706,10 +706,10 @@ class ReminderSnapshotSessionTest {
     }
 
     @Test fun recurringSeriesInboxConversionSettlesOfflineOldEpochAcrossProvidersAndRestart() = runBlocking<Unit> {
-        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) for (missIntermediate in listOf(false,true)) {
             val cloud = Cloud(provider)
             val a = database()
-            val phoneFile = "series-inbox-${provider.name}.db"
+            val phoneFile = "series-inbox-${provider.name}-$missIntermediate.db"
             var b = database(phoneFile)
             cloud.connect(a); cloud.connect(b)
             activatePair(cloud,a,b)
@@ -750,6 +750,30 @@ class ReminderSnapshotSessionTest {
             assertNotEquals(oldEpoch,inboxA.scheduleEpoch); assertNull(inboxA.dueLocal); assertEquals("once",inboxA.repeat)
             assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty())
             assertEquals(listOf(ReminderSyncCollections.REMINDERS),a.syncDao().pending(Int.MAX_VALUE).map { it.collection })
+            if (missIntermediate) {
+                // The converter assigns a new deadline before any sync; B never sees the Inbox root.
+                val newDue = due.plusDays(4)
+                ReminderRepository(a).scheduleInbox(inboxA,newDue)
+                val onceA=requireNotNull(a.reminderDao().getById(root.id))
+                assertNotEquals(oldEpoch,onceA.scheduleEpoch); assertNotEquals(inboxA.scheduleEpoch,onceA.scheduleEpoch)
+                assertTrue(cloud.session(a).synchronize().complete)
+                assertTrue(cloud.session(b).synchronize().complete)
+                assertTrue(cloud.session(a).synchronize().complete)
+                val onceB=requireNotNull(b.reminderDao().getById(root.id))
+                assertEquals("scheduled",onceB.kind); assertEquals("once",onceB.repeat)
+                assertEquals(onceA.scheduleEpoch,onceB.scheduleEpoch); assertEquals(ReminderDates.formatStorage(newDue),onceB.dueLocal)
+                assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty() && b.occurrenceDao().getForSeries(root.id).isEmpty())
+                assertEquals(2,a.reminderDao().getAllForBackup().size); assertEquals(2,b.reminderDao().getAllForBackup().size)
+                assertEquals("scheduled",b.reminderDao().getById(control.id)?.kind)
+                assertTrue(a.syncDao().conflicts().isEmpty() && b.syncDao().conflicts().isEmpty())
+                assertTrue(a.syncDao().seriesConflicts().isEmpty() && b.syncDao().seriesConflicts().isEmpty())
+                assertEquals(0L,a.syncDao().outboxSize()); assertEquals(0L,b.syncDao().outboxSize())
+                databases.remove(b); b.close(); b=database(phoneFile)
+                assertTrue(cloud.session(b).synchronize().complete)
+                assertEquals(onceA.scheduleEpoch,b.reminderDao().getById(root.id)?.scheduleEpoch)
+                assertTrue(b.occurrenceDao().getForSeries(root.id).isEmpty())
+                continue
+            }
             assertTrue(cloud.session(a).synchronize().complete)
             assertTrue(cloud.session(b).synchronize().complete)
             assertTrue(cloud.session(a).synchronize().complete)
@@ -882,6 +906,12 @@ class ReminderSnapshotSessionTest {
         val inbox=requireNotNull(phone.reminderDao().getById(expectedRoot))
         assertEquals("inbox",inbox.kind); assertNotEquals(oldEpoch,inbox.scheduleEpoch)
         assertTrue(outgoing.session(phone).synchronize().complete)
+        fun exportReply(name: String) {
+            val reply=File(folder,name); check(reply.isDirectory || reply.mkdirs())
+            outgoing.files.filterKeys { it == SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) }
+                .forEach { (key,raw) -> File(reply,key).writeText(raw,Charsets.UTF_8) }
+        }
+        exportReply("reply-inbox")
         repository.scheduleInbox(inbox,nextDue)
         val actual=requireNotNull(phone.reminderDao().getById(expectedRoot))
         assertEquals("once",actual.repeat); assertNotEquals(inbox.scheduleEpoch,actual.scheduleEpoch)
@@ -889,9 +919,7 @@ class ReminderSnapshotSessionTest {
         assertTrue(outgoing.session(phone).synchronize().complete)
         assertTrue(phone.occurrenceDao().getForSeries(expectedRoot).isEmpty())
         assertEquals(0L,phone.syncDao().outboxSize())
-        val reply=File(folder,"reply"); check(reply.isDirectory || reply.mkdirs())
-        outgoing.files.filterKeys { it == SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) }
-            .forEach { (key,raw) -> File(reply,key).writeText(raw,Charsets.UTF_8) }
+        exportReply("reply")
         println("PASS native Android Room imported exact Windows scheduled / Inbox / one-off stages and exported actual fresh-epoch Android conversion")
     }
 

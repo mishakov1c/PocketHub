@@ -1144,6 +1144,8 @@ class ReminderOccurrenceUiTest {
             back(); back(); homeTiles()
         }
         fun verifySlots(visible: List<String>) {
+            repeat(3) { compose.onNodeWithTag("home-scroll").performTouchInput { swipeDown() } }
+            compose.waitForIdle()
             val variantB = compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty()
             if (expectedVariant.isNotEmpty()) assertEquals(expectedVariant == "b", variantB)
             val nodes = (tags + visible.map(::moduleTag)).map {
@@ -1237,7 +1239,8 @@ class ReminderOccurrenceUiTest {
             capture("home-grid-only-core")
             settingsToggle("timers")
             verifySlots(emptyList())
-            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertExists()
+            val compact = compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertTextEquals(if (compact) "Выкл." else "Выключены")
             assertFalse(dev.mishakov.pockethub.modules.PocketHubModule.isEnabled(context, modules.first()))
             capture("home-grid-timer-disabled")
         } finally {

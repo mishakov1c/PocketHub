@@ -782,9 +782,16 @@ internal class SnapshotSession(
         // A deliberate whole recurring-series conversion is defined by its
         // new kind/epoch and causally verified root, not by individually
         // deleting occurrences. Offline old-generation actions may still
-        // queue on the other peer until it sees that conversion. Preserve
+        // queue on the other peer until it sees that conversion. A peer may
+        // miss the intermediate Inbox state if a new one-off deadline was
+        // assigned before synchronization; ordinary schedule edits do not
+        // create a new epoch. Preserve
         // those journal envelopes and receipts, but do not project them.
-        if (epochChange && local.repeat != "once" && next.kind == "inbox") {
+        val explicitOnceAfterInbox = next.kind == "scheduled" && next.repeat == "once" &&
+            next.active && next.explicitlyActive && next.repeatDay == null && next.repeatMonth == null &&
+            next.hourInterval == null && next.repeatWeekdays == null && next.quietStartHour == null &&
+            next.quietEndHour == null && next.lastHandledLocal == null && next.inboxRank == null
+        if (epochChange && local.repeat != "once" && (next.kind == "inbox" || explicitOnceAfterInbox)) {
             if (!local.canReturnToInbox(false) || incoming.schemaVersion != 2 || next.scheduleEpoch == null ||
                 next.scheduleIssue() != null || dao.record(ReminderSyncCollections.LOCAL_SERIES_CONFLICT,local.id) != null ||
                 slots.any { it.scheduleEpoch != local.scheduleEpoch }) return false

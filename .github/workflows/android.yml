@@ -381,6 +381,21 @@ jobs:
               print("PASS",filename,len(names),sorted(names))
           PY
 
+      - name: Require exact beta.3 all-module grid and recurring Inbox scenarios
+        if: github.ref_name == 'fix/rem001-home-grid-ed'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          def verify(folder, names):
+              tests=[c for p in Path(folder).rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
+              for name in names:
+                  cases=[c for c in tests if c.attrib.get("name")==name]
+                  assert len(cases)==1 and not any(cases[0].find(k) is not None for k in ("failure","error","skipped")), name
+          verify("app/build/test-results/testDebugUnitTest", ("everyRecurringRuleClearsScheduleAndPreservesRootIdentity", "recurringSnapshotStalenessDoesNotClearPendingOccurrenceOrDraft", "recurringSeriesInboxConversionSettlesOfflineOldEpochAcrossProvidersAndRestart", "concurrentExplicitSeriesScheduleEditStillRequiresNormalConflictChoice", "entireSeriesToInboxInvalidatesOldAlarmAndNotificationAfterSchedulingBack"))
+          verify("app/build/outputs/androidTest-results/connected", ("allHomeModuleTilesKeepEqualSlotsAndSettings", "compactInboxMenuBelongsToReminderAcrossHomeTodayBothWeeksAndList"))
+          PY
+
       - name: Count unit and connected UI test results
         if: always()
         run: |
