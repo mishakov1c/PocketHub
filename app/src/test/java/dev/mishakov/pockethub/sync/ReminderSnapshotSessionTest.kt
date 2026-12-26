@@ -1095,13 +1095,25 @@ class ReminderSnapshotSessionTest {
                 head("peer-b",1,listOf(rootRow,rival))
             }
             assertEquals(ConflictOutcome.STALE,cloud.session(db).resolveConflict(old.id,true,expected,scope,{}, { true }).outcome)
-            assertNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,old.id))
+            // The conflict refresh may record the exact immutable cloud
+            // fact as the pre-existing multi-variant review baseline, but
+            // a stale click must never create a newer local decision.
+            val recorded=db.syncDao().record(ReminderSyncCollections.OCCURRENCES,old.id)
+            if(recorded!=null) {
+                assertEquals(fact.revision.counter,recorded.counter)
+                assertEquals(fact.revision.deviceId,recorded.deviceId)
+                assertEquals(fact.change.payload,recorded.payload)
+            }
             assertTrue(db.syncDao().pending(Int.MAX_VALUE).none { it.recordId==old.id })
+            assertTrue(db.occurrenceDao().getById(old.id)?.stateValue()?.isDeliverable != true)
             if(!changeRoot) {
                 assertFalse(cloud.session(db).synchronize().complete)
                 val reloaded=loadSyncConflictViews(db).single()
                 assertTrue(reloaded.historicalActions?.any { it.second?.state=="moved" } == true)
+                assertEquals("skipped",reloaded.localAction?.state)
                 assertEquals(root,db.reminderDao().getById(root.id))
+            } else {
+                assertEquals(ReminderDates.formatStorage(today.plusDays(5).atTime(9,0)),db.reminderDao().getById(root.id)?.dueLocal)
             }
         }
     }
