@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.6.0-beta.1",
+      "draft": false,
+      "prerelease": true,
+      "body": "- «Настройки → Медиа ПК»: привязка AppShelf по QR, подтверждение на ПК, выбор часов и разрешение управления.\r\n- Передача запросов от часов к авторизованному ПК, в том числе при заблокированном экране телефона, если связь доступна. Данные доступа к ПК локально защищены, не передаются на часы и не попадают в облачный обмен.\r\n- Формат синхронизации напоминаний и Inbox не меняется.\r\n\r\nСовместимая тройка: AppShelf 2.44.0-beta.1, PocketHub 1.6.0-beta.1 и PocketHubWear 1.1.0-beta.1. Обновляйте поверх существующих приложений, не удаляя их. Все автоматические проверки и проверка сохранения данных пройдены; физическая связка ПК/телефон/часы требует ручной приёмки.\r\n\r\nSHA-256: 43527842b3f5939f1522e80256fac219f4aeca4d5da5b6c96b560000b1faee57\r\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.6.0-beta.1.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.6.0-beta.1/PocketHub-1.6.0-beta.1.apk",
+          "size": 15788187,
+          "digest": "sha256:43527842b3f5939f1522e80256fac219f4aeca4d5da5b6c96b560000b1faee57"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.5.0",
       "draft": false,
       "prerelease": false,
