@@ -1,0 +1,196 @@
+name: Sign private PW-010 PocketHub 1.6.0-beta.1 (artifact only)
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/sign-pw010-phone-160-private.yml]
+
+jobs:
+  sign-verified-private-artifact:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[sign-pw010-phone-160-private] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: pockethub-beta-publication
+      cancel-in-progress: false
+    env:
+      TARGET_SHA: 'd7835ebeee6bc90ab6edf6de712520e4f049da75'
+      BETA_VERSION: '1.6.0-beta.1'
+      BETA_VERSION_CODE: '72'
+      PREVIOUS_VERSION: '1.5.0-beta.3'
+      PREVIOUS_VERSION_CODE: '70'
+      PREVIOUS_APK_SHA256: 'a7d1245504dc64c3d191016fb6f8439adf61a23676df9ef497e3d6626efebc8a'
+      APK: PocketHub-1.6.0-beta.1.apk
+      TAG: v1.6.0-beta.1
+      PREVIOUS_APK: PocketHub-1.5.0-beta.3.apk
+      PREVIOUS_TAG: v1.5.0-beta.3
+      UNSIGNED_RUN: '51901891739'
+      UNSIGNED_ARTIFACT: '17895580057'
+      UNSIGNED_BYTES: '15734412'
+      UNSIGNED_SHA256: '1e05851598b0ee3bd906b01e82464ab7e8cf44f29a3c8c7329e9a9ece9653074'
+      NATIVE_RUN: '51901891734'
+      NATIVE_SHA: 'd7835ebeee6bc90ab6edf6de712520e4f049da75'
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 'd7835ebeee6bc90ab6edf6de712520e4f049da75'
+      - name: Verify exact fully tested product, preserve existing publication state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = '8b232b6bf76a507e3732997b2b3d42afc763ef43'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/8b232b6bf76a507e3732997b2b3d42afc763ef43...$GITHUB_SHA" --jq '.status + " " + (.files | map(.filename) | join(" "))')" = 'ahead .github/workflows/sign-pw010-phone-160-private.yml'
+          # Protected wrapper branch is the established workflow-only branch; never move product refs.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '.merge_base_commit.sha')" = 'e34967b3b8747f862e43499a9a87797d3e4752b6'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[] | select(.status != "added" or (.filename | startswith(".github/workflows/") | not))] | length')" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNSIGNED_RUN" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNSIGNED_RUN/jobs" --jq '[.jobs[] | select(.name == "debug-build" and .conclusion == "success")] | length')" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN" --jq '.head_sha + " " + .conclusion')" = "$NATIVE_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$NATIVE_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "success")] | length')" = 6
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51902614204" --jq '.head_sha + " " + .conclusion')" = '3f69a1db5f9239b08bb9629b9302ca1fa672e00f success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51902614204/jobs" --jq '[.jobs[] | .steps[] | select(.name == "Run full isolated Windows PowerShell 5.1 STA regression tests" and .conclusion == "success")] | length')" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51901891733" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51901891733/jobs" --jq '[.jobs[] | select(.name == "native" and .conclusion == "success")] | length')" = 1
+          test "$(gh api "repos/mishakov1c/PocketHubWear/actions/runs/51892151379" --jq '.head_sha + " " + .conclusion')" = '8de57dba18cc387a80e0bd12c068f966058fec59 success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51902988397" --jq '.head_sha + " " + .conclusion')" = 'd79f1dd6afaedda1c4f6435440b4b0dd31510b88 success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51902988397/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'android-native windows-export windows-native-import'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$UNSIGNED_RUN/artifacts" --jq "[.artifacts[] | select(.name == \"PocketHub-beta-unsigned\" and .id == $UNSIGNED_ARTIFACT and .expired == false)] | length")" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.5.0
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-before.txt"
+          gh run download "$UNSIGNED_RUN" --repo "$GITHUB_REPOSITORY" --name PocketHub-beta-unsigned --dir candidate
+          test "$(stat -c %s candidate/app-release-unsigned.apk)" = "$UNSIGNED_BYTES"
+          echo "$UNSIGNED_SHA256  candidate/app-release-unsigned.apk" | sha256sum --check
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install APK signing tools
+        run: sdkmanager 'build-tools;36.0.0'
+
+      - name: Build ephemeral test probe before release credentials are available
+        run: |
+          sdkmanager "platforms;android-37.0"
+          bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+
+      - name: Sign and verify the release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/pockethub.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          test "$EXPECTED_CERT" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$(gh release view "$PREVIOUS_TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIOUS_TAG" --jq .object.sha)" = d0b0847c1b0301df43c30426006ce6f9124e28d7
+          gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PREVIOUS_APK"
+          test "$(stat -c %s "$PREVIOUS_APK")" = 15739035
+          echo "$PREVIOUS_APK_SHA256  $PREVIOUS_APK" | sha256sum --check
+          certificate_of() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'
+          }
+          previous_certificate=$(certificate_of "$PREVIOUS_APK")
+          test "$previous_certificate" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$PREVIOUS_APK" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_VERSION_CODE' versionName='$PREVIOUS_VERSION'"
+          stable=PocketHub-1.5.0.apk
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.5.0" --jq .object.sha)" = b108d854fbd19bd72b0cc359f2c621b8836c6cc9
+          gh release download v1.5.0 --repo "$GITHUB_REPOSITORY" --pattern "$stable"
+          test "$(stat -c %s "$stable")" = 15739035
+          echo "15bad3190ea1629b79b7e0f4555493ca96411305cdb11d911912343a8917ef8b  $stable" | sha256sum --check
+          test "$(certificate_of "$stable")" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$stable" | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='71' versionName='1.5.0'"
+          (cd candidate && sha256sum --check app-release-unsigned.apk.sha256)
+          "$tools/zipalign" -f -P 16 4 candidate/app-release-unsigned.apk "$RUNNER_TEMP/pockethub-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$APK" "$RUNNER_TEMP/pockethub-aligned.apk"
+          certificate=$(certificate_of "$APK")
+          test "$certificate" = "$previous_certificate"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$RUNNER_TEMP/ph-offline-probe.apk" "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+          test "$(certificate_of "$RUNNER_TEMP/ph-offline-probe.apk")" = "$previous_certificate"
+          "$tools/aapt" dump badging "$APK" > "$RUNNER_TEMP/pockethub-badging.txt"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$BETA_VERSION_CODE' versionName='$BETA_VERSION'" "$RUNNER_TEMP/pockethub-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/pockethub-badging.txt"; then exit 1; fi
+          echo "Сертификат SHA-256: $certificate"
+
+      - name: Verify absence of retired UnifiedPush runtime in the signed APK
+        run: python3 tools/ci_verify_no_push_runtime.py "$APK"
+
+      - name: Enable KVM for the signed upgrade test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify signed in-place upgrade and offline preservation on stock Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: ph-pw010-160-stock-upgrade-1
+          force-avd-creation: true
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            python3 tools/ci_verify_beta_upgrade.py "$PREVIOUS_APK" "$APK" "$PREVIOUS_VERSION" "$PREVIOUS_VERSION_CODE" "$BETA_VERSION" "$BETA_VERSION_CODE" "$RUNNER_TEMP/ph-offline-probe.apk"
+
+      - name: Verify signed stable upgrade and offline preservation on fresh stock Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: ph-pw010-160-stock-upgrade-2
+          force-avd-creation: true
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            python3 tools/ci_verify_beta_upgrade.py "PocketHub-1.5.0.apk" "$APK" "1.5.0" "71" "$BETA_VERSION" "$BETA_VERSION_CODE" "$RUNNER_TEMP/ph-offline-probe.apk"
+
+      - name: Verify artifact-only result and unchanged public channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$TAG" = v1.6.0-beta.1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.5.0
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-after.txt"
+          cmp "$RUNNER_TEMP/feed-before.txt" "$RUNNER_TEMP/feed-after.txt"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          certificate=$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          test "$certificate" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          {
+            echo "Verified private CI artifact only: $TAG"
+            echo "Certificate SHA-256: $certificate"
+            echo "Target: $TARGET_SHA"
+            echo "APK bytes: $(stat -c %s "$APK")"
+            sha256sum "$APK"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketHub-1.6.0-beta.1-signed-verified
+          path: PocketHub-1.6.0-beta.1.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
