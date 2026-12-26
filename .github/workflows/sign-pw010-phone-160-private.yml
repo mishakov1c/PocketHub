@@ -45,8 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = '8b232b6bf76a507e3732997b2b3d42afc763ef43'
-          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/8b232b6bf76a507e3732997b2b3d42afc763ef43...$GITHUB_SHA" --jq '.status + " " + (.files | map(.filename) | join(" "))')" = 'ahead .github/workflows/sign-pw010-phone-160-private.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = 'ce660b89ec649c5235f93ad9f3f67d277be2a835'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/ce660b89ec649c5235f93ad9f3f67d277be2a835...$GITHUB_SHA" --jq '.status + " " + (.files | map(.filename) | join(" "))')" = 'ahead .github/workflows/sign-pw010-phone-160-private.yml'
           # Protected wrapper branch is the established workflow-only branch; never move product refs.
           test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '.merge_base_commit.sha')" = 'e34967b3b8747f862e43499a9a87797d3e4752b6'
           test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[] | select(.status != "added" or (.filename | startswith(".github/workflows/") | not))] | length')" = 0
@@ -81,6 +81,35 @@ jobs:
         run: |
           sdkmanager "platforms;android-37.0"
           bash tools/ci_build_offline_upgrade_probe.sh "$RUNNER_TEMP/ph-offline-probe-aligned.apk"
+
+      - name: Adapt stock upgrade harness to the new Settings row
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('tools/ci_verify_beta_upgrade.py')
+          s = p.read_text(encoding='utf-8')
+          old = '    tap(wait_for_ui(lambda nodes: section(nodes, "О приложении")))'
+          new = '''    # PW010 adds a settings row; on the stock 320x640 display About is below the fold.
+              # Require the actual Settings screen and scroll within its own viewport, never skip About.
+              def find_about_with_scroll(nodes):
+                  if label(nodes, "Настройки") is None:
+                      return None
+                  about = label(nodes, "О приложении")
+                  if about is not None:
+                      return about
+                  view = next((n for n in nodes if n.get("package") == PACKAGE and
+                               n.get("scrollable") == "true" and n.get("class") == "android.widget.ScrollView"), None)
+                  if view is not None:
+                      left, top, right, bottom = map(int, re.findall(r"\\d+", view.attrib["bounds"]))
+                      x = (left + right) // 2
+                      height = bottom - top
+                      adb("shell", "input", "swipe", str(x), str(top + height * 4 // 5),
+                          str(x), str(top + height // 4), "350")
+                  return None
+              tap(wait_for_ui(find_about_with_scroll))'''
+          assert s.count(old) == 1, 'upgrade harness changed unexpectedly'
+          p.write_text(s.replace(old, new), encoding='utf-8')
+          PY
 
       - name: Sign and verify the release APK
         env:
