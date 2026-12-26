@@ -1,7 +1,7 @@
 name: REM-001 Home all module tiles native matrix
 on:
   push:
-    branches: ['fix/rem001-home-grid-ed', 'release/rem001-rem002-1.5.0']
+    branches: ['fix/rem001-home-grid-ed', 'release/rem001-rem002-1.5.0', 'codex/pw010-phone-160']
 permissions:
   contents: read
 jobs:
@@ -26,7 +26,13 @@ jobs:
       - name: Pin released base and candidate version
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF_NAME" = 'release/rem001-rem002-1.5.0' ]; then
+          if [ "$GITHUB_REF_NAME" = 'codex/pw010-phone-160' ]; then
+            git merge-base --is-ancestor b108d854fbd19bd72b0cc359f2c621b8836c6cc9 HEAD
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git diff --name-only b108d854fbd19bd72b0cc359f2c621b8836c6cc9 HEAD -- app/src | sort | paste -sd ' ' -)" = 'app/src/androidTest/java/dev/mishakov/pockethub/MediaPcTlsDeviceTest.kt app/src/androidTest/java/dev/mishakov/pockethub/MediaPcUiTest.kt app/src/androidTest/java/dev/mishakov/pockethub/ReminderNotificationTapTest.kt app/src/main/AndroidManifest.xml app/src/main/java/dev/mishakov/pockethub/HubApplication.kt app/src/main/java/dev/mishakov/pockethub/mediapc/MediaPcProtocol.kt app/src/main/java/dev/mishakov/pockethub/mediapc/MediaPcRelay.kt app/src/main/java/dev/mishakov/pockethub/mediapc/MediaPcSettings.kt app/src/main/java/dev/mishakov/pockethub/mediapc/MediaPcStore.kt app/src/main/java/dev/mishakov/pockethub/mediapc/MediaPcTransport.kt app/src/main/java/dev/mishakov/pockethub/mediapc/PairQrCamera.kt app/src/main/java/dev/mishakov/pockethub/ui/settings/SettingsScreen.kt app/src/test/java/dev/mishakov/pockethub/mediapc/MediaPcProtocolTest.kt app/src/test/resources/pw010/pw010-wire.json'
+            grep -F 'versionName = "1.6.0-beta.1"' app/build.gradle.kts
+            grep -F 'versionCode = 72' app/build.gradle.kts
+          elif [ "$GITHUB_REF_NAME" = 'release/rem001-rem002-1.5.0' ]; then
             git merge-base --is-ancestor d0b0847c1b0301df43c30426006ce6f9124e28d7 HEAD
             test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             test -z "$(git diff --name-only d0b0847c1b0301df43c30426006ce6f9124e28d7 HEAD -- app/src)"

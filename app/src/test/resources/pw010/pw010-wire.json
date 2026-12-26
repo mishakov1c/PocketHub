@@ -1,0 +1,66 @@
+{
+  "qr": "pockethub-media://pair?v=1&host=192.168.10.20&port=47610&pc=01234567-89ab-4cde-8fab-0123456789ab&pin=1111111111111111111111111111111111111111111111111111111111111111&proof=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "state": {
+    "pcId": "01234567-89ab-4cde-8fab-0123456789ab",
+    "pcName": "Synthetic PC",
+    "instanceId": "11111111-2222-4333-8444-555555555555",
+    "available": true,
+    "sessionId": "22222222-3333-4444-8555-666666666666",
+    "revision": "7",
+    "stateToken": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "playing": false,
+    "title": "Synthetic track",
+    "artist": "Synthetic artist",
+    "source": "",
+    "capabilities": {
+      "playPause": true,
+      "previous": false,
+      "next": true
+    },
+    "status": "ready"
+  },
+  "command": {
+    "requestId": "33333333-4444-4555-8666-777777777777",
+    "pcId": "01234567-89ab-4cde-8fab-0123456789ab",
+    "instanceId": "11111111-2222-4333-8444-555555555555",
+    "sessionId": "22222222-3333-4444-8555-666666666666",
+    "revision": "7",
+    "stateToken": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "action": "setPlaying",
+    "playing": true
+  },
+  "response": {
+    "result": "accepted",
+    "state": {
+      "pcId": "01234567-89ab-4cde-8fab-0123456789ab",
+      "pcName": "Synthetic PC",
+      "instanceId": "11111111-2222-4333-8444-555555555555",
+      "available": true,
+      "sessionId": "22222222-3333-4444-8555-666666666666",
+      "revision": "8",
+      "stateToken": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "playing": true,
+      "title": "Synthetic track",
+      "artist": "Synthetic artist",
+      "source": "",
+      "capabilities": {
+        "playPause": true,
+        "previous": false,
+        "next": true
+      },
+      "status": "ready"
+    }
+  },
+  "invalid": {
+    "wrongClient": "44444444-5555-4666-8777-888888888888",
+    "expiredRevision": "6",
+    "badRequestId": "not-a-uuid",
+    "oversizedBodyBytes": 4097,
+    "nilUuid": "00000000-0000-0000-0000-000000000000",
+    "formatLabel": " A\u202e\tB\u2066 ",
+    "normalizedLabel": "A B",
+    "invalidUtf8Hex": "7bff7d",
+    "utf8BomHex": "efbbbf7b7d",
+    "utf16LeHex": "fffe7b007d00"
+  }
+}

@@ -1,5 +1,11 @@
 # PocketHub — ROADMAP
 
+## PW-010 · Медиа ПК
+
+- [ ] Частный кандидат 1.6.0-beta.1 (72) на точном стабильном исходнике 1.5.0. Изолированная реализация на 1.4.0 прошла 659/659 JVM, 103/103 Android35 и отдельную проверку TLS/заблокированного синтетического телефона. Совместимый частный кандидат часов: PocketHubWear 1.1.0-beta.1 (20).
+- [ ] Полный интеграционный CI и нативная матрица REM, точный unsigned APK; производственная подпись и публикация только после отдельной проверки подписанного обновления и согласования всей тройки. Физическая пара GMS/OnePlus/HyperOS и реальные ПК остаются отдельной приёмкой.
+- [Документация PW-010](docs/pw010-media-pc.md).
+
 ## Актуальный статус 26.12.2026
 
 - [x] Совместимая [PocketHub 1.5.0-beta.3 (70)](https://github.com/mishakov1c/PocketHub/releases/tag/v1.5.0-beta.3) / [AppShelf 2.43.0-beta.3](https://github.com/mishakov1c/app_shelf/releases/tag/2.43.0-beta.3) опубликована и принята пользователем 26.12.2026 11:27 (+07). [Android CI](https://github.com/mishakov1c/PocketHub/actions/runs/51887528987) 668/668 JVM, 105/105 Compose; [нативная матрица](https://github.com/mishakov1c/PocketHub/actions/runs/51887529011) 6/6; [парный обмен](https://github.com/mishakov1c/app_shelf/actions/runs/51887699862) PASS; штатное подписанное обновление с обеих официальных версий и встроенный updater PASS.
