@@ -1,0 +1,69 @@
+name: PW010 public PocketHub beta actual updater
+on:
+  push:
+    branches: [verify/pw010-public-beta-updater]
+    paths: ['.github/workflows/pw010-public-beta-updater.yml']
+permissions:
+  contents: read
+jobs:
+  actual-updater:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - previous: '1.5.0'
+            code: 71
+            digest: '15bad3190ea1629b79b7e0f4555493ca96411305cdb11d911912343a8917ef8b'
+            expected: 'none'
+            channel: stable
+          - previous: '1.5.0'
+            code: 71
+            digest: '15bad3190ea1629b79b7e0f4555493ca96411305cdb11d911912343a8917ef8b'
+            expected: '1.6.0-beta.1'
+            channel: beta
+          - previous: '1.5.0-beta.3'
+            code: 70
+            digest: 'a7d1245504dc64c3d191016fb6f8439adf61a23676df9ef497e3d6626efebc8a'
+            expected: '1.6.0-beta.1'
+            channel: beta
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - name: Verify exact public signed old and new APK
+        env:
+          PREVIOUS: ${{ matrix.previous }}
+          PREVIOUS_CODE: ${{ matrix.code }}
+          PREVIOUS_SHA: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          sdkmanager 'build-tools;36.0.0'
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          cert=90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 --retry-all-errors -o previous.apk "https://github.com/mishakov1c/PocketHub/releases/download/v$PREVIOUS/PocketHub-$PREVIOUS.apk"
+          echo "$PREVIOUS_SHA  previous.apk" | sha256sum --check
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 --retry-all-errors -o candidate.apk https://github.com/mishakov1c/PocketHub/releases/download/v1.6.0-beta.1/PocketHub-1.6.0-beta.1.apk
+          test "$(stat -c %s candidate.apk)" = 15788187
+          echo '43527842b3f5939f1522e80256fac219f4aeca4d5da5b6c96b560000b1faee57  candidate.apk' | sha256sum --check
+          for apk in previous.apk candidate.apk; do
+            test "$("$tools/apksigner" verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$cert"
+          done
+          "$tools/aapt" dump badging previous.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$PREVIOUS_CODE' versionName='$PREVIOUS'"
+          "$tools/aapt" dump badging candidate.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='72' versionName='1.6.0-beta.1'"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use real built-in updater from public previous APK and validate current channel
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: pw010-beta-updater-${{ matrix.code }}-${{ matrix.channel }}
+          force-avd-creation: true
+          script: >-
+            python3 tools/ci_verify_public_update.py
+            previous.apk ${{ matrix.previous }} ${{ matrix.code }} ${{ matrix.expected }} ${{ matrix.channel }}
