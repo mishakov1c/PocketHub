@@ -1086,9 +1086,13 @@ class ReminderSnapshotSessionTest {
             val expected=requireNotNull(shown.snapshot).expectation
             val scope=ConflictDeliveryScope(requireNotNull(db.syncDao().connection()).spaceId,UUID.randomUUID().toString())
             if(changeRoot) {
-                val current=requireNotNull(db.reminderDao().getById(root.id))
-                val next=current.copy(dueLocal=ReminderDates.formatStorage(today.plusDays(5).atTime(9,0)))
-                ReminderRepository(db).saveEdit(next,false,current)
+                // Local editing of that series is correctly guarded while
+                // a review exists; an already-connected remote owner can
+                // still change its schedule while this dialog is open.
+                val next=root.copy(dueLocal=ReminderDates.formatStorage(today.plusDays(5).atTime(9,0)))
+                val nextRoot=SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                    SyncChange(root.id,SyncRevision(201,"peer-a"),ReminderSyncCodec.encode(next)))
+                head("peer-a",3,listOf(nextRoot,fact))
             } else {
                 val open=old.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(old.originalDateTime()!!.plusHours(2)))
                 val rival=SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(old.id,SyncRevision(201,"peer-b"),ReminderOccurrenceCodec.encode(open)))
