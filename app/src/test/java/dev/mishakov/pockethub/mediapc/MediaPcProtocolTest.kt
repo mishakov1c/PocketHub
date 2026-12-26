@@ -51,7 +51,13 @@ class MediaPcProtocolTest {
         request.put("requestId",fixture.getJSONObject("invalid").getString("badRequestId"))
         assertTrue(runCatching {MediaPcProtocol.request(bytes(request))}.isFailure)
         assertTrue(runCatching {MediaPcProtocol.request(ByteArray(fixture.getJSONObject("invalid").getInt("oversizedBodyBytes")))}.isFailure)
-        assertFalse(MediaPcProtocol.uuid("00000000-0000-0000-0000-000000000000"))
+        val invalid=fixture.getJSONObject("invalid")
+        assertFalse(MediaPcProtocol.uuid(invalid.getString("nilUuid")))
+        assertEquals(invalid.getString("normalizedLabel"),MediaPcProtocol.label(invalid.getString("formatLabel"),64))
+        for(key in listOf("invalidUtf8Hex","utf8BomHex","utf16LeHex")) {
+            val malformed=invalid.getString(key).chunked(2).map{it.toInt(16).toByte()}.toByteArray()
+            assertTrue(key,runCatching {MediaPcProtocol.obj(malformed,8192)}.isFailure)
+        }
         assertEquals("A B C",MediaPcProtocol.label("A\tB\u00A0C\u202E",64))
     }
 

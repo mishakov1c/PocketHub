@@ -52,6 +52,7 @@ internal object MediaPcProtocol {
     fun obj(data: ByteArray, max: Int): JSONObject {
         require(data.size in 1..max)
         val raw = data.decodeToString(throwOnInvalidSequence = true)
+        require(raw.firstOrNull()!='\uFEFF')
         val reader = android.util.JsonReader(raw.reader()).apply { isLenient = false }
         fun value(depth:Int):Any {
             require(depth<=12)

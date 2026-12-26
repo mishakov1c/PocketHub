@@ -6,4 +6,4 @@ Wear Data Layer: capability pockethub_media_pc_v1, manifest REQUEST_RECEIVED exa
 
 HTTP fixture CI на 10.0.2.2 с временным собственным TLS сертификатом проверяет реальную Android сетевую цепочку (не реальный AppShelf). Локальные тесты проверяют строгий QR, типы, контроль узла и duplicate/timeout. Отдельный тест реального UI проверяет вход и сохранение зашифрованной синтетической пары. Реальная связка Play Services/Wear и заблокированный HyperOS требуют приёмки на совместимой паре; обычный CI не авторизуется в пользовательских аккаунтах. Версия PocketHub оставлена 1.4.0 на изолированной ветке; релиз не подготовлен.
 
-Общий синтетический fixture: AppShelf commit 8c3cf58eddc804b0f731b3a008532452d2439b8c, tests/fixtures/pw010-wire.json, blob 84a8dd0bd59ca630635bf95725e4fdf77c6974fd. Проверяются те же QR, состояние, команда и ответ.
+Общий синтетический fixture: AppShelf commit 65acd4c11541bbd257056f8bf115544b23d83cb5, tests/fixtures/pw010-wire.json, blob 430b0ee263f395cab3a76e1cc53328f265b0bc1b. Проверяются те же QR, состояние, команда и ответ.

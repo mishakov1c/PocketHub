@@ -11,10 +11,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 
+@Retention(AnnotationRetention.RUNTIME)
+@Target(AnnotationTarget.CLASS,AnnotationTarget.FUNCTION)
+annotation class Pw010FixtureOnly
+
 /** CI host-only synthetic endpoint. No real pair or real MediaSession. */
 @RunWith(AndroidJUnit4::class)
+@Pw010FixtureOnly
 class MediaPcTlsDeviceTest {
-    @Test fun actualTlsPinPairAndCommandRejectsWrongCertificate()=runBlocking {
+    @Test @Pw010FixtureOnly fun actualTlsPinPairAndCommandRejectsWrongCertificate()=runBlocking {
         val pin=requireNotNull(InstrumentationRegistry.getArguments().getString("pw010Pin"))
         val pc="11111111-1111-4111-8111-111111111111"
         val token="A".repeat(43)

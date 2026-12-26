@@ -55,6 +55,12 @@
     "wrongClient": "44444444-5555-4666-8777-888888888888",
     "expiredRevision": "6",
     "badRequestId": "not-a-uuid",
-    "oversizedBodyBytes": 4097
+    "oversizedBodyBytes": 4097,
+    "nilUuid": "00000000-0000-0000-0000-000000000000",
+    "formatLabel": " A\u202e\tB\u2066 ",
+    "normalizedLabel": "A B",
+    "invalidUtf8Hex": "7bff7d",
+    "utf8BomHex": "efbbbf7b7d",
+    "utf16LeHex": "fffe7b007d00"
   }
 }
