@@ -367,8 +367,8 @@ private fun ModuleTile(module: HomeModuleTile) {
         ) {
             HubIconTile(module.icon)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(module.title, Modifier.testTag("home-label-${module.id}"), style = MaterialTheme.typography.titleMedium)
-                Text(module.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(module.title, Modifier.fillMaxWidth().testTag("home-label-${module.id}"), style = MaterialTheme.typography.titleMedium)
+                Text(module.subtitle, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
             OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
         }

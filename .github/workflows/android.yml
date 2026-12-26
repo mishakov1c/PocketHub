@@ -392,7 +392,7 @@ jobs:
               for name in names:
                   cases=[c for c in tests if c.attrib.get("name")==name]
                   assert len(cases)==1 and not any(cases[0].find(k) is not None for k in ("failure","error","skipped")), name
-          verify("app/build/test-results/testDebugUnitTest", ("everyRecurringRuleClearsScheduleAndPreservesRootIdentity", "recurringSnapshotStalenessDoesNotClearPendingOccurrenceOrDraft", "recurringSeriesInboxConversionSettlesOfflineOldEpochAcrossProvidersAndRestart", "concurrentExplicitSeriesScheduleEditStillRequiresNormalConflictChoice", "entireSeriesToInboxInvalidatesOldAlarmAndNotificationAfterSchedulingBack"))
+          verify("app/build/test-results/testDebugUnitTest", ("everyRecurringRuleClearsScheduleAndPreservesRootIdentity", "recurringSnapshotStalenessDoesNotClearPendingOccurrenceOrDraft", "recurringSeriesInboxConversionSettlesOfflineOldEpochAcrossProvidersAndRestart", "concurrentExplicitSeriesScheduleEditStillRequiresNormalConflictChoice", "equalNumericCrossAuthorScheduleStampCannotProveWholeSeriesConversionEvenWithExactObservedRoot", "entireSeriesToInboxInvalidatesOldAlarmAndNotificationAfterSchedulingBack"))
           verify("app/build/outputs/androidTest-results/connected", ("allHomeModuleTilesKeepEqualSlotsAndSettings", "compactInboxMenuBelongsToReminderAcrossHomeTodayBothWeeksAndList"))
           PY
 

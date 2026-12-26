@@ -1207,7 +1207,7 @@ class ReminderOccurrenceUiTest {
             // suites independently exercise all actions after launch.
             compose.onNodeWithTag("home-add").performTouchInput { click(center) }
             awaitTag("reminder-title")
-            compose.onNodeWithText("Отмена").performClick()
+            back()
             homeTiles()
             compose.onNodeWithText("Напоминания").performClick()
             awaitTag("reminder-list")

@@ -74,6 +74,8 @@ class ReminderSnapshotSessionTest {
             YandexDiskObjectStore(config.folder, config.password, this)
         else WebDavObjectStore(config.provider.folderUrl(config.folder), config.username, config.password, this)
 
+        fun snapshotSessionForProof(db: ReminderDatabase) =
+            SnapshotSession(db,root(),snapshotDirectory(config,this),databases.getValue(db),false,{})
         fun session(db: ReminderDatabase, migrate: Boolean = false, legacy: Boolean = false): BoundReminderSyncSession {
             val root = root()
             return BoundReminderSyncSession(db, root, snapshots = if (legacy) null else
@@ -812,6 +814,43 @@ class ReminderSnapshotSessionTest {
         }
     }
 
+    @Test fun equalNumericCrossAuthorScheduleStampCannotProveWholeSeriesConversionEvenWithExactObservedRoot() = runBlocking<Unit> {
+        for (advance in listOf(0L,1L)) {
+            val cloud=Cloud()
+            val a=database(); val b=database()
+            cloud.connect(a); cloud.connect(b); activatePair(cloud,a,b)
+            val due=java.time.LocalDate.now().plusDays(4).atTime(10,0)
+            val root=item.copy(id="equal-counter-series",title="Серия",repeat="daily",
+                dueLocal=ReminderDates.formatStorage(due),scheduleEpoch="00000000-0000-4000-8000-000000000031")
+            ReminderRepository(a).save(root)
+            assertTrue(cloud.session(a).synchronize().complete); assertTrue(cloud.session(b).synchronize().complete)
+            val local=requireNotNull(b.reminderDao().getById(root.id))
+            val row=requireNotNull(b.syncDao().record(ReminderSyncCollections.REMINDERS,root.id))
+            val previous=SyncChange(row.recordId,SyncRevision(row.counter,row.deviceId),row.payload,row.schemaVersion)
+            val from=SeriesFieldMerge.revisions(previous)[1]
+            val author="zz-equal-counter-proof-author"
+            val to=SyncRevision(from.counter+advance,author)
+            assertTrue("Author order alone also selects the equal-counter candidate",to>from)
+            val inbox=local.copy(kind="inbox",dueLocal=null,repeat="once",scheduleEpoch="00000000-0000-4000-8000-000000000032",inboxRank=1024L,lastHandledLocal=null)
+            val incoming=SeriesFieldMerge.stamp(SyncChange(root.id,to,ReminderSyncCodec.encode(inbox,2),2),previous)
+            assertEquals(to,SeriesFieldMerge.revisions(incoming)[1])
+            val space=requireNotNull(b.syncDao().connection()).spaceId
+            val active=cloud.snapshots.map { (name,raw) -> ReminderSnapshot.decode(space,name,raw) }
+                .single { it.writer==InboxGate.controlWriter(space) && it.gate?.phase=="active" }
+            val records=listOf(SyncEnvelope(ReminderSyncCollections.REMINDERS,previous),
+                SyncEnvelope(ReminderSyncCollections.REMINDERS,incoming))
+            val seen=records.groupBy { it.revision.deviceId }.mapValues { it.value.maxOf { row -> row.revision.counter } }
+            val observed=ReminderSnapshot(space,author,1,records,seen,requireNotNull(active.gate).peer(false))
+            val bytes=observed.encode(); cloud.files[observed.key(bytes).name]=bytes
+            // Use a real fresh verified inventory so the old schedule and the
+            // new schedule are both present in the converting author's head.
+            val proof=cloud.snapshotSessionForProof(b)
+            proof.read(space,false)
+            assertEquals("Equal numeric counter is concurrent, even with exact cross-author observation; counter+1 proves causality",
+                advance>0,proof.canAcceptObservedScheduleAdvance(local,previous,incoming))
+        }
+    }
+
     @Test fun concurrentExplicitSeriesScheduleEditStillRequiresNormalConflictChoice() = runBlocking<Unit> {
         val cloud=Cloud()
         val a=database(); val b=database()
@@ -865,11 +904,11 @@ class ReminderSnapshotSessionTest {
         }
         suspend fun checkRoot(db: ReminderDatabase,kind: String,epoch: String,deadline: String?) {
             val row = requireNotNull(db.reminderDao().getById(expectedRoot))
-            assertEquals("Зарядка",row.title); assertEquals(kind,row.kind)
-            assertEquals(epoch,row.scheduleEpoch); assertEquals(deadline,row.dueLocal)
-            assertEquals("Зарядка",db.reminderDao().getById(controlId)?.title)
-            assertEquals("scheduled",db.reminderDao().getById(controlId)?.kind)
-            assertEquals(2,db.reminderDao().getAllForBackup().size)
+            assertEquals("pair root title","Зарядка",row.title); assertEquals("pair root kind",kind,row.kind)
+            assertEquals("pair root epoch",epoch,row.scheduleEpoch); assertEquals("pair root deadline",deadline,row.dueLocal)
+            assertEquals("same-title control present","Зарядка",db.reminderDao().getById(controlId)?.title)
+            assertEquals("same-title control remains scheduled","scheduled",db.reminderDao().getById(controlId)?.kind)
+            assertEquals("pair fixture contains exactly two root IDs",setOf(expectedRoot,controlId),db.reminderDao().getAllForBackup().map{it.id}.toSet())
             if (kind == "inbox") assertTrue(db.reminderDao().getActive().none { it.id==expectedRoot })
         }
         val incoming = Cloud()
@@ -878,8 +917,8 @@ class ReminderSnapshotSessionTest {
         incoming.connect(db)
         checkRoot(db,"scheduled",oldEpoch,"2035-02-08T10:00:00")
         val scheduled = requireNotNull(db.reminderDao().getById(expectedRoot))
-        assertEquals("daily",scheduled.repeat)
-        assertEquals(setOf("moved","snoozed"),db.occurrenceDao().getForSeries(expectedRoot).map { it.state }.toSet())
+        assertEquals("scheduled fixture recurrence","daily",scheduled.repeat)
+        assertEquals("scheduled fixture exact old slot states",setOf("moved","snoozed"),db.occurrenceDao().getForSeries(expectedRoot).map { it.state }.toSet())
         prev=stage(incoming,"converted",prev)
         assertTrue(incoming.session(db).synchronize().complete)
         checkRoot(db,"inbox",inboxEpoch,null)
