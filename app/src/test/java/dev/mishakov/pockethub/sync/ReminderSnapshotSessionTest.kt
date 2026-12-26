@@ -297,6 +297,31 @@ class ReminderSnapshotSessionTest {
         }
     }
 
+    @Test fun verifiedSparseHeadAndExactLegacyClosedFactDoNotCreateFalseReview() = runBlocking<Unit> {
+        val cloud=Cloud(); val db=database()
+        val today=java.time.LocalDate.now()
+        val root=item.copy(id="excluded-legacy-sparse",dueLocal=ReminderDates.formatStorage(today.plusDays(2).atTime(10,0)))
+        val old=oldSkip(root,today.minusDays(3).atTime(10,0))
+        val terminal=SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(old.id,SyncRevision(40,"peer-a"),ReminderOccurrenceCodec.encode(old)))
+        val rootRow=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
+        cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode()
+        for(writer in listOf("peer-a","peer-b")) {
+            val rows=if(writer=="peer-a") listOf(rootRow,terminal) else listOf(rootRow)
+            val snap=ReminderSnapshot(legacyIdentity.id,writer,1,rows,mapOf("peer-a" to if(writer=="peer-a") 40L else 10L))
+            val raw=snap.encode();cloud.files[snap.key(raw).name]=raw
+        }
+        cloud.hasChild=true;cloud.connect(db)
+        val before=cloud.snapshots.toMap()
+        cloud.calls.clear()
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertTrue(loadSyncConflictViews(db).isEmpty())
+        assertEquals(root,db.reminderDao().getById(root.id))
+        assertEquals(0L,db.syncDao().outboxSize())
+        assertFalse(cloud.calls.any { it.startsWith("PUT ") || it.startsWith("DELETE ") })
+        assertEquals(before,cloud.snapshots)
+    }
+
     @Test fun terminalBranchProofRequiresStrictActualChainAndCompactionKeepsWitnesses() {
         val today=java.time.LocalDate.of(2035,2,10)
         val old=oldSkip(item,today.minusDays(3).atTime(10,0))
@@ -960,6 +985,71 @@ class ReminderSnapshotSessionTest {
         assertEquals("inbox",b.reminderDao().getById(root.id)?.kind)
         assertEquals("inbox",a.reminderDao().getById(root.id)?.kind)
         assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty() && b.occurrenceDao().getForSeries(root.id).isEmpty())
+    }
+
+    /** CI pair harness adds @Test to this exact native Room entry point. */
+    fun historicalExcludedNativeWindowsStages() = runBlocking<Unit> {
+        val folder=File(requireNotNull(System.getenv("HISTORICAL_OCCURRENCE_PAIR")))
+        val entries=requireNotNull(File(folder,"unresolved").listFiles()).filter { it.isFile }
+            .associate { it.name to it.readText(Charsets.UTF_8) }
+        require(entries.keys.all { it==SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) })
+        val space=SyncSpaceIdentity.decode(requireNotNull(entries[SyncSpaceIdentity.OBJECT_NAME])).id
+        val heads=entries.filterKeys(SnapshotKey::allows).map { (key,raw)->SnapshotKey.parse(key) to ReminderSnapshot.decode(space,key,raw) }
+        assertTrue(validateInboxInventory(space,heads).activePhase)
+        val all=heads.flatMap { it.second.records }.distinctBy { it.revision }
+        val rootIds=setOf("historical-pair-a","historical-pair-b")
+        val controlId="historical-pair-control"
+        val closed=all.filter { it.collection==ReminderSyncCollections.OCCURRENCES &&
+            occurrenceOf(it)?.seriesId in rootIds && terminalOccurrence(it) }.groupBy { it.change.recordId }.values.map { it.maxBy { row->row.revision } }
+        assertEquals("exact ten synthetic past excluded terminal baselines",10,closed.size)
+        val cloud=Cloud()
+        cloud.files.putAll(entries);cloud.hasChild=true
+        val file="historical-pair-"+UUID.randomUUID()+".db"
+        var db=database(file)
+        cloud.connect(db)
+        // Simulate pre-existing accepted terminal journal as on the Windows
+        // installation. These are exact exported verified envelopes, not
+        // guessed closure or a modified user database.
+        for (row in closed) {
+            val r=row.change
+            db.syncDao().saveRecord(SyncRecordEntity(row.collection,r.recordId,r.revision.counter,r.revision.deviceId,r.payload,r.schemaVersion))
+            db.occurrenceDao().delete(r.recordId)
+        }
+        val roots=(rootIds+controlId).associateWith { requireNotNull(db.reminderDao().getById(it)) }
+        assertTrue(rootIds.all { roots.getValue(it).repeat=="daily" })
+        val independent=item.copy(id="historical-pair-android-independent",title="Независимое дело Android")
+        ReminderRepository(db).save(independent)
+        val pass=cloud.session(db).synchronize()
+        assertFalse(pass.complete)
+        assertTrue("Independent current edit must publish despite unresolved old branches",pass.uploaded>0)
+        val views=loadSyncConflictViews(db)
+        assertEquals("nine genuine reviews, one exact terminal consensus",9,views.size)
+        assertTrue(views.all { it.historicalActions?.isNotEmpty()==true && it.invalidOccurrence })
+        val skippedBaseline=closed.single { e->views.none { it.recordId==e.change.recordId } }
+        assertNull(occurrenceOf(skippedBaseline)?.baseCounter)
+        assertEquals(0L,db.syncDao().outboxSize())
+        repeat(9) { step ->
+            val review=loadSyncConflictViews(db).sortedBy { it.recordId }.first()
+            val scope=ConflictDeliveryScope(space,UUID.randomUUID().toString())
+            val answer=cloud.session(db).resolveConflict(review.recordId,true,requireNotNull(review.snapshot).expectation,scope,{}, { true })
+            assertEquals("actual review ${step+1}",ConflictOutcome.RESOLVED,answer.outcome)
+            val after=cloud.session(db).synchronize()
+            assertEquals("remaining reviews after exact closure",8-step,loadSyncConflictViews(db).size)
+            if(step==8) assertTrue(after.complete)
+        }
+        assertTrue(cloud.session(db).synchronize().complete)
+        db.close(); db=database(file)
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertTrue(cloud.session(db).synchronize().complete)
+        assertTrue(loadSyncConflictViews(db).isEmpty())
+        assertEquals(0L,db.syncDao().outboxSize())
+        for((id,root) in roots) assertEquals("original schedule $id",root,db.reminderDao().getById(id))
+        assertEquals(independent.title,db.reminderDao().getById(independent.id)?.title)
+        assertTrue(rootIds.all { id->db.occurrenceDao().getForSeries(id).none { it.stateValue()?.isDeliverable==true && it.originalDateTime()?.toLocalDate()?.let { d->d<java.time.LocalDate.now() }==true } })
+        val reply=File(folder,"resolved");check(reply.isDirectory || reply.mkdirs())
+        cloud.files.filterKeys { it==SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) }
+            .forEach { (key,raw)->File(reply,key).writeText(raw,Charsets.UTF_8) }
+        println("PASS native Android Room: ten exact historical terminal baselines, nine explicit reviews, one legacy consensus, unaffected upload, zero repeat/restart partial, exported actual resolved snapshots")
     }
 
     /** External pair harness adds @Test only to this fixture method; no local data.

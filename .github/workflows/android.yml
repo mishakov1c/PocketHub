@@ -406,7 +406,7 @@ jobs:
           python3 - <<'PYTEST'
           from pathlib import Path
           from xml.etree import ElementTree as ET
-          for folder, names in (("app/build/test-results/testDebugUnitTest",("excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat","terminalBranchProofRequiresStrictActualChainAndCompactionKeepsWitnesses")),
+          for folder, names in (("app/build/test-results/testDebugUnitTest",("excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat","terminalBranchProofRequiresStrictActualChainAndCompactionKeepsWitnesses","verifiedSparseHeadAndExactLegacyClosedFactDoNotCreateFalseReview")),
                                 ("app/build/outputs/androidTest-results/connected",("historicalReviewDisplaysAllActualVariantsAndOneChoiceWithoutRevertingSeries",))):
               cases=[c for p in Path(folder).rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
               for name in names:

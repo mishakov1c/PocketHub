@@ -95,11 +95,11 @@ internal object SyncConflictCodec {
             localChanged = if (json.has("localChanged")) json.get("localChanged") as String else null,
             remoteChanged = if (json.has("remoteChanged")) json.get("remoteChanged") as String else null,
             parent = json.opt("parent") as? String,
-            historicalVariants = json.optJSONArray("historicalVariants")?.let { rows -> List(rows.length()) { i ->
+            historicalVariants = if (json.has("historicalVariants")) requireNotNull(json.optJSONArray("historicalVariants")).let { rows -> List(rows.length()) { i ->
                 val v=rows.getJSONObject(i)
                 require(v.length()==4)
                 HistoricalOccurrenceVariant(v.opt("payload").takeUnless { it==JSONObject.NULL } as String?,v.getLong("counter"),v.getString("device"),v.getInt("schema")).also { it.envelope(recordId) }
-            } }
+            } } else null
         ).also {
             require(localPayload.isNotBlank() && localDevice.isNotBlank() &&
                 remoteDevice.isNotBlank() && it.localCounter > 0 && it.remoteCounter > 0 &&
@@ -210,7 +210,7 @@ private suspend fun conflictViews(
             detachedLocal = invalid && original?.stateValue()?.isDeliverable == true,
             detachedCloud = invalid && remote?.stateValue()?.isDeliverable == true,
             invalidOccurrence = invalid,
-            historicalActions = snapshot.historicalVariants?.map { variant -> variant to variant.payload?.let { ReminderOccurrenceCodec.decode(snapshot.recordId,it,variant.schemaVersion) } }
+            historicalActions = snapshot.historicalVariants?.map { variant -> variant to variant.payload?.let { runCatching { ReminderOccurrenceCodec.decode(snapshot.recordId,it,variant.schemaVersion) }.getOrNull() } }
         )
     }
     val seriesViews = series.mapNotNull { row ->

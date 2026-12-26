@@ -979,7 +979,8 @@ internal class ReminderSyncStore(
         if (raw.isEmpty()) return null
         val record = dao.record(ReminderSyncCollections.OCCURRENCES,id)
         val accepted = record?.envelope() ?: raw.filter(::terminalOccurrence).maxByOrNull { it.revision } ?: return null
-        if (!terminalOccurrence(accepted) || accepted !in raw || raw.any { !sameWireSlot(it,accepted) }) return null
+        if (!terminalOccurrence(accepted) || raw.any { !sameWireSlot(it,accepted) }) return null
+        val acceptedPresent = accepted in raw
         val action = requireNotNull(occurrenceOf(accepted))
         val original = action.originalDateTime() ?: return null
         val today = LocalDateTime.now().toLocalDate()
@@ -988,10 +989,12 @@ internal class ReminderSyncStore(
             action.effectiveDateTime()?.toLocalDate()?.let { it >= today } == true) return null
         val current = currentOccurrenceVariants(raw)
         val unproved = current.filter { !terminalBranchCovered(it,accepted,raw) }
-        val consensus = heads.all { head -> head.any { sameOccurrenceDecision(it,accepted) } &&
-            currentOccurrenceVariants(head).all { sameOccurrenceDecision(it,accepted) } }
+        // Missing slot in a verified sparse head is not a competing variant.
+        // The accepted exact envelope must still exist and every retained
+        // current author variant must agree; unreadable heads never reach here.
+        val consensus = current.all { sameOccurrenceDecision(it,accepted) }
         val hasOrigin = action.baseCounter != null && action.baseDevice != null
-        if (unproved.isEmpty() && (hasOrigin || consensus || current.any { !sameOccurrenceDecision(it,accepted) })) {
+        if (acceptedPresent && unproved.isEmpty() && (hasOrigin || consensus || current.any { !sameOccurrenceDecision(it,accepted) })) {
             if (record == null && allowBaseline) dao.saveRecord(accepted.change.asRecord(ReminderSyncCollections.OCCURRENCES))
             return ExcludedReview(null)
         }
