@@ -33,6 +33,28 @@ class MediaPcProtocolTest {
             .put("revision","1").put("stateToken",token).put("action","setPlaying").put("playing",true))
     }
     private fun bytes(j:JSONObject)=MediaPcProtocol.bytes(j,4096)
+    @Test fun sharedAppShelfGoldenContractMatchesExactPcFixture() {
+        val raw=javaClass.getResourceAsStream("/pw010/pw010-wire.json")!!.use {it.readBytes()}
+        val fixture=MediaPcProtocol.obj(raw,8192)
+        val code=MediaPcProtocol.parseQr(fixture.getString("qr"))
+        assertEquals("192.168.10.20",code.host)
+        val before=MediaPcProtocol.state(fixture.getJSONObject("state"),code.pcId)
+        val command=fixture.getJSONObject("command")
+        val id=command.getString("requestId")
+        val request=JSONObject().put("v",1).put("requestId",id).put("op","command").put("pcId",code.pcId).put("command",command)
+        assertEquals(id,MediaPcProtocol.request(bytes(request)).id)
+        val result=fixture.getJSONObject("response")
+        assertEquals("accepted",result.getString("result"))
+        val after=MediaPcProtocol.state(result.getJSONObject("state"),code.pcId)
+        assertEquals("7",before.getString("revision"));assertFalse(before.getBoolean("playing"))
+        assertEquals("8",after.getString("revision"));assertTrue(after.getBoolean("playing"))
+        request.put("requestId",fixture.getJSONObject("invalid").getString("badRequestId"))
+        assertTrue(runCatching {MediaPcProtocol.request(bytes(request))}.isFailure)
+        assertTrue(runCatching {MediaPcProtocol.request(ByteArray(fixture.getJSONObject("invalid").getInt("oversizedBodyBytes")))}.isFailure)
+        assertFalse(MediaPcProtocol.uuid("00000000-0000-0000-0000-000000000000"))
+        assertEquals("A B C",MediaPcProtocol.label("A\tB\u00A0C\u202E",64))
+    }
+
     @Test fun strictPairUriAndCanonicalCredentials() {
         assertEquals(pc,MediaPcProtocol.parseQr(qr()).pcId)
         for(h in listOf("127.0.0.1","8.8.8.8","169.254.1.1","192.168.001.2","[::1]","host.local","192.168.0.999","172.32.0.1")) {

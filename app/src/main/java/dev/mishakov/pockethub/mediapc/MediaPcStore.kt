@@ -17,7 +17,7 @@ internal class MediaPcPeer(val pcId:String,val pcName:String,val host:String,val
     override fun toString() = "MediaPcPeer([redacted])"
     fun same(other:MediaPcPeer) = pcId==other.pcId && host==other.host && pin==other.pin && clientId==other.clientId && credential==other.credential
 }
-internal class MediaPcConfig(val enabled:Boolean=false,val watchId:String="",val pcs:List<MediaPcPeer> = emptyList()) {
+internal class MediaPcConfig(val enabled:Boolean=false,val watchId:String="",val pcs:List<MediaPcPeer> = emptyList(),val watchLabel:String="") {
     override fun toString() = "MediaPcConfig([redacted])"
 }
 internal interface MediaPcConfigAccess { fun read(): MediaPcConfig; fun update(change:(MediaPcConfig)->MediaPcConfig): MediaPcConfig }
@@ -37,6 +37,7 @@ internal class MediaPcStore(context:Context) : MediaPcConfigAccess {
         }
     }
     private fun validate(c:MediaPcConfig):MediaPcConfig {
+        require(c.watchLabel.length<=64 && c.watchLabel==MediaPcProtocol.label(c.watchLabel,64))
         require(c.watchId.length<=128 && c.watchId.none { it.isISOControl() } && (!c.enabled || c.watchId.isNotBlank()))
         require(c.pcs.size<=MediaPcProtocol.MAX_PCS && c.pcs.map { it.pcId }.distinct().size==c.pcs.size)
         for(p in c.pcs) require(MediaPcProtocol.uuid(p.pcId)&&MediaPcProtocol.uuid(p.clientId)&&MediaPcProtocol.privateHost(p.host)&&MediaPcProtocol.pin(p.pin)&&MediaPcProtocol.secret(p.credential)&&p.pcName.length in 1..64)
@@ -64,7 +65,7 @@ internal class MediaPcStore(context:Context) : MediaPcConfigAccess {
                 val pcs=j.getJSONArray("pcs");require(pcs.length()<=MediaPcProtocol.MAX_PCS)
                 validate(MediaPcConfig(j.getBoolean("enabled"),j.getString("watchId"), List(pcs.length()){ i->
                     pcs.getJSONObject(i).let { p-> MediaPcPeer(p.getString("pcId"),p.getString("pcName"),p.getString("host"),p.getString("pin"),p.getString("clientId"),p.getString("credential")) }
-                }))
+                },j.optString("watchLabel","")))
             } finally { raw.fill(0) }
         }
     }
@@ -72,7 +73,7 @@ internal class MediaPcStore(context:Context) : MediaPcConfigAccess {
         val exists=file.baseFile.exists()||File(file.baseFile.path+".bak").exists()
         val next=validate(change(read()))
         val pcs=JSONArray();next.pcs.forEach { p->pcs.put(JSONObject().put("pcId",p.pcId).put("pcName",p.pcName).put("host",p.host).put("pin",p.pin).put("clientId",p.clientId).put("credential",p.credential)) }
-        val raw=JSONObject().put("v",1).put("enabled",next.enabled).put("watchId",next.watchId).put("pcs",pcs).toString().encodeToByteArray()
+        val raw=JSONObject().put("v",1).put("enabled",next.enabled).put("watchId",next.watchId).put("watchLabel",next.watchLabel).put("pcs",pcs).toString().encodeToByteArray()
         val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE,key(!exists));updateAAD(aad) }
         val encrypted=try { byteArrayOf(1)+cipher.iv+cipher.doFinal(raw) } finally { raw.fill(0) }
         require(cipher.iv.size==12 && encrypted.size<=32768)

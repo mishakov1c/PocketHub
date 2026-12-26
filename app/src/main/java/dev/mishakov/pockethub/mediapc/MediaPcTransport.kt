@@ -3,18 +3,22 @@ package dev.mishakov.pockethub.mediapc
 import android.os.SystemClock
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.InetAddress
+import java.io.IOException
 import java.net.Proxy
-import java.net.Socket
-import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import javax.net.ssl.HttpsURLConnection
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.ConnectionPool
+import okhttp3.ConnectionSpec
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 internal class MediaPcHttpException(val status:Int): Exception("PC request rejected")
 internal interface MediaPcTransport {
@@ -27,27 +31,11 @@ internal class PinnedMediaPcTransport(private val now:()->Long=SystemClock::elap
         val hash=MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it.toInt() and 255) }
         return hash==pin && runCatching { cert.checkValidity();true }.getOrDefault(false)
     }
-    private fun factory(pin:String):SSLSocketFactory {
-        val trust=object:X509TrustManager {
-            override fun getAcceptedIssuers()=emptyArray<X509Certificate>()
-            override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String) { throw java.security.cert.CertificateException("unexpected client certificate") }
-            override fun checkServerTrusted(chain:Array<X509Certificate>,authType:String) {
-                if(chain.isEmpty()||!matches(chain[0],pin)) throw java.security.cert.CertificateException("PC identity mismatch")
-            }
-        }
-        val delegate=SSLContext.getInstance("TLS").apply {init(null,arrayOf(trust),SecureRandom())}.socketFactory
-        return object:SSLSocketFactory() {
-            fun restrict(socket:Socket):Socket = (socket as SSLSocket).apply {
-                enabledProtocols=supportedProtocols.filter { it=="TLSv1.2"||it=="TLSv1.3" }.toTypedArray()
-            }
-            override fun getDefaultCipherSuites()=delegate.defaultCipherSuites
-            override fun getSupportedCipherSuites()=delegate.supportedCipherSuites
-            override fun createSocket()=restrict(delegate.createSocket())
-            override fun createSocket(s:Socket,host:String,port:Int,autoClose:Boolean)=restrict(delegate.createSocket(s,host,port,autoClose))
-            override fun createSocket(host:String,port:Int)=restrict(delegate.createSocket(host,port))
-            override fun createSocket(host:String,port:Int,localHost:InetAddress,localPort:Int)=restrict(delegate.createSocket(host,port,localHost,localPort))
-            override fun createSocket(host:InetAddress,port:Int)=restrict(delegate.createSocket(host,port))
-            override fun createSocket(address:InetAddress,port:Int,localAddress:InetAddress,localPort:Int)=restrict(delegate.createSocket(address,port,localAddress,localPort))
+    private fun trust(pin:String)=object:X509TrustManager {
+        override fun getAcceptedIssuers()=emptyArray<X509Certificate>()
+        override fun checkClientTrusted(chain:Array<X509Certificate>,authType:String) { throw java.security.cert.CertificateException("unexpected client certificate") }
+        override fun checkServerTrusted(chain:Array<X509Certificate>,authType:String) {
+            if(chain.isEmpty()||!matches(chain[0],pin)) throw java.security.cert.CertificateException("PC identity mismatch")
         }
     }
     override fun get(peer:MediaPcPeer,path:String,deadline:Long):JSONObject {
@@ -65,51 +53,63 @@ internal class PinnedMediaPcTransport(private val now:()->Long=SystemClock::elap
     }
     private fun request(host:String,pin:String,path:String,clientId:String?,credential:String?,body:JSONObject?,deadline:Long):JSONObject {
         require(MediaPcProtocol.privateHost(host)&&MediaPcProtocol.pin(pin))
-        fun remaining()=(deadline-now()).also { require(it>0) }.coerceAtMost(1400L).toInt()
-        val url=URL("https://$host:${MediaPcProtocol.PORT}/pw010/v1$path")
-        val c=url.openConnection(Proxy.NO_PROXY) as HttpsURLConnection
-        try {
-            c.sslSocketFactory=factory(pin)
-            c.hostnameVerifier=javax.net.ssl.HostnameVerifier { expected,session ->
+        val trust=trust(pin)
+        val factory=SSLContext.getInstance("TLS").apply {init(null,arrayOf(trust),SecureRandom())}.socketFactory
+        val callBudget=(deadline-now()).also {require(it>0)}.coerceAtMost(2500L)
+        val oneWireRequest=AtomicBoolean()
+        val client=OkHttpClient.Builder()
+            .sslSocketFactory(factory,trust)
+            .hostnameVerifier { expected,session ->
                 expected==host && (session.peerCertificates.firstOrNull() as? X509Certificate)?.let { matches(it,pin) }==true
             }
-            c.instanceFollowRedirects=false
-            c.useCaches=false
-            c.requestMethod=if(body==null) "GET" else "POST"
-            c.connectTimeout=remaining();c.readTimeout=remaining()
-            c.setRequestProperty("Accept","application/json")
-            c.setRequestProperty("Connection","close")
-            if(clientId!=null&&credential!=null) {
-                require(MediaPcProtocol.uuid(clientId)&&MediaPcProtocol.secret(credential))
-                c.setRequestProperty("X-PW010-Client-Id",clientId)
-                c.setRequestProperty("Authorization","Bearer $credential")
-            }
-            if(body!=null) {
-                val bytes=MediaPcProtocol.bytes(body,MediaPcProtocol.REQUEST_LIMIT)
-                try {
-                    c.doOutput=true;c.setRequestProperty("Content-Type","application/json; charset=utf-8")
-                    c.setFixedLengthStreamingMode(bytes.size)
-                    c.outputStream.use { out -> require(now()<deadline);out.write(bytes) }
-                } finally { bytes.fill(0) }
-            }
-            c.readTimeout=remaining()
-            val code=c.responseCode
-            if(code!=200) throw MediaPcHttpException(code)
-            require(c.contentLength in -1..MediaPcProtocol.RESPONSE_LIMIT)
-            require(c.contentType?.substringBefore(';')?.trim()?.equals("application/json",ignoreCase=true)==true)
-            val output=ByteArrayOutputStream()
-            c.inputStream.use { src ->
-                val buffer=ByteArray(1024)
-                while(true) {
-                    c.readTimeout=remaining()
-                    val count=src.read(buffer)
-                    if(count<0) break
-                    require(output.size()+count<=MediaPcProtocol.RESPONSE_LIMIT)
-                    output.write(buffer,0,count)
-                }
-            }
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .proxy(Proxy.NO_PROXY)
+            .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
+            .authenticator(okhttp3.Authenticator.NONE).proxyAuthenticator(okhttp3.Authenticator.NONE)
+            .connectionPool(ConnectionPool(0,1,TimeUnit.SECONDS))
+            .callTimeout(callBudget,TimeUnit.MILLISECONDS)
+            .connectTimeout(minOf(callBudget,1400),TimeUnit.MILLISECONDS)
+            .readTimeout(minOf(callBudget,1400),TimeUnit.MILLISECONDS)
+            .writeTimeout(minOf(callBudget,1400),TimeUnit.MILLISECONDS)
+            // Also reject any implicit follow-up request before writing a second HTTP request.
+            .addNetworkInterceptor { chain ->
+                if(!oneWireRequest.compareAndSet(false,true)||now()>=deadline)throw IOException("request expired")
+                chain.proceed(chain.request())
+            }.build()
+        val builder=Request.Builder().url("https://$host:${MediaPcProtocol.PORT}/pw010/v1$path")
+            .header("Accept","application/json").header("Accept-Encoding","identity").header("Connection","close")
+        if(clientId!=null&&credential!=null) {
+            require(MediaPcProtocol.uuid(clientId)&&MediaPcProtocol.secret(credential))
+            builder.header("X-PW010-Client-Id",clientId).header("Authorization","Bearer $credential")
+        }
+        val bytes=body?.let{MediaPcProtocol.bytes(it,MediaPcProtocol.REQUEST_LIMIT)}
+        if(bytes==null)builder.get() else builder.post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        try {
             require(now()<deadline)
-            return MediaPcProtocol.obj(output.toByteArray(),MediaPcProtocol.RESPONSE_LIMIT)
-        } finally { c.disconnect() }
+            client.newCall(builder.build()).execute().use { response ->
+                if(response.code!=200)throw MediaPcHttpException(response.code)
+                val source=requireNotNull(response.body)
+                require(source.contentLength() in -1L..MediaPcProtocol.RESPONSE_LIMIT.toLong())
+                require(source.contentType()?.let{it.type=="application"&&it.subtype=="json"}==true)
+                val output=ByteArrayOutputStream()
+                source.byteStream().use { src ->
+                    val buffer=ByteArray(1024)
+                    while(true) {
+                        require(now()<deadline)
+                        val count=src.read(buffer)
+                        if(count<0)break
+                        require(output.size()+count<=MediaPcProtocol.RESPONSE_LIMIT)
+                        output.write(buffer,0,count)
+                    }
+                }
+                require(now()<deadline)
+                return MediaPcProtocol.obj(output.toByteArray(),MediaPcProtocol.RESPONSE_LIMIT)
+            }
+        } finally {
+            bytes?.fill(0)
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+        }
     }
 }

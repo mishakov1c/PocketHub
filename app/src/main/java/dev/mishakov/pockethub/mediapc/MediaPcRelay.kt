@@ -38,12 +38,14 @@ internal class MediaPcRelay(
         }
         val peer=cfg.pcs.firstOrNull {it.pcId==req.pcId}?:return reply("denied")
         val latest=runCatching {store.read()}.getOrElse {return reply("disabled")}
-        if(!latest.enabled||latest.watchId!=node||latest.pcs.none { it.same(peer) })return reply("denied")
+        fun authorized(config:MediaPcConfig)=config.enabled&&config.watchId==node&&config.pcs.any{it.same(peer)}
+        fun stillAuthorized()=runCatching{authorized(store.read())}.getOrDefault(false)
+        if(!authorized(latest))return reply("denied")
         if(now()>=deadline)return reply("offline")
         return try {
             if(req.op=="state") {
                 val state=MediaPcProtocol.state(transport.get(peer,"/state",deadline),peer.pcId)
-                reply("ok"){it.put("state",state)}
+                if(!stillAuthorized()) reply("denied") else reply("ok"){it.put("state",state)}
             } else {
                 // Never repeat a mutation when the response was lost. PC also deduplicates request IDs.
                 if(duplicate(req.id,now())) return reply("unknown")
@@ -52,7 +54,7 @@ internal class MediaPcRelay(
                 val result=j.text("result",16)
                 require(result in setOf("accepted","already","stale","unavailable","busy","denied","failed"))
                 val state=MediaPcProtocol.state(j.getJSONObject("state"),peer.pcId)
-                reply("ok"){it.put("result",result).put("state",state)}
+                if(!stillAuthorized()) reply("unknown") else reply("ok"){it.put("result",result).put("state",state)}
             }
         } catch(e:MediaPcHttpException) {
             reply(when(e.status){401->"denied";429->"busy";400->"invalid";else->if(req.op=="command")"unknown" else "offline"})
@@ -104,11 +106,12 @@ class MediaPcListenerService:WearableListenerService() {
 }
 
 internal object MediaPcCapability {
-    fun reconcile(context:Context,config:MediaPcConfig) {
-        runCatching {
-            val client=Wearable.getCapabilityClient(context.applicationContext)
-            if(config.enabled&&config.watchId.isNotBlank())client.addLocalCapability(MediaPcProtocol.CAPABILITY)
-            else client.removeLocalCapability(MediaPcProtocol.CAPABILITY)
-        }
+    private fun task(context:Context,config:MediaPcConfig):Task<Void> {
+        val client=Wearable.getCapabilityClient(context.applicationContext)
+        return if(config.enabled&&config.watchId.isNotBlank())client.addLocalCapability(MediaPcProtocol.CAPABILITY)
+        else client.removeLocalCapability(MediaPcProtocol.CAPABILITY)
     }
+    fun reconcile(context:Context,config:MediaPcConfig) { runCatching { task(context,config) } }
+    fun announce(context:Context,config:MediaPcConfig):Boolean =
+        runCatching { Tasks.await(task(context,config),2,TimeUnit.SECONDS);true }.getOrDefault(false)
 }

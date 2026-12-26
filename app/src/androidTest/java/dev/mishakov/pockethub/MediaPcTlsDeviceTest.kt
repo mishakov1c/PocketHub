@@ -40,12 +40,24 @@ class MediaPcTlsDeviceTest {
         val store=MediaPcStore(instrumentation.targetContext)
         val pm=requireNotNull(instrumentation.targetContext.getSystemService(android.os.PowerManager::class.java))
         val automation=instrumentation.uiAutomation
-        fun shell(command:String) { android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {it.readBytes()} }
+        fun shell(command:String):String=android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use {it.readBytes().decodeToString()}
+        val keyguard=requireNotNull(instrumentation.targetContext.getSystemService(android.app.KeyguardManager::class.java))
+        val oldTimeout=shell("settings get secure lock_screen_lock_after_timeout").trim()
+        var temporaryPin=false
         store.update {MediaPcConfig(true,"ci-synthetic-watch",listOf(pair))}
         try {
+            // This disposable runner had no device credential. Install a temporary
+            // synthetic PIN solely to test encrypted-store access after screen lock.
+            require(!keyguard.isDeviceSecure)
+            shell("locksettings set-pin 7462")
+            repeat(20){if(!keyguard.isDeviceSecure)Thread.sleep(100)}
+            temporaryPin=keyguard.isDeviceSecure
+            require(temporaryPin)
+            shell("settings put secure lock_screen_lock_after_timeout 0")
             shell("input keyevent 223")
-            repeat(40) {if(pm.isInteractive)Thread.sleep(100)}
+            repeat(80) {if(pm.isInteractive||!keyguard.isDeviceLocked)Thread.sleep(100)}
             assertFalse("synthetic phone screen is off",pm.isInteractive)
+            assertTrue("synthetic phone really locked after first unlock",keyguard.isDeviceLocked)
             var nearby=true
             val seen=mutableSetOf<String>()
             val relay=MediaPcRelay(store,transport,{node,_->nearby&&node=="ci-synthetic-watch"},SystemClock::elapsedRealtime,{id,_->!seen.add(id)})
@@ -64,7 +76,11 @@ class MediaPcTlsDeviceTest {
             assertEquals("offline",invoke().getString("status"))
             assertFalse(transport.get(pair,"/state",SystemClock.elapsedRealtime()+2500).getBoolean("playing"))
         } finally {
-            store.update {MediaPcConfig()}
+            try {store.update {MediaPcConfig()}} finally {
+                if(temporaryPin) shell("locksettings clear --old 7462")
+            }
+            if(oldTimeout.matches(Regex("[0-9]+")))shell("settings put secure lock_screen_lock_after_timeout "+oldTimeout)
+            else shell("settings delete secure lock_screen_lock_after_timeout")
             shell("input keyevent 224")
             shell("wm dismiss-keyguard")
         }

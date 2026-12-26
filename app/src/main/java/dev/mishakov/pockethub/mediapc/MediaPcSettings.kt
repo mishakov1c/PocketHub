@@ -103,7 +103,9 @@ internal fun MediaPcSettings() {
     suspend fun change(f:(MediaPcConfig)->MediaPcConfig) {
         val updated=withContext(Dispatchers.IO){store.update(f)}
         config=updated
-        MediaPcCapability.reconcile(context,updated)
+        if(!withContext(Dispatchers.IO){MediaPcCapability.announce(context,updated)}) {
+            status="Не удалось сообщить часам об изменении. Проверьте связь с часами."
+        }
     }
     fun pair(raw:String) {
         val code=runCatching {MediaPcProtocol.parseQr(raw.trim())}.getOrNull()
@@ -114,7 +116,7 @@ internal fun MediaPcSettings() {
             require(c.pcs.size<MediaPcProtocol.MAX_PCS||c.pcs.any {it.pcId==code.pcId})
             val peer=MediaPcPairing(PinnedMediaPcTransport()).pair(code){status="Подтвердите подключение на ПК. Ожидаем ответа…"}
             currentCoroutineContext().ensureActive()
-            change { latest-> MediaPcConfig(latest.enabled,latest.watchId,latest.pcs.filterNot{it.pcId==peer.pcId}+peer) }
+            change { latest-> MediaPcConfig(latest.enabled,latest.watchId,latest.pcs.filterNot{it.pcId==peer.pcId}+peer,latest.watchLabel) }
             status="ПК подключён. Выберите часы и включите управление."
         }
     }
@@ -135,9 +137,10 @@ internal fun MediaPcSettings() {
                         Text(if(c.watchId.isBlank())"Сначала выберите часы" else if(c.enabled)"Включено" else "Выключено",
                             style=MaterialTheme.typography.bodySmall)
                     }
-                    Switch(c.enabled,{value->run{change {latest->MediaPcConfig(value,latest.watchId,latest.pcs)}}},
+                    Switch(c.enabled,{value->run{change {latest->MediaPcConfig(value,latest.watchId,latest.pcs,latest.watchLabel)}}},
                         enabled=!busy&&c.watchId.isNotBlank()&&c.pcs.isNotEmpty(),modifier=Modifier.testTag("media-pc-enabled"))
                 }
+                if(c.watchLabel.isNotEmpty()) Text("Часы: ${c.watchLabel}",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={run {
                     val nodes=withContext(Dispatchers.IO){Tasks.await(Wearable.getNodeClient(context).connectedNodes,3,TimeUnit.SECONDS)}
                         .filter {it.isNearby&&it.id.isNotBlank()&&it.id.length<=128}
@@ -161,7 +164,7 @@ internal fun MediaPcSettings() {
     watchDialog?.let {nodes->
         AlertDialog(onDismissRequest={watchDialog=null},title={Text("Выберите часы")},text={
             Column {nodes.forEach {(id,name)->TextButton({watchDialog=null;run {
-                change{latest->MediaPcConfig(false,id,latest.pcs)}
+                change{latest->MediaPcConfig(false,id,latest.pcs,name)}
                 status="Часы выбраны. Включите управление."
             }}){Text(name)}}}
         },confirmButton={},dismissButton={TextButton({watchDialog=null}){Text("Отмена")}})
@@ -169,7 +172,7 @@ internal fun MediaPcSettings() {
     forget?.let {pc->
         AlertDialog(onDismissRequest={forget=null},title={Text("Забыть ПК?")},text={Text("Телефон больше не сможет управлять ${pc.pcName}. Отзовите доверие также в AppShelf.")},
           confirmButton={TextButton({forget=null;run {change {latest->
-              val rest=latest.pcs.filterNot{it.pcId==pc.pcId};MediaPcConfig(latest.enabled&&rest.isNotEmpty(),latest.watchId,rest)
+              val rest=latest.pcs.filterNot{it.pcId==pc.pcId};MediaPcConfig(latest.enabled&&rest.isNotEmpty(),latest.watchId,rest,latest.watchLabel)
           }}}){Text("Забыть")}},dismissButton={TextButton({forget=null}){Text("Отмена")}})
     }
     if(pairDialog)AlertDialog(onDismissRequest={pairDialog=false;input=""},title={Text("Подключить ПК")},text={

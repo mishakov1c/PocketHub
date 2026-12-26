@@ -401,12 +401,12 @@ jobs:
                   suites = [ElementTree.parse(path).getroot() for path in
                             Path(directory).rglob("TEST-*.xml")]
                   if not suites:
-                      if os.environ.get("GITHUB_REF_NAME") in ("fix/rem002-inbox-transfer-ui-ed","fix/rem002-manual-conflicts-beta3-ed","release/rem002-inbox-stable","feature/sync-integration"):
+                      if os.environ.get("GITHUB_REF_NAME") in ("fix/rem002-inbox-transfer-ui-ed","fix/rem002-manual-conflicts-beta3-ed","release/rem002-inbox-stable","feature/sync-integration","codex/pw010-phone"):
                           raise AssertionError("Missing native test report: "+label)
                       continue
                   totals = {key: sum(int(suite.get(key, 0)) for suite in suites)
                             for key in ("tests", "failures", "errors", "skipped")}
-                  if os.environ.get("GITHUB_REF_NAME") in ("fix/rem002-inbox-transfer-ui-ed","fix/rem002-manual-conflicts-beta3-ed","release/rem002-inbox-stable","feature/sync-integration"):
+                  if os.environ.get("GITHUB_REF_NAME") in ("fix/rem002-inbox-transfer-ui-ed","fix/rem002-manual-conflicts-beta3-ed","release/rem002-inbox-stable","feature/sync-integration","codex/pw010-phone"):
                       assert totals["tests"] > 0 and all(totals[k] == 0 for k in ("failures","errors","skipped")), (label,totals)
                   line = f"{label}: " + ", ".join(f"{count} {key}" for key, count in totals.items())
                   print(line)
@@ -434,6 +434,7 @@ jobs:
             build/compact-wallet-tests.txt
             build/compact-workout-tests.txt
             build/legacy-transfer-test.txt
+            build/pw010-tls-test.txt
             build/ui-diagnostics/
             app/build/outputs/androidTest-results/connected/
           if-no-files-found: ignore

@@ -15,7 +15,8 @@ internal object MediaPcProtocol {
     private val secret = Regex("[A-Za-z0-9_-]{43}")
     private val sha = Regex("[0-9a-f]{64}")
     private val revision = Regex("[1-9][0-9]{0,18}")
-    fun uuid(value: String) = value.matches(uuid) && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+    private fun validRevision(value:String)=revision.matches(value)&&value.toLongOrNull()?.let { it>0 }==true
+    fun uuid(value: String) = value!="00000000-0000-0000-0000-000000000000" && value.matches(uuid) && runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
     fun secret(value: String): Boolean {
         if (!value.matches(secret)) return false
         return runCatching {
@@ -33,8 +34,21 @@ internal object MediaPcProtocol {
         if (a.any { it !in 0..255 }) return false
         return a[0] == 10 || a[0] == 192 && a[1] == 168 || a[0] == 172 && a[1] in 16..31
     }
-    fun label(value: String, max: Int): String = value.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
-        .trim().take(max).trimEnd { it.isHighSurrogate() }
+    fun label(value: String, max: Int): String {
+        val safe=StringBuilder()
+        var i=0
+        while(i<value.length) {
+            val point=value.codePointAt(i)
+            i+=Character.charCount(point)
+            when {
+                Character.getType(point)==Character.FORMAT.toInt() -> Unit
+                Character.isISOControl(point)||Character.isWhitespace(point)||Character.isSpaceChar(point) -> safe.append(' ')
+                point in 0xd800..0xdfff -> Unit
+                else -> safe.appendCodePoint(point)
+            }
+        }
+        return safe.toString().trim().take(max).trimEnd {it.isHighSurrogate()}
+    }
     fun obj(data: ByteArray, max: Int): JSONObject {
         require(data.size in 1..max)
         val raw = data.decodeToString(throwOnInvalidSequence = true)
@@ -110,7 +124,7 @@ internal object MediaPcProtocol {
                 c.requireKeys(setOf("requestId","pcId","instanceId","sessionId","revision","stateToken","action"),setOf("playing"))
                 require(c.text("requestId",36)==id && c.text("pcId",36)==pc &&
                     uuid(c.text("instanceId",36)) && uuid(c.text("sessionId",36)) &&
-                    revision.matches(c.text("revision",19)) && secret(c.text("stateToken",43)))
+                    validRevision(c.text("revision",19)) && secret(c.text("stateToken",43)))
                 when(c.text("action",12)) {
                     "setPlaying" -> c.bool("playing")
                     "previous","next" -> require(!c.has("playing"))
@@ -129,7 +143,7 @@ internal object MediaPcProtocol {
         val status=j.text("status",16); require(status in setOf("ready","noSession","disabled","unavailable","busy"))
         val available=j.bool("available")
         val session=j.text("sessionId",36); val rev=j.text("revision",19); val token=j.text("stateToken",43)
-        if (status=="ready") require(available && uuid(session) && revision.matches(rev) && secret(token))
+        if (status=="ready") require(available && uuid(session) && validRevision(rev) && secret(token))
         else require(!available && session.isEmpty() && rev.isEmpty() && token.isEmpty())
         j.bool("playing")
         val cap=j.getJSONObject("capabilities"); cap.requireKeys(setOf("playPause","previous","next"))
