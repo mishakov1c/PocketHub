@@ -1,0 +1,379 @@
+name: Sign verified Wear beta-channel repair pair (artifacts only)
+on:
+  push:
+    branches: ['feature/sync-integration']
+    paths: ['.github/workflows/wear-channel-pair.yml']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration' && github.event.head_commit.message == '[sign-wear-channel-pair] v1.0.1 and v1.1.0-beta.2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.0.1'
+            code: '21'
+            sha: 'b30d5285925d00831c2382b61431da2b9e5055a6'
+            tree: 'df93e56f2c85074af232f4aa0f5df25f8194de08'
+            bytes: '8321166'
+            digest: 'c184dd7947c7897e2769dacaab36fe029e5c5d4ecd12a01b42ca2568ab0532c7'
+          - version: '1.1.0-beta.2'
+            code: '22'
+            sha: '8d5307b00b0c00eb974e27d4f254922f4cb73c24'
+            tree: 'aef5a4b5ee456fbad6594cb9f1d4ab8a21ab4ee5'
+            bytes: '8383531'
+            digest: 'fd7db84e6d081996d9ae0a5e112dab0b9b4c13f2054aa35776b7275661408715'
+    steps:
+      - name: Pin both complete Wear CI gates and existing public predecessors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/mishakov1c/PocketHubWear/actions/runs/51915468408 --jq '.head_sha + " " + .conclusion')" = 'b30d5285925d00831c2382b61431da2b9e5055a6 success'
+          test "$(gh api repos/mishakov1c/PocketHubWear/actions/runs/51915468408/jobs --jq '[.jobs[]|select(.conclusion=="success")]|length')" = 3
+          test "$(gh api repos/mishakov1c/PocketHubWear/actions/runs/51915475195 --jq '.head_sha + " " + .conclusion')" = '8d5307b00b0c00eb974e27d4f254922f4cb73c24 success'
+          test "$(gh api repos/mishakov1c/PocketHubWear/actions/runs/51915475195/jobs --jq '[.jobs[]|select(.conclusion=="success")]|length')" = 3
+          test "$(gh api repos/mishakov1c/PocketHubWear/git/ref/tags/v1.0.0 --jq .object.sha)" = 9bbb2f2a7337590dce8838f56e73a46720f9d579
+          test "$(gh api repos/mishakov1c/PocketHubWear/git/ref/tags/v1.1.0-beta.1 --jq .object.sha)" = 8de57dba18cc387a80e0bd12c068f966058fec59
+          test "$(gh api repos/mishakov1c/PocketHubWear/releases/latest --jq .tag_name)" = v1.0.0
+          for tag in v1.0.1 v1.1.0-beta.2; do
+            test -z "$(gh api repos/mishakov1c/PocketHubWear/git/matching-refs/tags/$tag --jq ".[] | select(.ref==\"refs/tags/$tag\") | .object.sha")"
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mishakov1c/PocketHubWear
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Reproduce only exact known candidate without secrets
+        env:
+          SOURCE: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          BYTES: ${{ matrix.bytes }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-9.6.1-bin.zip
+          echo "9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gradle-9.6.1/bin/gradle" --init-script ci/maven-central-mirror.init.gradle :wear:assembleRelease :wear:lintRelease -Pandroid.builder.sdkDownload=false -Pkotlin.compiler.execution.strategy=in-process --no-daemon --console=plain --max-workers=3
+          apk=wear/build/outputs/apk/release/wear-release-unsigned.apk
+          test "$(stat -c %s "$apk")" = "$BYTES"
+          echo "$DIGEST  $apk" | sha256sum --check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wear-channel-unsigned-${{ matrix.version }}
+          path: wear/build/outputs/apk/release/wear-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  sign:
+    needs: [reproduce]
+    if: success() && github.repository == 'mishakov1c/PocketHub' && github.ref == 'refs/heads/feature/sync-integration' && github.event.head_commit.message == '[sign-wear-channel-pair] v1.0.1 and v1.1.0-beta.2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pockethub-release
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - version: '1.0.1'
+            code: '21'
+            sha: 'b30d5285925d00831c2382b61431da2b9e5055a6'
+            tree: 'df93e56f2c85074af232f4aa0f5df25f8194de08'
+            bytes: '8321166'
+            digest: 'c184dd7947c7897e2769dacaab36fe029e5c5d4ecd12a01b42ca2568ab0532c7'
+          - version: '1.1.0-beta.2'
+            code: '22'
+            sha: '8d5307b00b0c00eb974e27d4f254922f4cb73c24'
+            tree: 'aef5a4b5ee456fbad6594cb9f1d4ab8a21ab4ee5'
+            bytes: '8383531'
+            digest: 'fd7db84e6d081996d9ae0a5e112dab0b9b4c13f2054aa35776b7275661408715'
+    env:
+      SOURCE: ${{ matrix.sha }}
+      VERSION: ${{ matrix.version }}
+      CODE: ${{ matrix.code }}
+      BYTES: ${{ matrix.bytes }}
+      DIGEST: ${{ matrix.digest }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wear-channel-unsigned-${{ matrix.version }}
+          path: candidate
+      - name: Verify pinned unsigned APK, expected official wear and phone signer
+        env:
+          EXPECTED_CERT: ${{ vars.POCKETHUB_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_CERT" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          watch=candidate/wear-release-unsigned.apk
+          test -f "$watch" && test ! -L "$watch"
+          test "$(stat -c %s "$watch")" = "$BYTES"
+          test "$(find candidate -mindepth 1 | wc -l)" = 1
+          echo "$DIGEST  $watch" | sha256sum --check
+          "$tools/zipalign" -c -P 16 4 "$watch"
+          unzip -p "$watch" META-INF/version-control-info.textproto > "$RUNNER_TEMP/wear-revision"
+          grep -Fx "  revision: \"$SOURCE\"" "$RUNNER_TEMP/wear-revision"
+          "$tools/aapt" dump badging "$watch" > "$RUNNER_TEMP/watch-info"
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='$CODE' versionName='$VERSION'" "$RUNNER_TEMP/watch-info"
+          grep -Fx "sdkVersion:'30'" "$RUNNER_TEMP/watch-info"
+          grep -Fx "targetSdkVersion:'36'" "$RUNNER_TEMP/watch-info"
+          "$tools/aapt2" dump xmltree "$watch" --file AndroidManifest.xml > "$RUNNER_TEMP/watch-manifest"
+          grep -Fx "  uses-feature: name='android.hardware.type.watch'" "$RUNNER_TEMP/watch-info"
+          grep -Fq 'com.google.android.wearable.standalone' "$RUNNER_TEMP/watch-manifest"
+          if "$tools/apksigner" verify "$watch" >"$RUNNER_TEMP/unsign" 2>&1; then exit 1; fi
+          grep -Fq 'Missing META-INF/MANIFEST.MF' "$RUNNER_TEMP/unsign"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/watch-info"; then exit 1; fi
+          certificate() { "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'; }
+          for name in phone watch-stable watch-beta; do
+            case "$name" in
+              phone) url=https://github.com/mishakov1c/PocketHub/releases/download/v1.5.0/PocketHub-1.5.0.apk; hash=15bad3190ea1629b79b7e0f4555493ca96411305cdb11d911912343a8917ef8b ;;
+              watch-stable) url=https://github.com/mishakov1c/PocketHubWear/releases/download/v1.0.0/PocketHubWear-1.0.0.apk; hash=0dd36d9581787bf299de25183db16ff6735e56ca39e09f28d54949dbecb96c32 ;;
+              watch-beta) url=https://github.com/mishakov1c/PocketHubWear/releases/download/v1.1.0-beta.1/PocketHubWear-1.1.0-beta.1.apk; hash=fcd9a6889f052679483bf7812eb330fe69729db086e817127f0908f12ad3d949 ;;
+            esac
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$name.apk" "$url"
+            echo "$hash  $RUNNER_TEMP/$name.apk" | sha256sum --check
+            test "$(certificate "$RUNNER_TEMP/$name.apk")" = "$EXPECTED_CERT"
+          done
+      - name: Sign only the allowlisted Wear APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETHUB_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          watch=candidate/wear-release-unsigned.apk
+          echo "$DIGEST  $watch" | sha256sum --check
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          keystore=$(mktemp "$RUNNER_TEMP/wear.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$keystore" --ks-key-alias pockethub --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false --out "PocketHubWear-$VERSION.apk" "$watch"
+      - name: Verify signed identity and hash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk="PocketHubWear-$VERSION.apk"
+          cert=$("$tools/apksigner" verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')
+          test "$cert" = 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          unzip -p "$apk" META-INF/version-control-info.textproto > "$RUNNER_TEMP/wear-signed-revision"
+          cmp "$RUNNER_TEMP/wear-revision" "$RUNNER_TEMP/wear-signed-revision"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/watch-signed-info"
+          cmp "$RUNNER_TEMP/watch-info" "$RUNNER_TEMP/watch-signed-info"
+          echo "Version: $VERSION ($CODE); source: $SOURCE; cert: $cert; bytes: $(stat -c %s "$apk")"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wear-channel-signed-${{ matrix.version }}
+          path: PocketHubWear-${{ matrix.version }}.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  stock-upgrade:
+    needs: [sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [stable-on, stable-off, beta]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wear-channel-signed-1.0.1
+          path: signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wear-channel-signed-1.1.0-beta.2
+          path: signed
+      - name: Stock production upgrade retains identity and explicit channel choice across versions
+        env:
+          ROUTE: ${{ matrix.route }}
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/channel-avd"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/channel-android"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ADB_USB=0 ADB_MDNS=0 ADB_MDNS_AUTO_CONNECT=0
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          serial=emulator-5556
+          package=dev.mishakov.pockethub.release
+          cert=90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+          previous="$RUNNER_TEMP/previous.apk"
+          if [[ "$ROUTE" == beta ]]; then
+            prev_code=20
+            prev_url=https://github.com/mishakov1c/PocketHubWear/releases/download/v1.1.0-beta.1/PocketHubWear-1.1.0-beta.1.apk
+            prev_hash=fcd9a6889f052679483bf7812eb330fe69729db086e817127f0908f12ad3d949
+          else
+            prev_code=19
+            prev_url=https://github.com/mishakov1c/PocketHubWear/releases/download/v1.0.0/PocketHubWear-1.0.0.apk
+            prev_hash=0dd36d9581787bf299de25183db16ff6735e56ca39e09f28d54949dbecb96c32
+          fi
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 4 --retry-all-errors -o "$previous" "$prev_url"
+          echo "$prev_hash  $previous" | sha256sum --check
+          certificate() { "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }'; }
+          stable=signed/PocketHubWear-1.0.1.apk
+          beta=signed/PocketHubWear-1.1.0-beta.2.apk
+          for apk in "$previous" "$stable" "$beta"; do test "$(certificate "$apk")" = "$cert"; done
+          "$tools/aapt" dump badging "$stable" | grep -F "package: name='$package' versionCode='21' versionName='1.0.1'"
+          "$tools/aapt" dump badging "$beta" | grep -F "package: name='$package' versionCode='22' versionName='1.1.0-beta.2'"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          image='system-images;android-36;android-wear-signed;x86_64'
+          sdkmanager "emulator" "platform-tools" "$image"
+          echo no | avdmanager create avd -n phw_channel_upgrade -k "$image" -d wearos_large_round
+          adb start-server
+          emulator -avd phw_channel_upgrade -port 5556 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect >"$RUNNER_TEMP/wear-boot.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; adb kill-server >/dev/null 2>&1 || true' EXIT
+          a() { adb -s "$serial" "$@"; }
+          timeout 210 adb -s "$serial" wait-for-device
+          for attempt in $(seq 1 90); do
+            [[ "$(a shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          test "$(a shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(a shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(a shell getprop ro.build.version.sdk | tr -d '\r')" = 36
+          a shell pm list features | tr -d '\r' | grep -Fx 'feature:android.hardware.type.watch'
+          test "$(adb devices | awk '$2 == "device" { print $1 }')" = "$serial"
+          if a shell pm path "$package" | grep -q '^package:'; then exit 1; fi
+          a install "$previous"
+          a shell settings put system screen_off_timeout 300000
+          a shell wm size 320x320
+          a shell wm density 320
+          state() {
+            a shell dumpsys package "$package" | tr -d '\r' > "$RUNNER_TEMP/state-$1"
+            grep -E "versionCode=$1([^0-9]|$)" "$RUNNER_TEMP/state-$1"
+            grep -E '^[[:space:]]*(userId|appId|firstInstallTime|dataDir)=' "$RUNNER_TEMP/state-$1" > "$RUNNER_TEMP/in-place-$1"
+            grep -q 'firstInstallTime=' "$RUNNER_TEMP/in-place-$1"
+            grep -qE '(userId|appId)=' "$RUNNER_TEMP/in-place-$1"
+            grep -q 'dataDir=' "$RUNNER_TEMP/in-place-$1"
+          }
+          state "$prev_code"
+          python3 - <<'PY'
+          import os, re, subprocess, time, xml.etree.ElementTree as ET
+          from pathlib import Path
+          serial="emulator-5556"
+          pkg="dev.mishakov.pockethub.release"
+          route=os.environ["ROUTE"]
+          tmp=Path(os.environ["RUNNER_TEMP"])
+          def a(*args):
+              return subprocess.check_output(["adb","-s",serial,*args],text=True,timeout=35)
+          def page():
+              a("shell","uiautomator","dump","/sdcard/channel.xml")
+              return list(ET.fromstring(a("shell","cat","/sdcard/channel.xml")).iter("node"))
+          def rid(n,k): return n.get("resource-id","")==f"{pkg}:id/{k}"
+          def locate(k,attempts=10):
+              for i in range(attempts):
+                  try:
+                      for n in page():
+                          if rid(n,k):
+                              x0,y0,x1,y1=map(int,re.findall(r"\d+",n.get("bounds")))
+                              if x1>x0 and y1>y0: return n
+                  except (subprocess.SubprocessError, ET.ParseError): pass
+                  y0,y1=(256,64) if i<5 else (64,256)
+                  a("shell","input","swipe","160",str(y0),"160",str(y1),"350")
+                  time.sleep(.5)
+              raise AssertionError(f"Visible {k} unavailable")
+          def tap(k):
+              n=locate(k);x0,y0,x1,y1=map(int,re.findall(r"\d+",n.get("bounds")))
+              a("shell","input","tap",str((x0+x1)//2),str((y0+y1)//2))
+              time.sleep(.5)
+          def opening():
+              a("shell","am","force-stop",pkg)
+              for i in range(12):
+                  a("shell","input","keyevent","KEYCODE_WAKEUP")
+                  a("shell","wm","dismiss-keyguard")
+                  a("shell","am","start","-W","-n",pkg+"/dev.mishakov.pockethub.wear.WearActivity")
+                  time.sleep(3)
+                  try:
+                      nn=page()
+                      if any(rid(n,k) for n in nn for k in ("watch_settings","tabata","pomodoro","wallet","media_pc")):break
+                      for n in nn:
+                          if "permission_allow_button" in n.get("resource-id",""):
+                              x0,y0,x1,y1=map(int,re.findall(r"\d+",n.get("bounds")));a("shell","input","tap",str((x0+x1)//2),str((y0+y1)//2))
+                  except (subprocess.SubprocessError,ET.ParseError):pass
+              else:
+                  raise AssertionError("Wear home Settings unavailable")
+              tap("watch_settings");tap("about")
+              n=locate("update_include_beta")
+              assert n.get("enabled")=="true" and n.get("checkable")=="true"
+              return n.get("checked")
+          def toggle(want):
+              tap("update_include_beta")
+              assert locate("update_include_beta").get("checked")==want
+              assert locate("update_check").get("enabled")=="true"
+          def state(code):
+              s=a("shell","dumpsys","package",pkg)
+              assert re.search(rf"versionCode={code}(?:\D|$)",s)
+              result="\n".join(l.rstrip("\r") for l in s.splitlines() if re.match(r"^\s*(userId|appId|firstInstallTime|dataDir)=",l))+"\n"
+              assert "firstInstallTime=" in result and "dataDir=" in result and ("userId=" in result or "appId=" in result)
+              (tmp/f"in-place-{code}").write_text(result,encoding="utf-8")
+              return result
+          if route!="beta":
+              print(a("install","-r","signed/PocketHubWear-1.0.1.apk"))
+              assert state(21)==(tmp/"in-place-19").read_text(encoding="utf-8")
+              assert opening()=="false"
+              toggle("true")
+              if route=="stable-off": toggle("false")
+              expected="false" if route=="stable-off" else "true"
+              assert opening()==expected
+          else:
+              expected="true"
+          a("shell","am","force-stop",pkg)
+          print(a("install","-r","signed/PocketHubWear-1.1.0-beta.2.apk"))
+          assert opening()==expected, "Channel preference not preserved/default incorrect"
+          toggle("false" if expected=="true" else "true")
+          assert opening()==("false" if expected=="true" else "true")
+          print("PASS actual Settings > Updates channel choice/default and retained across signed upgrade/restart",route)
+          PY
+          state 22
+          cmp "$RUNNER_TEMP/in-place-$prev_code" "$RUNNER_TEMP/in-place-22"
+          echo "PASS signed Wear in-place $ROUTE, preserved UID/firstInstallTime/dataDir"
+  retain-verified:
+    needs: [stock-upgrade]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wear-channel-signed-1.0.1
+          path: verified
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wear-channel-signed-1.1.0-beta.2
+          path: verified
+      - name: Retain exact verified pair
+        run: |
+          set -euo pipefail
+          for apk in verified/*.apk; do stat -c '%n %s bytes' "$apk"; sha256sum "$apk"; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Wear-channel-signed-verified-pair
+          path: verified/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
