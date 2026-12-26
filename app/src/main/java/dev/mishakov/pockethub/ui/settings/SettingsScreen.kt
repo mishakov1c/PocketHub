@@ -70,6 +70,7 @@ private enum class SettingsSection(val tag: String, val title: String, val subti
     WORKOUT("workout", "Дневник тренировок", "Включение и хранение записей", HubIcon.DUMBBELL),
     WALLET("wallet", "Кошелёк", "Карты со штрихкодами и QR", HubIcon.WALLET),
     SHOPPING("shopping", "Списки", "Личные списки", HubIcon.BASKET),
+    MEDIA_PC("media-pc", "Медиа ПК", "Управление проигрывателем с часов", HubIcon.PLAY),
     ABOUT("about", "О приложении", "Обновления и перенос данных", HubIcon.INFO)
 }
 
@@ -113,6 +114,7 @@ internal fun SettingsScreen(
                         SettingsSection.WORKOUT -> WorkoutSettings()
                         SettingsSection.WALLET -> WalletSettings()
                         SettingsSection.SHOPPING -> ShoppingSettings()
+                        SettingsSection.MEDIA_PC -> dev.mishakov.pockethub.mediapc.MediaPcSettings()
                         SettingsSection.ABOUT -> {
                             UpdatePanel(updates, versionName, permissionRevision)
                             BackupPanel(onDataRestored)

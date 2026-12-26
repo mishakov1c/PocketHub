@@ -21,6 +21,12 @@ class HubApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         recovery.launch { dev.mishakov.pockethub.sync.RetiredReminderWake.remove(this@HubApplication) }
+        // Reconcile an existing opt-in after process restart. No Data Layer calls for untouched profiles.
+        if (java.io.File(noBackupFilesDir, "pw010-media-pc-v1").exists()) recovery.launch {
+            val config = runCatching { dev.mishakov.pockethub.mediapc.MediaPcStore(this@HubApplication).read() }
+                .getOrDefault(dev.mishakov.pockethub.mediapc.MediaPcConfig())
+            dev.mishakov.pockethub.mediapc.MediaPcCapability.reconcile(this@HubApplication, config)
+        }
         // Most profiles have no cloud configured; do not open Room or start
         // background coroutines just to discover that there is nothing to sync.
         recovery.launch {
