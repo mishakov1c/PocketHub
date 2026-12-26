@@ -47,10 +47,21 @@ class ReminderNotificationTapTest {
     private var darkWas = false
     private fun stamp(time: LocalDateTime) = ReminderDates.formatStorage(time)
     private fun currentMinute() = LocalDateTime.now().withSecond(0).withNano(0)
-    private fun awaitTag(tag: String) = compose.waitUntil(15000) {
+    // A real notification tap can briefly leave no registered Compose root
+    // during Activity recreation. Keep the same 15-second wait and assertion;
+    // a permanently missing root or any other failure must still fail the case.
+    private fun waitForComposeRootAndNode(condition: () -> Boolean) = compose.waitUntil(15000) {
+        try {
+            condition()
+        } catch (notAttachedYet: IllegalStateException) {
+            if (notAttachedYet.message?.startsWith("No compose hierarchies found in the app.") == true) false
+            else throw notAttachedYet
+        }
+    }
+    private fun awaitTag(tag: String) = waitForComposeRootAndNode {
         compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     }
-    private fun awaitText(text: String) = compose.waitUntil(15000) {
+    private fun awaitText(text: String) = waitForComposeRootAndNode {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
     private fun tap(tag: String) { awaitTag(tag); compose.onNodeWithTag(tag).performClick() }
