@@ -86,6 +86,7 @@ internal fun SyncConflictDialog(
     val cloudAvailable = true
     var selected by remember(conflict) { mutableStateOf<Boolean?>(null) }
     val historical = conflict.historicalActions
+    val knownOnly = conflict.snapshot?.unacceptedHistorical == true
     var selectedHistorical by remember(conflict) { mutableStateOf<Int?>(null) }
     var expanded by remember(conflict) { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -131,11 +132,11 @@ internal fun SyncConflictDialog(
                     Text(conflict.title,
                         modifier = Modifier.testTag("sync-conflict-title").semantics { heading() },
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, lineHeight = 24.sp))
-                    Text(if (historical != null) "Исходный срок: ${conflict.original}. Текущее расписание больше не содержит этот срок, а обмен не подтвердил завершение всех прежних вариантов." else if (occurrence) "Выберите действие для срабатывания." else conflict.original,
+                    Text(if (knownOnly) "Исходный срок: ${conflict.original}. Известно закрытое действие, но нет подтверждения его завершения при обмене. Подтвердите действие." else if (historical != null) "Исходный срок: ${conflict.original}. Текущее расписание больше не содержит этот срок, а обмен не подтвердил завершение всех прежних вариантов." else if (occurrence) "Выберите действие для срабатывания." else conflict.original,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (historical != null) {
                         Column(Modifier.selectableGroup(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                            VersionBlock("Сохранить закрытое состояние",listOf(VersionValue("Действие",conflict.local)),
+                            VersionBlock(if (knownOnly) "Подтвердить закрытое состояние" else "Сохранить закрытое состояние",listOf(VersionValue("Действие",conflict.local)),
                                 true,selectedHistorical==0,!busy,null,tag="sync-historical-closed") { selectedHistorical=0 }
                             historical.forEachIndexed { index, (variant, action) ->
                                 val values=listOfNotNull(
@@ -150,7 +151,7 @@ internal fun SyncConflictDialog(
                                 VersionBlock("Вариант из облака ${index+1}",values,false,selectedHistorical==index+1,
                                     !busy,null,tag="sync-historical-variant-$index") { selectedHistorical=index+1 }
                             }
-                            Text("Будут подтверждены все показанные варианты; текущая серия не изменится.",style=MaterialTheme.typography.bodySmall)
+                            Text(if (knownOnly) "Подтверждение будет отправлено другим устройствам; текущая серия не изменится." else "Будут подтверждены все показанные варианты; текущая серия не изменится.",style=MaterialTheme.typography.bodySmall)
                         }
                     } else {
                         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {

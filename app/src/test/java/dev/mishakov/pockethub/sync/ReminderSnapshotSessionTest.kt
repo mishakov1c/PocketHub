@@ -987,6 +987,208 @@ class ReminderSnapshotSessionTest {
         assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty() && b.occurrenceDao().getForSeries(root.id).isEmpty())
     }
 
+    @Test fun unacceptedLegacyRecurringTerminalRequiresExplicitConfirmationAndConverges() = runBlocking<Unit> {
+        for(provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
+            val cloud=Cloud(provider)
+            val file="confirmed-legacy-${provider.name}-${UUID.randomUUID()}.db"
+            var db=database(file)
+            val peer=database()
+            val today=java.time.LocalDate.now()
+            val root=item.copy(id="confirmed-legacy-series",title="Синтетическое дело",
+                dueLocal=ReminderDates.formatStorage(today.plusDays(3).atTime(9,0)))
+            val old=oldSkip(root,today.minusDays(4).atTime(9,0))
+            val rootRow=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
+            val fact=SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(old.id,SyncRevision(200,"peer-a"),ReminderOccurrenceCodec.encode(old)))
+            fun head(seq:Long,rows:List<SyncEnvelope>) {
+                cloud.snapshots.filter { (name,raw)->ReminderSnapshot.decode(legacyIdentity.id,name,raw).writer=="peer-a" }.keys
+                    .forEach { cloud.files.remove(it) }
+                val seen=rows.groupBy { it.revision.deviceId }.mapValues { it.value.maxOf { e->e.revision.counter } }
+                val snap=ReminderSnapshot(legacyIdentity.id,"peer-a",seq,rows,seen)
+                val raw=snap.encode();cloud.files[snap.key(raw).name]=raw
+            }
+            cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode();cloud.hasChild=true
+            head(1,listOf(rootRow));cloud.connect(db);cloud.connect(peer)
+            assertNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,old.id))
+            head(2,listOf(rootRow,fact))
+            repeat(2) {
+                assertFalse("No accepted baseline must await an explicit decision",cloud.session(db).synchronize().complete)
+                val shown=loadSyncConflictViews(db).single()
+                assertTrue(requireNotNull(shown.snapshot).unacceptedHistorical)
+                assertEquals(emptyList<HistoricalOccurrenceVariant>(),shown.snapshot.historicalVariants)
+                assertEquals("skipped",shown.localAction?.state)
+                assertNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,old.id))
+                assertNull(db.occurrenceDao().getById(old.id))
+                assertEquals(0L,db.syncDao().outboxSize())
+            }
+            val shown=loadSyncConflictViews(db).single()
+            val scope=ConflictDeliveryScope(requireNotNull(db.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            val expectation=requireNotNull(shown.snapshot).expectation
+            assertEquals(ConflictOutcome.RESOLVED,cloud.session(db).resolveConflict(old.id,true,expectation,scope,{}, { true }).outcome)
+            val queued=db.syncDao().pending(Int.MAX_VALUE).single { it.recordId==old.id }
+            val witness=ReminderOccurrenceCodec.decode(old.id,requireNotNull(queued.payload))
+            assertEquals(200L,witness.baseCounter);assertEquals("peer-a",witness.baseDevice)
+            assertEquals("skipped",witness.state);assertNull(witness.effectiveLocal)
+            assertTrue(queued.counter>200)
+            assertTrue(cloud.session(db).synchronize().complete)
+            assertTrue(cloud.session(peer).synchronize().complete)
+            assertTrue(loadSyncConflictViews(peer).isEmpty())
+            assertEquals(root,peer.reminderDao().getById(root.id))
+            assertTrue(peer.occurrenceDao().getById(old.id)?.stateValue()?.isDeliverable != true)
+            // A later ordinary closed slot and a separate change cause
+            // re-compaction. The actual reviewed fact and witness persist.
+            val later=oldSkip(root,today.minusDays(2).atTime(9,0))
+            SyncJournal(db).recordLocal(ReminderSyncCollections.OCCURRENCES,later.id) {
+                db.occurrenceDao().save(later); ReminderOccurrenceCodec.encode(later)
+            }
+            ReminderRepository(db).save(item.copy(id="confirmed-independent",title="Независимое дело"))
+            assertTrue(cloud.session(db).synchronize().complete)
+            // New peers need not confirm again after the explicit proof is present.
+            val newDb=database();cloud.connect(newDb)
+            assertTrue(cloud.session(newDb).synchronize().complete)
+            assertTrue(loadSyncConflictViews(newDb).isEmpty())
+            assertTrue(newDb.occurrenceDao().getById(old.id)?.stateValue()?.isDeliverable!=true)
+            assertEquals(root,newDb.reminderDao().getById(root.id))
+            val all=cloud.snapshots.flatMap { (name,raw)->ReminderSnapshot.decode(legacyIdentity.id,name,raw).records }.distinctBy { it.revision }
+            val rows=all.filter { it.collection==ReminderSyncCollections.OCCURRENCES && it.change.recordId==old.id }
+            assertTrue(fact in rows)
+            val confirmed=rows.maxBy { it.revision }
+            assertNotNull(confirmedLegacyTerminalPair(confirmed,rows))
+            db.close();db=database(file)
+            repeat(2) { assertTrue(cloud.session(db).synchronize().complete) }
+            assertTrue(loadSyncConflictViews(db).isEmpty())
+            assertEquals(0L,db.syncDao().outboxSize())
+            assertEquals(root,db.reminderDao().getById(root.id))
+            assertTrue(db.occurrenceDao().getForSeries(root.id).none { it.stateValue()?.isDeliverable == true })
+            assertFalse(db.reminderDao().getAllForBackup().any { it.id.startsWith("restore-slot-") })
+        }
+    }
+
+    @Test fun unacceptedLegacyReviewRejectsStaleRivalAndSchedule() = runBlocking<Unit> {
+        for(changeRoot in listOf(false,true)) {
+            val cloud=Cloud();val db=database()
+            val today=java.time.LocalDate.now()
+            val root=item.copy(id="confirmed-stale",dueLocal=ReminderDates.formatStorage(today.plusDays(3).atTime(9,0)))
+            val old=oldSkip(root,today.minusDays(4).atTime(9,0))
+            val rootRow=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
+            val fact=SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(old.id,SyncRevision(200,"peer-a"),ReminderOccurrenceCodec.encode(old)))
+            fun head(writer:String,seq:Long,rows:List<SyncEnvelope>) {
+                cloud.snapshots.filter { (name,raw)->ReminderSnapshot.decode(legacyIdentity.id,name,raw).writer==writer }.keys
+                    .forEach { cloud.files.remove(it) }
+                val seen=rows.groupBy { it.revision.deviceId }.mapValues { it.value.maxOf { e->e.revision.counter } }
+                val snap=ReminderSnapshot(legacyIdentity.id,writer,seq,rows,seen)
+                val raw=snap.encode();cloud.files[snap.key(raw).name]=raw
+            }
+            cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode();cloud.hasChild=true
+            head("peer-a",1,listOf(rootRow));cloud.connect(db)
+            head("peer-a",2,listOf(rootRow,fact))
+            assertFalse(cloud.session(db).synchronize().complete)
+            val shown=loadSyncConflictViews(db).single()
+            val expected=requireNotNull(shown.snapshot).expectation
+            val scope=ConflictDeliveryScope(requireNotNull(db.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            if(changeRoot) {
+                val current=requireNotNull(db.reminderDao().getById(root.id))
+                val next=current.copy(dueLocal=ReminderDates.formatStorage(today.plusDays(5).atTime(9,0)))
+                ReminderRepository(db).saveEdit(next,false,current)
+            } else {
+                val open=old.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(old.originalDateTime()!!.plusHours(2)))
+                val rival=SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(old.id,SyncRevision(201,"peer-b"),ReminderOccurrenceCodec.encode(open)))
+                head("peer-b",1,listOf(rootRow,rival))
+            }
+            assertEquals(ConflictOutcome.STALE,cloud.session(db).resolveConflict(old.id,true,expected,scope,{}, { true }).outcome)
+            assertNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,old.id))
+            assertTrue(db.syncDao().pending(Int.MAX_VALUE).none { it.recordId==old.id })
+            if(!changeRoot) {
+                assertFalse(cloud.session(db).synchronize().complete)
+                val reloaded=loadSyncConflictViews(db).single()
+                assertTrue(reloaded.historicalActions?.any { it.second?.state=="moved" } == true)
+                assertEquals(root,db.reminderDao().getById(root.id))
+            }
+        }
+    }
+
+    @Test fun confirmedLegacyTerminalProofSurvivesLaterCompactionButNotInvalidOrigins() {
+        val day=java.time.LocalDate.of(2035,2,10)
+        val root=item.copy(dueLocal=ReminderDates.formatStorage(day.plusDays(4).atTime(9,0)))
+        val old=oldSkip(root,day.minusDays(4).atTime(9,0))
+        val later=oldSkip(root,day.minusDays(2).atTime(9,0))
+        fun row(action:dev.mishakov.pockethub.data.ReminderOccurrenceEntity,n:Long,a:String)=SyncEnvelope(
+            ReminderSyncCollections.OCCURRENCES,SyncChange(action.id,SyncRevision(n,a),ReminderOccurrenceCodec.encode(action)))
+        val rootEnvelope=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"a"),ReminderSyncCodec.encode(root)))
+        val fact=row(old,20,"a")
+        val witness=row(old.copy(baseCounter=20,baseDevice="a"),21,"a")
+        val latest=row(later,30,"b")
+        assertEquals(listOf(witness,fact),confirmedLegacyTerminalPair(witness,listOf(witness,fact)))
+        assertNull(confirmedLegacyTerminalPair(witness,listOf(witness)))
+        assertNull(confirmedLegacyTerminalPair(row(old.copy(baseCounter=20,baseDevice="a"),20,"z"),listOf(fact)))
+        assertNull(confirmedLegacyTerminalPair(witness,listOf(row(old.copy(state="completed",effectiveLocal=old.originalSlot),20,"a"))))
+        val sameLater=row(old,25,"a")
+        assertEquals(listOf(witness,fact),confirmedLegacyTerminalHistory(sameLater,listOf(fact,witness,sameLater)))
+        assertTrue(compactReminderRecords(listOf(rootEnvelope,fact,witness,sameLater,latest),day).containsAll(listOf(fact,witness,sameLater,latest)))
+        val rows=listOf(rootEnvelope,fact,witness,latest)
+        val compacted=compactReminderRecords(rows,day)
+        assertTrue(compacted.containsAll(listOf(fact,witness,latest)))
+        assertTrue(compactReminderRecords(compacted,day.plusDays(1)).containsAll(listOf(fact,witness,latest)))
+        assertFalse(compactReminderRecords(listOf(rootEnvelope,fact,latest),day).contains(fact))
+        val deleted=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(50,"a"),null))
+        assertTrue(compactReminderRecords(rows+deleted,day).none { it.collection==ReminderSyncCollections.OCCURRENCES })
+    }
+
+    /** CI pair harness adds @Test to this native Room entry point. */
+    fun historicalConfirmedLegacyNativeWindowsStages() = runBlocking<Unit> {
+        val folder=File(requireNotNull(System.getenv("HISTORICAL_OCCURRENCE_PAIR")))
+        val entries=requireNotNull(File(folder,"unresolved").listFiles()).filter { it.isFile }.associate { it.name to it.readText(Charsets.UTF_8) }
+        require(entries.keys.all { it==SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) })
+        val space=SyncSpaceIdentity.decode(requireNotNull(entries[SyncSpaceIdentity.OBJECT_NAME])).id
+        val heads=entries.filterKeys(SnapshotKey::allows).map { (key,raw)->SnapshotKey.parse(key) to ReminderSnapshot.decode(space,key,raw) }
+        assertTrue(validateInboxInventory(space,heads).activePhase)
+        val rootId="historical-confirm-series"
+        val controlId="historical-confirm-control"
+        val all=heads.flatMap { it.second.records }.distinctBy { it.revision }
+        val closed=all.single { it.collection==ReminderSyncCollections.OCCURRENCES && occurrenceOf(it)?.seriesId==rootId }
+        assertTrue(terminalOccurrence(closed));assertEquals(1,closed.change.schemaVersion)
+        assertNull(occurrenceOf(closed)?.baseCounter);assertEquals("skipped",occurrenceOf(closed)?.state)
+        val cloud=Cloud();cloud.files.putAll(entries);cloud.hasChild=true
+        val file="historical-confirm-pair-${UUID.randomUUID()}.db"
+        var db=database(file);cloud.connect(db)
+        // Model an established installation without an accepted local
+        // journal for this known old fact, as in the Windows fixture.
+        db.syncDao().deleteRecord(ReminderSyncCollections.OCCURRENCES,closed.change.recordId)
+        db.occurrenceDao().delete(closed.change.recordId)
+        val roots=setOf(rootId,controlId).associateWith { requireNotNull(db.reminderDao().getById(it)) }
+        repeat(2) {
+            assertFalse(cloud.session(db).synchronize().complete)
+            val review=loadSyncConflictViews(db).single()
+            assertEquals(closed.change.recordId,review.recordId);assertTrue(requireNotNull(review.snapshot).unacceptedHistorical)
+            assertTrue(requireNotNull(review.historicalActions).isEmpty())
+            assertNull(db.syncDao().record(ReminderSyncCollections.OCCURRENCES,review.recordId))
+        }
+        val review=loadSyncConflictViews(db).single()
+        val scope=ConflictDeliveryScope(space,UUID.randomUUID().toString())
+        assertEquals(ConflictOutcome.RESOLVED,cloud.session(db).resolveConflict(review.recordId,true,requireNotNull(review.snapshot).expectation,scope,{}, { true }).outcome)
+        val independent=item.copy(id="historical-confirm-android-independent",title="Независимое дело Android")
+        ReminderRepository(db).save(independent)
+        assertTrue(cloud.session(db).synchronize().complete)
+        db.close();db=database(file)
+        repeat(2) { assertTrue(cloud.session(db).synchronize().complete) }
+        assertTrue(loadSyncConflictViews(db).isEmpty());assertEquals(0L,db.syncDao().outboxSize())
+        for((id,root) in roots) assertEquals(root,db.reminderDao().getById(id))
+        assertTrue(db.occurrenceDao().getForSeries(rootId).none { it.stateValue()?.isDeliverable==true })
+        assertEquals(independent.title,db.reminderDao().getById(independent.id)?.title)
+        val rows=cloud.snapshots.flatMap { (name,raw)->ReminderSnapshot.decode(space,name,raw).records }.distinctBy { it.revision }
+            .filter { it.change.recordId==closed.change.recordId && it.collection==ReminderSyncCollections.OCCURRENCES }
+        assertTrue(closed in rows)
+        assertNotNull(confirmedLegacyTerminalPair(rows.maxBy { it.revision },rows))
+        val fresh=database();cloud.connect(fresh)
+        assertTrue(cloud.session(fresh).synchronize().complete)
+        assertTrue(loadSyncConflictViews(fresh).isEmpty())
+        assertTrue(fresh.occurrenceDao().getForSeries(rootId).none { it.stateValue()?.isDeliverable==true })
+        for((id,root) in roots) assertEquals(root,fresh.reminderDao().getById(id))
+        val reply=File(folder,"resolved");check(reply.isDirectory || reply.mkdirs())
+        cloud.files.filterKeys { it==SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) }
+            .forEach { (key,raw)->File(reply,key).writeText(raw,Charsets.UTF_8) }
+        println("PASS native Android Room: one known legacy terminal exact no-baseline review, explicit actual witness, restart, new installation, unchanged schedules and independent upload")
+    }
+
     /** CI pair harness adds @Test to this exact native Room entry point. */
     fun historicalExcludedNativeWindowsStages() = runBlocking<Unit> {
         val folder=File(requireNotNull(System.getenv("HISTORICAL_OCCURRENCE_PAIR")))

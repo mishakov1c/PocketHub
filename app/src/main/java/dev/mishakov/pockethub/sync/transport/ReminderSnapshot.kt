@@ -176,13 +176,18 @@ internal fun compactReminderRecords(
     val result = mutableListOf<SyncEnvelope>()
     val removed = hashSetOf<String>()
     val repeats = hashSetOf<String>()
+    val legacyRepeats = hashSetOf<String>()
     for ((id, rows) in series) {
         val latest = rows.winningEnvelope()
         if (latest.change.isDeletion) {
             result.add(latest)
             removed.add(id)
         } else {
-            if (ReminderSyncCodec.decode(id, requireNotNull(latest.change.payload)).repeat != "once") repeats.add(id)
+            val root=ReminderSyncCodec.decode(id, requireNotNull(latest.change.payload))
+            if (root.repeat != "once") {
+                repeats.add(id)
+                if (root.scheduleEpoch == null) legacyRepeats.add(id)
+            }
             result += rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
         }
     }
@@ -200,6 +205,19 @@ internal fun compactReminderRecords(
         }
         val perAuthor = currentOccurrenceVariants(rows)
         val proofRows = occurrenceProofWitnesses(rows)
+        // A specific explicitly confirmed legacy closed slot carries its
+        // observed terminal parent and a strictly newer same-terminal
+        // witness. Retain this bounded proof even after a later slot
+        // closes; otherwise a sparse old head can reopen the review.
+        // A root deletion or an explicit different epoch retires the
+        // old slot through the unchanged generation logic.
+        val confirmed = if (slot?.seriesId in legacyRepeats)
+            perAuthor.flatMap { confirmedLegacyTerminalHistory(it,rows).orEmpty() }.toSet()
+        else emptySet()
+        if (confirmed.isNotEmpty()) {
+            result += (proofRows + confirmed)
+            continue
+        }
         val unresolvedTerminal = terminalOccurrence(latest) && perAuthor.any { !terminalBranchCovered(it,latest,rows) }
         if (slot != null && slot.seriesId in repeats && !latest.change.isDeletion &&
             slot.scheduleEpoch == null && slot.seriesId !in held && id !in held && slot.stateValue()?.isDeliverable == false &&

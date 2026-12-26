@@ -2327,6 +2327,50 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun knownLegacyTerminalReviewActualHomeAndSettingsRequiresOneSelection() {
+        check(context.packageName=="dev.mishakov.pockethub.release.dev")
+        resetSyncState()
+        val root=ReminderEntity("known-terminal-ui-root","Синтетическое дело", "2099-01-01T09:00:00","daily",true,null,null)
+        val original="2026-12-20T09:00:00"
+        val id=ReminderOccurrenceIdentity.id(root.id,requireNotNull(ReminderDates.parseStorage(original)))
+        val known=ReminderOccurrenceEntity(id,root.id,original,"skipped")
+        val payload=ReminderOccurrenceCodec.encode(known)
+        val conflict=SyncConflictSnapshot(id,payload,200,"synthetic-origin",payload,200,"synthetic-origin",
+            System.currentTimeMillis(),historicalVariants=emptyList(),unacceptedHistorical=true)
+        fun assertSelectableAndSelect(name:String) {
+            compose.onNodeWithTag("sync-conflict-title").assertTextEquals(root.title)
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithTag("sync-historical-closed").performScrollTo()
+                .assertTextContains("Подтвердить закрытое состояние").performClick()
+            compose.onNodeWithTag("sync-historical-variant-0").assertDoesNotExist()
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().assertIsEnabled()
+            capture(name)
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+        }
+        try {
+            runBlocking {
+                database.reminderDao().save(root)
+                database.syncDao().saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT,id,200,"synthetic-origin",SyncConflictCodec.encode(conflict),1))
+            }
+            activity=ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("home-sync-conflicts")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-sync-conflicts").performScrollTo().performClick()
+            assertSelectableAndSelect("known-terminal-home-enabled")
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-sync").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("sync-conflict-open")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("sync-conflict-open").performScrollTo().performClick()
+            assertSelectableAndSelect("known-terminal-settings-enabled")
+            assertEquals(root,runBlocking { database.reminderDao().getById(root.id) })
+            assertEquals(null,runBlocking { database.syncDao().record(ReminderSyncCollections.OCCURRENCES,id) })
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking { database.reminderDao().delete(root.id) }
+            resetSyncState()
+        }
+    }
+
+    @Test
     fun historicalOccurrenceReviewIsReachableFromActualHomeAndSettings() {
         check(context.packageName=="dev.mishakov.pockethub.release.dev")
         resetSyncState()

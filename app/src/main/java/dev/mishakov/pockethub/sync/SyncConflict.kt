@@ -36,11 +36,12 @@ internal data class SyncConflictSnapshot(
     val localChanged: String? = null,
     val remoteChanged: String? = null,
     val parent: String? = null,
-    val historicalVariants: List<HistoricalOccurrenceVariant>? = null
+    val historicalVariants: List<HistoricalOccurrenceVariant>? = null,
+    val unacceptedHistorical: Boolean = false
 ) {
     val expectation: SyncConflictExpectation
         get() = SyncConflictExpectation(
-            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice, parent, historicalVariants
+            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice, parent, historicalVariants, unacceptedHistorical = unacceptedHistorical
         )
 }
 
@@ -54,7 +55,8 @@ internal data class SyncConflictExpectation(
     val remoteDevice: String,
     val parent: String? = null,
     val historicalVariants: List<HistoricalOccurrenceVariant>? = null,
-    val historicalChoice: SyncRevision? = null
+    val historicalChoice: SyncRevision? = null,
+    val unacceptedHistorical: Boolean = false
 )
 
 internal object SyncConflictCodec {
@@ -70,6 +72,7 @@ internal object SyncConflictCodec {
             value.localChanged?.let { put("localChanged", it) }
             value.remoteChanged?.let { put("remoteChanged", it) }
             value.parent?.let { put("parent",it) }
+            if (value.unacceptedHistorical) put("unacceptedHistorical",true)
             value.historicalVariants?.let { variants -> put("historicalVariants", JSONArray().apply { variants.forEach { v ->
                 put(JSONObject().put("payload",v.payload ?: JSONObject.NULL).put("counter",v.counter).put("device",v.device).put("schema",v.schemaVersion))
             } }) }
@@ -78,7 +81,7 @@ internal object SyncConflictCodec {
 
     fun decode(recordId: String, payload: String): SyncConflictSnapshot {
         val json = JSONObject(payload)
-        require(json.length() in 7..11 && json.keys().asSequence().all { it in setOf("localPayload","localCounter","localDevice","remotePayload","remoteCounter","remoteDevice","detectedAt","localChanged","remoteChanged","parent","historicalVariants") }) { "Unexpected conflict record" }
+        require(json.length() in 7..12 && json.keys().asSequence().all { it in setOf("localPayload","localCounter","localDevice","remotePayload","remoteCounter","remoteDevice","detectedAt","localChanged","remoteChanged","parent","historicalVariants","unacceptedHistorical") }) { "Unexpected conflict record" }
         val localPayload = json.get("localPayload") as String
         val localDevice = json.get("localDevice") as String
         val remoteDevice = json.get("remoteDevice") as String
@@ -99,8 +102,10 @@ internal object SyncConflictCodec {
                 val v=rows.getJSONObject(i)
                 require(v.length()==4)
                 HistoricalOccurrenceVariant(v.opt("payload").takeUnless { it==JSONObject.NULL } as String?,v.getLong("counter"),v.getString("device"),v.getInt("schema")).also { it.envelope(recordId) }
-            } } else null
+            } } else null,
+            unacceptedHistorical = json.optBoolean("unacceptedHistorical",false)
         ).also {
+            require(!it.unacceptedHistorical || it.historicalVariants?.isEmpty() == true)
             require(localPayload.isNotBlank() && localDevice.isNotBlank() &&
                 remoteDevice.isNotBlank() && it.localCounter > 0 && it.remoteCounter > 0 &&
                 (it.remotePayload == null || it.remotePayload.isNotBlank())) {
@@ -206,7 +211,7 @@ private suspend fun conflictViews(
             remoteChanged = describeChanged(snapshot.remoteChanged),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            consequence = if (snapshot.historicalVariants != null) "Не подтверждено, какой из прежних вариантов срабатывания завершён. Выберите актуальное действие. Расписание серии не изменится." else "Решение отправится всем устройствам. Расписание серии не изменится.",
+            consequence = if (snapshot.unacceptedHistorical) "Известно только закрытое действие; подтвердите его. Расписание серии не изменится." else if (snapshot.historicalVariants != null) "Не подтверждено, какой из прежних вариантов срабатывания завершён. Выберите актуальное действие. Расписание серии не изменится." else "Решение отправится всем устройствам. Расписание серии не изменится.",
             detachedLocal = invalid && original?.stateValue()?.isDeliverable == true,
             detachedCloud = invalid && remote?.stateValue()?.isDeliverable == true,
             invalidOccurrence = invalid,

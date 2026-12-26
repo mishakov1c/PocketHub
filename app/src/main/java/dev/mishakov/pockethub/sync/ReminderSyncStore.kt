@@ -996,12 +996,25 @@ internal class ReminderSyncStore(
         // current author variant must agree; unreadable heads never reach here.
         val consensus = current.all { sameOccurrenceDecision(it,accepted) }
         val hasOrigin = action.baseCounter != null && action.baseDevice != null
-        if (acceptedPresent && unproved.isEmpty() && (hasOrigin || consensus || current.any { !sameOccurrenceDecision(it,accepted) })) {
+        // A recurring legacy slot with no accepted local baseline and no
+        // origin is not automatically adjudicated by its cloud consensus.
+        // Only a later actual terminal confirmation can settle that case.
+        // Preserve the established inert once-only reception and existing
+        // real causal/accepted-baseline paths.
+        val confirmedOrigin = confirmedLegacyTerminalHistory(accepted,raw) != null || raw.any { origin ->
+            action.baseCounter == origin.revision.counter && action.baseDevice == origin.revision.deviceId &&
+                origin.revision.counter < accepted.revision.counter && sameWireSlot(origin,accepted) &&
+                terminalBranchCovered(origin,accepted,raw)
+        }
+        val unacceptedHistorical = record == null && parent.repeat != "once" &&
+            accepted.change.schemaVersion == 1 && action.scheduleEpoch == null &&
+            consensus && !confirmedOrigin
+        if (!unacceptedHistorical && acceptedPresent && unproved.isEmpty() && (hasOrigin || consensus || current.any { !sameOccurrenceDecision(it,accepted) })) {
             val received = record == null && allowBaseline &&
                 applyOccurrenceRemoteLocked(accepted.change,retireInvalidSlot=true) == ChangeRelation.NEWER
             return ExcludedReview(null,received)
         }
-        if (record == null) {
+        if (record == null && !unacceptedHistorical) {
             if (!allowBaseline) return null
             // This is an immutable, verified closed cloud fact, not a new
             // user choice. Preserve it as the review baseline, not a projection.
@@ -1015,7 +1028,7 @@ internal class ReminderSyncStore(
             if (!sameOccurrenceDecision(row,accepted) && variants.none { sameOccurrenceDecision(it,row) }) variants += row
         }
         val first = variants.firstOrNull() ?: accepted
-        val parentDigest = historyDigest(parentSignature(parent.id,inventory)+"\\n"+raw.sortedBy { it.revision }.joinToString("|")+"\\n"+consensus)
+        val parentDigest = historyDigest(parentSignature(parent.id,inventory)+"\\n"+raw.sortedBy { it.revision }.joinToString("|")+"\\n"+consensus+"|unaccepted="+unacceptedHistorical)
         val previous = dao.record(ReminderSyncCollections.LOCAL_CONFLICT,id)?.payload?.let {
             runCatching { SyncConflictCodec.decode(id,it) }.getOrNull()
         }
@@ -1023,7 +1036,7 @@ internal class ReminderSyncStore(
         val snapshot = SyncConflictSnapshot(id,requireNotNull(accepted.change.payload),accepted.revision.counter,accepted.revision.deviceId,
             first.change.payload,first.revision.counter,first.revision.deviceId,
             if (previous != null && previous.parent == parentDigest && previous.historicalVariants == entries) previous.detectedAt else System.currentTimeMillis(),
-            action.changedLocal,occurrenceOf(first)?.changedLocal,parentDigest,entries)
+            action.changedLocal,occurrenceOf(first)?.changedLocal,parentDigest,entries,unacceptedHistorical)
         return ExcludedReview(snapshot)
     }
 
@@ -1101,15 +1114,21 @@ internal class ReminderSyncStore(
     ): ConflictOutcome {
         val id=stored.recordId
         if (stored.expectation != expected.copy(historicalChoice=null)) return ConflictOutcome.STALE
-        val record=dao.record(ReminderSyncCollections.OCCURRENCES,id) ?: return ConflictOutcome.STALE
-        val accepted=record.envelope()
+        val record=dao.record(ReminderSyncCollections.OCCURRENCES,id)
+        if (stored.unacceptedHistorical && record != null || !stored.unacceptedHistorical && record == null)
+            return ConflictOutcome.STALE
+        val heads=snapshots?.excludedSlotHeads(id) ?: return ConflictOutcome.STALE
+        val raw=heads.flatten().distinctBy { it.revision }
+        val accepted=record?.envelope() ?: raw.singleOrNull {
+            it.revision == SyncRevision(stored.localCounter,stored.localDevice) &&
+                it.change.payload == stored.localPayload && terminalOccurrence(it)
+        } ?: return ConflictOutcome.STALE
         val local=occurrenceOf(accepted) ?: return ConflictOutcome.STALE
         val root=reminders.getById(local.seriesId) ?: return ConflictOutcome.STALE
         val fresh=excludedTerminalReview(id,root,inventory,allowBaseline=false)?.snapshot ?: return ConflictOutcome.STALE
         if (fresh.expectation != stored.expectation) return ConflictOutcome.STALE
-        val heads=snapshots?.excludedSlotHeads(id) ?: return ConflictOutcome.STALE
-        val raw=heads.flatten().distinctBy { it.revision }
         val variants=stored.historicalVariants ?: return ConflictOutcome.STALE
+        if (stored.unacceptedHistorical && (!keepLocal || variants.isNotEmpty())) return ConflictOutcome.STALE
         val selected = if (keepLocal) accepted else {
             val choice=expected.historicalChoice ?: variants.firstOrNull()?.let { SyncRevision(it.counter,it.device) }
             variants.singleOrNull { SyncRevision(it.counter,it.device)==choice }?.envelope(id)

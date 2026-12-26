@@ -56,6 +56,28 @@ internal fun terminalBranchPath(rival: SyncEnvelope, winner: SyncEnvelope, histo
     }.minWithOrNull(compareBy<List<SyncEnvelope>>({ it.size }, { it.first().revision }))
 }
 
+/** A legacy terminal confirmation is an actual strictly newer terminal
+ * envelope with an independently observed exact same-slot, same-decision
+ * terminal parent. A base hint by itself is not proof. */
+internal fun confirmedLegacyTerminalPair(winner: SyncEnvelope, history: Collection<SyncEnvelope>): List<SyncEnvelope>? {
+    if (!terminalOccurrence(winner) || winner.change.schemaVersion != 1) return null
+    val action=occurrenceOf(winner) ?: return null
+    if (action.scheduleEpoch != null) return null
+    val counter=action.baseCounter ?: return null
+    val device=action.baseDevice ?: return null
+    if (counter >= winner.revision.counter) return null
+    val parent=history.singleOrNull { it.revision == SyncRevision(counter,device) &&
+        terminalOccurrence(it) && sameOccurrenceDecision(it,winner) } ?: return null
+    return listOf(winner,parent)
+}
+
+/** A superseded terminal witness remains useful only when its
+ * actual decision agrees with the chosen/current terminal value. */
+internal fun confirmedLegacyTerminalHistory(winner: SyncEnvelope, history: Collection<SyncEnvelope>): List<SyncEnvelope>? =
+    history.filter { terminalOccurrence(it) && sameOccurrenceDecision(it,winner) }
+        .mapNotNull { confirmedLegacyTerminalPair(it,history) }
+        .maxByOrNull { it.first().revision }
+
 internal fun terminalBranchCovered(rival: SyncEnvelope,winner: SyncEnvelope,history: Collection<SyncEnvelope>): Boolean =
     terminalBranchPath(rival,winner,history)!=null
 
@@ -64,8 +86,8 @@ internal fun terminalBranchCovered(rival: SyncEnvelope,winner: SyncEnvelope,hist
 internal fun occurrenceProofWitnesses(rows: Collection<SyncEnvelope>): Set<SyncEnvelope> {
     val current=currentOccurrenceVariants(rows)
     val keep=current.toMutableSet()
-    for (winner in current.filter(::terminalOccurrence)) for (rival in current) {
-        terminalBranchPath(rival,winner,rows)?.let { keep.addAll(it) }
+    for (winner in current.filter(::terminalOccurrence)) {
+        for (rival in current) terminalBranchPath(rival,winner,rows)?.let { keep.addAll(it) }
     }
     return keep
 }
