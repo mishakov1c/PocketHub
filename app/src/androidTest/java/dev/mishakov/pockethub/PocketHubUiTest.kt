@@ -2327,6 +2327,51 @@ class PocketHubUiTest {
     }
 
     @Test
+    fun historicalOccurrenceReviewIsReachableFromActualHomeAndSettings() {
+        check(context.packageName=="dev.mishakov.pockethub.release.dev")
+        resetSyncState()
+        val root=ReminderEntity("historical-review-ui-root","Синтетическое дело", "2099-01-01T09:00:00","daily",true,null,null)
+        val original="2026-12-20T09:00:00"
+        val id=ReminderOccurrenceIdentity.id(root.id,requireNotNull(ReminderDates.parseStorage(original)))
+        val local=ReminderOccurrenceEntity(id,root.id,original,"skipped")
+        val move=local.copy(state="moved",effectiveLocal="2026-12-20T11:00:00")
+        val snooze=local.copy(state="snoozed",effectiveLocal="2026-12-20T09:30:00")
+        fun variant(action:ReminderOccurrenceEntity,counter:Long,writer:String)=
+            dev.mishakov.pockethub.sync.HistoricalOccurrenceVariant(ReminderOccurrenceCodec.encode(action),counter,writer,1)
+        val variants=listOf(variant(move,20,"synthetic-a"),variant(snooze,21,"synthetic-b"))
+        val conflict=SyncConflictSnapshot(id,ReminderOccurrenceCodec.encode(local),50,"synthetic-accepted",
+            variants.first().payload,20,"synthetic-a",System.currentTimeMillis(),historicalVariants=variants)
+        try {
+            runBlocking {
+                database.reminderDao().save(root)
+                database.syncDao().saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_CONFLICT,id,20,"synthetic-a",SyncConflictCodec.encode(conflict),1))
+            }
+            activity=ActivityScenario.launch(MainActivity::class.java)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("home-sync-conflicts")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("home-sync-conflicts").performScrollTo().assertTextContains("Обмен: прежние срабатывания требуют проверки (1)").performClick()
+            compose.onNodeWithText("Прежнее срабатывание требует проверки").assertIsDisplayed()
+            compose.onNodeWithTag("sync-conflict-title").assertTextEquals(root.title)
+            capture("historical-review-home-entry")
+            compose.onNodeWithTag("sync-historical-variant-1").performScrollTo().assertTextContains("Действие: Отложено")
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-sync").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("sync-conflict-open")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("sync-conflict-count").performScrollTo().assertTextContains("Прежние срабатывания требуют проверки: 1.")
+            compose.onNodeWithTag("sync-conflict-open").performScrollTo().performClick()
+            compose.onNodeWithTag("sync-conflict-title").assertTextEquals(root.title)
+            capture("historical-review-settings-entry")
+            compose.onNodeWithTag("sync-historical-variant-0").performScrollTo().assertTextContains("Действие: Перенесено")
+            compose.onNodeWithTag("sync-conflict-later").performScrollTo().performClick()
+            assertEquals(root,runBlocking { database.reminderDao().getById(root.id) })
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking { database.reminderDao().delete(root.id) }
+            resetSyncState()
+        }
+    }
+
+    @Test
     fun homeChoiceClosesBeforeItsUploadAndShowsPendingThenSentWithAutoOff() {
         resetSyncState()
         val fake = FakeSyncStore()

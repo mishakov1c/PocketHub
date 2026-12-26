@@ -61,3 +61,81 @@ jobs:
           name: REM002-excluded-native-room
           path: app/build/test-results/testDebugUnitTest/
           if-no-files-found: error
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reproduce the actual old hidden ambiguity using the exact same synthetic setup
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path("app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt")
+          source=p.read_text()
+          begin=source.index("    @Test fun excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat")
+          end=source.index('            assertFalse("Unproved earlier open branches require an explicit review"',begin)
+          fragment=source[begin:end].replace("excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat","baselineHiddenExcludedVariantsReproduced")
+          fragment+='            assertTrue("Old product reported a complete pass despite unproved older variants",before.complete)\n            assertTrue(loadSyncConflictViews(db).isEmpty())\n        }\n    }\n\n'
+          Path(os.environ["RUNNER_TEMP"],"baseline-fixture.kt").write_text(fragment)
+          PY
+          git checkout --detach d7835ebeee6bc90ab6edf6de712520e4f049da75
+          test "$(git rev-parse HEAD)" = d7835ebeee6bc90ab6edf6de712520e4f049da75
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path("app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt")
+          s=p.read_text()
+          point=s.index("    @Test fun acknowledgedPastTerminalRevisionOfDifferentAuthor")
+          p.write_text(s[:point]+Path(os.environ["RUNNER_TEMP"],"baseline-fixture.kt").read_text()+s[point:])
+          PY
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+
+      - name: Restore cached Robolectric instrumented SDKs
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Prepare Robolectric instrumented SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+
+      - name: Save verified Robolectric instrumented SDKs
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Verify prior product reproduces hidden ambiguity, not a compilation failure
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon --tests '*ReminderSnapshotSessionTest.baselineHiddenExcludedVariantsReproduced'
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as E
+          tests=[c for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml") for c in E.parse(p).iter("testcase")]
+          assert len(tests)==1 and tests[0].attrib["name"]=="baselineHiddenExcludedVariantsReproduced" and not any(tests[0].find(k) is not None for k in ("failure","error","skipped"))
+          print("PASS exact prior product reproduced the missed explicit review")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: REM002-excluded-old-baseline
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
