@@ -134,7 +134,7 @@ class ReminderScreensRenderTest {
             assertTrue(order.title in managed)
             render("PocketHub-Restart", NEW_DEADLINE_REQUIRED) {
                 ReminderEditorScreen(rows.single { it.id == order.id }, completed = true, restart = true,
-                    onClose = {}, onSave = { _, _ -> error("A new deadline is required") })
+                    onClose = {}, onSave = { _, _, _ -> error("A new deadline is required") })
             }
         } finally {
             db.close()

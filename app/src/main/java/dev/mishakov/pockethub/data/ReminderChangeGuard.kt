@@ -33,3 +33,11 @@ internal fun ReminderEntity.requiresFreshDeadline(
     if (rows.any { it.seriesId == id && it.scheduleEpoch == scheduleEpoch && it.originalSlot == dueLocal }) return !hasFutureException(rows, now)
     return lastHandledLocal != null || dev.mishakov.pockethub.model.ReminderDates.parseStorage(dueLocal)?.isAfter(now) != true
 }
+
+/** Inbox transfer eligibility is shared by the repository and every entry point.
+ * Recurring roots must remain active and valid; an old local-only rescue is not
+ * silently converted into a synchronizable Inbox item. Existing once behavior is unchanged.
+ */
+internal fun ReminderEntity.canReturnToInbox(closed: Boolean): Boolean =
+    isScheduled && explicitlyActive && !closed &&
+        (repeat == "once" || (active && !syncLocalOnly && scheduleIssue() == null))

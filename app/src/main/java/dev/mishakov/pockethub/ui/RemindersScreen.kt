@@ -84,6 +84,7 @@ import dev.mishakov.pockethub.data.requiresFreshDeadline
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.isInbox
 import dev.mishakov.pockethub.data.hasClosedSlot
+import dev.mishakov.pockethub.data.canReturnToInbox
 import dev.mishakov.pockethub.data.isScheduled
 import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.OccurrenceState
@@ -377,7 +378,10 @@ fun RemindersScreen(
                 disabled = target.disabled, onDismiss = { menuId = null },
                 onEdit = { edit(target) }, onToggle = { toggle(target) },
                 onDelete = { series.requestDelete(target.item) },
-                onInbox = if (inboxAllowed && target.item.repeat == "once" && target.item.explicitlyActive && !target.closed) ({ series.confirmReturnToInbox(target.item) }) else null
+                onInbox = if (inboxAllowed && target.item.canReturnToInbox(target.closed) &&
+                    (target.item.repeat == "once" || occurrenceRows != null))
+                    ({ series.confirmReturnToInbox(target.item, occurrencesBySeries[target.item.id].orEmpty()) }) else null,
+                inboxLabel = if (target.item.repeat == "once") "В Inbox" else "Всю серию в Inbox"
             )
         }
     } else if (menuId != null) {

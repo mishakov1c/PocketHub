@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.requiresFreshDeadline
 import dev.mishakov.pockethub.data.ReminderEntity
+import dev.mishakov.pockethub.data.canReturnToInbox
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.data.NEW_DEADLINE_REQUIRED
 import dev.mishakov.pockethub.data.ReminderChangeBlocked
@@ -93,7 +94,7 @@ internal fun ReminderEditorScreen(
     exceptions: List<ReminderOccurrenceEntity> = emptyList(),
     inboxAllowed: Boolean = true,
     onClose: () -> Unit,
-    onSave: suspend (ReminderEntity, Boolean) -> Unit
+    onSave: suspend (ReminderEntity, Boolean, List<ReminderOccurrenceEntity>?) -> Unit
 ) {
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -118,8 +119,9 @@ internal fun ReminderEditorScreen(
 
     var noDeadline by rememberSaveable(initial?.id) { mutableStateOf(initial?.kind == "inbox") }
     val draftEpoch = rememberSaveable(initial?.id) { initial?.scheduleEpoch ?: UUID.randomUUID().toString() }
-    val canChangeMode = inboxAllowed && (initial == null || initial.kind == "inbox" || initial.repeat == "once" && initial.explicitlyActive && !completed)
+    val canChangeMode = inboxAllowed && (initial == null || initial.kind == "inbox" || initial.canReturnToInbox(completed))
     var confirmInbox by remember { mutableStateOf(false) }
+    var confirmedOccurrences by remember { mutableStateOf<List<ReminderOccurrenceEntity>?>(null) }
     var title by rememberSaveable(initial?.id) { mutableStateOf(initialTitle) }
     var dueLocal by rememberSaveable(initial?.id) { mutableStateOf(initialDue) }
     var timeChosen by rememberSaveable(initial?.id) { mutableStateOf(initial != null) }
@@ -203,11 +205,15 @@ internal fun ReminderEditorScreen(
             scope.launch { scrollTargets.getValue(issue.field).bringIntoView() }
             return
         }
-        if (!confirmed && noDeadline && initial != null && initial.kind != "inbox") { confirmInbox = true; return }
+        if (!confirmed && noDeadline && initial != null && initial.kind != "inbox") {
+            confirmedOccurrences = if (initial.repeat != "once") exceptions.toList() else null
+            confirmInbox = true
+            return
+        }
         saving = true
         scope.launch {
             try {
-                onSave(item, active != initialActive)
+                onSave(item, active != initialActive, confirmedOccurrences)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (blocked: ReminderChangeBlocked) {
@@ -435,7 +441,7 @@ internal fun ReminderEditorScreen(
         }
     }
 
-    if (confirmInbox) ConfirmReturnToInbox(onDismiss = { confirmInbox = false },
+    if (confirmInbox) ConfirmReturnToInbox(repeating = initial?.repeat != "once", onDismiss = { confirmInbox = false; confirmedOccurrences = null },
         onConfirm = { confirmInbox = false; save(true) })
     if (settings) QuickTimesSettings(choices, dismiss = { settings = false }) { updated ->
         prefs.edit().putString("times", QuickTime.encode(updated)).apply()

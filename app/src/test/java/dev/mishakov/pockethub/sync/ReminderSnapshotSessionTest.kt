@@ -705,6 +705,196 @@ class ReminderSnapshotSessionTest {
         }
     }
 
+    @Test fun recurringSeriesInboxConversionSettlesOfflineOldEpochAcrossProvidersAndRestart() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
+            val cloud = Cloud(provider)
+            val a = database()
+            val phoneFile = "series-inbox-${provider.name}.db"
+            var b = database(phoneFile)
+            cloud.connect(a); cloud.connect(b)
+            activatePair(cloud,a,b)
+            val today = java.time.LocalDate.now()
+            val due = today.plusDays(2).atTime(10,0)
+            val oldEpoch = "00000000-0000-4000-8000-000000000031"
+            val root = item.copy(id = "series-inbox-pair", title = "Зарядка", repeat = "daily",
+                dueLocal = ReminderDates.formatStorage(due), scheduleEpoch = oldEpoch)
+            val control = root.copy(id = "series-inbox-control", repeat = "once", scheduleEpoch = null)
+            ReminderRepository(a).save(root); ReminderRepository(a).save(control)
+            val moveSlot = due.plusDays(1)
+            val moved = dev.mishakov.pockethub.data.ReminderOccurrenceEntity(
+                dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id, moveSlot, oldEpoch),
+                root.id, ReminderDates.formatStorage(moveSlot), "moved", ReminderDates.formatStorage(moveSlot.plusHours(4)), scheduleEpoch = oldEpoch)
+            val snoozed = dev.mishakov.pockethub.data.ReminderOccurrenceEntity(
+                dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(root.id, due, oldEpoch),
+                root.id, ReminderDates.formatStorage(due), "snoozed", ReminderDates.formatStorage(due.plusMinutes(30)), scheduleEpoch = oldEpoch)
+            val journalA = SyncJournal(a)
+            for (row in listOf(moved,snoozed)) journalA.recordLocal(ReminderSyncCollections.OCCURRENCES,row.id) {
+                a.occurrenceDao().save(row); ReminderOccurrenceCodec.encode(row)
+            }
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertTrue(cloud.session(b).synchronize().complete)
+            val beforeB = requireNotNull(b.reminderDao().getById(root.id))
+            val beforeMoved = requireNotNull(b.occurrenceDao().getById(moved.id))
+            val repoB = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(b)
+            val plan = requireNotNull(repoB.plan(dev.mishakov.pockethub.data.OccurrenceTarget(
+                root.id,listOf(moved.originalSlot),beforeMoved.effectiveLocal,root.title,
+                expectedSeries=beforeB,expectedException=beforeMoved)))
+            // B has no network during this real occurrence edit.
+            assertTrue(repoB.move(root.id,listOf(moved.originalSlot),beforeMoved.effectiveLocal,moveSlot.plusHours(5),expected=plan,confirmed=true).applied)
+            assertEquals(1L,b.syncDao().outboxSize())
+            val beforeA = requireNotNull(a.reminderDao().getById(root.id))
+            val confirmed = a.occurrenceDao().getForSeries(root.id)
+            assertEquals(2,confirmed.size)
+            ReminderRepository(a).returnToInbox(beforeA,confirmed)
+            val inboxA = requireNotNull(a.reminderDao().getById(root.id))
+            assertNotEquals(oldEpoch,inboxA.scheduleEpoch); assertNull(inboxA.dueLocal); assertEquals("once",inboxA.repeat)
+            assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertEquals(listOf(ReminderSyncCollections.REMINDERS),a.syncDao().pending(Int.MAX_VALUE).map { it.collection })
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            val inboxB = requireNotNull(b.reminderDao().getById(root.id))
+            assertEquals(inboxA.scheduleEpoch,inboxB.scheduleEpoch); assertEquals("inbox",inboxB.kind)
+            assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertTrue(b.occurrenceDao().getForSeries(root.id).isEmpty())
+            assertEquals(0L,a.syncDao().outboxSize()); assertEquals(0L,b.syncDao().outboxSize())
+            assertTrue(a.syncDao().seriesConflicts().isEmpty() && b.syncDao().seriesConflicts().isEmpty())
+            assertTrue(a.syncDao().conflicts().isEmpty() && b.syncDao().conflicts().isEmpty())
+            assertEquals(2,b.reminderDao().getAllForBackup().size)
+            assertEquals(control.title,b.reminderDao().getById(control.id)?.title)
+            assertEquals("scheduled",b.reminderDao().getById(control.id)?.kind)
+            assertTrue(b.reminderDao().getActive().none { it.id == root.id })
+            // Reopen the persistent peer and replay cloud inventory again.
+            databases.remove(b); b.close(); b = database(phoneFile)
+            assertTrue(cloud.session(b).synchronize().complete)
+            assertTrue(cloud.session(a).synchronize().complete)
+            assertEquals(inboxA.scheduleEpoch,b.reminderDao().getById(root.id)?.scheduleEpoch)
+            assertTrue(b.occurrenceDao().getForSeries(root.id).isEmpty())
+            val newDue = due.plusDays(4)
+            ReminderRepository(b).scheduleInbox(requireNotNull(b.reminderDao().getById(root.id)),newDue)
+            assertTrue(cloud.session(b).synchronize().complete); assertTrue(cloud.session(a).synchronize().complete)
+            val next = requireNotNull(a.reminderDao().getById(root.id))
+            assertEquals("scheduled",next.kind); assertEquals("once",next.repeat)
+            assertNotEquals(oldEpoch,next.scheduleEpoch); assertNotEquals(inboxA.scheduleEpoch,next.scheduleEpoch)
+            assertEquals(ReminderDates.formatStorage(newDue),next.dueLocal)
+            assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty() && b.occurrenceDao().getForSeries(root.id).isEmpty())
+            val stale = dev.mishakov.pockethub.data.ReminderOccurrenceRepository(a).skip(root.id,listOf(moved.originalSlot),moved.effectiveLocal,expectedEpoch=oldEpoch)
+            assertTrue(stale.stale)
+            repeat(2) {
+                assertTrue(cloud.session(a).synchronize().complete); assertTrue(cloud.session(b).synchronize().complete)
+                assertEquals(2,a.reminderDao().getAllForBackup().size); assertEquals(2,b.reminderDao().getAllForBackup().size)
+            }
+            assertEquals(0L,a.syncDao().outboxSize()); assertEquals(0L,b.syncDao().outboxSize())
+        }
+    }
+
+    @Test fun concurrentExplicitSeriesScheduleEditStillRequiresNormalConflictChoice() = runBlocking<Unit> {
+        val cloud=Cloud()
+        val a=database(); val b=database()
+        cloud.connect(a); cloud.connect(b); activatePair(cloud,a,b)
+        val due=java.time.LocalDate.now().plusDays(4).atTime(9,0)
+        val epoch="00000000-0000-4000-8000-000000000031"
+        val root=item.copy(id="series-conflict-inbox",title="Серия",repeat="daily",scheduleEpoch=epoch,dueLocal=ReminderDates.formatStorage(due))
+        ReminderRepository(a).save(root)
+        assertTrue(cloud.session(a).synchronize().complete); assertTrue(cloud.session(b).synchronize().complete)
+        val currentA=requireNotNull(a.reminderDao().getById(root.id))
+        val currentB=requireNotNull(b.reminderDao().getById(root.id))
+        ReminderRepository(b).saveEdit(currentB.copy(dueLocal=ReminderDates.formatStorage(due.plusDays(1))),false,currentB)
+        val queued=b.syncDao().pending(Int.MAX_VALUE)
+        ReminderRepository(a).returnToInbox(currentA,a.occurrenceDao().getForSeries(root.id))
+        assertTrue(cloud.session(a).synchronize().complete)
+        val held=cloud.session(b).synchronize()
+        assertFalse("Competing explicit schedule must not be silently discarded",held.complete)
+        assertTrue(b.syncDao().seriesConflicts().any { it.recordId==root.id })
+        assertTrue(b.syncDao().pending(Int.MAX_VALUE).containsAll(queued))
+        val displayed=loadSyncConflictViews(b).single { it.kind==ConflictKind.SERIES }
+        val scope=ConflictDeliveryScope(requireNotNull(b.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+        assertEquals(ConflictOutcome.RESOLVED,cloud.session(b).resolveSeriesConflict(root.id,false,
+            requireNotNull(displayed.series),scope,{}, { true }).outcome)
+        assertTrue(cloud.session(b).synchronize().complete); assertTrue(cloud.session(a).synchronize().complete)
+        assertEquals("inbox",b.reminderDao().getById(root.id)?.kind)
+        assertEquals("inbox",a.reminderDao().getById(root.id)?.kind)
+        assertTrue(a.occurrenceDao().getForSeries(root.id).isEmpty() && b.occurrenceDao().getForSeries(root.id).isEmpty())
+    }
+
+    /** External pair harness adds @Test only to this fixture method; no local data.
+     * It exercises real Windows snapshots through the native Android Room session. */
+    fun seriesInboxNativeWindowsStages() = runBlocking<Unit> {
+        val folder = File(requireNotNull(System.getenv("SERIES_INBOX_PAIR")))
+        val expectedRoot = "series-inbox-pair"
+        val controlId = "series-inbox-control"
+        val oldEpoch = "00000000-0000-4000-8000-000000000031"
+        val inboxEpoch = "00000000-0000-4000-8000-000000000032"
+        val nextEpoch = "00000000-0000-4000-8000-000000000033"
+        val nextDue = java.time.LocalDateTime.parse("2035-02-12T09:00:00")
+        fun stage(cloud: Cloud,name: String,previous: Set<String> = emptySet()): Set<String> {
+            val entries = requireNotNull(File(folder,name).listFiles()).filter { it.isFile }
+                .associate { it.name to it.readText(Charsets.UTF_8) }
+            require(entries.keys.all { it == SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) })
+            val marker = requireNotNull(entries[SyncSpaceIdentity.OBJECT_NAME])
+            val space = SyncSpaceIdentity.decode(marker).id
+            val heads=entries.filterKeys(SnapshotKey::allows).map { (key,raw) -> SnapshotKey.parse(key) to ReminderSnapshot.decode(space,key,raw) }
+            assertTrue("Windows exported active v3 inventory",validateInboxInventory(space,heads).activePhase)
+            previous.forEach { cloud.files.remove(it) }
+            cloud.files.putAll(entries); cloud.hasChild=true
+            return entries.keys
+        }
+        suspend fun checkRoot(db: ReminderDatabase,kind: String,epoch: String,deadline: String?) {
+            val row = requireNotNull(db.reminderDao().getById(expectedRoot))
+            assertEquals("Зарядка",row.title); assertEquals(kind,row.kind)
+            assertEquals(epoch,row.scheduleEpoch); assertEquals(deadline,row.dueLocal)
+            assertEquals("Зарядка",db.reminderDao().getById(controlId)?.title)
+            assertEquals("scheduled",db.reminderDao().getById(controlId)?.kind)
+            assertEquals(2,db.reminderDao().getAllForBackup().size)
+            if (kind == "inbox") assertTrue(db.reminderDao().getActive().none { it.id==expectedRoot })
+        }
+        val incoming = Cloud()
+        val db = database()
+        var prev = stage(incoming,"scheduled")
+        incoming.connect(db)
+        checkRoot(db,"scheduled",oldEpoch,"2035-02-08T10:00:00")
+        val scheduled = requireNotNull(db.reminderDao().getById(expectedRoot))
+        assertEquals("daily",scheduled.repeat)
+        assertEquals(setOf("moved","snoozed"),db.occurrenceDao().getForSeries(expectedRoot).map { it.state }.toSet())
+        prev=stage(incoming,"converted",prev)
+        assertTrue(incoming.session(db).synchronize().complete)
+        checkRoot(db,"inbox",inboxEpoch,null)
+        assertTrue(db.occurrenceDao().getForSeries(expectedRoot).isEmpty())
+        assertTrue(incoming.session(db).synchronize().complete)
+        stage(incoming,"rescheduled",prev)
+        assertTrue(incoming.session(db).synchronize().complete)
+        checkRoot(db,"scheduled",nextEpoch,ReminderDates.formatStorage(nextDue))
+        assertEquals("once",db.reminderDao().getById(expectedRoot)?.repeat)
+        assertTrue(db.occurrenceDao().getForSeries(expectedRoot).isEmpty())
+        assertTrue(incoming.session(db).synchronize().complete)
+        assertEquals(0L,db.syncDao().outboxSize())
+        assertTrue(db.syncDao().conflicts().isEmpty() && db.syncDao().seriesConflicts().isEmpty())
+
+        // A separate native Android installation performs the actual local
+        // conversion using the Windows scheduled state, exports the resulting
+        // snapshots after assigning a one-off deadline, and returns to Windows.
+        val outgoing=Cloud()
+        val phone=database()
+        stage(outgoing,"scheduled"); outgoing.connect(phone)
+        val before=requireNotNull(phone.reminderDao().getById(expectedRoot))
+        val repository=ReminderRepository(phone)
+        repository.returnToInbox(before,phone.occurrenceDao().getForSeries(expectedRoot))
+        val inbox=requireNotNull(phone.reminderDao().getById(expectedRoot))
+        assertEquals("inbox",inbox.kind); assertNotEquals(oldEpoch,inbox.scheduleEpoch)
+        assertTrue(outgoing.session(phone).synchronize().complete)
+        repository.scheduleInbox(inbox,nextDue)
+        val actual=requireNotNull(phone.reminderDao().getById(expectedRoot))
+        assertEquals("once",actual.repeat); assertNotEquals(inbox.scheduleEpoch,actual.scheduleEpoch)
+        assertNotEquals(oldEpoch,actual.scheduleEpoch); assertEquals(ReminderDates.formatStorage(nextDue),actual.dueLocal)
+        assertTrue(outgoing.session(phone).synchronize().complete)
+        assertTrue(phone.occurrenceDao().getForSeries(expectedRoot).isEmpty())
+        assertEquals(0L,phone.syncDao().outboxSize())
+        val reply=File(folder,"reply"); check(reply.isDirectory || reply.mkdirs())
+        outgoing.files.filterKeys { it == SyncSpaceIdentity.OBJECT_NAME || SnapshotKey.allows(it) }
+            .forEach { (key,raw) -> File(reply,key).writeText(raw,Charsets.UTF_8) }
+        println("PASS native Android Room imported exact Windows scheduled / Inbox / one-off stages and exported actual fresh-epoch Android conversion")
+    }
+
     @Test fun deliveredUnclosedPreviousOnceRequiresExplicitFutureDeadlineChoiceAndProtectsConcurrentAction() = runBlocking<Unit> {
         for (provider in listOf(SyncProvider.WEBDAV, SyncProvider.MAIL, SyncProvider.YANDEX)) {
             val cloud = Cloud(provider)

@@ -105,8 +105,11 @@ internal class ReminderSeriesActions(
     }
 
     private var deletePlan: OccurrencePlan? = null
-    private var returning by mutableStateOf<ReminderEntity?>(null)
-    fun confirmReturnToInbox(item: ReminderEntity) { returning = item }
+    private data class InboxTransfer(val item: ReminderEntity, val occurrences: List<ReminderOccurrenceEntity>?)
+    private var returning by mutableStateOf<InboxTransfer?>(null)
+    fun confirmReturnToInbox(item: ReminderEntity, occurrences: List<ReminderOccurrenceEntity>? = null) {
+        returning = InboxTransfer(item, occurrences?.toList())
+    }
     fun inboxChange(id: String? = null, change: suspend () -> Unit) {
         scope.launch {
             try { warnIfNotScheduled(changeAndReschedule(id, change)) }
@@ -116,9 +119,10 @@ internal class ReminderSeriesActions(
         }
     }
     @Composable fun ReturnToInboxDialog() {
-        val item = returning ?: return
-        ConfirmReturnToInbox(onDismiss = { returning = null },
-            onConfirm = { returning = null; inboxChange(item.id) { repository.returnToInbox(item) } })
+        val transfer = returning ?: return
+        val item = transfer.item
+        ConfirmReturnToInbox(repeating = item.repeat != "once", onDismiss = { returning = null },
+            onConfirm = { returning = null; inboxChange(item.id) { repository.returnToInbox(item, transfer.occurrences) } })
     }
 
     fun changeFromHome(action: suspend () -> Unit) { scope.launch { action() } }
@@ -202,12 +206,12 @@ internal class ReminderSeriesActions(
                 restart = restartRequested,
                 creationDay = creationDayText?.let(java.time.LocalDate::parse),
                 onClose = { editorOpen = false },
-                onSave = { item, activityChanged ->
+                onSave = { item, activityChanged, confirmedOccurrences ->
                     val scheduleChanged = expected == null || !expected.hasSameSchedule(item)
                     val restart = closed && (restartRequested || activityChanged || scheduleChanged)
                     val scheduled = changeAndReschedule(id?.takeIf { scheduleChanged || restart || !item.active }) {
                         if (id == null) repository.save(item, activeChanged = activityChanged)
-                        else repository.saveEdit(item, activityChanged, expected, restart)
+                        else repository.saveEdit(item, activityChanged, expected, restart, confirmedOccurrences)
                     }
                     editorOpen = false
                     warnIfNotScheduled(scheduled)
@@ -273,9 +277,10 @@ internal class ReminderSeriesActions(
 }
 
 @Composable
-internal fun ConfirmReturnToInbox(onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Перенести в Inbox?") },
-        text = { Text("Срок и уведомление будут сняты.") },
+internal fun ConfirmReturnToInbox(repeating: Boolean = false, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(if (repeating) "Перенести всю серию в Inbox?" else "Перенести в Inbox?") },
+        text = { Text(if (repeating) "Повторения и назначенные сроки будут отменены" else "Срок и уведомление будут сняты.") },
         confirmButton = { TextButton(onClick = onConfirm) { Text("В Inbox") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } })
 }

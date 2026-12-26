@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -128,29 +131,19 @@ internal fun HomeScreen(
                     .padding(horizontal = HubSpacing.page, vertical = HubSpacing.gap),
                 verticalArrangement = Arrangement.spacedBy(HubSpacing.gap)
             ) {
+                val shoppingTitle = stringResource(R.string.shopping_title)
+                val shoppingSubtitle = stringResource(R.string.shopping_subtitle)
+                val modules = listOfNotNull(
+                    onOpenWorkout?.let { HomeModuleTile("workout", "Дневник тренировок", HubIcon.DUMBBELL, "Новая запись и история", it) },
+                    onOpenWallet?.let { HomeModuleTile("wallet", "Кошелёк", HubIcon.WALLET, "Карты со штрихкодами и QR", it) },
+                    onOpenShopping?.let { HomeModuleTile("shopping", shoppingTitle, HubIcon.BASKET, shoppingSubtitle, it) }
+                )
                 CompactTopTiles(
                     timersEnabled = timersEnabled, activeTimerCount = activeTimers.size,
                     onOpenReminders = onOpenReminders, onAdd = { series.edit() },
-                    onOpenTimers = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings
+                    onOpenTimers = if (timersEnabled) ({ onOpenTimers(TimerKind.POMODORO) }) else onOpenSettings,
+                    modules = modules
                 )
-                if (onOpenWorkout != null) {
-                    ModuleTile(
-                        "Дневник тренировок", HubIcon.DUMBBELL, "Новая запись и история",
-                        highlighted = false, onClick = onOpenWorkout
-                    )
-                }
-                if (onOpenWallet != null) {
-                    ModuleTile(
-                        "Кошелёк", HubIcon.WALLET, "Карты со штрихкодами и QR",
-                        highlighted = false, onClick = onOpenWallet
-                    )
-                }
-                if (onOpenShopping != null) {
-                    ModuleTile(
-                        stringResource(R.string.shopping_title), HubIcon.BASKET, stringResource(R.string.shopping_subtitle),
-                        highlighted = false, onClick = onOpenShopping
-                    )
-                }
                 HomeSyncConflicts()
                 reminderState.SaveableStateProvider("home-reminders") {
                     HomeReminders(rows.orEmpty(), occurrenceController, permissionRevision, series, scroll, viewportTop)
@@ -209,11 +202,17 @@ internal fun syncConflictLabel(count: Int, compact: Boolean = false): String {
     return if (compact) "$count $noun" else "$count $noun синхронизации"
 }
 
-/** Variant B when both titles actually fit; keep separate 48 dp add/navigation targets. */
+private data class HomeModuleTile(
+    val id: String, val title: String,
+    val icon: HubIcon, val subtitle: String, val onClick: () -> Unit
+)
+
+/** Variant B when titles actually fit; keep separate 48 dp add/navigation targets. */
 @Composable
 private fun CompactTopTiles(
     timersEnabled: Boolean, activeTimerCount: Int,
-    onOpenReminders: () -> Unit, onAdd: () -> Unit, onOpenTimers: () -> Unit
+    onOpenReminders: () -> Unit, onAdd: () -> Unit, onOpenTimers: () -> Unit,
+    modules: List<HomeModuleTile>
 ) {
     val colors = MaterialTheme.colorScheme
     val status = when {
@@ -230,45 +229,66 @@ private fun CompactTopTiles(
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val half = (maxWidth - 8.dp) / 2
-        val labelWidth = with(density) { (half - 64.dp).roundToPx() }
-        val timerWidth = with(density) { (half - 20.dp).roundToPx() }
+        // Keep both navigation and add as independent touch targets. At the
+        // lower end of compact widths use a slightly smaller icon, not smaller
+        // text or a touch target that overlaps the label.
+        val reminderText = "Напоминания"
+        val titleStyle = MaterialTheme.typography.titleSmall
+        val reminderTitleWidth = measurer.measure(reminderText, titleStyle, maxLines = 1).size.width
+        val iconSize = if (reminderTitleWidth <= with(density) { (half - 48.dp - 6.dp - 24.dp - 4.dp).roundToPx() })
+            24.dp else 20.dp
+        val reminderLabelWidth = with(density) { (half - 48.dp - 6.dp - iconSize - 4.dp).roundToPx() }
+        val timerLabelWidth = with(density) { (half - 12.dp - iconSize - 6.dp - 18.dp - 6.dp).roundToPx() }
+        val moduleLabelWidth = with(density) { (half - 12.dp - iconSize - 6.dp - 18.dp - 6.dp).roundToPx() }
+        val labelsFit = moduleLabelWidth > 0 && modules.all { module ->
+            !measurer.measure(module.title, titleStyle, maxLines = 2,
+                constraints = Constraints(maxWidth = moduleLabelWidth)).hasVisualOverflow
+        }
         val titlesFit = maxWidth + HubSpacing.page * 2 >= 360.dp &&
-            measurer.measure("Напоминания", MaterialTheme.typography.titleSmall, maxLines = 1).size.width <= labelWidth &&
-            measurer.measure("Таймеры", MaterialTheme.typography.titleSmall, maxLines = 1).size.width +
-                measurer.measure(brief, MaterialTheme.typography.bodySmall, maxLines = 1).size.width +
-                with(density) { 6.dp.roundToPx() } <= timerWidth &&
-            density.fontScale <= 1.3f
+            reminderTitleWidth <= reminderLabelWidth &&
+            measurer.measure("Таймеры", titleStyle, maxLines = 1).size.width <= timerLabelWidth &&
+            measurer.measure(brief, MaterialTheme.typography.bodySmall, maxLines = 1).size.width <= timerLabelWidth &&
+            density.fontScale <= 1.3f && labelsFit
         if (titlesFit) {
-            Row(Modifier.fillMaxWidth().testTag("home-tiles-b"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HubCard(Modifier.weight(1f).height(78.dp).testTag("home-reminder-tile"),
-                    bordered = true, borderColor = colors.primary.copy(alpha = .65f)) {
-                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onOpenReminders)
-                            .padding(start = 8.dp, top = 7.dp, bottom = 7.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                            HubIconTile(HubIcon.BELL, modifier = Modifier.size(32.dp))
-                            Text("Напоминания", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            Column(Modifier.fillMaxWidth().testTag("home-tiles-b"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HubCard(Modifier.weight(1f).height(78.dp).testTag("home-reminder-tile"),
+                        bordered = true, borderColor = colors.primary.copy(alpha = .65f)) {
+                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).fillMaxHeight().clickable(role = Role.Button, onClick = onOpenReminders)
+                                .padding(start = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                CompactHomeIcon(HubIcon.BELL, iconSize)
+                                Text(reminderText, Modifier.weight(1f).testTag("home-label-reminders"), style = titleStyle, maxLines = 1)
+                            }
+                            IconButton(onClick = onAdd, modifier = Modifier.testTag("home-add")) {
+                                OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary)
+                            }
                         }
-                        IconButton(onClick = onAdd, modifier = Modifier.testTag("home-add")) {
-                            OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary)
+                    }
+                    HubCard(Modifier.weight(1f).height(78.dp).testTag("home-timer-tile"),
+                        bordered = activeTimerCount > 0, borderColor = colors.primary.copy(alpha = .65f)) {
+                        Row(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onOpenTimers)
+                            .semantics { stateDescription = status }.padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CompactHomeIcon(HubIcon.TIMER, iconSize)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Таймеры", Modifier.testTag("home-label-timers"), style = titleStyle, maxLines = 1)
+                                Text(brief, Modifier.testTag("home-timer-status"), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            }
+                            OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
                         }
                     }
                 }
-                HubCard(Modifier.weight(1f).height(78.dp).testTag("home-timer-tile"),
-                    bordered = activeTimerCount > 0, borderColor = colors.primary.copy(alpha = .65f)) {
-                    Column(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onOpenTimers)
-                        .semantics { stateDescription = status }.padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            HubIconTile(HubIcon.TIMER, modifier = Modifier.size(32.dp))
-                            OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
+                modules.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { module ->
+                            CompactModuleTile(module, iconSize, Modifier.weight(1f).height(78.dp))
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("Таймеры", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(brief, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                        }
+                        // An odd enabled-module count leaves the last slot empty, never stretches the tile.
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -281,7 +301,7 @@ private fun CompactTopTiles(
                             .clickable(role = Role.Button, onClick = onOpenReminders).padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             HubIconTile(HubIcon.BELL, modifier = Modifier.size(36.dp))
-                            Text("Напоминания", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text("Напоминания", Modifier.weight(1f).testTag("home-label-reminders"), style = MaterialTheme.typography.titleSmall)
                         }
                         IconButton(onClick = onAdd, modifier = Modifier.testTag("home-add")) {
                             OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary)
@@ -296,43 +316,61 @@ private fun CompactTopTiles(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HubIconTile(HubIcon.TIMER, modifier = Modifier.size(36.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Таймеры", style = MaterialTheme.typography.titleSmall)
-                            Text(status, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            Text("Таймеры", Modifier.testTag("home-label-timers"), style = MaterialTheme.typography.titleSmall)
+                            Text(status, Modifier.testTag("home-timer-status"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
                     }
                 }
+                modules.forEach { ModuleTile(it) }
             }
         }
     }
 }
 
 @Composable
-private fun ModuleTile(
-    title: String,
-    icon: HubIcon,
-    subtitle: String,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null
-) {
+private fun CompactHomeIcon(icon: HubIcon, size: Dp) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(size).background(colors.primaryContainer, MaterialTheme.shapes.medium),
+        contentAlignment = Alignment.Center) {
+        OutlineIcon(icon, size = size - 6.dp, color = colors.onPrimaryContainer)
+    }
+}
+
+@Composable
+private fun CompactModuleTile(module: HomeModuleTile, iconSize: Dp, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    HubCard(modifier) {
+        Row(Modifier.fillMaxSize().testTag("home-module-${module.id}")
+            .clickable(role = Role.Button, onClick = module.onClick)
+            .semantics { stateDescription = module.subtitle }.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactHomeIcon(module.icon, iconSize)
+            Text(module.title, Modifier.weight(1f).testTag("home-label-${module.id}"), style = MaterialTheme.typography.titleSmall, maxLines = 2)
+            OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ModuleTile(module: HomeModuleTile) {
     val colors = MaterialTheme.colorScheme
     HubCard(
-        Modifier.fillMaxWidth(), bordered = highlighted,
-        borderColor = colors.primary.copy(alpha = 0.65f)
+        Modifier.fillMaxWidth()
     ) {
         Row(
-            Modifier.clickable(onClick = onClick).heightIn(min = 82.dp).padding(HubSpacing.card),
+            Modifier.fillMaxWidth().testTag("home-module-${module.id}").clickable(role = Role.Button, onClick = module.onClick)
+                .heightIn(min = 82.dp).padding(HubSpacing.card),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HubIconTile(icon)
+            HubIconTile(module.icon)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(module.title, Modifier.testTag("home-label-${module.id}"), style = MaterialTheme.typography.titleMedium)
+                Text(module.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            if (trailing != null) trailing()
-            else OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
+            OutlineIcon(HubIcon.CHEVRON, size = 20.dp, color = colors.onSurfaceVariant)
         }
     }
 }

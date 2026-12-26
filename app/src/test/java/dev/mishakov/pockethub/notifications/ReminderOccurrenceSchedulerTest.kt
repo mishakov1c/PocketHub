@@ -172,6 +172,53 @@ class ReminderOccurrenceSchedulerTest {
             shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
     }
 
+    @Test fun entireSeriesToInboxInvalidatesOldAlarmAndNotificationAfterSchedulingBack() = runBlocking {
+        val epoch = "00000000-0000-4000-8000-000000000031"
+        val root = item.copy(scheduleEpoch = epoch)
+        database.reminderDao().save(root)
+        val slot = LocalDateTime.parse("2026-12-11T10:00:00")
+        val oldEffective = LocalDateTime.parse("2026-12-11T10:10:00")
+        val movedSlot = slot.plusHours(1)
+        val snoozed = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(root.id,slot,epoch),root.id,
+            ReminderDates.formatStorage(slot),"snoozed",ReminderDates.formatStorage(oldEffective),scheduleEpoch=epoch)
+        val moved = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(root.id,movedSlot,epoch),root.id,
+            ReminderDates.formatStorage(movedSlot),"moved",ReminderDates.formatStorage(movedSlot.plusMinutes(30)),scheduleEpoch=epoch)
+        database.occurrenceDao().save(snoozed); database.occurrenceDao().save(moved)
+        scheduler().reconcile("old-alarm")
+        assertTrue(shadowOf(alarms).scheduledAlarms.isNotEmpty())
+        clock.value = Instant.parse("2026-12-11T10:10:00Z")
+        scheduler().reconcile("old-due")
+        assertTrue(notifications.activeNotifications.isNotEmpty())
+        val expected = requireNotNull(database.reminderDao().getById(root.id))
+        val repository=dev.mishakov.pockethub.data.ReminderRepository(database,clock)
+        repository.returnToInbox(expected,database.occurrenceDao().getForSeries(root.id))
+        ReminderNotifications.cancelSeries(app,root.id)
+        scheduler().reconcile("ui-change")
+        val inbox=requireNotNull(database.reminderDao().getById(root.id))
+        assertEquals("inbox",inbox.kind)
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertTrue(database.occurrenceDao().getForSeries(root.id).isEmpty())
+        assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
+        // An alarm callback queued before cancellation still only reconciles
+        // the current root and cannot deliver the previous generation.
+        clock.value = Instant.parse("2026-12-11T11:30:00Z")
+        scheduler().reconcile("stale-alarm-callback")
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertTrue(ReminderOccurrenceRepository(database,clock).skip(root.id,listOf(snoozed.originalSlot),
+            snoozed.effectiveLocal,expectedEpoch=epoch).stale)
+        repository.scheduleInbox(inbox,LocalDateTime.parse("2026-12-11T14:00:00"))
+        scheduler().reconcile("scheduled-once")
+        val once=requireNotNull(database.reminderDao().getById(root.id))
+        assertEquals("once",once.repeat); assertTrue(once.scheduleEpoch != epoch && once.scheduleEpoch != inbox.scheduleEpoch)
+        scheduler().reconcile("stale-alarm-replay")
+        assertTrue(notifications.activeNotifications.isEmpty())
+        assertTrue(ReminderOccurrenceRepository(database,clock).skip(root.id,listOf(moved.originalSlot),
+            moved.effectiveLocal,expectedEpoch=epoch).stale)
+        clock.value = Instant.parse("2026-12-11T14:00:00Z")
+        scheduler().reconcile("new-single-due")
+        assertEquals(1,notifications.activeNotifications.size)
+    }
+
     @Test fun staleNotificationActionCannotApplyTwice() = runBlocking {
         database.reminderDao().save(item)
         database.occurrenceDao().save(occurrence(

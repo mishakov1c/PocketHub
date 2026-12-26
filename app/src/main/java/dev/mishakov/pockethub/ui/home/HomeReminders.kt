@@ -521,9 +521,10 @@ private fun HomeReminderMenu(
             if (repeating) "Выключить серию" else "Выключить напоминание") {
             series.changeFromHome { onSeriesChange { series.disable(item, plan) } }
         }
-        if (inboxAllowed && !repeating && item.explicitlyActive) AgendaCommand(HubIcon.LIST, "home-inbox", "В Inbox") {
-            onDismiss(); series.confirmReturnToInbox(item)
-        }
+        if (inboxAllowed && item.canReturnToInbox(false) && (!repeating || plan != null))
+            AgendaCommand(HubIcon.LIST, "home-inbox", if (repeating) "Всю серию в Inbox" else "В Inbox") {
+                onDismiss(); series.confirmReturnToInbox(item, plan?.exceptions)
+            }
         HorizontalDivider()
         AgendaCommand(HubIcon.DELETE, "home-delete", if (repeating) "Удалить всю серию" else "Удалить напоминание") {
             onDismiss()

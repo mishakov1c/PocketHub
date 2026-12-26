@@ -1,7 +1,7 @@
-name: REM-001 Compact B native matrix
+name: REM-001 Home all module tiles native matrix
 on:
   push:
-    branches: ['fix/rem002-terminal-history-ed']
+    branches: ['fix/rem001-home-grid-ed']
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,7 @@ jobs:
           - {name: '430-light', size: '968x2058', theme: 'no', scale: '1.0', variant: 'b'}
           - {name: '320-dark', size: '720x1440', theme: 'yes', scale: '1.0', variant: 'a'}
           - {name: '320-light', size: '720x1440', theme: 'no', scale: '1.0', variant: 'a'}
+          - {name: '393-dark', size: '884x1980', theme: 'yes', scale: '1.0', variant: 'b'}
           - {name: '430-large-font', size: '968x2058', theme: 'yes', scale: '1.6', variant: 'a'}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -25,11 +26,11 @@ jobs:
       - name: Pin released base and candidate version
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor e34967b3b8747f862e43499a9a87797d3e4752b6 HEAD
+          git merge-base --is-ancestor 95b3e379223d5feca7de4255058e042b4d4b3ce7 HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code c7c976fb44108e6a622a6a374700d6abd3cb6252 HEAD -- app/src/main/java/dev/mishakov/pockethub/ui/home app/src/main/java/dev/mishakov/pockethub/ui/ReminderOccurrenceDialogs.kt
-          grep -F 'versionName = "1.5.0-beta.2"' app/build.gradle.kts
-          grep -F 'versionCode = 69' app/build.gradle.kts
+          test "$(git diff --name-only 95b3e379223d5feca7de4255058e042b4d4b3ce7 HEAD -- app/src/main | sort | paste -sd ' ' -)" = 'app/src/main/java/dev/mishakov/pockethub/data/ReminderChangeGuard.kt app/src/main/java/dev/mishakov/pockethub/data/ReminderRepository.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderEditorScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderListControls.kt app/src/main/java/dev/mishakov/pockethub/ui/ReminderSeriesActions.kt app/src/main/java/dev/mishakov/pockethub/ui/RemindersScreen.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeReminders.kt app/src/main/java/dev/mishakov/pockethub/ui/home/HomeScreen.kt'
+          grep -F 'versionName = "1.5.0-beta.3"' app/build.gradle.kts
+          grep -F 'versionCode = 70' app/build.gradle.kts
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -57,23 +58,26 @@ jobs:
             adb shell settings put system font_scale ${{ matrix.scale }}
             adb shell settings put secure show_ime_with_hard_keyboard 1
             adb shell settings put global heads_up_notifications_enabled 0
-            bash -c 'status=0; gradle :app:connectedDebugAndroidTest --no-daemon --info -Pandroid.testInstrumentationRunnerArguments.class=dev.mishakov.pockethub.ReminderOccurrenceUiTest#compactHomeVariantBRealEntryPointsStickyGroupsAndCounters -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true -Pandroid.testInstrumentationRunnerArguments.homeVariant=${{ matrix.variant }} -Pandroid.testInstrumentationRunnerArguments.screenshotDirectory=compact-b-native || status=$?; mkdir -p build/compact-b; adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-b-native/ build/compact-b/ || true; exit "$status"'
+            bash -c 'status=0; gradle :app:connectedDebugAndroidTest --no-daemon --info -Pandroid.testInstrumentationRunnerArguments.class=dev.mishakov.pockethub.ReminderOccurrenceUiTest#compactHomeVariantBRealEntryPointsStickyGroupsAndCounters,dev.mishakov.pockethub.ReminderOccurrenceUiTest#allHomeModuleTilesKeepEqualSlotsAndSettings -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.captureScreenshots=true -Pandroid.testInstrumentationRunnerArguments.homeVariant=${{ matrix.variant }} -Pandroid.testInstrumentationRunnerArguments.screenshotDirectory=compact-b-native || status=$?; mkdir -p build/compact-b; adb pull /sdcard/Android/data/dev.mishakov.pockethub.release.dev/files/compact-b-native/ build/compact-b/ || true; exit "$status"'
       - name: Verify exact scenario and original screenshots
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
           cases=[c for p in Path("app/build/outputs/androidTest-results/connected").rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
-          assert len(cases)==1 and cases[0].attrib["name"]=="compactHomeVariantBRealEntryPointsStickyGroupsAndCounters" and not any(cases[0].find(k) is not None for k in ("failure","error","skipped"))
+          assert {c.attrib["name"] for c in cases}=={"compactHomeVariantBRealEntryPointsStickyGroupsAndCounters","allHomeModuleTilesKeepEqualSlotsAndSettings"} and len(cases)==2 and not any(c.find(k) is not None for c in cases for k in ("failure","error","skipped"))
           names=("ordinary","overdue-collapsed","both-collapsed","loaded","today-pinned","week-pinned","menu","menu-bottom","only-overdue","empty")
           for name in names:
               matches=list(Path("build/compact-b").rglob("compact-b-"+name+".png"))
+              assert len(matches)==1 and matches[0].stat().st_size>0, name
+          for name in ("all-five","wallet-off","only-shopping","only-core","timer-disabled"):
+              matches=list(Path("build/compact-b").rglob("home-grid-"+name+".png"))
               assert len(matches)==1 and matches[0].stat().st_size>0, name
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: REM001-compact-b-${{ matrix.name }}
+          name: REM001-home-grid-${{ matrix.name }}
           path: |
             build/compact-b
             app/build/outputs/androidTest-results/connected

@@ -166,7 +166,7 @@ internal fun ReminderListMenu(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
-    onDelete: () -> Unit, onInbox: (() -> Unit)? = null
+    onDelete: () -> Unit, onInbox: (() -> Unit)? = null, inboxLabel: String = "В Inbox"
 ) {
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         DropdownMenuItem(
@@ -178,7 +178,7 @@ internal fun ReminderListMenu(
             leadingIcon = { OutlineIcon(if (disabled) HubIcon.PLAY else HubIcon.PAUSE, size = 20.dp) },
             onClick = { onDismiss(); onToggle() }
         )
-        if (onInbox != null) DropdownMenuItem(text = { Text("В Inbox") }, onClick = { onDismiss(); onInbox() })
+        if (onInbox != null) DropdownMenuItem(text = { Text(inboxLabel) }, onClick = { onDismiss(); onInbox() })
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Удалить", color = MaterialTheme.colorScheme.error) },

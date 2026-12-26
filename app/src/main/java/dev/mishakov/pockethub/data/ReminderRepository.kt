@@ -169,13 +169,21 @@ class ReminderRepository private constructor(
         }
     }
 
-    private suspend fun switchKind(current: ReminderEntity, title: String, due: String?) {
+    private suspend fun switchKind(current: ReminderEntity, title: String, due: String?,
+        expectedOccurrences: List<ReminderOccurrenceEntity>? = null) {
         requireWritable(true)
         val name = validInboxTitle(title)
         val rows = occurrences?.getForSeries(current.id).orEmpty()
-        if (!current.isInbox && (!current.isScheduled || current.repeat != "once" ||
-                !current.explicitlyActive || current.hasClosedSlot(rows)))
-            throw ReminderChangeBlocked("Только открытое одноразовое напоминание можно переместить в Inbox.")
+        if (!current.isInbox && !current.canReturnToInbox(current.hasClosedSlot(rows)))
+            throw ReminderChangeBlocked(if (current.repeat == "once") "Только открытое одноразовое напоминание можно переместить в Inbox."
+                else "Только активную серию с корректным расписанием можно переместить в Inbox.")
+        // A whole recurring series is a destructive schedule transition, not
+        // deletion of its root. Recheck every projected occurrence the user
+        // was shown when confirming; an independent peer edit must not be
+        // silently swept away while the dialog is open.
+        if (!current.isInbox && current.repeat != "once" &&
+            (expectedOccurrences == null || rows.associateBy { it.id } != expectedOccurrences.associateBy { it.id }))
+            throw ReminderChangeBlocked("Срабатывания серии изменились. Подтвердите перенос заново.")
         if (due != null) {
             val date = ReminderDates.parseStorage(due)
             if (date == null || date <= now() || java.time.ZoneId.systemDefault().rules.getValidOffsets(date).size != 1)
@@ -201,10 +209,10 @@ class ReminderRepository private constructor(
         switchKind(expected, expected.title, ReminderDates.formatStorage(due))
     }
 
-    suspend fun returnToInbox(expected: ReminderEntity) = mutationLock.withLock {
+    suspend fun returnToInbox(expected: ReminderEntity, expectedOccurrences: List<ReminderOccurrenceEntity>? = null) = mutationLock.withLock {
         verify(expected.id, expected, null)
         if (expected.isInbox) throw ReminderChangeBlocked("Дело уже в Inbox.")
-        switchKind(expected, expected.title, null)
+        switchKind(expected, expected.title, null, expectedOccurrences)
     }
 
     suspend fun save(item: ReminderEntity, activeChanged: Boolean = false) =
@@ -217,7 +225,8 @@ class ReminderRepository private constructor(
         item: ReminderEntity,
         activeChanged: Boolean,
         expected: ReminderEntity? = null,
-        restart: Boolean = false
+        restart: Boolean = false,
+        expectedOccurrences: List<ReminderOccurrenceEntity>? = null
     ) = mutationLock.withLock {
         val current = dao.getById(item.id) ?: throw ReminderChangeBlocked("Напоминание уже удалено.")
         if (expected != null && (expected.title != current.title || !current.hasSameSchedule(expected) ||
@@ -230,7 +239,7 @@ class ReminderRepository private constructor(
             if (current.isInbox && item.isInbox) {
                 val name = validInboxTitle(item.title)
                 mutate(current.id) { dao.save(current.copy(title = name)) }
-            } else switchKind(current, item.title, item.dueLocal)
+            } else switchKind(current, item.title, item.dueLocal, expectedOccurrences)
             return@withLock
         }
         val rows = occurrences?.getForSeries(item.id).orEmpty()

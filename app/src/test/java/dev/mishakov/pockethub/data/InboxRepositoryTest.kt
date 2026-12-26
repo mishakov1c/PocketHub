@@ -82,7 +82,7 @@ class InboxRepositoryTest {
         assertEquals(1, db.occurrenceDao().getAll().size)
     }
 
-    @Test fun deliveredOpenOnceCanReturnAndClosedOrRepeatingCannot() = runBlocking {
+    @Test fun deliveredOpenOnceCanReturnAndRecurringRequiresExplicitOccurrenceSnapshot() = runBlocking {
         val due = ReminderDates.formatStorage(now.toLocalDateTime().minusMinutes(30))
         val delivered = ReminderEntity("delivered", "Открытое", due, "once", false, null, null,
             lastHandledLocal = due, explicitlyActive = true)
@@ -92,7 +92,74 @@ class InboxRepositoryTest {
         val repeat = ReminderEntity("repeat", "Серия", due, "daily", true, null, null)
         db.reminderDao().save(repeat)
         assertTrue(runCatching { repo.returnToInbox(repeat) }.isFailure)
+        repo.returnToInbox(repeat, emptyList())
+        assertTrue(requireNotNull(db.reminderDao().getById(repeat.id)).isInbox)
     }
+    @Test fun everyRecurringRuleClearsScheduleAndPreservesRootIdentity() = runBlocking {
+        val due = now.toLocalDateTime().plusHours(2)
+        val oldEpoch = "00000000-0000-4000-8000-000000000031"
+        val rules = dev.mishakov.pockethub.model.RepeatRule.entries.filter { it.key != "once" }
+        val control = ReminderEntity("control", "Одинаковое название", ReminderDates.formatStorage(due), "once", true, null, null)
+        repo.save(control)
+        for (rule in rules) {
+            val root = ReminderEntity("series-${rule.key}", "Одинаковое название", ReminderDates.formatStorage(due),
+                rule.key, true, if (rule.key in setOf("monthly", "yearly")) due.dayOfMonth else null,
+                if (rule.key == "yearly") due.monthValue else null,
+                hourInterval = if (rule.key == "hourly") 2 else null,
+                repeatWeekdays = if (rule.key == "custom_weekdays") 127 else null,
+                quietStartHour = if (rule.key == "hourly") 22 else null,
+                quietEndHour = if (rule.key == "hourly") 9 else null,
+                scheduleEpoch = oldEpoch)
+            assertNull(rule.key, root.scheduleIssue()); repo.save(root)
+            val saved = requireNotNull(db.reminderDao().getById(root.id))
+            val rowsBefore = db.occurrenceDao().getForSeries(root.id)
+            repo.returnToInbox(saved, rowsBefore)
+            val inbox = requireNotNull(db.reminderDao().getById(root.id))
+            assertTrue(inbox.isInbox); assertEquals(root.id, inbox.id); assertEquals(root.title, inbox.title)
+            assertNull(inbox.dueLocal); assertNull(inbox.repeatDay); assertNull(inbox.repeatMonth)
+            assertNull(inbox.repeatWeekdays); assertNull(inbox.hourInterval); assertNull(inbox.quietStartHour); assertNull(inbox.quietEndHour)
+            assertNull(inbox.lastHandledLocal); assertEquals("once", inbox.repeat)
+            assertNotNull(inbox.inboxRank); assertNotEquals(oldEpoch, inbox.scheduleEpoch)
+            assertNull(inbox.scheduleIssue()); assertFalse(db.reminderDao().getActive().any { it.id == root.id })
+            assertTrue(inbox.openForDay(now, emptyList()).isEmpty())
+            assertTrue(inbox.deliveryGroups(now, emptyList()).isEmpty())
+            repo.scheduleInbox(inbox, due.plusDays(1))
+            val again = requireNotNull(db.reminderDao().getById(root.id))
+            assertEquals(root.id, again.id); assertEquals("once", again.repeat)
+            assertNotEquals(inbox.scheduleEpoch, again.scheduleEpoch); assertNotEquals(oldEpoch, again.scheduleEpoch)
+            assertNull(again.inboxRank); assertEquals(ReminderDates.formatStorage(due.plusDays(1)), again.dueLocal)
+        }
+        assertEquals(control, db.reminderDao().getById(control.id))
+        assertEquals(rules.size + 1, db.reminderDao().getAllForBackup().size)
+    }
+
+    @Test fun recurringSnapshotStalenessDoesNotClearPendingOccurrenceOrDraft() = runBlocking {
+        val due = now.toLocalDateTime().plusHours(2)
+        val epoch = "00000000-0000-4000-8000-000000000031"
+        val root = ReminderEntity("series-stale", "Серия", ReminderDates.formatStorage(due), "daily", true, null, null, scheduleEpoch = epoch)
+        repo.save(root)
+        val expected = requireNotNull(db.reminderDao().getById(root.id))
+        val emptyAtConfirmation = db.occurrenceDao().getForSeries(root.id)
+        val occurrence = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(root.id, due, epoch), root.id,
+            ReminderDates.formatStorage(due), "moved", ReminderDates.formatStorage(due.plusHours(1)), scheduleEpoch = epoch)
+        db.occurrenceDao().save(occurrence)
+        assertTrue(runCatching { repo.returnToInbox(expected, emptyAtConfirmation) }.exceptionOrNull() is ReminderChangeBlocked)
+        val draft = expected.copy(kind = "inbox", dueLocal = null, repeat = "once", inboxRank = 1024L)
+        assertTrue(runCatching { repo.saveEdit(draft, false, expected, expectedOccurrences = emptyAtConfirmation) }.exceptionOrNull() is ReminderChangeBlocked)
+        assertEquals(expected, db.reminderDao().getById(root.id)); assertEquals(occurrence, db.occurrenceDao().getById(occurrence.id))
+        val disabled = expected.copy(active = false, explicitlyActive = false)
+        db.reminderDao().save(disabled)
+        assertTrue(runCatching { repo.returnToInbox(disabled, listOf(occurrence)) }.exceptionOrNull() is ReminderChangeBlocked)
+        val rescued = expected.copy(syncLocalOnly = true)
+        db.reminderDao().save(rescued)
+        assertTrue(runCatching { repo.returnToInbox(rescued, listOf(occurrence)) }.exceptionOrNull() is ReminderChangeBlocked)
+        db.reminderDao().save(expected)
+        repo.saveEdit(draft, false, expected, expectedOccurrences = listOf(occurrence))
+        val inbox = requireNotNull(db.reminderDao().getById(root.id))
+        assertTrue(inbox.isInbox); assertTrue(db.occurrenceDao().getForSeries(root.id).isEmpty())
+        assertNotEquals(epoch, inbox.scheduleEpoch)
+    }
+
     @Test fun rankExhaustionAndBackupV2PreserveUndatedRows() = runBlocking {
         repo.createInbox("Первое", "one"); repo.createInbox("Второе", "two")
         val previous = rows()

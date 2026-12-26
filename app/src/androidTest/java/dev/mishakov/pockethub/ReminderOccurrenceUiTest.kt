@@ -1121,6 +1121,140 @@ class ReminderOccurrenceUiTest {
 
 
     @Test
+    fun allHomeModuleTilesKeepEqualSlotsAndSettings() {
+        val modules = listOf(dev.mishakov.pockethub.modules.PocketHubModule.TIMERS,
+            dev.mishakov.pockethub.modules.PocketHubModule.WORKOUT,
+            dev.mishakov.pockethub.modules.PocketHubModule.WALLET,
+            dev.mishakov.pockethub.modules.PocketHubModule.SHOPPING)
+        val prefs = context.getSharedPreferences("pockethub-modules", Context.MODE_PRIVATE)
+        val original = modules.associateWith { prefs.all["enabled-${it.id}"] as? Boolean }
+        val expectedVariant = InstrumentationRegistry.getArguments().getString("homeVariant") ?: ""
+        val tags = listOf("home-reminder-tile", "home-timer-tile")
+        fun moduleTag(id: String) = "home-module-$id"
+        fun homeTiles() = compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("home-reminder-tile")).fetchSemanticsNodes().size == 1
+        }
+        fun back() {
+            compose.onNodeWithContentDescription("Назад").performClick()
+        }
+        fun settingsToggle(id: String) {
+            compose.onNodeWithContentDescription("Настройки").performClick()
+            compose.onNodeWithTag("settings-$id").performScrollTo().performClick()
+            compose.onNodeWithTag("settings-$id-enabled").performClick()
+            back(); back(); homeTiles()
+        }
+        fun verifySlots(visible: List<String>) {
+            val variantB = compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty()
+            if (expectedVariant.isNotEmpty()) assertEquals(expectedVariant == "b", variantB)
+            val nodes = (tags + visible.map(::moduleTag)).map {
+                compose.onNodeWithTag(it).fetchSemanticsNode()
+            }
+            val first = nodes[0]
+            val width = first.size.width
+            val height = first.size.height
+            nodes.forEachIndexed { index, node ->
+                assertTrue("Unequal slot width: ${node.size.width} vs $width", kotlin.math.abs(node.size.width - width) <= 1)
+                assertTrue("Tile should keep a >=48 dp touch target", node.size.height >= context.resources.displayMetrics.density * 48 - 1)
+                if (variantB) {
+                    assertTrue("Unequal slot height", kotlin.math.abs(node.size.height - height) <= 1)
+                    val column = nodes[index % 2]
+                    assertTrue("Incorrect slot column", kotlin.math.abs(node.positionInRoot.x - column.positionInRoot.x) <= 1f)
+                    val left = nodes[index / 2 * 2]
+                    assertTrue("Incorrect row alignment", kotlin.math.abs(node.positionInRoot.y - left.positionInRoot.y) <= 1f)
+                    if (index >= 2 && index % 2 == 0)
+                        assertTrue("Missing row spacing", node.positionInRoot.y > nodes[index - 2].positionInRoot.y + height)
+                } else {
+                    assertTrue("Single-column alignment", kotlin.math.abs(node.positionInRoot.x - first.positionInRoot.x) <= 1f)
+                    if (index > 0) assertTrue("Single-column ordering", node.positionInRoot.y > nodes[index - 1].positionInRoot.y)
+                }
+            }
+            if (variantB) {
+                assertTrue("Cards must have a nonzero horizontal gap", nodes[1].positionInRoot.x > first.positionInRoot.x + width)
+            }
+            listOf("workout", "wallet", "shopping").filterNot { it in visible }.forEach {
+                compose.onNodeWithTag(moduleTag(it)).assertDoesNotExist()
+            }
+        }
+        val gridFixture = listOf(
+            ReminderEntity("ui-grid-future-1", "Проверить почту", ReminderDates.formatStorage(java.time.LocalDateTime.now().plusMinutes(30)), "once", true, null, null),
+            ReminderEntity("ui-grid-future-2", "Забрать заказ", ReminderDates.formatStorage(java.time.LocalDateTime.now().plusMinutes(50)), "once", true, null, null)
+        )
+        try {
+            check(context.packageName == "dev.mishakov.pockethub.release.dev")
+            gridFixture.forEach { seed(it) }
+            modules.forEach { dev.mishakov.pockethub.modules.PocketHubModule.setEnabled(context, it, true) }
+            check(prefs.edit().commit())
+            activity = ActivityScenario.launch(MainActivity::class.java)
+            homeTiles()
+            verifySlots(listOf("workout", "wallet", "shopping"))
+            compose.onNodeWithTag("home-label-workout", useUnmergedTree = true).assertTextEquals("Дневник тренировок")
+            for (id in listOf("reminders", "timers", "workout", "wallet", "shopping")) {
+                val node = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.runOnIdle { assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)) }
+                assertEquals(1, layouts.size)
+                assertFalse("Label $id must never be clipped", layouts.single().hasVisualOverflow)
+                if (id == "workout" && compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty())
+                    assertTrue("Diary title uses at most two lines in compact mode", layouts.single().lineCount <= 2)
+            }
+            compose.onNodeWithTag("home-add").assertIsDisplayed()
+            capture("home-grid-all-five")
+
+            // Actual app navigation, not direct composable calls. Existing detailed module
+            // suites independently exercise all actions after launch.
+            compose.onNodeWithTag("home-add").performTouchInput { click(center) }
+            awaitTag("reminder-title")
+            compose.onNodeWithText("Отмена").performClick()
+            homeTiles()
+            compose.onNodeWithText("Напоминания").performClick()
+            awaitTag("reminder-list")
+            back(); homeTiles()
+            compose.onNodeWithText("Таймеры").performClick()
+            awaitTag("timer-tab-tabata")
+            back(); homeTiles()
+            compose.onNodeWithTag(moduleTag("workout")).performScrollTo().performClick()
+            awaitTag("workout-new")
+            back(); homeTiles()
+            compose.onNodeWithTag(moduleTag("wallet")).performScrollTo().performClick()
+            awaitTag("wallet-add")
+            back(); homeTiles()
+            compose.onNodeWithTag(moduleTag("shopping")).performScrollTo().performClick()
+            awaitTag("shopping-add")
+            back(); homeTiles()
+
+            // Disable through the real settings entry points, preserving order and
+            // the half-width odd final tile, even when the other modules are hidden.
+            settingsToggle("wallet")
+            verifySlots(listOf("workout", "shopping"))
+            capture("home-grid-wallet-off")
+            settingsToggle("workout")
+            verifySlots(listOf("shopping"))
+            capture("home-grid-only-shopping")
+            activity.recreate(); homeTiles()
+            verifySlots(listOf("shopping"))
+            settingsToggle("shopping")
+            verifySlots(emptyList())
+            capture("home-grid-only-core")
+            settingsToggle("timers")
+            verifySlots(emptyList())
+            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertExists()
+            assertFalse(dev.mishakov.pockethub.modules.PocketHubModule.isEnabled(context, modules.first()))
+            capture("home-grid-timer-disabled")
+        } finally {
+            if (::activity.isInitialized) activity.close()
+            runBlocking { gridFixture.forEach { reminders.delete(it.id) } }
+            // Preserve pre-existing preference values, including unset keys.
+            modules.forEach { dev.mishakov.pockethub.modules.PocketHubModule.setEnabled(context, it, original[it] ?: false) }
+            val editor = prefs.edit()
+            original.forEach { (module, value) ->
+                if (value == null) editor.remove("enabled-${module.id}")
+                else editor.putBoolean("enabled-${module.id}", value)
+            }
+            check(editor.commit())
+        }
+    }
+
+    @Test
     fun compactHomeVariantBRealEntryPointsStickyGroupsAndCounters() {
         val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
         val today = now.toLocalDate()
@@ -1301,10 +1435,12 @@ class ReminderOccurrenceUiTest {
                 compose.onNodeWithTag("home-inbox").performScrollTo().assertIsDisplayed()
                 capture("compact-inbox-menu-$label$suffix")
                 compose.onNodeWithTag("home-inbox").performClick()
-                awaitText("Перенести в Inbox?")
-                compose.onNodeWithText("Срок и уведомление будут сняты.").assertIsDisplayed()
+                val dialogTitle = if (row.repeat == "once") "Перенести в Inbox?" else "Перенести всю серию в Inbox?"
+                awaitText(dialogTitle)
+                compose.onNodeWithText(if (row.repeat == "once") "Срок и уведомление будут сняты." else "Повторения и назначенные сроки будут отменены").assertIsDisplayed()
+                if (row.repeat != "once") capture("series-inbox-confirm-$label$suffix")
                 compose.onNodeWithText("Отмена").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText("Перенести в Inbox?")).fetchSemanticsNodes().isEmpty() }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(dialogTitle)).fetchSemanticsNodes().isEmpty() }
                 assertEquals(row.id, runBlocking { database.reminderDao().getById(row.id)!!.id })
                 assertEquals("scheduled", runBlocking { database.reminderDao().getById(row.id)!!.kind })
             } else {
@@ -1341,19 +1477,19 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithTag("home-group-overdue").assertExists()
             compose.onNodeWithTag("home-count-overdue", useUnmergedTree = true).assertTextEquals("4")
             openAndCheck(one, onceSlot, true, "home-today")
-            openAndCheck(repeating, openRecurringSlot, false, "home-today-series")
+            openAndCheck(repeating, openRecurringSlot, true, "home-today-series")
             tap("home-tab-1")
             assertCarryOver()
             compose.onNodeWithText("Просроченные · 4").assertExists()
             openAndCheck(moved, movedSlot, true, "home-week")
-            openAndCheck(repeating, openRecurringSlot, false, "home-week-series")
+            openAndCheck(repeating, openRecurringSlot, true, "home-week-series")
             compose.onNodeWithText("Напоминания").performScrollTo().performClick()
             awaitTag("reminder-mode-1")
             compose.onNodeWithTag("reminder-mode-1").performClick()
             assertCarryOver()
             compose.onNodeWithText("Просроченные · 4").assertExists()
             openAndCheck(snoozed, snoozedSlot, true, "main-week")
-            openAndCheck(repeating, openRecurringSlot, false, "main-week-series")
+            openAndCheck(repeating, openRecurringSlot, true, "main-week-series")
             compose.onNodeWithTag("reminder-mode-0").performClick()
             awaitTag("reminder-list")
             val list = compose.onNodeWithTag("reminder-list")
@@ -1376,10 +1512,26 @@ class ReminderOccurrenceUiTest {
             assertNull(converted.dueLocal)
             compose.onNodeWithText("Перенести в Inbox?").assertDoesNotExist()
             openList(repeating)
-            compose.onNodeWithText("В Inbox").assertDoesNotExist()
+            awaitText("Всю серию в Inbox")
+            compose.onNodeWithText("Всю серию в Inbox").performClick()
+            awaitText("Перенести всю серию в Inbox?")
+            capture("series-inbox-list-confirm$suffix")
+            compose.onNodeWithText("Отмена").performClick()
+            openList(repeating)
             compose.onNodeWithText("Редактировать").performClick()
             awaitTag("reminder-title")
-            compose.onNodeWithContentDescription("Назад").performClick()
+            compose.onNodeWithTag("editor-inbox").performClick()
+            compose.onNodeWithText("Сохранить").performClick()
+            awaitText("Перенести всю серию в Inbox?")
+            compose.onNodeWithText("Повторения и назначенные сроки будут отменены").assertIsDisplayed()
+            capture("series-inbox-editor-confirm$suffix")
+            compose.onNodeWithText("В Inbox").performClick()
+            compose.waitUntil(10_000) { runBlocking { database.reminderDao().getById(repeating.id)?.kind == "inbox" } }
+            val recurringInbox = runBlocking { requireNotNull(database.reminderDao().getById(repeating.id)) }
+            assertEquals(repeating.id, recurringInbox.id); assertEquals(repeating.title, recurringInbox.title)
+            assertNull(recurringInbox.dueLocal); assertEquals("once", recurringInbox.repeat)
+            assertNotNull(recurringInbox.scheduleEpoch)
+            assertTrue(runBlocking { database.occurrenceDao().getForSeries(repeating.id).isEmpty() })
             tap("reminder-tab-DISABLED")
             for (unavailable in listOf(disabled, closed)) {
                 openList(unavailable)
