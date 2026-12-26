@@ -1189,18 +1189,19 @@ class ReminderOccurrenceUiTest {
             activity = ActivityScenario.launch(MainActivity::class.java)
             homeTiles()
             verifySlots(listOf("workout", "wallet", "shopping"))
+            capture("home-grid-all-five")
             compose.onNodeWithTag("home-label-workout", useUnmergedTree = true).assertTextEquals("Дневник тренировок")
             for (id in listOf("reminders", "timers", "workout", "wallet", "shopping")) {
                 val node = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
                 val layouts = mutableListOf<TextLayoutResult>()
                 compose.runOnIdle { assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)) }
                 assertEquals(1, layouts.size)
-                assertFalse("Label $id must never be clipped", layouts.single().hasVisualOverflow)
+                val result = layouts.single()
+                assertFalse("Label $id must never be clipped: size=${result.size}, constraints=${result.layoutInput.constraints}, paragraph=${result.multiParagraph.width}x${result.multiParagraph.height}, width=${result.didOverflowWidth}, height=${result.didOverflowHeight}, lines=${result.lineCount}", result.hasVisualOverflow)
                 if (id == "workout" && compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty())
                     assertTrue("Diary title uses at most two lines in compact mode", layouts.single().lineCount <= 2)
             }
             compose.onNodeWithTag("home-add").assertIsDisplayed()
-            capture("home-grid-all-five")
 
             // Actual app navigation, not direct composable calls. Existing detailed module
             // suites independently exercise all actions after launch.

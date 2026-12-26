@@ -275,8 +275,8 @@ private fun CompactTopTiles(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CompactHomeIcon(HubIcon.TIMER, iconSize)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Таймеры", Modifier.testTag("home-label-timers"), style = titleStyle, maxLines = 1)
-                                Text(brief, Modifier.testTag("home-timer-status"), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                Text("Таймеры", Modifier.fillMaxWidth().testTag("home-label-timers"), style = titleStyle, maxLines = 1)
+                                Text(brief, Modifier.fillMaxWidth().testTag("home-timer-status"), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                             }
                             OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
                         }
@@ -316,8 +316,8 @@ private fun CompactTopTiles(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HubIconTile(HubIcon.TIMER, modifier = Modifier.size(36.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Таймеры", Modifier.testTag("home-label-timers"), style = MaterialTheme.typography.titleSmall)
-                            Text(status, Modifier.testTag("home-timer-status"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            Text("Таймеры", Modifier.fillMaxWidth().testTag("home-label-timers"), style = MaterialTheme.typography.titleSmall)
+                            Text(status, Modifier.fillMaxWidth().testTag("home-timer-status"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
                     }
