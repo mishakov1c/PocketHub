@@ -1,7 +1,7 @@
 name: REM-001 Home all module tiles native matrix
 on:
   push:
-    branches: ['fix/rem001-home-grid-ed']
+    branches: ['fix/rem001-home-grid-ed', 'release/rem001-rem002-1.5.0']
 permissions:
   contents: read
 jobs:
