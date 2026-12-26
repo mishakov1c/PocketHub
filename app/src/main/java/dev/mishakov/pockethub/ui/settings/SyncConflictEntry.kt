@@ -29,6 +29,8 @@ import dev.mishakov.pockethub.sync.ConflictDeliveryState
 import dev.mishakov.pockethub.sync.ConflictProgress
 import dev.mishakov.pockethub.sync.ConflictResolutionResult
 import dev.mishakov.pockethub.sync.ConflictKind
+import dev.mishakov.pockethub.sync.HistoricalOccurrenceVariant
+import dev.mishakov.pockethub.sync.SyncRevision
 import dev.mishakov.pockethub.sync.deliveryState
 import dev.mishakov.pockethub.sync.ConflictOutcome
 import dev.mishakov.pockethub.sync.ReminderCloudSync
@@ -62,7 +64,7 @@ internal fun SyncConflictEntry(
     cloud: ReminderCloudSync,
     busyState: MutableState<Boolean> = remember { mutableStateOf(false) },
     onResult: (Boolean, String?) -> Unit = { _, _ -> },
-    trigger: @Composable (count: Int, open: () -> Unit) -> Unit
+    trigger: @Composable (count: Int, historicalCount: Int, open: () -> Unit) -> Unit
 ) {
     val conflicts by remember(database) { observeSyncConflictViews(database) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -87,7 +89,7 @@ internal fun SyncConflictEntry(
         }
     }
 
-    fun resolveConflict(conflict: SyncConflictView, keepLocal: Boolean) {
+    fun resolveConflict(conflict: SyncConflictView, keepLocal: Boolean, variant: HistoricalOccurrenceVariant? = null) {
         if (busy || activeConflict != conflict) return
         busy = true
         progress = ConflictProgress.WAITING
@@ -102,13 +104,15 @@ internal fun SyncConflictEntry(
                     ) { progress = it }
                 } else {
                     cloud.resolveConflict(
-                        conflict.recordId, keepLocal, requireNotNull(conflict.snapshot).expectation
+                        conflict.recordId, keepLocal, requireNotNull(conflict.snapshot).expectation.copy(
+                            historicalChoice=variant?.let { SyncRevision(it.counter,it.device) })
                     ) { progress = it }
                 }
                 when (result.outcome) {
                     ConflictOutcome.RESOLVED -> {
                         activeConflict = null
                         val summary = when {
+                            conflict.historicalActions != null -> "Решение прежнего срабатывания сохранено. Расписание серии не изменилось."
                             keepLocal && conflict.series?.kind == SeriesConflictCodec.DELETE ->
                                 "Напоминание сохранено только на этом устройстве."
                             keepLocal -> "Ваш вариант сохранён на телефоне."
@@ -142,7 +146,7 @@ internal fun SyncConflictEntry(
     }
 
     if (conflicts.isNotEmpty()) {
-        trigger(conflicts.size) {
+        trigger(conflicts.size,conflicts.count { it.historicalActions != null }) {
             if (!busy && conflicts.isNotEmpty()) {
                 feedback = null
                 activeConflict = conflicts.singleOrNull()
@@ -179,7 +183,7 @@ internal fun SyncConflictEntry(
     if (showConflictList && conflicts.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { showConflictList = false },
-            title = { Text("Выберите конфликт") },
+            title = { Text(if (conflicts.any { it.historicalActions != null }) "Срабатывания требуют проверки" else "Выберите конфликт") },
             text = {
                 LazyColumn(Modifier.fillMaxWidth()) {
                     items(conflicts, key = { "${it.kind}:${it.recordId}" }) { item ->
@@ -195,6 +199,7 @@ internal fun SyncConflictEntry(
                             Column(Modifier.fillMaxWidth()) {
                                 Text(item.title, style = MaterialTheme.typography.titleSmall)
                                 Text(item.original, style = MaterialTheme.typography.bodyMedium)
+                                if (item.historicalActions != null) Text("Прежний срок · завершение не подтверждено",style=MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -212,6 +217,7 @@ internal fun SyncConflictEntry(
             feedback = feedback,
             progress = progress,
             onResolve = { keepLocal -> resolveConflict(conflict, keepLocal) },
+            onResolveHistorical = { variant -> resolveConflict(conflict,variant==null,variant) },
             onDismiss = { if (!busy) activeConflict = null }
         )
     }

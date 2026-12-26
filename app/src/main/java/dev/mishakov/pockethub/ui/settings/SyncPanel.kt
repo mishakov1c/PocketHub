@@ -206,9 +206,11 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                 success = ok
                 messageAttempt = health.getLong(SyncHealth.ATTEMPT, 0L)
                 message = text
-            }) { count, open ->
+            }) { count, historical, open ->
                 Text(
-                    "Конфликты действий: $count. Напоминания не изменены.",
+                    if (historical > 0) "Прежние срабатывания требуют проверки: $historical." +
+                        (if (count > historical) " Другие конфликты: ${count-historical}." else "")
+                    else "Конфликты действий: $count. Напоминания не изменены.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("sync-conflict-count")
@@ -217,7 +219,7 @@ internal fun SyncPanel(scheduler: dev.mishakov.pockethub.notifications.ReminderS
                     modifier = Modifier.testTag("sync-conflict-open"),
                     enabled = !busy,
                     onClick = open
-                ) { Text("Разрешить конфликты") }
+                ) { Text(if (historical > 0) "Подробнее" else "Разрешить конфликты") }
             }
 
             if (connected) {

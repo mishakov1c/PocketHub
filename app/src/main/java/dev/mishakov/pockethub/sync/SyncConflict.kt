@@ -14,11 +14,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
+import org.json.JSONArray
 
 /**
  * A concurrent occurrence action that was kept on both sides. The record is
  * local metadata only; it never enters the outbox or the cloud history.
  */
+internal data class HistoricalOccurrenceVariant(val payload: String?, val counter: Long, val device: String, val schemaVersion: Int) {
+    fun envelope(id: String) = SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(id,SyncRevision(counter,device),payload,schemaVersion))
+}
+
 internal data class SyncConflictSnapshot(
     val recordId: String,
     val localPayload: String,
@@ -30,11 +35,12 @@ internal data class SyncConflictSnapshot(
     val detectedAt: Long,
     val localChanged: String? = null,
     val remoteChanged: String? = null,
-    val parent: String? = null
+    val parent: String? = null,
+    val historicalVariants: List<HistoricalOccurrenceVariant>? = null
 ) {
     val expectation: SyncConflictExpectation
         get() = SyncConflictExpectation(
-            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice, parent
+            localPayload, localCounter, localDevice, remotePayload, remoteCounter, remoteDevice, parent, historicalVariants
         )
 }
 
@@ -46,7 +52,9 @@ internal data class SyncConflictExpectation(
     val remotePayload: String?,
     val remoteCounter: Long,
     val remoteDevice: String,
-    val parent: String? = null
+    val parent: String? = null,
+    val historicalVariants: List<HistoricalOccurrenceVariant>? = null,
+    val historicalChoice: SyncRevision? = null
 )
 
 internal object SyncConflictCodec {
@@ -62,12 +70,15 @@ internal object SyncConflictCodec {
             value.localChanged?.let { put("localChanged", it) }
             value.remoteChanged?.let { put("remoteChanged", it) }
             value.parent?.let { put("parent",it) }
+            value.historicalVariants?.let { variants -> put("historicalVariants", JSONArray().apply { variants.forEach { v ->
+                put(JSONObject().put("payload",v.payload ?: JSONObject.NULL).put("counter",v.counter).put("device",v.device).put("schema",v.schemaVersion))
+            } }) }
         }
         .toString()
 
     fun decode(recordId: String, payload: String): SyncConflictSnapshot {
         val json = JSONObject(payload)
-        require(json.length() in 7..10 && json.keys().asSequence().all { it in setOf("localPayload","localCounter","localDevice","remotePayload","remoteCounter","remoteDevice","detectedAt","localChanged","remoteChanged","parent") }) { "Unexpected conflict record" }
+        require(json.length() in 7..11 && json.keys().asSequence().all { it in setOf("localPayload","localCounter","localDevice","remotePayload","remoteCounter","remoteDevice","detectedAt","localChanged","remoteChanged","parent","historicalVariants") }) { "Unexpected conflict record" }
         val localPayload = json.get("localPayload") as String
         val localDevice = json.get("localDevice") as String
         val remoteDevice = json.get("remoteDevice") as String
@@ -83,7 +94,12 @@ internal object SyncConflictCodec {
             detectedAt = json.getLong("detectedAt"),
             localChanged = if (json.has("localChanged")) json.get("localChanged") as String else null,
             remoteChanged = if (json.has("remoteChanged")) json.get("remoteChanged") as String else null,
-            parent = json.opt("parent") as? String
+            parent = json.opt("parent") as? String,
+            historicalVariants = json.optJSONArray("historicalVariants")?.let { rows -> List(rows.length()) { i ->
+                val v=rows.getJSONObject(i)
+                require(v.length()==4)
+                HistoricalOccurrenceVariant(v.opt("payload").takeUnless { it==JSONObject.NULL } as String?,v.getLong("counter"),v.getString("device"),v.getInt("schema")).also { it.envelope(recordId) }
+            } }
         ).also {
             require(localPayload.isNotBlank() && localDevice.isNotBlank() &&
                 remoteDevice.isNotBlank() && it.localCounter > 0 && it.remoteCounter > 0 &&
@@ -117,7 +133,8 @@ internal data class SyncConflictView(
     val cloudUnavailableReason: String? = null,
     val detachedLocal: Boolean = false,
     val detachedCloud: Boolean = false,
-    val invalidOccurrence: Boolean = false
+    val invalidOccurrence: Boolean = false,
+    val historicalActions: List<Pair<HistoricalOccurrenceVariant, ReminderOccurrenceEntity?>>? = null
 )
 
 private val slotDisplay = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.forLanguageTag("ru-RU"))
@@ -189,10 +206,11 @@ private suspend fun conflictViews(
             remoteChanged = describeChanged(snapshot.remoteChanged),
             device = shortDevice(snapshot.remoteDevice),
             detected = describeDetected(snapshot.detectedAt),
-            consequence = "Решение отправится всем устройствам. Расписание серии не изменится.",
+            consequence = if (snapshot.historicalVariants != null) "Не подтверждено, какой из прежних вариантов срабатывания завершён. Выберите актуальное действие. Расписание серии не изменится." else "Решение отправится всем устройствам. Расписание серии не изменится.",
             detachedLocal = invalid && original?.stateValue()?.isDeliverable == true,
             detachedCloud = invalid && remote?.stateValue()?.isDeliverable == true,
-            invalidOccurrence = invalid
+            invalidOccurrence = invalid,
+            historicalActions = snapshot.historicalVariants?.map { variant -> variant to variant.payload?.let { ReminderOccurrenceCodec.decode(snapshot.recordId,it,variant.schemaVersion) } }
         )
     }
     val seriesViews = series.mapNotNull { row ->

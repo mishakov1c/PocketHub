@@ -237,6 +237,88 @@ class ReminderSnapshotSessionTest {
         return db.syncDao().pending(Int.MAX_VALUE).single { it.counter == change.revision.counter }
     }
 
+    @Test fun excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat() = runBlocking<Unit> {
+        for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) for (chooseOpen in listOf(false,true)) {
+            val cloud=Cloud(provider)
+            val db=database()
+            val today=java.time.LocalDate.now()
+            val root=item.copy(id="excluded-review-series",title="Синтетическая серия",dueLocal=ReminderDates.formatStorage(today.plusDays(2).atTime(9,0)))
+            val slot=oldSkip(root,today.minusDays(3).atTime(9,0))
+            val terminal=slot.copy(baseCounter=23,baseDevice="missing-hop")
+            fun row(action: dev.mishakov.pockethub.data.ReminderOccurrenceEntity,counter:Long,author:String)=
+                SyncEnvelope(ReminderSyncCollections.OCCURRENCES,SyncChange(action.id,SyncRevision(counter,author),ReminderOccurrenceCodec.encode(action)))
+            val accepted=row(terminal,50,"peer-b")
+            val move=row(slot.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(slot.originalDateTime()!!.plusHours(2))),20,"peer-a")
+            val snooze=row(slot.copy(state="snoozed",effectiveLocal=ReminderDates.formatStorage(slot.originalDateTime()!!.plusMinutes(30))),21,"peer-c")
+            val rootRow=SyncEnvelope(ReminderSyncCollections.REMINDERS,SyncChange(root.id,SyncRevision(10,"peer-a"),ReminderSyncCodec.encode(root)))
+            cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode()
+            fun head(writer:String,seq:Long,rows:List<SyncEnvelope>) {
+                val prior=cloud.snapshots.filter { (name,raw) -> ReminderSnapshot.decode(legacyIdentity.id,name,raw).writer==writer }.keys
+                prior.forEach { cloud.files.remove(it) }
+                val seen=rows.groupBy { it.revision.deviceId }.mapValues { it.value.maxOf { e->e.revision.counter } }
+                val snap=ReminderSnapshot(legacyIdentity.id,writer,seq,rows,seen)
+                val raw=snap.encode(); cloud.files[snap.key(raw).name]=raw
+            }
+            head("peer-a",1,listOf(rootRow,accepted)); head("peer-b",1,listOf(rootRow,accepted)); cloud.hasChild=true
+            cloud.connect(db)
+            assertEquals(root,db.reminderDao().getById(root.id))
+            head("peer-a",2,listOf(rootRow,accepted,move));head("peer-b",2,listOf(rootRow,accepted,snooze))
+            val independent=item.copy(id="independent-excluded",title="Независимая правка")
+            ReminderRepository(db).save(independent)
+            val before=cloud.session(db).synchronize()
+            assertFalse("Unproved earlier open branches require an explicit review",before.complete)
+            assertTrue("Independent queue publishes",before.uploaded>0)
+            val view=loadSyncConflictViews(db).single()
+            assertEquals(root.title,view.title)
+            assertEquals(setOf("moved","snoozed"),requireNotNull(view.historicalActions).mapNotNull { it.second?.state }.toSet())
+            assertEquals(root,db.reminderDao().getById(root.id))
+            assertTrue(db.occurrenceDao().getById(slot.id)?.stateValue()?.isDeliverable != true)
+            val choice=if(chooseOpen) view.historicalActions!!.first { it.second?.state=="moved" }.first else null
+            val scope=ConflictDeliveryScope(requireNotNull(db.syncDao().connection()).spaceId,UUID.randomUUID().toString())
+            val expectation=requireNotNull(view.snapshot).expectation.copy(historicalChoice=choice?.let { SyncRevision(it.counter,it.device) })
+            val checked=cloud.session(db).resolveConflict(slot.id,!chooseOpen,expectation,scope,{}, { true })
+            assertEquals(ConflictOutcome.RESOLVED,checked.outcome)
+            val queued=db.syncDao().pending(Int.MAX_VALUE).filter { it.recordId==slot.id }
+            assertEquals(setOf(20L,21L),queued.mapNotNull { it.payload?.let { raw->ReminderOccurrenceCodec.decode(slot.id,raw).baseCounter } }.toSet())
+            assertTrue(cloud.session(db).synchronize().complete)
+            assertTrue(cloud.session(db).synchronize().complete)
+            assertTrue(loadSyncConflictViews(db).isEmpty())
+            assertEquals(0L,db.syncDao().outboxSize())
+            assertEquals(root,db.reminderDao().getById(root.id))
+            assertEquals(independent.title,db.reminderDao().getById(independent.id)?.title)
+            val successor=db.reminderDao().getAllForBackup().filter { it.id.startsWith("restore-slot-") }
+            assertEquals(if(chooseOpen) 1 else 0,successor.size)
+            if(chooseOpen) assertEquals(ReminderOccurrenceCodec.decode(slot.id,requireNotNull(move.change.payload)).effectiveLocal,successor.single().dueLocal)
+            val inventory=cloud.snapshots.flatMap { (name,raw)->ReminderSnapshot.decode(legacyIdentity.id,name,raw).records }.distinctBy { it.revision }
+            val rows=inventory.filter { it.collection==ReminderSyncCollections.OCCURRENCES && it.change.recordId==slot.id }
+            val winner=rows.maxBy { it.revision }
+            assertTrue(terminalBranchCovered(move,winner,rows))
+            assertTrue(terminalBranchCovered(snooze,winner,rows))
+        }
+    }
+
+    @Test fun terminalBranchProofRequiresStrictActualChainAndCompactionKeepsWitnesses() {
+        val today=java.time.LocalDate.of(2035,2,10)
+        val old=oldSkip(item,today.minusDays(3).atTime(10,0))
+        fun row(action:dev.mishakov.pockethub.data.ReminderOccurrenceEntity,n:Long,a:String)=SyncEnvelope(
+            ReminderSyncCollections.OCCURRENCES,SyncChange(action.id,SyncRevision(n,a),ReminderOccurrenceCodec.encode(action)))
+        val first=row(old.copy(state="moved",effectiveLocal=ReminderDates.formatStorage(old.originalDateTime()!!.plusHours(1))),10,"a")
+        val second=row(old.copy(state="snoozed",effectiveLocal=ReminderDates.formatStorage(old.originalDateTime()!!.plusMinutes(30))),11,"b")
+        val intermediate=row(old.copy(baseCounter=10,baseDevice="a"),12,"review")
+        val firstWitness=row(old.copy(baseCounter=12,baseDevice="c"),15,"review")
+        val winner=row(old.copy(baseCounter=11,baseDevice="b"),16,"review")
+        val all=listOf(first,second,intermediate,firstWitness,winner)
+        assertTrue(terminalBranchCovered(first,winner,all))
+        assertTrue(terminalBranchCovered(second,winner,all))
+        assertFalse(terminalBranchCovered(first,winner,all.filter { it!=intermediate && it!=firstWitness }))
+        assertFalse(terminalBranchCovered(first,winner,listOf(first,second,row(old.copy(baseCounter=10,baseDevice="a"),10,"z"),winner)))
+        val compacted=compactReminderRecords(all,today,setOf(old.id))
+        assertTrue(compacted.containsAll(listOf(first,second,intermediate,winner)))
+        assertFalse("Redundant witness path is not retained", firstWitness in compacted)
+        assertTrue(terminalBranchCovered(first,winner,compacted))
+        assertTrue(terminalBranchCovered(second,winner,compacted))
+    }
+
     @Test fun acknowledgedPastTerminalRevisionOfDifferentAuthorCanAdvanceWithExactBase() = runBlocking<Unit> {
         for (provider in listOf(SyncProvider.WEBDAV,SyncProvider.MAIL,SyncProvider.YANDEX)) {
             val cloud=Cloud(provider)

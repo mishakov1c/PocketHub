@@ -46,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.mishakov.pockethub.sync.ConflictKind
+import dev.mishakov.pockethub.sync.HistoricalOccurrenceVariant
 import dev.mishakov.pockethub.sync.SeriesConflictCodec
 import dev.mishakov.pockethub.sync.SyncConflictView
 import dev.mishakov.pockethub.sync.ConflictProgress
@@ -73,7 +74,8 @@ internal fun SyncConflictDialog(
     onDismiss: () -> Unit,
     feedback: String? = null,
     modifier: Modifier = Modifier,
-    progress: ConflictProgress = ConflictProgress.APPLYING
+    progress: ConflictProgress = ConflictProgress.APPLYING,
+    onResolveHistorical: ((HistoricalOccurrenceVariant?) -> Unit)? = null
 ) {
     val occurrence = conflict.kind == ConflictKind.OCCURRENCE
     val queuedDeletion = conflict.series?.kind == SeriesConflictCodec.QUEUED_DELETE
@@ -83,13 +85,15 @@ internal fun SyncConflictDialog(
     val localAvailable = true
     val cloudAvailable = true
     var selected by remember(conflict) { mutableStateOf<Boolean?>(null) }
+    val historical = conflict.historicalActions
+    var selectedHistorical by remember(conflict) { mutableStateOf<Int?>(null) }
     var expanded by remember(conflict) { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val now = rememberReminderTime(conflict)
     val pair = versionPair(conflict, now)
-    val selectedValid = selected == true && localAvailable || selected == false && cloudAvailable
+    val selectedValid = if (historical != null) selectedHistorical != null else selected == true && localAvailable || selected == false && cloudAvailable
     LaunchedEffect(conflict, feedback) {
-        if (feedback != null) selected = null
+        if (feedback != null) { selected = null; selectedHistorical = null }
         scroll.scrollTo(0)
     }
     Dialog(onDismissRequest = { if (!busy) onDismiss() },
@@ -121,23 +125,48 @@ internal fun SyncConflictDialog(
                     if (!busy && feedback != null) Text(feedback,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.error)
-                    Text(if (occurrence) "Конфликт срабатывания" else "Конфликт напоминания",
+                    Text(if (historical != null) "Прежнее срабатывание требует проверки" else if (occurrence) "Конфликт срабатывания" else "Конфликт напоминания",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(conflict.title,
                         modifier = Modifier.testTag("sync-conflict-title").semantics { heading() },
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, lineHeight = 24.sp))
-                    Text(if (occurrence) "Выберите действие для срабатывания." else conflict.original,
+                    Text(if (historical != null) "Исходный срок: ${conflict.original}. Текущее расписание больше не содержит этот срок, а обмен не подтвердил завершение всех прежних вариантов." else if (occurrence) "Выберите действие для срабатывания." else conflict.original,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        VersionBlock("На этом устройстве", pair.local, true, selected == true,
-                            !busy && localAvailable, null
-                        ) { selected = true }
-                        VersionBlock("В облаке", pair.cloud, false, selected == false,
-                            !busy && cloudAvailable, null
-                        ) { selected = false }
+                    if (historical != null) {
+                        Column(Modifier.selectableGroup(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            VersionBlock("Сохранить закрытое состояние",listOf(VersionValue("Действие",conflict.local)),
+                                true,selectedHistorical==0,!busy,null,tag="sync-historical-closed") { selectedHistorical=0 }
+                            historical.forEachIndexed { index, (variant, action) ->
+                                val values=listOfNotNull(
+                                    VersionValue("Действие",when(action?.stateValue()) {
+                                        OccurrenceState.COMPLETED -> "Выполнено"
+                                        OccurrenceState.SKIPPED -> "Пропущено"
+                                        OccurrenceState.SNOOZED -> "Отложено"
+                                        OccurrenceState.MOVED -> "Перенесено"
+                                        else -> "Действие отменено"
+                                    }),
+                                    action?.effectiveLocal?.let { VersionValue("Фактический срок",ReminderDates.formatDisplay(it)) })
+                                VersionBlock("Вариант из облака ${index+1}",values,false,selectedHistorical==index+1,
+                                    !busy,null,tag="sync-historical-variant-$index") { selectedHistorical=index+1 }
+                            }
+                            Text("Будут подтверждены все показанные варианты; текущая серия не изменится.",style=MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            VersionBlock("На этом устройстве", pair.local, true, selected == true,
+                                !busy && localAvailable, null
+                            ) { selected = true }
+                            VersionBlock("В облаке", pair.cloud, false, selected == false,
+                                !busy && cloudAvailable, null
+                            ) { selected = false }
+                        }
                     }
                     val selectedConsequence = when {
+                        historical != null && selectedHistorical != null -> if (selectedHistorical!! > 0 && historical[selectedHistorical!!-1].second?.stateValue()?.isDeliverable == true)
+                            "Выбранный срок сохранится отдельно как одноразовое напоминание. Прежний срок закроется; серия не изменится."
+                        else "Прежний срок будет закрыт без изменения серии."
+                        historical != null -> null
                         occurrence && selected != null && ((selected == true && conflict.detachedLocal) ||
                             (selected == false && conflict.detachedCloud)) ->
                             "Выбранный срок сохранится как отдельное одноразовое напоминание. Старое срабатывание закроется; серия не изменится."
@@ -181,7 +210,10 @@ internal fun SyncConflictDialog(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             onClick = {
                                 val choice = selected
-                                if (choice != null && selectedValid && !busy) onResolve(choice)
+                                if (historical != null && selectedValid && !busy) {
+                                    val index = requireNotNull(selectedHistorical)
+                                    onResolveHistorical?.invoke(if (index == 0) null else historical[index-1].first)
+                                } else if (choice != null && selectedValid && !busy) onResolve(choice)
                             }) { Text("Применить") }
                     }
                     val later: @Composable (Modifier) -> Unit = { buttonModifier ->
@@ -212,11 +244,11 @@ internal fun SyncConflictDialog(
 
 @Composable
 private fun VersionBlock(label: String, values: List<VersionValue>, local: Boolean, selected: Boolean,
-    enabled: Boolean, reason: String?, onClick: () -> Unit) {
+    enabled: Boolean, reason: String?, tag: String = if (local) "sync-conflict-keep" else "sync-conflict-accept", onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth().clip(shape).testTag(if (local) "sync-conflict-keep" else "sync-conflict-accept")
+        modifier = Modifier.fillMaxWidth().clip(shape).testTag(tag)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = shape,
         color = if (selected) colors.primaryContainer else colors.surface,

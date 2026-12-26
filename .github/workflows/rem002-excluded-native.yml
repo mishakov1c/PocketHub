@@ -1,0 +1,62 @@
+name: REM-002 excluded occurrence proof native Room regression
+on:
+  push:
+    branches: ['fix/rem002-excluded-occurrence-review']
+permissions:
+  contents: read
+jobs:
+  room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '9.6.1'
+
+      - name: Restore cached Robolectric instrumented SDKs
+        id: robolectric-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Prepare Robolectric instrumented SDKs
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+
+      - name: Save verified Robolectric instrumented SDKs
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-instrumented-4.16.1-i7-v1
+
+      - name: Exact native synthetic regression
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor d7835ebeee6bc90ab6edf6de712520e4f049da75 HEAD
+          gradle :app:testDebugUnitTest --no-daemon --tests '*ReminderSnapshotSessionTest.excludedTerminalMultiRivalReviewPreservesScheduleAndSettlesAfterRepeat' --tests '*ReminderSnapshotSessionTest.terminalBranchProofRequiresStrictActualChainAndCompactionKeepsWitnesses'
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as E
+          tests=[c for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml") for c in E.parse(p).iter("testcase")]
+          assert len(tests)==2 and all(not any(c.find(k) is not None for k in ("failure","error","skipped")) for c in tests)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: REM002-excluded-native-room
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error

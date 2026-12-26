@@ -660,6 +660,17 @@ internal class SnapshotSession(
         }
     }
 
+    /** The undecimated, verified current regular heads for one slot. A
+     * compacted union cannot establish consensus or a missing causal link. */
+    fun excludedSlotHeads(recordId: String): List<List<SyncEnvelope>>? {
+        if (initial || importingLegacy || missing || competingFields || heads.isEmpty() ||
+            heads.values.any { it.name !in fresh } || authors.size != heads.size) return null
+        return authors.toSortedMap().values.map { rows ->
+            rows.filter { it.collection == ReminderSyncCollections.OCCURRENCES && it.change.recordId == recordId }
+                .sortedBy { it.revision }
+        }
+    }
+
     /** History coverage uses only the fully verified inventory, not receipts. */
     fun covers(row: SyncRecordEntity, inventory: Collection<SyncEnvelope>, protection: HistoryProtection): Boolean =
         snapshotCoversHistory(row,inventory,protection,LocalDate.now())

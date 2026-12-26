@@ -167,14 +167,14 @@ internal fun HomeScreen(
 private fun HomeSyncConflicts() {
     val context = LocalContext.current
     val database = remember(context) { ReminderDatabase.getInstance(context) }
-    SyncConflictEntry(database, rememberSyncCloud(database)) { count, open ->
+    SyncConflictEntry(database, rememberSyncCloud(database)) { count, historical, open ->
         val colors = MaterialTheme.colorScheme
         HubCard(Modifier.fillMaxWidth(), bordered = true, borderColor = colors.error.copy(alpha = 0.5f)) {
             Row(
                 Modifier.fillMaxWidth().testTag("home-sync-conflicts")
                     .clickable(
                         role = Role.Button,
-                        onClickLabel = if (count == 1) "Открыть конфликт" else "Открыть конфликты",
+                        onClickLabel = if (historical > 0) "Подробнее о прежних срабатываниях" else if (count == 1) "Открыть конфликт" else "Открыть конфликты",
                         onClick = open
                     )
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -183,7 +183,8 @@ private fun HomeSyncConflicts() {
             ) {
                 OutlineIcon(HubIcon.INFO, size = 20.dp, color = colors.error)
                 Text(
-                    syncConflictLabel(count), modifier = Modifier.weight(1f),
+                    if (historical > 0) "Обмен: прежние срабатывания требуют проверки ($historical)" +
+                        (if (count > historical) " · другие конфликты: ${count-historical}" else "") else syncConflictLabel(count), modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall
                 )
                 OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)

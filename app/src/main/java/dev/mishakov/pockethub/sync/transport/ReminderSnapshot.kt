@@ -187,6 +187,7 @@ internal fun compactReminderRecords(
         }
     }
     val lastClosed = mutableMapOf<String, Pair<String, List<SyncEnvelope>>>()
+    val latestClosedSlot = mutableMapOf<String,String>()
     val occurrences = unique.values.filter { it.collection == ReminderSyncCollections.OCCURRENCES }
         .groupBy { it.change.recordId }
     for ((id, rows) in occurrences) {
@@ -197,26 +198,36 @@ internal fun compactReminderRecords(
             rows.filter { it.change.isDeletion }.maxByOrNull { it.revision }?.let(result::add)
             continue
         }
+        val perAuthor = currentOccurrenceVariants(rows)
+        val proofRows = occurrenceProofWitnesses(rows)
+        val unresolvedTerminal = terminalOccurrence(latest) && perAuthor.any { !terminalBranchCovered(it,latest,rows) }
         if (slot != null && slot.seriesId in repeats && !latest.change.isDeletion &&
             slot.scheduleEpoch == null && slot.seriesId !in held && id !in held && slot.stateValue()?.isDeliverable == false &&
             slot.originalDateTime()!!.toLocalDate() < today &&
             (slot.effectiveDateTime()?.toLocalDate() ?: LocalDate.MIN) < today &&
-            rows.none { row -> row.change.payload?.let { ReminderOccurrenceCodec.decode(id, it).stateValue()?.isDeliverable } == true }
+            rows.none { row -> occurrenceOf(row)?.stateValue()?.isDeliverable == true }
         ) {
             // Preserve a bounded per-author witness only when the retained
             // latest closed slot cannot prove that the other author's action
             // is equivalent. Earlier whole slots still retire as before.
-            val perAuthor = rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
-            val witnesses = perAuthor.filter { row ->
+            val paths = perAuthor.filter(::terminalOccurrence).flatMap { winner ->
+                perAuthor.flatMap { rival -> terminalBranchPath(rival,winner,rows).orEmpty() }
+            }.toSet()
+            val witnesses = (perAuthor.filter { row ->
                 row == latest || !equivalentTerminalHistoryCovered(row,perAuthor,today)
+            } + paths).distinct()
+            val latestSlot=latestClosedSlot[slot.seriesId]
+            if (latestSlot == null || latestSlot < slot.originalSlot) latestClosedSlot[slot.seriesId]=slot.originalSlot
+            if (unresolvedTerminal) result += witnesses
+            else {
+                val old = lastClosed[slot.seriesId]
+                if (old == null || old.first < slot.originalSlot) lastClosed[slot.seriesId] = slot.originalSlot to witnesses
             }
-            val old = lastClosed[slot.seriesId]
-            if (old == null || old.first < slot.originalSlot) lastClosed[slot.seriesId] = slot.originalSlot to witnesses
         } else {
-            result += rows.groupBy { it.revision.deviceId }.values.map { it.maxBy { row -> row.revision } }
+            result += proofRows
         }
     }
-    result += lastClosed.values.flatMap { it.second }
+    result += lastClosed.filter { (series,entry) -> latestClosedSlot[series] == entry.first }.values.flatMap { it.second }
     return result.sortedBy { it.revision }
 }
 

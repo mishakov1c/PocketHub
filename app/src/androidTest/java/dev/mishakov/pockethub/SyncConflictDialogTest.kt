@@ -52,6 +52,45 @@ class SyncConflictDialogTest {
         } finally { bmp.recycle() }
     }
 
+    @Test fun historicalReviewDisplaysAllActualVariantsAndOneChoiceWithoutRevertingSeries() {
+        val old = ReminderOccurrenceEntity("old-review","series","2026-12-20T09:00:00","skipped")
+        val move = old.copy(state="moved",effectiveLocal="2026-12-20T11:00:00")
+        val snooze = old.copy(state="snoozed",effectiveLocal="2026-12-20T09:30:00")
+        fun variant(item: ReminderOccurrenceEntity,counter: Long,device: String) =
+            dev.mishakov.pockethub.sync.HistoricalOccurrenceVariant(dev.mishakov.pockethub.sync.ReminderOccurrenceCodec.encode(item),counter,device,1)
+        val v1=variant(move,20,"synthetic-a")
+        val v2=variant(snooze,21,"synthetic-b")
+        val conflict=SyncConflictView(ConflictKind.OCCURRENCE,old.id,null,null,"Книга 10 мин",
+            "20 декабря, 09:00","пропущено","перенесено","время не указано","время не указано","ПК",
+            "26 декабря, 10:00","Текущее расписание не изменится.",localAction=old,remoteAction=move,
+            invalidOccurrence=true,historicalActions=listOf(v1 to move,v2 to snooze))
+        val dark=mutableStateOf(true)
+        val decisions=mutableListOf<dev.mishakov.pockethub.sync.HistoricalOccurrenceVariant?>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent { PocketHubTheme(dark=dark.value) {
+                SyncConflictDialog(conflict,false,onResolve={ error("ordinary choice not expected") },onDismiss={},
+                    modifier=Modifier.sizeIn(maxWidth=comparisonWidth),
+                    onResolveHistorical={ decisions.add(it) })
+            } } }
+            compose.onNodeWithText("Прежнее срабатывание требует проверки").assertIsDisplayed()
+            compose.onNodeWithText("Книга 10 мин").assertIsDisplayed()
+            compose.onNodeWithText("Исходный срок:",substring=true).assertIsDisplayed()
+            compose.onNodeWithTag("sync-historical-closed").performScrollTo().assertTextContains("Сохранить закрытое состояние")
+            compose.onNodeWithTag("sync-historical-variant-0").performScrollTo().assertTextContains("Действие: Перенесено")
+            compose.onNodeWithTag("sync-historical-variant-1").performScrollTo().assertTextContains("Действие: Отложено")
+            compose.onNodeWithTag("sync-conflict-apply").assertIsNotEnabled()
+            compose.onNodeWithTag("sync-historical-variant-1").performScrollTo().performClick()
+            compose.onNodeWithText("Выбранный срок сохранится отдельно",substring=true).performScrollTo().assertIsDisplayed()
+            capture("sync-historical-review-dark")
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(listOf(v2),decisions);dark.value=false }
+            compose.onNodeWithTag("sync-historical-closed").performScrollTo().performClick()
+            capture("sync-historical-review-light")
+            compose.onNodeWithTag("sync-conflict-apply").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(listOf(v2,null),decisions) }
+        }
+    }
+
     @Test
     fun compactDialogScrollsToEveryActionAndShowsProgressAndFeedback() {
         val conflict = SyncConflictView(
