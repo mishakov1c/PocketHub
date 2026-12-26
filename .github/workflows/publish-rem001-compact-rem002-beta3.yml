@@ -1,0 +1,104 @@
+name: Publish exact verified REM-001 / REM-002 beta.3 prerelease (feed held)
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/publish-rem001-compact-rem002-beta3.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-verified-draft:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-rem001-compact-rem002-beta3] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 30
+    concurrency:
+      group: pockethub-beta-publication
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.5.0-beta.3
+      TARGET_SHA: d0b0847c1b0301df43c30426006ce6f9124e28d7
+      PREPUB_SHA: 6e43960f76731f16a065d32356336d75282873f3
+      PREPUB_RUN: '51890760642'
+      APK: PocketHub-1.5.0-beta.3.apk
+      APK_SHA256: 'a7d1245504dc64c3d191016fb6f8439adf61a23676df9ef497e3d6626efebc8a'
+      APK_BYTES: '15739035'
+      EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Confirm exact protected signing and stock upgrade; preserve feed
+        run: |
+          set -euo pipefail
+          [[ "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$APK_BYTES" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq ".parents[0].sha")" = "$PREPUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$PREPUB_SHA...$GITHUB_SHA" --jq '[.files[].filename] | sort | join(" ")')" = '.github/workflows/publish-rem001-compact-rem002-beta3.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '.merge_base_commit.sha')" = e34967b3b8747f862e43499a9a87797d3e4752b6
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '[.files[] | select(.status != "added" or (.filename | startswith(".github/workflows/") | not))] | length')" = 0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET_SHA...$GITHUB_SHA" --jq '.files | length')" = 17
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN" --jq '.head_sha + " " + .conclusion')" = "$PREPUB_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPUB_RUN/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'prepare-private-draft'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51887528987" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51887529011" --jq '.head_sha + " " + .conclusion')" = "$TARGET_SHA success"
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51887164684" --jq '.head_sha + " " + .conclusion')" = 'c93c27081eb64fcb348f3d2ee2e71e8439a8e043 success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51887699862" --jq '.head_sha + " " + .conclusion')" = '2b799d0dc28ab9c6811c96b3b8c2ec90bc94dd3f success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51887699862/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name] | sort | join(" ")')" = 'android-native windows-export windows-native-import'
+          # PC private draft is separately verified by the coordinating release agent.
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51891884995" --jq '.head_sha + " " + .conclusion')" = '00c9498d8194698b8bd0cd4b2e29421e8c473018 success'
+          test "$(gh api "repos/mishakov1c/app_shelf/actions/runs/51891884995/jobs" --jq '[.jobs[] | select(.id == 160434988944 and .name == "prepare-private-draft" and .conclusion == "success")] | length')" = 1
+          # Coordinator independently verified paired private draft and asset.
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-before.txt"
+      - name: Pin unique verified draft and its exact asset identity
+        run: |
+          set -euo pipefail
+          draft_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true and .prerelease == true) | .id")
+          [[ "$draft_id" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id" --jq '.target_commitish')" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id" --jq '.assets | length')" = 1
+          asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id" --jq ".assets[] | select(.name == \"$APK\" and .size == $APK_BYTES and .digest == \"sha256:$APK_SHA256\") | .id")
+          [[ "$asset_id" =~ ^[0-9]+$ ]]
+          { echo "DRAFT_ID=$draft_id"; echo "ASSET_ID=$asset_id"; } >> "$GITHUB_ENV"
+          echo "Pinned draft ID $draft_id, asset ID $asset_id"
+      - name: Verify exact existing private draft and signed APK
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.draft and .prerelease')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.target_commitish')" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq ".assets | length")" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.assets[0].id')" = "$ASSET_ID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.assets[0].digest')" = "sha256:$APK_SHA256"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          gh release download "$TAG" --pattern "$APK"
+          test "$(stat -c %s "$APK")" = "$APK_BYTES"
+          echo "$APK_SHA256  $APK" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging "$APK" > apk-badging.txt
+          grep -F "package: name='dev.mishakov.pockethub.release' versionCode='70' versionName='1.5.0-beta.3'" apk-badging.txt
+          ! grep -q '^application-debuggable' apk-badging.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.4.0
+          test -z "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+      - name: Publish only verified prerelease, not feed or stable
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$TARGET_SHA"
+          gh release edit "$TAG" --draft=false --prerelease=true --latest=false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.draft == false and .prerelease == true')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.assets[0].id')" = "$ASSET_ID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.assets[0].digest')" = "sha256:$APK_SHA256"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.4.0
+          curl --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors -fsSL --create-dirs -o "downloaded/$APK" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          cmp "$APK" "downloaded/$APK"
+          sha256sum "downloaded/$APK"
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha > "$RUNNER_TEMP/feed-after.txt"
+          cmp "$RUNNER_TEMP/feed-before.txt" "$RUNNER_TEMP/feed-after.txt"
+          echo 'Public prerelease verified. Static update feed not changed.'
