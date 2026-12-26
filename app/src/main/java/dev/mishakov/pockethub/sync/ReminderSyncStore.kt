@@ -233,8 +233,10 @@ internal class ReminderSyncStore(
                             historical[change.recordId] = reviewResult.snapshot
                             conflicts.add(change.recordId)
                         }
-                        // Proven obsolete closed facts are not projected and
-                        // never generate a receipt, tombstone or new alarm.
+                        // Accepted obsolete facts do not create new alarms.
+                        // Initial verified reception retains only the existing
+                        // non-deliverable closed-row representation.
+                        if (reviewResult.applied) { applied++; parent?.let { affected.add(it.id) } }
                         continue
                     }
                     val record = dao.record(ReminderSyncCollections.OCCURRENCES, change.recordId)
@@ -957,7 +959,7 @@ internal class ReminderSyncStore(
         return ConflictOutcome.RESOLVED
     }
 
-    private data class ExcludedReview(val snapshot: SyncConflictSnapshot?)
+    private data class ExcludedReview(val snapshot: SyncConflictSnapshot?, val applied: Boolean = false)
 
     /** The current schedule excludes this old slot; a closed journal fact
      * has no projection into the current plan. Every visible distinct older
@@ -995,8 +997,9 @@ internal class ReminderSyncStore(
         val consensus = current.all { sameOccurrenceDecision(it,accepted) }
         val hasOrigin = action.baseCounter != null && action.baseDevice != null
         if (acceptedPresent && unproved.isEmpty() && (hasOrigin || consensus || current.any { !sameOccurrenceDecision(it,accepted) })) {
-            if (record == null && allowBaseline) dao.saveRecord(accepted.change.asRecord(ReminderSyncCollections.OCCURRENCES))
-            return ExcludedReview(null)
+            val received = record == null && allowBaseline &&
+                applyOccurrenceRemoteLocked(accepted.change,retireInvalidSlot=true) == ChangeRelation.NEWER
+            return ExcludedReview(null,received)
         }
         if (record == null) {
             if (!allowBaseline) return null
