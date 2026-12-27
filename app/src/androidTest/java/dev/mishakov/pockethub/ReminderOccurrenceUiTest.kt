@@ -1172,6 +1172,38 @@ class ReminderOccurrenceUiTest {
             }
             if (variantB) {
                 assertTrue("Cards must have a nonzero horizontal gap", nodes[1].positionInRoot.x > first.positionInRoot.x + width)
+                val density = context.resources.displayMetrics.density
+                assertTrue("Compact height must remain 78 dp", kotlin.math.abs(height - 78 * density) <= 2f)
+                fun centerX(node: androidx.compose.ui.semantics.SemanticsNode) = node.positionInRoot.x + node.size.width / 2f
+                val ids = listOf("reminders", "timers") + visible
+                ids.forEachIndexed { index, id ->
+                    val icon = compose.onNodeWithTag("home-icon-$id", useUnmergedTree = true).fetchSemanticsNode()
+                    val label = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
+                    val center = centerX(nodes[index])
+                    assertTrue("$id icon centered on the whole tile", kotlin.math.abs(centerX(icon) - center) <= 2f)
+                    assertTrue("$id label centered on the whole tile", kotlin.math.abs(centerX(label) - center) <= 2f)
+                    assertTrue("$id icon above label", icon.positionInRoot.y + icon.size.height <= label.positionInRoot.y + 1f)
+                    assertTrue("$id label inside card", label.positionInRoot.y + label.size.height <= nodes[index].positionInRoot.y + height + 1f)
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    compose.runOnIdle { assertTrue(label.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)) }
+                    val layout = layouts.single()
+                    assertFalse("$id title must fit", layout.hasVisualOverflow)
+                    for (line in 0 until layout.lineCount) {
+                        val textCenter = (layout.getLineLeft(line) + layout.getLineRight(line)) / 2f
+                        assertTrue("$id text line is centered", kotlin.math.abs(textCenter - layout.size.width / 2f) <= 3f)
+                    }
+                }
+                val plus = compose.onNodeWithTag("home-add", useUnmergedTree = true).fetchSemanticsNode()
+                val reminderLabel = compose.onNodeWithTag("home-label-reminders", useUnmergedTree = true).fetchSemanticsNode()
+                val reminderIcon = compose.onNodeWithTag("home-icon-reminders", useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue("Add touch target >=48 dp", plus.size.width >= 48 * density - 1 && plus.size.height >= 48 * density - 1)
+                assertTrue("Add is separate from centered title", plus.positionInRoot.y + plus.size.height <= reminderLabel.positionInRoot.y + 1f)
+                assertTrue("Add is separate from centered icon", reminderIcon.positionInRoot.x + reminderIcon.size.width <= plus.positionInRoot.x + 1f)
+                val status = compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).fetchSemanticsNode()
+                val statusLayouts = mutableListOf<TextLayoutResult>()
+                compose.runOnIdle { assertTrue(status.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(statusLayouts)) }
+                assertFalse("Timer status must fit", statusLayouts.single().hasVisualOverflow)
+                assertTrue("Timer status centered", kotlin.math.abs(centerX(status) - centerX(nodes[1])) <= 2f)
             }
             listOf("workout", "wallet", "shopping").filterNot { it in visible }.forEach {
                 compose.onNodeWithTag(moduleTag(it)).assertDoesNotExist()
@@ -1202,6 +1234,24 @@ class ReminderOccurrenceUiTest {
                     assertTrue("Diary title uses at most two lines in compact mode", layouts.single().lineCount <= 2)
             }
             compose.onNodeWithTag("home-add").assertIsDisplayed()
+            if (InstrumentationRegistry.getArguments().getString("homeGeometryOnly") == "true") return
+            val timerRepo = dev.mishakov.pockethub.data.timer.TimerRepository(database.timerDao())
+            dev.mishakov.pockethub.timers.TimerService.stopAll(context)
+            compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().isEmpty() } }
+            try {
+                dev.mishakov.pockethub.timers.TimerService.start(context,
+                    dev.mishakov.pockethub.model.timers.TimerConfig.Pomodoro(
+                        dev.mishakov.pockethub.model.timers.PomodoroConfig(workMinutes = 1)))
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText("1 акт.") or hasText("Активных: 1"), useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                verifySlots(listOf("workout", "wallet", "shopping"))
+                capture("home-grid-timer-active")
+            } finally {
+                dev.mishakov.pockethub.timers.TimerService.stopAll(context)
+                compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().isEmpty() } }
+            }
 
             // Actual app navigation, not direct composable calls. Existing detailed module
             // suites independently exercise all actions after launch.
@@ -1209,7 +1259,7 @@ class ReminderOccurrenceUiTest {
             awaitTag("reminder-title")
             back()
             homeTiles()
-            compose.onNodeWithText("Напоминания").performClick()
+            compose.onNodeWithTag("home-label-reminders", useUnmergedTree = true).performTouchInput { click(center) }
             awaitTag("reminder-list")
             back(); homeTiles()
             compose.onNodeWithText("Таймеры").performClick()
@@ -1244,6 +1294,9 @@ class ReminderOccurrenceUiTest {
             compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertTextEquals(if (compact) "Выкл." else "Выключены")
             assertFalse(dev.mishakov.pockethub.modules.PocketHubModule.isEnabled(context, modules.first()))
             capture("home-grid-timer-disabled")
+            compose.onNodeWithTag("home-label-timers", useUnmergedTree = true).performTouchInput { click(center) }
+            awaitTag("settings-timers")
+            back(); homeTiles()
         } finally {
             if (::activity.isInitialized) activity.close()
             runBlocking { gridFixture.forEach { reminders.delete(it.id) } }
