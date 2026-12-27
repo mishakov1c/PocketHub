@@ -1128,7 +1128,10 @@ class ReminderOccurrenceUiTest {
             dev.mishakov.pockethub.modules.PocketHubModule.SHOPPING)
         val prefs = context.getSharedPreferences("pockethub-modules", Context.MODE_PRIVATE)
         val original = modules.associateWith { prefs.all["enabled-${it.id}"] as? Boolean }
-        val expectedVariant = InstrumentationRegistry.getArguments().getString("homeVariant") ?: ""
+        val args = InstrumentationRegistry.getArguments()
+        // An explicit "auto" profile tests the chosen fallback without requiring a
+        // particular grid at the true font-size boundary. Never send an empty adb argument.
+        val expectedVariant = args.getString("homeVariant")?.takeIf { it == "a" || it == "b" } ?: ""
         val tags = listOf("home-reminder-tile", "home-timer-tile")
         fun moduleTag(id: String) = "home-module-$id"
         fun homeTiles() = compose.waitUntil(10_000) {
@@ -1220,6 +1223,16 @@ class ReminderOccurrenceUiTest {
             check(prefs.edit().commit())
             activity = ActivityScenario.launch(MainActivity::class.java)
             homeTiles()
+            activity.onActivity { host ->
+                val config = host.resources.configuration
+                args.getString("homeFontScale")?.toFloat()?.let { expected ->
+                    assertEquals("Actual device font scale", expected, config.fontScale, 0.01f)
+                }
+                args.getString("homeWidthDp")?.toInt()?.let { expected ->
+                    assertTrue("Actual width: ${config.screenWidthDp} dp; expected $expected dp",
+                        kotlin.math.abs(config.screenWidthDp - expected) <= 2)
+                }
+            }
             verifySlots(listOf("workout", "wallet", "shopping"))
             capture("home-grid-all-five")
             compose.onNodeWithTag("home-label-workout", useUnmergedTree = true).assertTextEquals("Дневник тренировок")
