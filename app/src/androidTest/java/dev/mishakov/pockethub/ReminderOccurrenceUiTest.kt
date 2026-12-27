@@ -1162,8 +1162,14 @@ class ReminderOccurrenceUiTest {
                 assertTrue("Tile should keep a >=48 dp touch target", node.size.height >= context.resources.displayMetrics.density * 48 - 1)
                 if (variantB) {
                     assertTrue("Unequal slot height", kotlin.math.abs(node.size.height - height) <= 1)
-                    val column = nodes[index % 2]
-                    assertTrue("Incorrect slot column", kotlin.math.abs(node.positionInRoot.x - column.positionInRoot.x) <= 1f)
+                    val onlyInLastRow = index == nodes.lastIndex && nodes.size % 2 == 1
+                    if (onlyInLastRow) {
+                        val rowCenter = (first.positionInRoot.x + nodes[1].positionInRoot.x + nodes[1].size.width) / 2f
+                        assertTrue("Last half-width tile is centered", kotlin.math.abs(node.positionInRoot.x + node.size.width / 2f - rowCenter) <= 2f)
+                    } else {
+                        val column = nodes[index % 2]
+                        assertTrue("Incorrect slot column", kotlin.math.abs(node.positionInRoot.x - column.positionInRoot.x) <= 1f)
+                    }
                     val left = nodes[index / 2 * 2]
                     assertTrue("Incorrect row alignment", kotlin.math.abs(node.positionInRoot.y - left.positionInRoot.y) <= 1f)
                     if (index >= 2 && index % 2 == 0)
@@ -1176,15 +1182,27 @@ class ReminderOccurrenceUiTest {
             if (variantB) {
                 assertTrue("Cards must have a nonzero horizontal gap", nodes[1].positionInRoot.x > first.positionInRoot.x + width)
                 val density = context.resources.displayMetrics.density
-                assertTrue("Compact height must remain 78 dp", kotlin.math.abs(height - 78 * density) <= 2f)
+                assertTrue("Compact height must be 66 dp", kotlin.math.abs(height - 66 * density) <= 2f)
                 fun centerX(node: androidx.compose.ui.semantics.SemanticsNode) = node.positionInRoot.x + node.size.width / 2f
                 val ids = listOf("reminders", "timers") + visible
+                val firstIcon = compose.onNodeWithTag("home-icon-reminders", useUnmergedTree = true).fetchSemanticsNode()
+                val firstLabel = compose.onNodeWithTag("home-label-reminders", useUnmergedTree = true).fetchSemanticsNode()
+                val iconTop = firstIcon.positionInRoot.y - first.positionInRoot.y
+                val labelTop = firstLabel.positionInRoot.y - first.positionInRoot.y
+                val plus = compose.onNodeWithTag("home-add", useUnmergedTree = true).fetchSemanticsNode()
                 ids.forEachIndexed { index, id ->
                     val icon = compose.onNodeWithTag("home-icon-$id", useUnmergedTree = true).fetchSemanticsNode()
                     val label = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
-                    val center = centerX(nodes[index])
-                    assertTrue("$id icon centered on the whole tile", kotlin.math.abs(centerX(icon) - center) <= 2f)
-                    assertTrue("$id label centered on the whole tile", kotlin.math.abs(centerX(label) - center) <= 2f)
+                    val tileCenter = centerX(nodes[index])
+                    // The reminder action is a disjoint sibling. The icon/title
+                    // stack uses the closest safe center with a symmetric 6 dp margin.
+                    val expectedCenter = if (id == "reminders")
+                        minOf(tileCenter, plus.positionInRoot.x - density * 6f - label.size.width / 2f)
+                    else tileCenter
+                    assertTrue("$id icon centered safely", kotlin.math.abs(centerX(icon) - expectedCenter) <= 3f)
+                    assertTrue("$id label centered safely", kotlin.math.abs(centerX(label) - expectedCenter) <= 3f)
+                    assertTrue("$id icon aligned vertically across tiles", kotlin.math.abs(icon.positionInRoot.y - nodes[index].positionInRoot.y - iconTop) <= 2f)
+                    assertTrue("$id label aligned vertically across tiles", kotlin.math.abs(label.positionInRoot.y - nodes[index].positionInRoot.y - labelTop) <= 2f)
                     assertTrue("$id icon above label", icon.positionInRoot.y + icon.size.height <= label.positionInRoot.y + 1f)
                     assertTrue("$id label inside card", label.positionInRoot.y + label.size.height <= nodes[index].positionInRoot.y + height + 1f)
                     val layouts = mutableListOf<TextLayoutResult>()
@@ -1196,12 +1214,11 @@ class ReminderOccurrenceUiTest {
                         assertTrue("$id text line is centered", kotlin.math.abs(textCenter - layout.size.width / 2f) <= 3f)
                     }
                 }
-                val plus = compose.onNodeWithTag("home-add", useUnmergedTree = true).fetchSemanticsNode()
-                val reminderLabel = compose.onNodeWithTag("home-label-reminders", useUnmergedTree = true).fetchSemanticsNode()
-                val reminderIcon = compose.onNodeWithTag("home-icon-reminders", useUnmergedTree = true).fetchSemanticsNode()
+                val reminderBody = compose.onNodeWithTag("home-reminder-body", useUnmergedTree = true).fetchSemanticsNode()
                 assertTrue("Add touch target >=48 dp", plus.size.width >= 48 * density - 1 && plus.size.height >= 48 * density - 1)
-                assertTrue("Add is separate from centered title", plus.positionInRoot.y + plus.size.height <= reminderLabel.positionInRoot.y + 1f)
-                assertTrue("Add is separate from centered icon", reminderIcon.positionInRoot.x + reminderIcon.size.width <= plus.positionInRoot.x + 1f)
+                assertTrue("Add is a disjoint navigation sibling", reminderBody.positionInRoot.x + reminderBody.size.width <= plus.positionInRoot.x + 1f)
+                assertTrue("Add is separate from centered title", firstLabel.positionInRoot.x + firstLabel.size.width <= plus.positionInRoot.x + 1f)
+                assertTrue("Add is separate from centered icon", firstIcon.positionInRoot.x + firstIcon.size.width <= plus.positionInRoot.x + 1f)
                 val status = compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).fetchSemanticsNode()
                 val statusLayouts = mutableListOf<TextLayoutResult>()
                 compose.runOnIdle { assertTrue(status.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(statusLayouts)) }
@@ -1236,6 +1253,7 @@ class ReminderOccurrenceUiTest {
             verifySlots(listOf("workout", "wallet", "shopping"))
             capture("home-grid-all-five")
             compose.onNodeWithTag("home-label-workout", useUnmergedTree = true).assertTextEquals("Дневник тренировок")
+            compose.onNodeWithTag("home-label-shopping", useUnmergedTree = true).assertTextEquals("Списки")
             for (id in listOf("reminders", "timers", "workout", "wallet", "shopping")) {
                 val node = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -1380,6 +1398,18 @@ class ReminderOccurrenceUiTest {
             clearFixtureNotifications()
             count("overdue", 2); count("upcoming", 5)
             state("overdue", true); state("upcoming", true)
+            val density = context.resources.displayMetrics.density
+            for (group in listOf("overdue", "upcoming")) {
+                val header = compose.onNodeWithTag("home-group-$group").fetchSemanticsNode()
+                assertTrue("$group group is compact (40 dp)", kotlin.math.abs(header.size.height - 40 * density) <= 2f)
+            }
+            val dueMail = ReminderDates.parseStorage(mail.dueLocal)!!
+            val row = compose.onNodeWithTag("agenda-row-${mail.id}-$dueMail", useUnmergedTree = true).fetchSemanticsNode()
+            val done = compose.onNodeWithTag("home-done-${mail.id}-$dueMail", useUnmergedTree = true).fetchSemanticsNode()
+            val glyph = compose.onNodeWithContentDescription("Выполнить: ${mail.title}", useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("Simple agenda row is 48 dp", kotlin.math.abs(row.size.height - 48 * density) <= 2f)
+            assertTrue("Done touch target remains 48 dp", done.size.width >= 48 * density - 1 && done.size.height >= 48 * density - 1)
+            assertTrue("Done glyph is 20 dp", kotlin.math.abs(glyph.size.width - 20 * density) <= 2f)
             compose.onNodeWithTag("home-add").assertIsDisplayed()
             capture("compact-b-ordinary")
             tap("home-group-overdue")

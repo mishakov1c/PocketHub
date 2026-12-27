@@ -176,14 +176,14 @@ internal fun HomeReminders(
     // No duplicate controls, nested scrolling, or independent scroll offsets.
     var anchorRoot by remember { mutableFloatStateOf(Float.NaN) }
     Column(Modifier.fillMaxWidth().testTag("home-reminders").zIndex(1f)
-        .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)) {
+        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))) {
         Box(Modifier.fillMaxWidth().zIndex(1f).onGloballyPositioned {
             anchorRoot = it.positionInRoot().y + scroll.value
         }) {
             Column(Modifier.fillMaxWidth().offset {
                 IntOffset(0, if (anchorRoot.isNaN()) 0
                     else (viewportTop + scroll.value - anchorRoot).coerceAtLeast(0f).roundToInt())
-            }.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
+            }.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
                 .testTag("home-pinned-tabs").padding(horizontal = 12.dp, vertical = 6.dp)) {
                 AgendaTabs(agenda.today.size, week) { selected ->
                     week = selected
@@ -199,10 +199,15 @@ internal fun HomeReminders(
 
 @Composable
 internal fun AgendaTabs(todayCount: Int, week: Boolean, onSelect: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val selectedBackground = if (LocalHubDark.current) lerp(colors.primaryContainer, colors.primary, .20f)
+        else colors.primaryContainer
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("Сегодня · $todayCount", "Неделя").forEachIndexed { index, label ->
             FilterChip(selected = week == (index == 1), onClick = { onSelect(index == 1) },
-                label = { Text(label) }, modifier = Modifier.weight(1f).testTag("home-tab-$index"))
+                label = { Text(label) }, modifier = Modifier.weight(1f).testTag("home-tab-$index"),
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = selectedBackground,
+                    selectedLabelColor = colors.onPrimaryContainer))
         }
     }
 }
@@ -273,6 +278,9 @@ internal fun ReminderAgenda(
         .filterNot { it.date.toString() in collapsedDays }.flatMap { it.slots } else visibleToday
     val keys = visible.map { it.item.id to it.slot }
     val enabled = !busy && menu == null
+    // The compact visual polish belongs to the home dashboard only. Keep
+    // the dedicated reminders screen unchanged despite using these same rows.
+    val compactHome = homePrefs != null
     var keyboardTarget by remember { mutableStateOf<Pair<String, LocalDateTime>?>(null) }
     var keyboardIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(week) { keyboardTarget = null }
@@ -285,7 +293,8 @@ internal fun ReminderAgenda(
                 LaunchedEffect(fallback, enabled) {
                     if (enabled && fallback == identity) focus.requestFocus()
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).onFocusChanged {
+                Row(Modifier.fillMaxWidth().heightIn(min = if (compactHome) 48.dp else 52.dp)
+                    .testTag("agenda-row-${row.item.id}-${row.slot}").onFocusChanged {
                     if (it.hasFocus) {
                         keyboardTarget = identity
                         keyboardIndex = keys.indexOf(identity)
@@ -293,7 +302,7 @@ internal fun ReminderAgenda(
                 }, verticalAlignment = Alignment.CenterVertically) {
                     HomeActionLabel(
                         row.item, row.label(!showDate), "home-actions-${row.item.id}-${row.slot}",
-                        enabled, highlighted = true, focus = focus,
+                        enabled, highlighted = true, focus = focus, compactHome = compactHome,
                         origin = row.takeIf { it.slot != it.time && it.exception != null }?.let {
                             val reason = if (it.exception?.stateValue() == OccurrenceState.MOVED) "Перенесено" else "Отложено"
                             val from = if (it.slot.toLocalDate() == it.time.toLocalDate())
@@ -303,7 +312,8 @@ internal fun ReminderAgenda(
                     ) { open(row) }
                     IconButton(enabled = enabled, onClick = { complete(row) },
                         modifier = Modifier.testTag("home-done-${row.item.id}-${row.slot}")) {
-                        OutlineIcon(HubIcon.CHECK, "Выполнить: ${row.item.title}", color = MaterialTheme.colorScheme.primary)
+                        OutlineIcon(HubIcon.CHECK, "Выполнить: ${row.item.title}", color = MaterialTheme.colorScheme.primary,
+                            size = if (compactHome) 20.dp else 24.dp)
                     }
                     IconButton(enabled = enabled, onClick = { open(row) },
                         modifier = Modifier.testTag("home-more-${row.item.id}-${row.slot}")) {
@@ -381,7 +391,7 @@ private fun TodayGroupHeader(title: String, count: Int, id: String, expanded: Bo
     enabled: Boolean, overdue: Boolean, onToggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val titleColor = if (overdue) colors.error else colors.onSurface
-    Row(Modifier.fillMaxWidth().testTag("home-group-$id").heightIn(min = 48.dp)
+    Row(Modifier.fillMaxWidth().testTag("home-group-$id").heightIn(min = 40.dp)
         .clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainerHigh)
         .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
         .clickable(enabled = enabled, role = Role.Button,
@@ -478,7 +488,7 @@ private fun WeekHeader(monday: LocalDate, current: LocalDate, onSelect: (LocalDa
 @Composable
 private fun RowScope.HomeActionLabel(
     item: ReminderEntity, subtitle: String, tag: String, enabled: Boolean, highlighted: Boolean,
-    focus: FocusRequester, origin: String? = null, overdueColor: Color? = null, onClick: () -> Unit
+    focus: FocusRequester, compactHome: Boolean, origin: String? = null, overdueColor: Color? = null, onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -491,7 +501,9 @@ private fun RowScope.HomeActionLabel(
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall, color = Color.Unspecified)
             ReminderTimeLine(subtitle, item.repeatLabel(),
-                if (highlighted) colors.primary else colors.onSurfaceVariant,
+                if (highlighted) {
+                    if (compactHome && LocalHubDark.current) colors.onPrimaryContainer else colors.primary
+                } else colors.onSurfaceVariant,
                 onHome = true, timeColor = overdueColor)
             if (origin != null) Text(origin, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
