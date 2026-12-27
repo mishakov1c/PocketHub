@@ -310,13 +310,17 @@ internal fun ReminderAgenda(
                             "$reason с $from"
                         }, overdueColor = row.overdueColor(now, LocalHubDark.current)
                     ) { open(row) }
+                    // Material's default minimum interaction layout can reserve 48 dp
+                    // while exposing a smaller semantic button. Make the compact row's
+                    // actual action box explicit without enlarging its visible glyph.
+                    val actionSize = if (compactHome) Modifier.size(48.dp) else Modifier
                     IconButton(enabled = enabled, onClick = { complete(row) },
-                        modifier = Modifier.testTag("home-done-${row.item.id}-${row.slot}")) {
+                        modifier = actionSize.testTag("home-done-${row.item.id}-${row.slot}")) {
                         OutlineIcon(HubIcon.CHECK, "Выполнить: ${row.item.title}", color = MaterialTheme.colorScheme.primary,
                             size = if (compactHome) 20.dp else 24.dp)
                     }
                     IconButton(enabled = enabled, onClick = { open(row) },
-                        modifier = Modifier.testTag("home-more-${row.item.id}-${row.slot}")) {
+                        modifier = actionSize.testTag("home-more-${row.item.id}-${row.slot}")) {
                         OutlineIcon(HubIcon.MORE_VERTICAL, "Действия с напоминанием ${row.item.title}")
                     }
                 }
