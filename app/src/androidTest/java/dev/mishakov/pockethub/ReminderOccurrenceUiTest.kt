@@ -1222,7 +1222,9 @@ class ReminderOccurrenceUiTest {
                 if (status != null) {
                     val statusLayouts = mutableListOf<TextLayoutResult>()
                     compose.runOnIdle { assertTrue(status.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(statusLayouts)) }
-                    assertFalse("Timer status must fit", statusLayouts.single().hasVisualOverflow)
+                    val statusLayout = statusLayouts.single()
+                    assertFalse("Timer status must fit: size=${statusLayout.size}, paragraph=${statusLayout.multiParagraph.width}x${statusLayout.multiParagraph.height}, constraints=${statusLayout.layoutInput.constraints}",
+                        statusLayout.hasVisualOverflow)
                     val timerIcon = compose.onNodeWithTag("home-icon-timers", useUnmergedTree = true).fetchSemanticsNode()
                     assertTrue("Timer status is separated from the main stack", status.positionInRoot.x >= timerIcon.positionInRoot.x + timerIcon.size.width)
                 }

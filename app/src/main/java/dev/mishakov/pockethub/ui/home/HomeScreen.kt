@@ -291,9 +291,9 @@ private fun CompactTopTiles(
                             if (activeTimerCount > 0) {
                                 Text("$activeTimerCount",
                                     Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 6.dp)
-                                        .testTag("home-timer-status"),
+                                        .width(24.dp).heightIn(min = 20.dp).testTag("home-timer-status"),
                                     style = MaterialTheme.typography.bodySmall, color = colors.primary,
-                                    maxLines = 1)
+                                    maxLines = 1, textAlign = TextAlign.End)
                             }
                         }
                     }
