@@ -404,6 +404,12 @@ class ReminderNotificationTapTest {
                 putStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS,arrayListOf(stamp(slot)))
             }).build()
         manager.notify(ReminderNotifications.tag(row.id),19,notice)
+        // Android enqueues notify() asynchronously; establish the test's
+        // premise that the legacy notification is actually visible before
+        // invoking the on-resume reconciliation which reads activeNotifications.
+        val postedLegacy = awaitNotice(row.id) { it.id == 19 &&
+            (it.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) == 0 }
+        assertEquals(stamp(slot), postedLegacy.notification.extras.getString(ReminderNotifications.EXTRA_EFFECTIVE_SLOT))
         // This is exactly the scheduler's existing on-resume refresh path.
         runBlocking { ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("tap-test-refresh") }
         val refreshed = awaitNotice(row.id) { (it.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 }
