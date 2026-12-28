@@ -4,14 +4,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -218,7 +217,6 @@ private val compactTileHeight = 66.dp
 private val compactTilePadding = 3.dp
 private val compactTileHorizontalPadding = 6.dp
 private val compactIconGap = 2.dp
-private val compactTimerStatusGap = 1.dp
 private val compactAddTarget = 48.dp
 
 /** Compact centered stacks when both width and height really fit. */
@@ -232,12 +230,7 @@ private fun CompactTopTiles(
     val status = when {
         !timersEnabled -> "Выключены"
         activeTimerCount > 0 -> "Активных: $activeTimerCount"
-        else -> "Помодоро и Табата"
-    }
-    val brief = when {
-        !timersEnabled -> "Выкл."
-        activeTimerCount > 0 -> "$activeTimerCount акт."
-        else -> "Готовы"
+        else -> "Нет активных таймеров"
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -245,17 +238,14 @@ private fun CompactTopTiles(
         val half = (maxWidth - 8.dp) / 2
         val reminderText = "Напоминания"
         val titleStyle = MaterialTheme.typography.titleSmall
-        val statusStyle = MaterialTheme.typography.bodySmall
         val labelWidth = with(density) { (half - compactTileHorizontalPadding * 2).roundToPx() }
-        val reminderLabelWidth = with(density) { (half - compactAddTarget - compactTileHorizontalPadding * 2).roundToPx() }
-        val labels = if (labelWidth > 0 && reminderLabelWidth > 0) {
+        // All primary labels use the full tile width and a single shared line.
+        // If a larger font cannot fit, preserve legibility in the accessible layout.
+        val labels = if (labelWidth > 0) {
             val limits = Constraints(maxWidth = labelWidth)
-            listOf(
-                measurer.measure(reminderText, titleStyle, maxLines = 1,
-                    constraints = Constraints(maxWidth = reminderLabelWidth)),
-                measurer.measure("Таймеры", titleStyle, maxLines = 1, constraints = limits),
-                measurer.measure(brief, statusStyle, maxLines = 1, constraints = limits)
-            ) + modules.map { measurer.measure(it.title, titleStyle, maxLines = 2, constraints = limits) }
+            (listOf(reminderText, "Таймеры") + modules.map { it.title }).map {
+                measurer.measure(it, titleStyle, maxLines = 1, constraints = limits)
+            }
         } else emptyList()
         // Use the same geometry as the actual stacks. Smaller icons are allowed,
         // but never shrink fonts or the add target to force the two-column grid.
@@ -266,10 +256,7 @@ private fun CompactTopTiles(
                     compactTileHeight.roundToPx() - 2 * compactTilePadding.roundToPx() -
                         icon.roundToPx() - compactIconGap.roundToPx()
                 }
-                val timerHeight = labels[1].size.height + labels[2].size.height +
-                    with(density) { compactTimerStatusGap.roundToPx() }
-                labels[0].size.height <= available && timerHeight <= available &&
-                    labels.drop(3).all { it.size.height <= available }
+                labels.all { it.size.height <= available }
             }
         }
         val titlesFit = maxWidth + HubSpacing.page * 2 >= 360.dp &&
@@ -279,39 +266,42 @@ private fun CompactTopTiles(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HomeTileCard(Modifier.weight(1f).height(compactTileHeight).testTag("home-reminder-tile"),
                         bordered = true, borderColor = colors.primary.copy(alpha = .65f)) {
-                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) {
-                            // The add target is a separate 48 dp sibling. Use the nearest
-                            // safe position to the full card center, without overlapping it.
-                            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()
-                                .testTag("home-reminder-body")
-                                .clickable(role = Role.Button, onClick = onOpenReminders)) {
-                                val titleDp = with(density) { labels[0].size.width.toDp() } + 2.dp
-                                val contentWidth = minOf(maxWidth - compactTileHorizontalPadding * 2, maxOf(titleDp, iconSize))
-                                val center = minOf((maxWidth + compactAddTarget) / 2,
-                                    maxWidth - compactTileHorizontalPadding - contentWidth / 2)
-                                CompactCenteredStack(HubIcon.BELL, "reminders", reminderText, iconSize,
-                                    Modifier.offset(x = (center - contentWidth / 2).coerceAtLeast(0.dp))
-                                        .width(contentWidth).fillMaxHeight(), maxLines = 1)
-                            }
-                            IconButton(onClick = onAdd, modifier = Modifier.width(compactAddTarget)
-                                .fillMaxHeight().testTag("home-add")) {
-                                OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary, size = 20.dp)
+                        Box(Modifier.fillMaxSize().testTag("home-reminder-body")
+                            .clickable(interactionSource = remember { MutableInteractionSource() },
+                                indication = null, role = Role.Button, onClick = onOpenReminders)) {
+                            CompactCenteredStack(HubIcon.BELL, "reminders", reminderText, iconSize,
+                                Modifier.fillMaxSize().padding(horizontal = compactTileHorizontalPadding))
+                            // A separate 48 dp corner hit target overlays the unified
+                            // card. Only its small glyph is visible near the upper edge.
+                            Box(Modifier.align(Alignment.TopEnd).size(compactAddTarget)
+                                .testTag("home-add").clickable(role = Role.Button, onClick = onAdd)) {
+                                Box(Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 5.dp)
+                                    .size(18.dp).testTag("home-add-glyph")) {
+                                    OutlineIcon(HubIcon.ADD, "Добавить напоминание", color = colors.primary, size = 18.dp)
+                                }
                             }
                         }
                     }
                     HomeTileCard(Modifier.weight(1f).height(compactTileHeight).testTag("home-timer-tile"),
                         bordered = activeTimerCount > 0, borderColor = colors.primary.copy(alpha = .65f)) {
-                        CompactCenteredStack(HubIcon.TIMER, "timers", "Таймеры", iconSize,
-                            Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onOpenTimers)
-                                .semantics { stateDescription = status }
-                                .padding(horizontal = compactTileHorizontalPadding),
-                            maxLines = 1, subtitle = brief)
+                        Box(Modifier.fillMaxSize().clickable(role = Role.Button, onClick = onOpenTimers)
+                            .semantics { stateDescription = status }) {
+                            CompactCenteredStack(HubIcon.TIMER, "timers", "Таймеры", iconSize,
+                                Modifier.fillMaxSize().padding(horizontal = compactTileHorizontalPadding))
+                            if (activeTimerCount > 0) {
+                                Text("$activeTimerCount",
+                                    Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 6.dp)
+                                        .testTag("home-timer-status"),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.primary,
+                                    maxLines = 1)
+                            }
+                        }
                     }
                 }
                 modules.chunked(2).forEach { pair ->
                     if (pair.size == 1) {
-                        // Center the last half-width tile instead of filling the empty slot.
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        // Preserve the left column when the last slot is unpaired.
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                             CompactModuleTile(pair.single(), iconSize, Modifier.width(half).height(compactTileHeight))
                         }
                     } else {
@@ -329,7 +319,8 @@ private fun CompactTopTiles(
                     borderColor = colors.primary.copy(alpha = .65f)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).heightIn(min = 58.dp)
-                            .clickable(role = Role.Button, onClick = onOpenReminders).padding(horizontal = 10.dp, vertical = 6.dp),
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+                                role = Role.Button, onClick = onOpenReminders).padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             HubIconTile(HubIcon.BELL, modifier = Modifier.size(36.dp))
                             Text("Напоминания", Modifier.weight(1f).testTag("home-label-reminders"), style = MaterialTheme.typography.titleSmall)
@@ -348,7 +339,8 @@ private fun CompactTopTiles(
                         HubIconTile(HubIcon.TIMER, modifier = Modifier.size(36.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Таймеры", Modifier.fillMaxWidth().testTag("home-label-timers"), style = MaterialTheme.typography.titleSmall)
-                            Text(status, Modifier.fillMaxWidth().testTag("home-timer-status"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            if (activeTimerCount > 0) Text(status, Modifier.fillMaxWidth().testTag("home-timer-status"),
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                         OutlineIcon(HubIcon.CHEVRON, size = 18.dp, color = colors.onSurfaceVariant)
                     }
@@ -378,24 +370,17 @@ private fun HomeTileCard(
         border = if (bordered) BorderStroke(1.dp, borderColor) else null, content = content)
 }
 
-/** Same icon and title bands on every compact tile, even when a status adds a third line. */
+/** Center the icon/title pair independently of optional corner actions or status. */
 @Composable
 private fun CompactCenteredStack(
-    icon: HubIcon, id: String, title: String, iconSize: Dp, modifier: Modifier,
-    maxLines: Int = 2, subtitle: String? = null
+    icon: HubIcon, id: String, title: String, iconSize: Dp, modifier: Modifier
 ) {
     Column(modifier.padding(vertical = compactTilePadding),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top) {
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         CompactHomeIcon(icon, iconSize, Modifier.testTag("home-icon-$id"))
         Spacer(Modifier.height(compactIconGap))
         Text(title, Modifier.fillMaxWidth().testTag("home-label-$id"),
-            style = MaterialTheme.typography.titleSmall, maxLines = maxLines, textAlign = TextAlign.Center)
-        if (subtitle != null) {
-            Spacer(Modifier.height(compactTimerStatusGap))
-            Text(subtitle, Modifier.fillMaxWidth().testTag("home-timer-status"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                maxLines = 1, textAlign = TextAlign.Center)
-        }
+            style = MaterialTheme.typography.titleSmall, maxLines = 1, textAlign = TextAlign.Center)
     }
 }
 

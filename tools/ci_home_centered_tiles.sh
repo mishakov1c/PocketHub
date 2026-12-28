@@ -15,6 +15,8 @@ trap restore EXIT
 run_case() {
   local name="$1" size="$2" scale="$3" theme="$4" variant="$5" expected_width="$6"
   local dir="home-centered-$name"
+  local timer=false
+  if [[ "$name" == "360-dark" || "$name" == "430-light" ]]; then timer=true; fi
   echo "Checking $name: user=$user_id width=$expected_width font_scale=$scale mode=$theme variant=$variant"
   adb shell wm density 360
   adb shell wm size "$size"
@@ -22,17 +24,24 @@ run_case() {
   adb shell cmd uimode night "$theme"
   adb shell am force-stop --user "$user_id" "$pkg"
   adb shell am instrument -w -r --user "$user_id" -e captureScreenshots true -e screenshotDirectory "$dir" \
-    -e homeGeometryOnly true -e homeVariant "$variant" -e homeFontScale "$scale" -e homeWidthDp "$expected_width" \
+    -e homeGeometryOnly true -e homeGeometryWithTimer "$timer" -e homeVariant "$variant" -e homeFontScale "$scale" -e homeWidthDp "$expected_width" \
     -e class 'dev.mishakov.pockethub.ReminderOccurrenceUiTest#allHomeModuleTilesKeepEqualSlotsAndSettings' \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "build/$dir.txt"
   cat "build/$dir.txt"
   grep -F 'OK (1 test)' "build/$dir.txt"
   adb shell -T cat "/sdcard/Android/data/$pkg/files/$dir/home-grid-all-five.png" > "build/ui-screenshots/home-centered/$name.png"
-  python3 - "$name" <<'PYTEST'
+  if [[ "$timer" == "true" ]]; then
+    for state in active paused; do
+      adb shell -T cat "/sdcard/Android/data/$pkg/files/$dir/home-grid-timer-$state.png" > "build/ui-screenshots/home-centered/$name-timer-$state.png"
+    done
+  fi
+  python3 - "$name" "$timer" <<'PYTEST'
 import sys
 from pathlib import Path
-data = Path("build/ui-screenshots/home-centered", sys.argv[1]+".png").read_bytes()
-assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"\0\0\0\0IEND\xaeB\x60\x82"), sys.argv[1]
+names = [sys.argv[1]] + ([sys.argv[1]+"-timer-"+state for state in ("active", "paused")] if sys.argv[2]=="true" else [])
+for name in names:
+    data = Path("build/ui-screenshots/home-centered", name+".png").read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"\0\0\0\0IEND\xaeB\x60\x82"), name
 PYTEST
 }
 run_case 360-dark 810x1440 1.0 yes b 360

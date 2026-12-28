@@ -1162,14 +1162,8 @@ class ReminderOccurrenceUiTest {
                 assertTrue("Tile should keep a >=48 dp touch target", node.size.height >= context.resources.displayMetrics.density * 48 - 1)
                 if (variantB) {
                     assertTrue("Unequal slot height", kotlin.math.abs(node.size.height - height) <= 1)
-                    val onlyInLastRow = index == nodes.lastIndex && nodes.size % 2 == 1
-                    if (onlyInLastRow) {
-                        val rowCenter = (first.positionInRoot.x + nodes[1].positionInRoot.x + nodes[1].size.width) / 2f
-                        assertTrue("Last half-width tile is centered", kotlin.math.abs(node.positionInRoot.x + node.size.width / 2f - rowCenter) <= 2f)
-                    } else {
-                        val column = nodes[index % 2]
-                        assertTrue("Incorrect slot column", kotlin.math.abs(node.positionInRoot.x - column.positionInRoot.x) <= 1f)
-                    }
+                    val column = nodes[index % 2]
+                    assertTrue("Incorrect slot column, including last unpaired tile", kotlin.math.abs(node.positionInRoot.x - column.positionInRoot.x) <= 1f)
                     val left = nodes[index / 2 * 2]
                     assertTrue("Incorrect row alignment", kotlin.math.abs(node.positionInRoot.y - left.positionInRoot.y) <= 1f)
                     if (index >= 2 && index % 2 == 0)
@@ -1194,13 +1188,12 @@ class ReminderOccurrenceUiTest {
                     val icon = compose.onNodeWithTag("home-icon-$id", useUnmergedTree = true).fetchSemanticsNode()
                     val label = compose.onNodeWithTag("home-label-$id", useUnmergedTree = true).fetchSemanticsNode()
                     val tileCenter = centerX(nodes[index])
-                    // The reminder action is a disjoint sibling. The icon/title
-                    // stack uses the closest safe center with a symmetric 6 dp margin.
-                    val expectedCenter = if (id == "reminders")
-                        minOf(tileCenter, plus.positionInRoot.x - density * 6f - label.size.width / 2f)
-                    else tileCenter
-                    assertTrue("$id icon centered safely", kotlin.math.abs(centerX(icon) - expectedCenter) <= 3f)
-                    assertTrue("$id label centered safely", kotlin.math.abs(centerX(label) - expectedCenter) <= 3f)
+                    assertTrue("$id icon centered in full tile", kotlin.math.abs(centerX(icon) - tileCenter) <= 3f)
+                    assertTrue("$id label centered in full tile", kotlin.math.abs(centerX(label) - tileCenter) <= 3f)
+                    val topGap = icon.positionInRoot.y - nodes[index].positionInRoot.y
+                    val bottomGap = nodes[index].positionInRoot.y + height - label.positionInRoot.y - label.size.height
+                    assertTrue("$id primary stack vertically centered", kotlin.math.abs(topGap - bottomGap) <= 3f)
+                    assertTrue("$id primary stack has breathing room", minOf(topGap, bottomGap) >= 3 * density - 1)
                     assertTrue("$id icon aligned vertically across tiles", kotlin.math.abs(icon.positionInRoot.y - nodes[index].positionInRoot.y - iconTop) <= 2f)
                     assertTrue("$id label aligned vertically across tiles", kotlin.math.abs(label.positionInRoot.y - nodes[index].positionInRoot.y - labelTop) <= 2f)
                     assertTrue("$id icon above label", icon.positionInRoot.y + icon.size.height <= label.positionInRoot.y + 1f)
@@ -1216,14 +1209,23 @@ class ReminderOccurrenceUiTest {
                 }
                 val reminderBody = compose.onNodeWithTag("home-reminder-body", useUnmergedTree = true).fetchSemanticsNode()
                 assertTrue("Add touch target >=48 dp", plus.size.width >= 48 * density - 1 && plus.size.height >= 48 * density - 1)
-                assertTrue("Add is a disjoint navigation sibling", reminderBody.positionInRoot.x + reminderBody.size.width <= plus.positionInRoot.x + 1f)
-                assertTrue("Add is separate from centered title", firstLabel.positionInRoot.x + firstLabel.size.width <= plus.positionInRoot.x + 1f)
-                assertTrue("Add is separate from centered icon", firstIcon.positionInRoot.x + firstIcon.size.width <= plus.positionInRoot.x + 1f)
-                val status = compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).fetchSemanticsNode()
-                val statusLayouts = mutableListOf<TextLayoutResult>()
-                compose.runOnIdle { assertTrue(status.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(statusLayouts)) }
-                assertFalse("Timer status must fit", statusLayouts.single().hasVisualOverflow)
-                assertTrue("Timer status centered", kotlin.math.abs(centerX(status) - centerX(nodes[1])) <= 2f)
+                assertTrue("Reminder body covers whole tile", kotlin.math.abs(reminderBody.size.width - width) <= 1 && kotlin.math.abs(reminderBody.size.height - height) <= 1)
+                assertTrue("Add is a compact corner target", kotlin.math.abs(plus.positionInRoot.y - first.positionInRoot.y) <= 1f &&
+                    kotlin.math.abs(plus.positionInRoot.x + plus.size.width - first.positionInRoot.x - width) <= 1f &&
+                    kotlin.math.abs(plus.size.width - 48 * density) <= 2f && kotlin.math.abs(plus.size.height - 48 * density) <= 2f)
+                assertTrue("Main label center stays outside add target", centerX(firstLabel) < plus.positionInRoot.x)
+                val glyph = compose.onNodeWithTag("home-add-glyph", useUnmergedTree = true).fetchSemanticsNode()
+                assertTrue("Small add glyph", kotlin.math.abs(glyph.size.width - 18 * density) <= 2f)
+                assertTrue("Add glyph stays above title", glyph.positionInRoot.y + glyph.size.height <= firstLabel.positionInRoot.y + 1f)
+                assertTrue("Add glyph clear of bell", glyph.positionInRoot.x >= firstIcon.positionInRoot.x + firstIcon.size.width)
+                val status = compose.onAllNodes(hasTestTag("home-timer-status"), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
+                if (status != null) {
+                    val statusLayouts = mutableListOf<TextLayoutResult>()
+                    compose.runOnIdle { assertTrue(status.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(statusLayouts)) }
+                    assertFalse("Timer status must fit", statusLayouts.single().hasVisualOverflow)
+                    val timerIcon = compose.onNodeWithTag("home-icon-timers", useUnmergedTree = true).fetchSemanticsNode()
+                    assertTrue("Timer status is separated from the main stack", status.positionInRoot.x >= timerIcon.positionInRoot.x + timerIcon.size.width)
+                }
             }
             listOf("workout", "wallet", "shopping").filterNot { it in visible }.forEach {
                 compose.onNodeWithTag(moduleTag(it)).assertDoesNotExist()
@@ -1250,7 +1252,14 @@ class ReminderOccurrenceUiTest {
                         kotlin.math.abs(config.screenWidthDp - expected) <= 2)
                 }
             }
+            val timerRepo = dev.mishakov.pockethub.data.timer.TimerRepository(database.timerDao())
+            dev.mishakov.pockethub.timers.TimerService.stopAll(context)
+            compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().isEmpty() } }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("home-timer-status"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
             verifySlots(listOf("workout", "wallet", "shopping"))
+            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertDoesNotExist()
             capture("home-grid-all-five")
             compose.onNodeWithTag("home-label-workout", useUnmergedTree = true).assertTextEquals("Дневник тренировок")
             compose.onNodeWithTag("home-label-shopping", useUnmergedTree = true).assertTextEquals("Списки")
@@ -1262,27 +1271,37 @@ class ReminderOccurrenceUiTest {
                 val result = layouts.single()
                 assertFalse("Label $id must never be clipped: size=${result.size}, constraints=${result.layoutInput.constraints}, paragraph=${result.multiParagraph.width}x${result.multiParagraph.height}, width=${result.didOverflowWidth}, height=${result.didOverflowHeight}, lines=${result.lineCount}", result.hasVisualOverflow)
                 if (id == "workout" && compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty())
-                    assertTrue("Diary title uses at most two lines in compact mode", layouts.single().lineCount <= 2)
+                    assertEquals("Diary title uses the same single line in compact mode", 1, layouts.single().lineCount)
             }
             compose.onNodeWithTag("home-add").assertIsDisplayed()
-            if (InstrumentationRegistry.getArguments().getString("homeGeometryOnly") == "true") return
-            val timerRepo = dev.mishakov.pockethub.data.timer.TimerRepository(database.timerDao())
-            dev.mishakov.pockethub.timers.TimerService.stopAll(context)
-            compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().isEmpty() } }
+            val geometryOnly = args.getString("homeGeometryOnly") == "true"
+            if (geometryOnly && args.getString("homeGeometryWithTimer") != "true") return
             try {
                 dev.mishakov.pockethub.timers.TimerService.start(context,
                     dev.mishakov.pockethub.model.timers.TimerConfig.Pomodoro(
                         dev.mishakov.pockethub.model.timers.PomodoroConfig(workMinutes = 1)))
                 compose.waitUntil(10_000) {
-                    compose.onAllNodes(hasText("1 акт.") or hasText("Активных: 1"), useUnmergedTree = true)
+                    compose.onAllNodes(hasTestTag("home-timer-status"), useUnmergedTree = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
                 verifySlots(listOf("workout", "wallet", "shopping"))
+                val compact = compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty()
+                compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertTextEquals(if (compact) "1" else "Активных: 1")
                 capture("home-grid-timer-active")
+                dev.mishakov.pockethub.timers.TimerService.pause(context, dev.mishakov.pockethub.model.timers.TimerKind.POMODORO)
+                compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().any { it.status == dev.mishakov.pockethub.model.timers.TimerStatus.PAUSED } } }
+                verifySlots(listOf("workout", "wallet", "shopping"))
+                compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertTextEquals(if (compact) "1" else "Активных: 1")
+                capture("home-grid-timer-paused")
             } finally {
                 dev.mishakov.pockethub.timers.TimerService.stopAll(context)
                 compose.waitUntil(10_000) { runBlocking { timerRepo.sessionsNow().isEmpty() } }
             }
+
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("home-timer-status"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            if (geometryOnly) return
 
             // Actual app navigation, not direct composable calls. Existing detailed module
             // suites independently exercise all actions after launch.
@@ -1321,8 +1340,7 @@ class ReminderOccurrenceUiTest {
             capture("home-grid-only-core")
             settingsToggle("timers")
             verifySlots(emptyList())
-            val compact = compose.onAllNodes(hasTestTag("home-tiles-b")).fetchSemanticsNodes().isNotEmpty()
-            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertTextEquals(if (compact) "Выкл." else "Выключены")
+            compose.onNodeWithTag("home-timer-status", useUnmergedTree = true).assertDoesNotExist()
             assertFalse(dev.mishakov.pockethub.modules.PocketHubModule.isEnabled(context, modules.first()))
             capture("home-grid-timer-disabled")
             compose.onNodeWithTag("home-label-timers", useUnmergedTree = true).performTouchInput { click(center) }
