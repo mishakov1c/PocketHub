@@ -82,6 +82,13 @@ class ReminderSnapshotSessionTest {
                 SnapshotSession(db, root, snapshotDirectory(config, this), databases.getValue(db), migrate, {}))
         }
 
+        fun automaticClient(db: ReminderDatabase): ReminderCloudSync =
+            ReminderCloudSync(app,db,configSource=object: SyncConfigSource {
+                override fun load()=config
+                override fun save(config: SyncConfig) {}
+                override fun clear() {}
+            },snapshotFactory={ snapshotDirectory(it,this) },storeFactory={ root() })
+
         suspend fun migrateWithProductionRetries(db: ReminderDatabase) =
             ReminderCloudSync(app, db, snapshotFactory = { snapshotDirectory(it, this) },
                 storeFactory = { root() }).synchronize(config, migrate = true)
@@ -250,6 +257,7 @@ class ReminderSnapshotSessionTest {
         modern: Boolean = false): DeletedQueueFixture {
         db.syncDao().saveClock(SyncClockEntity(deviceId="70100000-0000-4000-8000-000000000001",counter=0))
         peer.syncDao().saveClock(SyncClockEntity(deviceId="70100000-0000-4000-8000-000000000002",counter=0))
+        cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode()
         cloud.connect(db); cloud.connect(peer)
         if (modern) activatePair(cloud,db,peer)
         val anchor=java.time.LocalDateTime.parse("2026-12-01T09:00:00")
@@ -267,7 +275,28 @@ class ReminderSnapshotSessionTest {
         }
         val stale=actions.map { queueOrphan(db,it) }
         ReminderRepository(db).delete(root.id)
-        assertTrue(cloud.session(db).synchronize().complete)
+        // No explicit child tombstone exists because these were historical
+        // orphan rows, not projected occurrences. Upload the deletion first;
+        // the partial result must schedule an ordinary retry, then next
+        // verified inventory proves the two exact queued terminal writes.
+        if (!modern) {
+            val prefs=SyncHealth.prefs(app)
+            prefs.edit().clear().putBoolean(SyncHealth.AUTO,true).commit()
+            try {
+                val automatic=cloud.automaticClient(db)
+                assertTrue("Job requests automatic retry for remaining terminal rows",
+                    ReminderSyncJob.runPass(app,ReminderSyncJob.PENDING,automatic))
+                assertEquals(stale,db.syncDao().pending(Int.MAX_VALUE))
+                assertFalse("Next job settles them without user intervention",
+                    ReminderSyncJob.runPass(app,ReminderSyncJob.PENDING,automatic))
+            } finally { prefs.edit().clear().commit() }
+        } else {
+            val first=cloud.session(db).synchronize()
+            assertTrue(first.morePending)
+            assertEquals(1,first.uploaded)
+            assertEquals(stale,db.syncDao().pending(Int.MAX_VALUE))
+            assertTrue(cloud.session(db).synchronize().complete)
+        }
         assertTrue(cloud.session(peer).synchronize().complete)
         val tombstone=requireNotNull(db.syncDao().record(ReminderSyncCollections.REMINDERS,root.id))
         assertNull(tombstone.payload)
@@ -285,10 +314,11 @@ class ReminderSnapshotSessionTest {
         return DeletedQueueFixture(root,tombstone,stale,peerHead)
     }
 
-    private fun exportDeletedQueueFixture(fixture: DeletedQueueFixture) {
+    private fun exportDeletedQueueFixture(fixture: DeletedQueueFixture, modern: Boolean) {
         // Real Android wire bytes from the accepted deletion and two exact
         // prior actions; Windows consumes these in its native repository test.
-        val output=File(System.getenv("GITHUB_WORKSPACE") ?: ".","build/deleted-queue-interop/android-deleted.jsonl")
+        val output=File(System.getenv("GITHUB_WORKSPACE") ?: ".",
+            "build/deleted-queue-interop/android-deleted"+(if(modern) "-active" else "")+".jsonl")
         requireNotNull(output.parentFile).mkdirs()
         val tomb=fixture.tombstone
         val records=fixture.stale.map { it.toEnvelope() }+SyncEnvelope(tomb.collection,
@@ -325,12 +355,12 @@ class ReminderSnapshotSessionTest {
             assertEquals(unrelated,peer.reminderDao().getById(unrelated.id))
             repeat(2) { assertTrue(cloud.session(db).synchronize().complete); assertTrue(cloud.session(peer).synchronize().complete) }
             assertEquals(0L,db.syncDao().outboxSize())
-            if(provider==SyncProvider.WEBDAV && !modern) exportDeletedQueueFixture(fixture)
+            if(provider==SyncProvider.WEBDAV) exportDeletedQueueFixture(fixture,modern)
         }
     }
 
     @Test fun deletedRootQueueWithoutExactCausalProofStaysPendingAndIndependentRowPublishes() = runBlocking<Unit> {
-        for(kind in listOf("newer","open","peer-slot","foreign-base","mixed","explicit-decision","generation")) {
+        for(kind in listOf("newer","open","peer-slot","foreign-base","mixed","explicit-decision","generation","unknown-root")) {
             val cloud=Cloud();val db=database();val peer=database()
             val fixture=seedDeletedQueue(cloud,db,peer,kind=="generation")
             val dao=db.syncDao()
@@ -344,6 +374,11 @@ class ReminderSnapshotSessionTest {
                     val old=decoded.copy(scheduleEpoch=null,id=dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id(decoded.seriesId,decoded.originalDateTime()!!))
                     row.copy(recordId=old.id,payload=ReminderOccurrenceCodec.encode(old),schemaVersion=1)
                 }
+                "unknown-root" -> {
+                    val old=decoded.copy(seriesId="unconfirmed-parent",
+                        id=dev.mishakov.pockethub.model.ReminderOccurrenceIdentity.id("unconfirmed-parent",decoded.originalDateTime()!!))
+                    row.copy(recordId=old.id,payload=ReminderOccurrenceCodec.encode(old))
+                }
                 else -> row
             }
             if(changed!=row) {
@@ -355,12 +390,14 @@ class ReminderSnapshotSessionTest {
                 dao.saveClock(clock.copy(counter=maxOf(clock.counter,changed.counter)))
             }
             when(kind) {
-                "peer-slot" -> {
+                "peer-slot","generation" -> {
                     val prior=ReminderSnapshot.decode(legacyIdentity.id,fixture.peerHead,cloud.files.getValue(fixture.peerHead))
-                    val revision=SyncRevision(fixture.tombstone.counter+2,prior.writer)
-                    val other=SyncEnvelope(row.collection,SyncChange(row.recordId,revision,row.payload,row.schemaVersion))
-                    val next=prior.copy(seq=prior.seq+1,records=(prior.records+other).sortedBy { it.revision },
-                        seen=prior.seen+(prior.writer to revision.counter))
+                    val revision=SyncRevision(if(kind=="generation") fixture.tombstone.counter-1 else fixture.tombstone.counter+2,prior.writer)
+                    val other=if(kind=="generation") SyncEnvelope(ReminderSyncCollections.REMINDERS,
+                        SeriesFieldMerge.stamp(SyncChange(fixture.root.id,revision,ReminderSyncCodec.encode(fixture.root),2),null))
+                    else SyncEnvelope(row.collection,SyncChange(row.recordId,revision,row.payload,row.schemaVersion))
+                    val next=prior.copy(seq=prior.seq+1,records=(prior.records+other).distinctBy { it.revision }.sortedBy { it.revision },
+                        seen=prior.seen+(prior.writer to maxOf(prior.seen[prior.writer]?:0L,revision.counter)))
                     val raw=next.encode();cloud.files.remove(fixture.peerHead);cloud.files[next.key(raw).name]=raw
                 }
                 "foreign-base" -> dao.saveRecord(SyncRecordEntity(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,row.recordId,1,"other-author",null,row.schemaVersion))
@@ -414,6 +451,93 @@ class ReminderSnapshotSessionTest {
             assertEquals(prior,dao.record(row.collection,row.recordId))
             assertNull(local.reminderDao().getById(root.id))
             assertNull(local.occurrenceDao().getById(action.id))
+        }
+    }
+
+    @Test fun unconfirmedClosedOrphanIsRetainedUntilItsRealParentArrives() = runBlocking<Unit> {
+        val cloud=Cloud(); val db=database();val peer=database()
+        cloud.connect(db);cloud.connect(peer)
+        val root=item.copy(id="late-confirmed-real-parent",dueLocal="2035-03-01T09:00:00")
+        val terminal=oldSkip(root,java.time.LocalDateTime.parse(root.dueLocal))
+        val row=queueOrphan(db,terminal)
+        val before=cloud.session(db).synchronize()
+        assertFalse(before.complete);assertEquals(0,before.uploaded)
+        assertEquals(listOf(row),db.syncDao().pending(Int.MAX_VALUE))
+        ReminderRepository(peer).save(root)
+        assertTrue(cloud.session(peer).synchronize().complete)
+        val next=cloud.session(db).synchronize()
+        assertTrue(next.complete);assertEquals(1,next.uploaded)
+        assertEquals(root,db.reminderDao().getById(root.id))
+        assertTrue(cloud.session(peer).synchronize().complete)
+        assertEquals("skipped",peer.occurrenceDao().getById(terminal.id)?.state)
+        assertEquals(0L,db.syncDao().outboxSize())
+    }
+
+    // Exact native AppShelf wire data, generated by its paired fixture CI.
+    // Seed installed snapshot binding exactly as after a verified receipt;
+    // exercise the real Android read, proof, merge, upload and repeat paths.
+    @Test fun actualWindowsAcceptedDeletionFixtureRetiresOnlyMatchingAndroidQueue() = runBlocking<Unit> {
+        for(modern in listOf(false,true)) {
+            val name=if(modern) "windows-deleted-active.jsonl" else "windows-deleted-legacy.jsonl"
+            val lines=requireNotNull(javaClass.getResourceAsStream("/tests/fixtures/"+name))
+                .bufferedReader(Charsets.UTF_8).use { it.readLines().filter(String::isNotBlank) }
+            val envelopes=lines.map { line->
+                val raw=JSONObject(line)
+                val revision=SyncRevision(raw.getLong("counter"),raw.getString("deviceId"))
+                SyncWire.decode(SyncWire.name(revision),line,allowSchema2=modern)
+            }
+            val root=envelopes.single { it.collection==ReminderSyncCollections.REMINDERS && it.change.isDeletion }
+            val writer=root.revision.deviceId
+            val children=envelopes.filter { it.collection==ReminderSyncCollections.OCCURRENCES && it.change.payload!=null }
+            val (retired,uncertain)=children.partition { e->
+                ReminderOccurrenceCodec.decode(e.change.recordId,requireNotNull(e.change.payload),e.change.schemaVersion).seriesId==root.change.recordId
+            }
+            assertEquals(2,retired.size)
+            assertTrue(retired.all { it.revision.deviceId==writer && it.revision.counter<root.revision.counter })
+            assertEquals(setOf("completed","skipped"),retired.map { ReminderOccurrenceCodec.decode(it.change.recordId,requireNotNull(it.change.payload),it.change.schemaVersion).state }.toSet())
+            val db=database();val peer=database();val cloud=Cloud()
+            db.syncDao().saveClock(SyncClockEntity(deviceId=writer,counter=0))
+            peer.syncDao().saveClock(SyncClockEntity(deviceId="synthetic-import-peer",counter=0))
+            cloud.files[SyncSpaceIdentity.OBJECT_NAME]=legacyIdentity.encode()
+            cloud.connect(db);cloud.connect(peer)
+            if(modern) activatePair(cloud,db,peer)
+            val dao=db.syncDao()
+            val own=cloud.snapshots.entries.single { (key,bytes)->ReminderSnapshot.decode(legacyIdentity.id,key,bytes).writer==writer }
+            val old=ReminderSnapshot.decode(legacyIdentity.id,own.key,own.value)
+            val accepted=old.copy(seq=old.seq+1,records=listOf(root),
+                seen=old.seen+(writer to maxOf(root.revision.counter,old.seen[writer]?:0L)))
+            val content=accepted.encode()
+            val head=accepted.key(content).name
+            cloud.files.remove(own.key);cloud.files[head]=content
+            val pin=requireNotNull(dao.record(SnapshotSession.LOCAL,legacyIdentity.id))
+            val pins=JSONArray(requireNotNull(pin.payload))
+            val replaced=List(pins.length()) { pins.getString(it) }.map { if(it==own.key) head else it }
+            assertTrue(head in replaced)
+            dao.saveRecord(pin.copy(payload=JSONArray(replaced).toString()))
+            val tomb=SyncRecordEntity(root.collection,root.change.recordId,root.revision.counter,writer,null,root.change.schemaVersion)
+            dao.saveRecord(tomb)
+            val rows=children.map { e ->
+                SyncOutboxEntity(e.revision.deviceId,e.revision.counter,e.collection,e.change.recordId,e.change.payload,e.change.schemaVersion).also {
+                    dao.enqueue(it);dao.saveRecord(SyncRecordEntity(it.collection,it.recordId,it.counter,it.deviceId,it.payload,it.schemaVersion))
+                }
+            }
+            val clock=requireNotNull(dao.clock())
+            dao.saveClock(clock.copy(counter=maxOf(clock.counter,envelopes.maxOf { it.revision.counter })))
+            val untouched=uncertain.map { e -> rows.single { it.deviceId==e.revision.deviceId && it.counter==e.revision.counter } }
+            repeat(2) {
+                val pass=cloud.session(db).synchronize()
+                assertEquals(modern.toString(),untouched.isEmpty(),pass.complete)
+                assertEquals(0,pass.uploaded)
+                assertEquals(untouched.sortedBy { it.counter },dao.pending(Int.MAX_VALUE))
+                assertEquals(tomb,dao.record(tomb.collection,tomb.recordId))
+                for(e in retired) assertNull(dao.record(e.collection,e.change.recordId))
+                for(row in untouched) assertEquals(row.payload,dao.record(row.collection,row.recordId)?.payload)
+                assertNull(db.reminderDao().getById(tomb.recordId))
+                assertTrue(db.occurrenceDao().getForSeries(tomb.recordId).isEmpty())
+            }
+            assertTrue(cloud.session(peer).synchronize().complete)
+            assertNull(peer.reminderDao().getById(tomb.recordId))
+            assertTrue(peer.occurrenceDao().getForSeries(tomb.recordId).isEmpty())
         }
     }
 

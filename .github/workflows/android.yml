@@ -141,18 +141,24 @@ jobs:
           for name in ("acceptedSameWriterRootDeletionRetiresOnlyExactOldTerminalQueueAcrossProviders",
                        "deletedRootQueueWithoutExactCausalProofStaysPendingAndIndependentRowPublishes",
                        "changedVerifiedDeletionHeadCannotRetireAnyOldQueueUntilFreshPass",
-                       "differentWriterDeletionWithHigherCounterIsNotCausalProof"):
+                       "differentWriterDeletionWithHigherCounterIsNotCausalProof",
+                       "unconfirmedClosedOrphanIsRetainedUntilItsRealParentArrives",
+                       "actualWindowsAcceptedDeletionFixtureRetiresOnlyMatchingAndroidQueue"):
               matching=[c for c in cases if c.attrib.get("name")==name]
               assert len(matching)==1 and not any(matching[0].find(k) is not None for k in ("failure","error","skipped")), name
           PYTEST
+          # Exact AppShelf native fixture artifact 18350308146, product 3892fa6a6414fa87ba0505a351327791d6d8d854.
+          echo '562573e657cadae8f9301fb2d37fd0dcd4c6359344784dc531147a238c36c4c1  app/src/test/resources/tests/fixtures/windows-deleted-legacy.jsonl' | sha256sum --check
+          echo '32923756349c80f0d9c1a548caa5205f76aaea97d0963d48e63878ec4e02290e  app/src/test/resources/tests/fixtures/windows-deleted-active.jsonl' | sha256sum --check
           test "$(wc -l < build/deleted-queue-interop/android-deleted.jsonl)" -eq 3
-          sha256sum build/deleted-queue-interop/android-deleted.jsonl
+          test "$(wc -l < build/deleted-queue-interop/android-deleted-active.jsonl)" -eq 3
+          sha256sum build/deleted-queue-interop/android-deleted*.jsonl
       - name: Upload synthetic accepted deletion proof fixture
         if: github.ref_name == 'fix/sync-deleted-terminal-20270101'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: PocketHub-deleted-queue-interop
-          path: build/deleted-queue-interop/android-deleted.jsonl
+          path: build/deleted-queue-interop/android-deleted*.jsonl
           if-no-files-found: error
 
       - name: Verify exact AppShelf candidate wire and Android response

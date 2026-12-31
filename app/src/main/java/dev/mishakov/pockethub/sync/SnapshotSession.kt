@@ -299,8 +299,7 @@ internal class SnapshotSession(
             if (rows.any { dao.inboxHeld(it) ||
                     dao.record(ReminderSyncCollections.LOCAL_OCCURRENCE_BASE,it.deliveryKey()) != null }) continue
             val root = dao.record(roots,rootId) ?: continue
-            if (root.payload != null || root.deviceId != writer || root.schemaVersion != rows.first().schemaVersion ||
-                rows.any { it.counter >= root.counter }) continue
+            if (root.payload != null || root.deviceId != writer || rows.any { it.counter >= root.counter }) continue
             val rootEnvelope = root.asEnvelope()
             val rootHeads = observed.filter { it.collection == roots && it.change.recordId == rootId }
             if (rootEnvelope !in rootHeads || rootHeads.any { e ->
@@ -518,15 +517,33 @@ internal class SnapshotSession(
     suspend fun deferUnprovenDeletedAction(row: SyncOutboxEntity): Boolean {
         if (row.collection != ReminderSyncCollections.OCCURRENCES || row.payload == null) return false
         val action = ReminderOccurrenceCodec.decode(row.recordId,row.payload,row.schemaVersion)
-        val root = dao.record(ReminderSyncCollections.REMINDERS,action.seriesId) ?: return false
-        if (root.payload != null || database.reminderDao().getById(action.seriesId) != null) return false
-        // A current, deliberate root deletion is still reviewed by the
-        // ordinary transaction/receipt path. Do not alter that contract.
-        // But when the deletion was already accepted, an unresolved child
-        // must remain in the queue, not vanish via root compaction's
-        // broad snapshot coverage. Only the explicit proof above retires it.
-        return dao.pending(Int.MAX_VALUE).none {
-            it.collection == ReminderSyncCollections.REMINDERS && it.recordId == action.seriesId
+        val actual = database.reminderDao().getById(action.seriesId)
+        // An orphan with no authoritative root must also stay queued. Sending
+        // it would give another client an action with no valid schedule.
+        val root = dao.record(ReminderSyncCollections.REMINDERS,action.seriesId)
+        if (root == null || root.payload != null) {
+            // This extra uncertainty guard addresses only closed orphan
+            // actions. A legitimate queued creation or a parent applied in
+            // this very batch keeps its existing publication path.
+            if (actual != null || action.state !in setOf("completed","skipped")) return false
+            return dao.pending(Int.MAX_VALUE).none { parent ->
+                parent.collection == ReminderSyncCollections.REMINDERS &&
+                    parent.recordId == action.seriesId && parent.payload != null
+            }
+        }
+        // An inconsistent live projection under an accepted deletion is not
+        // an authorization to silently discard its intervening action.
+        if (actual != null) return true
+        // Preserve a deliberate same-slot deletion's ordinary upload
+        // receipt: the newer exact local child tombstone (with its durable
+        // origin) covers this action independently of the root.
+        // Otherwise send the root deletion first, leave the orphan queued
+        // for the next fully verified inventory, and never treat compaction
+        // as a child receipt. This also handles already-accepted tombstones.
+        return dao.pending(Int.MAX_VALUE).none { later ->
+            later.collection == row.collection && later.recordId == row.recordId &&
+                later.payload == null && later.deviceId == row.deviceId && later.counter > row.counter &&
+                later.deletionOrigin().let { dao.record(it.collection,it.recordId) == it }
         }
     }
 

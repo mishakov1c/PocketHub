@@ -1,0 +1,2 @@
+# Preserve the exact CRLF native Windows wire fixture bytes for SHA-256 parity.
+app/src/test/resources/tests/fixtures/windows-deleted-*.jsonl -text whitespace=cr-at-eol
