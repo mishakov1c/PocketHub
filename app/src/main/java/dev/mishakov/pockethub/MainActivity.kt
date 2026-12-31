@@ -13,6 +13,7 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderRepository
 import dev.mishakov.pockethub.data.timer.TimerRepository
 import dev.mishakov.pockethub.model.timers.TimerKind
+import dev.mishakov.pockethub.model.ReminderDates
 import dev.mishakov.pockethub.navigation.NavigationState
 import dev.mishakov.pockethub.navigation.PocketHubDestination
 import dev.mishakov.pockethub.notifications.ReminderDiagnostics
@@ -230,17 +231,22 @@ class MainActivity : ComponentActivity() {
         val slots = intent.getStringArrayListExtra(EXTRA_REMINDER_SLOTS)
             ?.filter { it.isNotBlank() }
             .orEmpty()
-        if (seriesId.isBlank() || slots.isEmpty() ||
-            kind == ReminderActionRequest.Kind.OPEN && intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE).isNullOrBlank()) {
+        val effective = intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE)
+        if (seriesId.isBlank() || slots.isEmpty()) {
             return if (kind == ReminderActionRequest.Kind.OPEN)
                 ReminderActionRequest(ReminderActionRequest.Kind.LEGACY_OPEN,seriesId,emptyList(),null)
             else null
         }
+        // Every notification action (including old quick actions) must carry
+        // the effective time witnessed by the original delivery. Never resolve
+        // a missing or malformed time against the current row.
+        if (ReminderDates.parseStorage(effective) == null)
+            return ReminderActionRequest(ReminderActionRequest.Kind.LEGACY_OPEN,seriesId,emptyList(),null)
         return ReminderActionRequest(
             kind = kind,
             seriesId = seriesId,
             slots = slots.distinct(),
-            expectedEffective = intent.getStringExtra(EXTRA_REMINDER_EFFECTIVE),
+            expectedEffective = effective,
             expectedEpoch = intent.getStringExtra(ReminderNotifications.EXTRA_EPOCH)
         )
     }

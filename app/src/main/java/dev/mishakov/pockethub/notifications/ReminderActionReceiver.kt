@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.model.ReminderDates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
         // opens the exact-cycle chooser instead.
         if (seriesId.isBlank() || slots.size != 1) return
         val effective = intent.getStringExtra(ReminderNotifications.EXTRA_EFFECTIVE_SLOT)
+        if (ReminderDates.parseStorage(effective) == null) return
         val pending = goAsync()
         val appContext = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

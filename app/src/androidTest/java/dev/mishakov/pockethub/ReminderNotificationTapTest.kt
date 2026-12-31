@@ -67,9 +67,9 @@ class ReminderNotificationTapTest {
         compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     }
     private fun tap(tag: String) { awaitTag(tag); compose.onNodeWithTag(tag).performClick() }
-    private fun capture(name: String) {
+    private fun capture(name: String, waitForCompose: Boolean = true) {
         if (InstrumentationRegistry.getArguments().getString("captureScreenshots") != "true") return
-        compose.waitForIdle()
+        if (waitForCompose) compose.waitForIdle()
         val bmp = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
         try {
             val folder = InstrumentationRegistry.getArguments().getString("screenshotDirectory") ?: "screenshots"
@@ -159,7 +159,7 @@ class ReminderNotificationTapTest {
         assertFalse("No live MainActivity before cold notification or after test",active)
     }
     /** Drive the actual OS notification row rather than constructing an app intent. */
-    private fun tapShadeBody(title: String) {
+    private fun tapShadeBody(title: String, frame: String? = null) {
         val automation = instrumentation.uiAutomation
         val initial = automation.serviceInfo
         val oldFlags = initial.flags
@@ -227,6 +227,7 @@ class ReminderNotificationTapTest {
                     // coordinate or another row's expanding header.
                     val bounds = android.graphics.Rect().also(matched::getBoundsInScreen)
                     if (!bounds.isEmpty) {
+                        if (frame != null) capture(frame, waitForCompose=false)
                         val x = bounds.exactCenterX(); val y = bounds.exactCenterY()
                         val at = SystemClock.uptimeMillis()
                         val down = android.view.MotionEvent.obtain(at,at,android.view.MotionEvent.ACTION_DOWN,x,y,0)
@@ -452,7 +453,7 @@ class ReminderNotificationTapTest {
     @Test fun coincidentBodyTapChoosesMovedCycleAndStaleGroupCannotWriteAgain() {
         startWarm()
         val f = coincidence("Проверить почту — совпадение")
-        tapShadeBody(f.root.title)
+        tapShadeBody(f.root.title,"notification-collision-shade")
         choose(0,"notification-collision-chooser")
         assertMenu()
         capture("notification-collision-exact-menu")
@@ -478,6 +479,7 @@ class ReminderNotificationTapTest {
     }
 
     @Test fun coincidentQuickSkipRequiresExactChoiceEvenWithoutOtherScopeHint() {
+        instrumentation.uiAutomation.executeShellCommand("cmd uimode night no").close()
         startWarm()
         val f = coincidence("Проверить почту — быстрый пропуск")
         f.action("Пропустить").send()
@@ -550,7 +552,7 @@ class ReminderNotificationTapTest {
         assertFalse(rows.any { it.originalSlot == stamp(earlier) })
         val tomorrow = generateSequence(f.effective) { it.plusHours(2) }.first { it.toLocalDate()>f.effective.toLocalDate() }
         assertFalse(rows.any { it.originalSlot == stamp(tomorrow) })
-        assertFalse(manager.activeNotifications.any { it.tag == ReminderNotifications.tag(f.root.id) })
+        compose.waitUntil(10000) { manager.activeNotifications.none { it.tag == ReminderNotifications.tag(f.root.id) } }
     }
 
     @Test fun twoRenamesRefreshExistingNotificationAndDoNotResurrectSwipedOne() {
@@ -573,8 +575,7 @@ class ReminderNotificationTapTest {
             assertEquals(unrelated.id,awaitNotice(other.id) { true }.id)
             assertEquals("Другой сигнал",awaitNotice(other.id) { true }.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         }
-        val refreshed = awaitNotice(row.id) { true }
-        requireNotNull(refreshed.notification.contentIntent).send()
+        tapShadeBody("Сверить обновлённый план","notification-renamed-shade")
         assertMenu()
         compose.onNodeWithTag("occurrence-menu-title").assertTextContains("Сверить обновлённый план",substring=true)
         capture("notification-renamed-exact-menu")
@@ -588,6 +589,46 @@ class ReminderNotificationTapTest {
             ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("rename-dismissed")
         }
         assertFalse(manager.activeNotifications.any { it.tag == unrelated.tag })
+    }
+
+    @Test fun incompleteOldQuickIntentsNeverResolveCurrentMovedSlot() {
+        startWarm()
+        val effective = currentMinute()
+        val original = effective.minusMinutes(30)
+        val epoch = UUID.randomUUID().toString()
+        val row = root("Старая команда без срока",original,"daily",epoch,stamp(original))
+        val action = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(row.id,original,epoch),row.id,
+            stamp(original),"moved",stamp(effective),deliveredLocal=stamp(effective),scheduleEpoch=epoch)
+        runBlocking { db.occurrenceDao().save(action) }
+        for (missing in listOf<String?>(null,"invalid")) {
+            val oldActivity = Intent(context,MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                data = android.net.Uri.parse("pockethub-reminder://old-quick/" + UUID.randomUUID())
+                putExtra(MainActivity.EXTRA_OPEN_REMINDERS,true)
+                putExtra(MainActivity.EXTRA_REMINDER_ACTION,ReminderNotifications.ACTION_SKIP)
+                putExtra(MainActivity.EXTRA_REMINDER_SERIES_ID,row.id)
+                putStringArrayListExtra(MainActivity.EXTRA_REMINDER_SLOTS,arrayListOf(stamp(original)))
+                putExtra(ReminderNotifications.EXTRA_EPOCH,epoch)
+                missing?.let { putExtra(MainActivity.EXTRA_REMINDER_EFFECTIVE,it) }
+            }
+            PendingIntent.getActivity(context,51,oldActivity,PendingIntent.FLAG_IMMUTABLE).send()
+            awaitText("Это уведомление не содержит точного срока. Откройте нужное срабатывание в списке.")
+            compose.onNodeWithText("Закрыть").performClick()
+            awaitNotificationRequestConsumed()
+            val oldBroadcast = Intent(context,dev.mishakov.pockethub.notifications.ReminderActionReceiver::class.java).apply {
+                this.action = ReminderNotifications.ACTION_SKIP
+                data = android.net.Uri.parse("pockethub-reminder://old-broadcast/" + UUID.randomUUID())
+                putExtra(ReminderNotifications.EXTRA_SERIES_ID,row.id)
+                putStringArrayListExtra(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS,arrayListOf(stamp(original)))
+                putExtra(ReminderNotifications.EXTRA_EPOCH,epoch)
+                missing?.let { putExtra(ReminderNotifications.EXTRA_EFFECTIVE_SLOT,it) }
+            }
+            val delivered = java.util.concurrent.CountDownLatch(1)
+            PendingIntent.getBroadcast(context,52,oldBroadcast,PendingIntent.FLAG_IMMUTABLE)
+                .send(0,{ _,_,_,_,_ -> delivered.countDown() },android.os.Handler(android.os.Looper.getMainLooper()))
+            assertTrue("Broadcast completed",delivered.await(10,java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf(action),runBlocking { db.occurrenceDao().getForSeries(row.id) })
+        }
     }
 
     @Test fun legacyVisibleNotificationIsRefreshedInPlaceAndOldSeriesOnlyIntentNeverEditsSeries() {

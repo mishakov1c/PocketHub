@@ -171,7 +171,16 @@ object ReminderNotifications {
             else -> null
         }
         return when {
-            label != null && original != null -> "$label ${format(original)} · ${format(delivery.effectiveLocal)}"
+            label != null && original != null -> {
+                val effective = delivery.effectiveLocal
+                val pattern = when {
+                    original.toLocalDate() == effective.toLocalDate() -> "HH:mm"
+                    original.year == effective.year -> "dd.MM HH:mm"
+                    else -> "dd.MM.yy HH:mm"
+                }
+                val formatter = java.time.format.DateTimeFormatter.ofPattern(pattern)
+                "$label ${original.format(formatter)} · ${effective.format(formatter)}"
+            }
             original != null && original != delivery.effectiveLocal -> format(delivery.effectiveLocal)
             else -> "По расписанию: " + format(delivery.effectiveLocal)
         }
@@ -201,19 +210,19 @@ object ReminderNotifications {
             }
             if (remaining.isEmpty()) manager.cancel(visible.tag, visible.id)
             else {
-                val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
-                val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
                 val origins = rows.mapNotNull { row ->
                     val original = row.originalDateTime()
                     val state = row.stateValue()
                     if (original != null && original in remaining && state?.isDeliverable == true)
                         original to state else null
                 }.toMap()
-                val delivery = ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals, slotOrigins = origins)
+                val delivery = ReminderDelivery(effective, remaining, null, emptyList(), false, slotOrigins = origins)
                 if (remaining != slots || extras.getInt(EXTRA_CONTENT_ROUTE) != CONTENT_ROUTE_VERSION ||
                     extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() != item.title ||
                     extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() != contentText(delivery)) {
-                    show(context, item, delivery, refreshId = visible.id)
+                    val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
+                    val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
+                    show(context, item, delivery.copy(skipHasChoice = choice, snoozeIntervals = intervals), refreshId = visible.id)
                 }
             }
         }

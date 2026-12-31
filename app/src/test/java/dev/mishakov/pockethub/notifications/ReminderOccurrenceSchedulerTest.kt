@@ -173,6 +173,16 @@ class ReminderOccurrenceSchedulerTest {
             assertEquals("Other",notice(other.id).notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
             assertEquals(2,notifications.activeNotifications.size)
         }
+        // Closing the planned half leaves the moved sibling under the same ID
+        // with its distinct, compact provenance rather than "По расписанию".
+        assertTrue(ReminderOccurrenceRepository(database,clock).skip(item.id,
+            listOf("2026-12-11T10:00:00"),"2026-12-11T10:00:00").applied)
+        scheduler().reconcile("rename-partial")
+        val reduced = notice(item.id)
+        assertEquals(before.id,reduced.id)
+        assertEquals("Перенесено с 09:00 · 10:00",
+            reduced.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        assertTrue(reduced.notification.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
         notifications.cancel(before.tag,before.id)
         database.reminderDao().save(requireNotNull(database.reminderDao().getById(item.id)).copy(title="Смахнуто"))
         scheduler().reconcile("after-dismiss")

@@ -131,8 +131,17 @@ jobs:
               print(f"{suite}: {len(group)} passed")
           PYTEST
 
+      - name: Verify exact AppShelf candidate wire and Android response
+        if: github.ref_name == 'fix/rem001-notifications-20261231'
+        run: |
+          # Exact generated Windows occurrence fixture: AppShelf 8b6a0c6e833593c5ee282accef8d5117958835b5
+          # run 52973693666, artifact 18333726634. The Android fixture is byte-identical.
+          echo '545e9bce754badc8e858be7e660280601a4b3edca88cf8696ee9277d251b51e2  app/src/test/resources/tests/fixtures/as048-windows.jsonl' | sha256sum --check
+          test "$(wc -l < build/reminder-interop/android-return.jsonl)" -eq 3
+          sha256sum build/reminder-interop/android-return.jsonl
+
       - name: Upload synthetic AS-048 reminder response
-        if: github.ref_name == 'codex/ph-048-diagnostics'
+        if: github.ref_name == 'codex/ph-048-diagnostics' || github.ref_name == 'fix/rem001-notifications-20261231'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketHub-AS048-interop
@@ -427,7 +436,8 @@ jobs:
           required = (
               ("app/build/test-results/testDebugUnitTest", (
                   "eachCoincidentCycleSupportsOnlyExplicitSingleActionsAndDayScope",
-                  "renamedNotificationRefreshesSameVisibleIdSilentlyWithoutResurrectingDismissed")),
+                  "renamedNotificationRefreshesSameVisibleIdSilentlyWithoutResurrectingDismissed",
+                  "windowsSlotsStayDistinctOnReplayAndProduceCausalAndroidReplies")),
               ("app/build/outputs/androidTest-results/connected", (
                   "coincidentBodyTapChoosesMovedCycleAndStaleGroupCannotWriteAgain",
                   "coincidentBodySkipKeepsMovedNeighbor",
@@ -435,14 +445,16 @@ jobs:
                   "coincidentQuickMoveUsesOnlySelectedOriginal",
                   "coincidentQuickSnoozeUsesOnlySelectedOriginal",
                   "coincidentExplicitDayScopeKeepsEarlierAndTomorrowCycles",
-                  "twoRenamesRefreshExistingNotificationAndDoNotResurrectSwipedOne")))
+                  "twoRenamesRefreshExistingNotificationAndDoNotResurrectSwipedOne",
+                  "incompleteOldQuickIntentsNeverResolveCurrentMovedSlot")))
           for folder,names in required:
               cases=[c for p in Path(folder).rglob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
               for name in names:
                   matching=[c for c in cases if c.attrib.get("name")==name]
                   assert len(matching)==1 and not any(matching[0].find(k) is not None for k in ("failure","error","skipped")), name
           for frame in ("notification-collision-chooser.png","notification-collision-exact-menu.png",
-                        "notification-collision-quick-skip.png","notification-collision-day-scope.png",
+                        "notification-collision-shade.png","notification-collision-quick-skip.png",
+                        "notification-collision-day-scope.png","notification-renamed-shade.png",
                         "notification-renamed-exact-menu.png"):
               assert any(p.stat().st_size>0 for p in Path("build/ui-screenshots").rglob(frame)),frame
           PYTEST

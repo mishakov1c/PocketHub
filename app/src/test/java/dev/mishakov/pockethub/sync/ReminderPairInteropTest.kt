@@ -2,6 +2,7 @@ package dev.mishakov.pockethub.sync
 
 import androidx.room.Room
 import dev.mishakov.pockethub.data.ReminderDatabase
+import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.data.ReminderOccurrenceRepository
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectStore
 import dev.mishakov.pockethub.sync.transport.ImmutableObjectTransport
@@ -103,9 +104,19 @@ class ReminderPairInteropTest {
 
             val editTime = "2032-04-11T19:55:00Z"
             val edits = actions(db, editTime)
-            assertTrue(edits.skip(series, listOf(first.originalSlot), sameTime).applied)
+            // Same effective time, different originals supplied by the exact Windows
+            // candidate wire. A grouped single action must not be journaled.
+            val group = requireNotNull(edits.plan(OccurrenceTarget(series,
+                listOf(first.originalSlot,second.originalSlot),sameTime,rule.title)))
+            assertTrue(edits.skip(series,group.target.slots,sameTime,group).stale)
+            assertTrue(db.syncDao().pending(1).isEmpty())
+            val selected = group.selectOriginal(requireNotNull(first.originalDateTime()))
+            assertTrue(edits.skip(series,selected.target.slots,sameTime,selected).applied)
             assertEquals(second, db.occurrenceDao().getById(second.id))
-            assertTrue(edits.move(series, listOf(second.originalSlot), sameTime, LocalDateTime.parse(movedTime)).applied)
+            val remaining = requireNotNull(edits.plan(OccurrenceTarget(series,
+                listOf(second.originalSlot),sameTime,rule.title)))
+            assertTrue(edits.move(series,remaining.target.slots,sameTime,LocalDateTime.parse(movedTime),
+                remaining,confirmed=true).applied)
             assertFalse(edits.skip(series, listOf(second.originalSlot), sameTime).applied)
             assertTrue(actions(db, "2032-04-13T18:00:00Z").snooze(series, listOf(slot(13)), slot(13), 10).applied)
 
