@@ -22,7 +22,10 @@ class ReminderActionReceiver : BroadcastReceiver() {
         val slots = intent.getStringArrayListExtra(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS)
             ?.filter { it.isNotBlank() }
             .orEmpty()
-        if (seriesId.isBlank() || slots.isEmpty()) return
+        // A pre-upgrade broadcast can still contain a coincidence group.
+        // Never execute an ambiguous single action; the updated notification
+        // opens the exact-cycle chooser instead.
+        if (seriesId.isBlank() || slots.size != 1) return
         val effective = intent.getStringExtra(ReminderNotifications.EXTRA_EFFECTIVE_SLOT)
         val pending = goAsync()
         val appContext = context.applicationContext

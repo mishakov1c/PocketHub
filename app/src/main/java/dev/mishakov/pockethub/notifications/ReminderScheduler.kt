@@ -119,7 +119,13 @@ class ReminderScheduler(
                                                 exceptions,
                                                 group.originalSlots.toSet(),
                                                 SnoozeIntervalStore.get(context).intervals()
-                                            )
+                                            ),
+                                            slotOrigins = exceptions.mapNotNull { row ->
+                                                val original = row.originalDateTime()
+                                                val state = row.stateValue()
+                                                if (original != null && original in group.originalSlots &&
+                                                    state?.isDeliverable == true) original to state else null
+                                            }.toMap()
                                         )
                                     )
                                     ReminderDiagnostics.record(context, "DELIVERY_RETURNED id=${item.id} slot=$slot")

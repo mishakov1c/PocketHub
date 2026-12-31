@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import dev.mishakov.pockethub.data.moveTimeProblem
 import dev.mishakov.pockethub.data.OccurrenceTarget
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.OccurrenceState
 import dev.mishakov.pockethub.notifications.ReminderOccurrenceController
 import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,7 @@ internal fun moveInitialTime(selected: LocalDateTime, now: java.time.ZonedDateTi
     return candidate.takeIf { it <= end } ?: end
 }
 
-private enum class Stage { MENU, SNOOZE, MOVE, CONFIRM_MOVE, SKIP, DETAILS }
+private enum class Stage { SELECT_SLOT, MENU, SNOOZE, MOVE, CONFIRM_MOVE, SKIP, DETAILS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,11 +99,11 @@ internal fun ReminderOccurrenceDialogs(
         OccurrenceTarget(it.seriesId, it.slots, it.expectedEffective, "", expectedEpoch = it.expectedEpoch)
     } ?: return
     val scope = rememberCoroutineScope()
-    var stage by remember(target) { mutableStateOf(Stage.MENU) }
-    var snapshot by remember(target) { mutableStateOf<OccurrencePlan?>(null) }
-    var message by remember(target) { mutableStateOf<String?>(null) }
-    var busy by remember(target) { mutableStateOf(false) }
-    var picked by remember(target) { mutableStateOf<LocalDateTime?>(null) }
+    var stage by remember(target, notificationRequest?.kind) { mutableStateOf(Stage.MENU) }
+    var snapshot by remember(target, notificationRequest?.kind) { mutableStateOf<OccurrencePlan?>(null) }
+    var message by remember(target, notificationRequest?.kind) { mutableStateOf<String?>(null) }
+    var busy by remember(target, notificationRequest?.kind) { mutableStateOf(false) }
+    var picked by remember(target, notificationRequest?.kind) { mutableStateOf<LocalDateTime?>(null) }
     fun apply(action: suspend () -> OccurrenceActionResult) {
         if (busy) return
         busy = true
@@ -114,7 +115,18 @@ internal fun ReminderOccurrenceDialogs(
             } finally { busy = false }
         }
     }
-    LaunchedEffect(target) {
+    fun routeSelected(current: OccurrencePlan) {
+        when (notificationRequest?.kind) {
+            ReminderActionRequest.Kind.OPEN -> stage = Stage.MENU
+            ReminderActionRequest.Kind.LEGACY_OPEN -> Unit
+            ReminderActionRequest.Kind.SNOOZE -> stage = Stage.SNOOZE
+            ReminderActionRequest.Kind.MOVE -> stage = Stage.MOVE
+            ReminderActionRequest.Kind.SKIP -> if (current.canSkipRemaining) stage = Stage.SKIP
+                else apply { controller.skip(current) }
+            null -> Unit
+        }
+    }
+    LaunchedEffect(target, notificationRequest?.kind) {
         val current = try { withContext(Dispatchers.IO) { controller.plan(target) } }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
@@ -126,15 +138,8 @@ internal fun ReminderOccurrenceDialogs(
             return@LaunchedEffect
         }
         snapshot = current
-        when (notificationRequest?.kind) {
-            ReminderActionRequest.Kind.OPEN -> stage = Stage.MENU
-            ReminderActionRequest.Kind.LEGACY_OPEN -> Unit
-            ReminderActionRequest.Kind.SNOOZE -> stage = Stage.SNOOZE
-            ReminderActionRequest.Kind.MOVE -> stage = Stage.MOVE
-            ReminderActionRequest.Kind.SKIP -> if (current.canSkipRemaining) stage = Stage.SKIP
-                else apply { controller.skip(current) }
-            null -> Unit
-        }
+        if (notificationRequest != null && current.slots.size > 1) stage = Stage.SELECT_SLOT
+        else routeSelected(current)
     }
     if (message != null) {
         AlertDialog(onDismissRequest = onFinished, title = { Text("Напоминание") },
@@ -150,6 +155,39 @@ internal fun ReminderOccurrenceDialogs(
     fun format(time: LocalDateTime) = ReminderDates.formatDisplay(ReminderDates.formatStorage(time))
     val close = { if (!busy) onFinished() }
     when (stage) {
+        Stage.SELECT_SLOT -> AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Выберите срабатывание") },
+            text = {
+                Column(Modifier.testTag("notification-occurrence-choice").verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(plan.series.title, style = MaterialTheme.typography.titleMedium)
+                    Text("Совпавший срок: ${format(selected)}", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    plan.slots.sorted().forEachIndexed { index, slot ->
+                        val state = plan.exceptions.firstOrNull {
+                            it.scheduleEpoch == plan.series.scheduleEpoch && it.originalDateTime() == slot
+                        }?.stateValue()
+                        val label = when (state) {
+                            OccurrenceState.MOVED -> "Перенесено с ${format(slot)}"
+                            OccurrenceState.SNOOZED -> "Отложено с ${format(slot)}"
+                            else -> "По расписанию: ${format(slot)}"
+                        }
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .testTag("notification-original-choice-$index"),
+                            onClick = {
+                                val exact = plan.selectOriginal(slot)
+                                snapshot = exact
+                                routeSelected(exact)
+                            }
+                        ) { Text(label, style = MaterialTheme.typography.bodyLarge) }
+                        if (index < plan.slots.size - 1) HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = close) { Text("Отмена") } }
+        )
         Stage.MENU -> ModalBottomSheet(onDismissRequest = close,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().then(
@@ -164,8 +202,6 @@ internal fun ReminderOccurrenceDialogs(
                 Text(format(selected), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (notificationRequest?.kind == ReminderActionRequest.Kind.OPEN) {
-                    if (plan.slots.size > 1) Text("Совпавших срабатываний: ${plan.slots.size}",
-                        style = MaterialTheme.typography.bodyMedium)
                     if (plan.slots.any { it != selected }) Text("Исходный срок: " + plan.slots.sorted().joinToString("; ",transform = ::format),
                         modifier = Modifier.testTag("notification-original-slot"),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -211,7 +247,7 @@ internal fun ReminderOccurrenceDialogs(
         Stage.MOVE -> {
             // The date is chosen once when the form opens. A clock tick never moves the draft.
             val initial = remember(target) { moveInitialTime(selected, now) }
-            var date by remember(target) { mutableStateOf(initial.toLocalDate()) }
+            var date by remember(target, notificationRequest?.kind) { mutableStateOf(initial.toLocalDate()) }
             ReminderTimeDialog(
                 initialHour = initial.hour, initialMinute = initial.minute, title = "Перенести",
                 dateControls = { MoveDateControls(date, now.toLocalDate()) { date = it } },

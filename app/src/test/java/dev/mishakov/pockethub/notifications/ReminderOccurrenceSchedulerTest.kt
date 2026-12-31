@@ -146,6 +146,40 @@ class ReminderOccurrenceSchedulerTest {
         assertTrue(notifications.activeNotifications.isEmpty())
     }
 
+    @Test fun renamedNotificationRefreshesSameVisibleIdSilentlyWithoutResurrectingDismissed() = runBlocking {
+        database.reminderDao().save(item)
+        val explicit = occurrence(item.dueLocal!!, OccurrenceState.MOVED, "2026-12-11T10:00:00")
+        database.occurrenceDao().save(explicit)
+        val other = item.copy(id="other",title="Other")
+        database.reminderDao().save(other)
+        scheduler().reconcile("initial")
+        fun notice(id: String) = notifications.activeNotifications.single { it.tag == ReminderNotifications.tag(id) }
+        val before = notice(item.id)
+        assertEquals(0,before.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL)
+        val untouched = notice(other.id)
+        for (title in listOf("Переименовано", "Новое название")) {
+            val current = requireNotNull(database.reminderDao().getById(item.id))
+            database.reminderDao().save(current.copy(title=title))
+            scheduler().reconcile("rename")
+            val refreshed = notice(item.id)
+            assertEquals(before.id,refreshed.id)
+            assertEquals(before.tag,refreshed.tag)
+            assertEquals(before.notification.`when`,refreshed.notification.`when`)
+            assertEquals(title,refreshed.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+            assertTrue(refreshed.notification.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            assertEquals(before.notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS),
+                refreshed.notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS))
+            assertEquals(untouched.id,notice(other.id).id)
+            assertEquals("Other",notice(other.id).notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+            assertEquals(2,notifications.activeNotifications.size)
+        }
+        notifications.cancel(before.tag,before.id)
+        database.reminderDao().save(requireNotNull(database.reminderDao().getById(item.id)).copy(title="Смахнуто"))
+        scheduler().reconcile("after-dismiss")
+        assertEquals(1,notifications.activeNotifications.size)
+        assertEquals(other.id,notifications.activeNotifications.single().notification.extras.getString(ReminderNotifications.EXTRA_SERIES_ID))
+    }
+
     @Test fun laterSignalDoesNotReplaceEarlierOpenNotification() = runBlocking {
         database.reminderDao().save(item)
         scheduler().reconcile("first")

@@ -1,6 +1,7 @@
 package dev.mishakov.pockethub.notifications
 
 import java.time.LocalDateTime
+import dev.mishakov.pockethub.model.OccurrenceState
 
 /**
  * One notification worth of due occurrences for a single series at one
@@ -14,5 +15,6 @@ data class ReminderDelivery(
     val exceptionIds: List<String>,
     val skipHasChoice: Boolean,
     val snoozeIntervals: List<Int> = emptyList(),
-    val source: String = "unspecified"
+    val source: String = "unspecified",
+    val slotOrigins: Map<LocalDateTime, OccurrenceState> = emptyMap()
 )

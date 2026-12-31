@@ -20,6 +20,8 @@ import dev.mishakov.pockethub.data.ReminderDatabase
 import dev.mishakov.pockethub.data.ReminderEntity
 import dev.mishakov.pockethub.data.ReminderOccurrenceEntity
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.OccurrenceState
+import dev.mishakov.pockethub.data.SnoozeIntervalStore
 import dev.mishakov.pockethub.model.ReminderOccurrenceIdentity
 import dev.mishakov.pockethub.notifications.ReminderDelivery
 import dev.mishakov.pockethub.notifications.ReminderNotifications
@@ -77,10 +79,10 @@ class ReminderNotificationTapTest {
         } finally { bmp.recycle() }
     }
     private fun root(title: String, due: LocalDateTime, repeat: String,
-        epoch: String? = null, handled: String? = null): ReminderEntity {
+        epoch: String? = null, handled: String? = null, hourInterval: Int? = null): ReminderEntity {
         val id = "notification-tap-" + UUID.randomUUID()
         val row = ReminderEntity(id,title,stamp(due),repeat,true,null,null,
-            lastHandledLocal = handled, scheduleEpoch = epoch)
+            lastHandledLocal = handled, scheduleEpoch = epoch, hourInterval = hourInterval)
         fixtureIds += id
         runBlocking { db.reminderDao().save(row) }
         return row
@@ -385,6 +387,207 @@ class ReminderNotificationTapTest {
         val unchanged = runBlocking { requireNotNull(db.reminderDao().getById(row.id)) }
         assertEquals(row.dueLocal,unchanged.dueLocal); assertEquals(row.repeat,unchanged.repeat)
         assertNotNull(runBlocking { db.reminderDao().getById(row.id) })
+    }
+
+    private data class Coincidence(
+        val root: ReminderEntity, val effective: LocalDateTime, val original: LocalDateTime,
+        val moved: ReminderOccurrenceEntity, val notice: android.service.notification.StatusBarNotification
+    )
+
+    private fun coincidence(title: String): Coincidence {
+        val effective = currentMinute()
+        val original = effective.minusHours(2)
+        val epoch = UUID.randomUUID().toString()
+        val row = root(title, original.minusHours(2), "hourly", epoch, stamp(effective), hourInterval=2)
+        val moved = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(row.id,original,epoch),row.id,
+            stamp(original),"moved",stamp(effective),deliveredLocal=stamp(effective),scheduleEpoch=epoch)
+        runBlocking { db.occurrenceDao().save(moved) }
+        ReminderNotifications.show(context,row,ReminderDelivery(effective,listOf(original,effective),effective,
+            listOf(moved.id),false,listOf(5,10),"instrumentation", mapOf(original to OccurrenceState.MOVED)))
+        val notice = awaitNotice(row.id) {
+            it.notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS) ==
+                listOf(stamp(original), stamp(effective))
+        }
+        assertEquals(0, notice.notification.flags and Notification.FLAG_AUTO_CANCEL)
+        return Coincidence(row,effective,original,moved,notice)
+    }
+
+    private fun Coincidence.action(label: String) =
+        requireNotNull(notice.notification.actions.single { it.title.toString() == label }.actionIntent)
+
+    private fun choose(index: Int, frame: String? = null) {
+        awaitTag("notification-occurrence-choice")
+        compose.onNodeWithTag("notification-original-choice-0").assertTextContains("Перенесено с",substring=true)
+        compose.onNodeWithTag("notification-original-choice-1").assertTextContains("По расписанию:",substring=true)
+        compose.onNodeWithTag("occurrence-complete").assertDoesNotExist()
+        if (frame != null) capture(frame)
+        tap("notification-original-choice-$index")
+    }
+
+    private fun checkSingle(f: Coincidence, index: Int, state: String): ReminderOccurrenceEntity {
+        val slot = if (index == 0) f.original else f.effective
+        val id = ReminderOccurrenceIdentity.id(f.root.id,slot,f.root.scheduleEpoch)
+        compose.waitUntil(15000) { runBlocking { db.occurrenceDao().getById(id)?.state == state } }
+        val changed = runBlocking { requireNotNull(db.occurrenceDao().getById(id)) }
+        assertEquals(stamp(slot),changed.originalSlot)
+        assertEquals(f.root.scheduleEpoch,changed.scheduleEpoch)
+        val sibling = if (index == 0) f.effective else f.original
+        val siblingRow = runBlocking { db.occurrenceDao().getById(ReminderOccurrenceIdentity.id(f.root.id,sibling,f.root.scheduleEpoch)) }
+        assertEquals(if (index == 0) null else f.moved,siblingRow)
+        val current = runBlocking { requireNotNull(db.reminderDao().getById(f.root.id)) }
+        assertEquals(f.root.dueLocal,current.dueLocal)
+        assertEquals(f.root.repeat,current.repeat)
+        assertEquals(f.root.scheduleEpoch,current.scheduleEpoch)
+        assertNull(runBlocking { db.occurrenceDao().getById(ReminderOccurrenceIdentity.id(f.root.id,f.effective.plusHours(2),f.root.scheduleEpoch)) })
+        val remains = awaitNotice(f.root.id) {
+            it.notification.extras.getStringArrayList(ReminderNotifications.EXTRA_OCCURRENCE_SLOTS) == listOf(stamp(sibling))
+        }
+        assertEquals(f.notice.id,remains.id)
+        assertTrue(remains.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(1, manager.activeNotifications.count { it.tag == ReminderNotifications.tag(f.root.id) })
+        awaitNotificationRequestConsumed()
+        return changed
+    }
+
+    @Test fun coincidentBodyTapChoosesMovedCycleAndStaleGroupCannotWriteAgain() {
+        startWarm()
+        val f = coincidence("Проверить почту — совпадение")
+        tapShadeBody(f.root.title)
+        choose(0,"notification-collision-chooser")
+        assertMenu()
+        capture("notification-collision-exact-menu")
+        tap("occurrence-complete")
+        val completed = checkSingle(f,0,"completed")
+        // The old two-slot content intent is no longer a valid target.
+        requireNotNull(f.notice.notification.contentIntent).send()
+        awaitText("Срабатывание уже изменилось. Обновите список или разрешите конфликт синхронизации.")
+        compose.onNodeWithText("Закрыть").performClick()
+        awaitNotificationRequestConsumed()
+        assertEquals(completed,runBlocking { db.occurrenceDao().getById(f.moved.id) })
+        assertEquals(1,runBlocking { db.occurrenceDao().getForSeries(f.root.id).size })
+    }
+
+    @Test fun coincidentBodySkipKeepsMovedNeighbor() {
+        startWarm()
+        val f = coincidence("Проверить почту — один пропуск")
+        requireNotNull(f.notice.notification.contentIntent).send()
+        choose(1)
+        assertMenu()
+        tap("occurrence-skip")
+        checkSingle(f,1,"skipped")
+    }
+
+    @Test fun coincidentQuickSkipRequiresExactChoiceEvenWithoutOtherScopeHint() {
+        startWarm()
+        val f = coincidence("Проверить почту — быстрый пропуск")
+        f.action("Пропустить").send()
+        choose(0,"notification-collision-quick-skip")
+        awaitTag("skip-one")
+        tap("skip-one")
+        checkSingle(f,0,"skipped")
+    }
+
+    @Test fun coincidentQuickMoveUsesOnlySelectedOriginal() {
+        startWarm()
+        val f = coincidence("Проверить почту — быстрый перенос")
+        f.action("Перенести").send()
+        choose(1)
+        awaitTag("move-save")
+        tap("date-tomorrow")
+        tap("time-manual-toggle")
+        compose.onNodeWithTag("manual-hour").performTextClearance()
+        compose.onNodeWithTag("manual-hour").performTextInput("14")
+        compose.onNodeWithTag("manual-minute").performTextClearance()
+        compose.onNodeWithTag("manual-minute").performTextInput("20")
+        tap("time-manual-toggle")
+        tap("move-save")
+        val id = ReminderOccurrenceIdentity.id(f.root.id,f.effective,f.root.scheduleEpoch)
+        compose.waitUntil(15000) {
+            compose.onAllNodesWithTag("move-confirm").fetchSemanticsNodes().isNotEmpty() ||
+                runBlocking { db.occurrenceDao().getById(id)?.state == "moved" }
+        }
+        if (compose.onAllNodesWithTag("move-confirm").fetchSemanticsNodes().isNotEmpty()) tap("move-confirm")
+        val moved = checkSingle(f,1,"moved")
+        assertEquals(stamp(f.effective.toLocalDate().plusDays(1).atTime(14,20)),moved.effectiveLocal)
+    }
+
+    @Test fun coincidentQuickSnoozeUsesOnlySelectedOriginal() {
+        val store = SnoozeIntervalStore.get(context)
+        val saved = store.intervals()
+        try {
+            assertTrue(store.save(listOf(5,10)))
+            startWarm()
+            val f = coincidence("Проверить почту — быстрая отсрочка")
+            f.action("Отложить").send()
+            choose(0)
+            tap("snooze-choice-5")
+            val snoozed = checkSingle(f,0,"snoozed")
+            val deadline = requireNotNull(ReminderDates.parseStorage(snoozed.effectiveLocal))
+            assertTrue(deadline >= f.effective.plusMinutes(5))
+            assertTrue(deadline < f.effective.plusHours(2))
+        } finally { store.save(saved) }
+    }
+
+    @Test fun coincidentExplicitDayScopeKeepsEarlierAndTomorrowCycles() {
+        startWarm()
+        val f = coincidence("Проверить почту — до конца дня")
+        f.action("Пропустить").send()
+        choose(1)
+        awaitTag("skip-day")
+        capture("notification-collision-day-scope")
+        tap("skip-day")
+        compose.waitUntil(15000) { runBlocking {
+            db.occurrenceDao().getById(f.moved.id)?.state == "skipped" &&
+                db.occurrenceDao().getById(ReminderOccurrenceIdentity.id(f.root.id,f.effective,f.root.scheduleEpoch))?.state == "skipped"
+        } }
+        awaitNotificationRequestConsumed()
+        val rows = runBlocking { db.occurrenceDao().getForSeries(f.root.id) }
+        assertTrue(rows.all { it.state == "skipped" })
+        assertTrue(rows.any { it.id == f.moved.id })
+        generateSequence(f.effective) { it.plusHours(2) }.takeWhile { it.toLocalDate()==f.effective.toLocalDate() }
+            .forEach { slot -> assertTrue(rows.any { it.originalSlot == stamp(slot) }) }
+        val earlier = f.original.minusHours(2)
+        assertFalse(rows.any { it.originalSlot == stamp(earlier) })
+        val tomorrow = generateSequence(f.effective) { it.plusHours(2) }.first { it.toLocalDate()>f.effective.toLocalDate() }
+        assertFalse(rows.any { it.originalSlot == stamp(tomorrow) })
+        assertFalse(manager.activeNotifications.any { it.tag == ReminderNotifications.tag(f.root.id) })
+    }
+
+    @Test fun twoRenamesRefreshExistingNotificationAndDoNotResurrectSwipedOne() {
+        startWarm()
+        val slot = currentMinute()
+        val row = root("Сверить план",slot,"daily",handled=stamp(slot))
+        val other = root("Другой сигнал",slot,"daily",handled=stamp(slot))
+        post(row,slot,slot); post(other,slot,slot)
+        val before = awaitNotice(row.id) { true }
+        val unrelated = awaitNotice(other.id) { true }
+        for (title in listOf("Сверить новый план","Сверить обновлённый план")) {
+            runBlocking {
+                db.reminderDao().save(row.copy(title=title))
+                ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("rename-test")
+            }
+            val refreshed = awaitNotice(row.id) { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()==title }
+            assertEquals(before.id,refreshed.id)
+            assertEquals(before.notification.`when`,refreshed.notification.`when`)
+            assertTrue(refreshed.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            assertEquals(unrelated.id,awaitNotice(other.id) { true }.id)
+            assertEquals("Другой сигнал",awaitNotice(other.id) { true }.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        }
+        val refreshed = awaitNotice(row.id) { true }
+        requireNotNull(refreshed.notification.contentIntent).send()
+        assertMenu()
+        compose.onNodeWithTag("occurrence-menu-title").assertTextContains("Сверить обновлённый план",substring=true)
+        capture("notification-renamed-exact-menu")
+        closeMenu()
+        awaitNotificationRequestConsumed()
+        // The test explicitly dismisses the other already delivered signal.
+        manager.cancel(unrelated.tag,unrelated.id)
+        compose.waitUntil(10000) { manager.activeNotifications.none { it.tag == unrelated.tag } }
+        runBlocking {
+            db.reminderDao().save(other.copy(title="Не воскрешать"))
+            ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("rename-dismissed")
+        }
+        assertFalse(manager.activeNotifications.any { it.tag == unrelated.tag })
     }
 
     @Test fun legacyVisibleNotificationIsRefreshedInPlaceAndOldSeriesOnlyIntentNeverEditsSeries() {

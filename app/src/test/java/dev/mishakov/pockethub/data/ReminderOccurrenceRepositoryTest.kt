@@ -83,6 +83,64 @@ class ReminderOccurrenceRepositoryTest {
         )
     }
 
+    @Test fun eachCoincidentCycleSupportsOnlyExplicitSingleActionsAndDayScope() = runBlocking {
+        val effective = LocalDateTime.parse("2026-12-11T10:00:00")
+        val original = effective.minusHours(1)
+        val stamps = listOf(original, effective).map(ReminderDates::formatStorage)
+        for (command in listOf("complete", "skip", "snooze", "move", "day")) {
+            for (selectedIndex in 0..1) {
+                val item = series("collision-$command-$selectedIndex", "2026-12-11T08:00:00", "hourly",
+                    hourInterval = 1, lastHandled = stamps.last())
+                seed(item)
+                val moved = ReminderOccurrenceEntity(ReminderOccurrenceIdentity.id(item.id,original),item.id,
+                    stamps.first(),"moved",stamps.last(),deliveredLocal=stamps.last())
+                database.occurrenceDao().save(moved)
+                val group = requireNotNull(repository.plan(OccurrenceTarget(item.id,stamps,stamps.last(),item.title)))
+                val preview = effective.plusMinutes(5)
+                // No direct single action may ever write multiple originals.
+                assertTrue(repository.complete(item.id,stamps,stamps.last(),group).stale)
+                assertTrue(repository.skip(item.id,stamps,stamps.last(),group).stale)
+                assertTrue(repository.snooze(item.id,stamps,stamps.last(),5,group,preview).stale)
+                assertTrue(repository.move(item.id,stamps,stamps.last(),effective.plusMinutes(20),group,true).stale)
+                assertEquals(listOf(moved),repository.pending(item.id))
+                val selected = listOf(original,effective)[selectedIndex]
+                val plan = group.selectOriginal(selected)
+                assertEquals(listOf(stamps[selectedIndex]), plan.target.slots)
+                assertTrue(plan.canSkipRemaining)
+                val result = when(command) {
+                    "complete" -> repository.complete(item.id,plan.target.slots,stamps.last(),plan)
+                    "skip" -> repository.skip(item.id,plan.target.slots,stamps.last(),plan)
+                    "snooze" -> repository.snooze(item.id,plan.target.slots,stamps.last(),5,plan,preview)
+                    "move" -> repository.move(item.id,plan.target.slots,stamps.last(),effective.plusMinutes(20),plan,true)
+                    else -> repository.skipRemainingToday(item.id,plan.target.slots,stamps.last(),expected=plan)
+                }
+                assertTrue("$command $selectedIndex: $result",result.applied)
+                assertEquals(item, database.reminderDao().getById(item.id))
+                val expectedState = when(command) {
+                    "complete" -> OccurrenceState.COMPLETED
+                    "snooze" -> OccurrenceState.SNOOZED
+                    "move" -> OccurrenceState.MOVED
+                    else -> OccurrenceState.SKIPPED
+                }
+                assertEquals(expectedState,row(item,stamps[selectedIndex])?.stateValue())
+                if (command == "day") {
+                    assertEquals(OccurrenceState.SKIPPED,row(item,stamps[1-selectedIndex])?.stateValue())
+                    assertEquals(OccurrenceState.SKIPPED,row(item,"2026-12-11T11:00:00")?.stateValue())
+                    assertNull(row(item,"2026-12-11T08:00:00"))
+                    assertNull(row(item,"2026-12-12T00:00:00"))
+                } else {
+                    assertEquals(if (selectedIndex == 1) moved else null,row(item,stamps[1-selectedIndex]))
+                    assertNull(row(item,"2026-12-11T11:00:00"))
+                }
+                val after = repository.pending(item.id)
+                val queue = database.syncDao().pending(1000)
+                assertTrue(repository.skip(item.id,plan.target.slots,stamps.last(),plan).stale)
+                assertEquals(after,repository.pending(item.id))
+                assertEquals(queue,database.syncDao().pending(1000))
+            }
+        }
+    }
+
     @Test fun todayHourlyShowsAllOpenSlotsWithoutChangingDeliveryAndActionsTargetExactSlot() = runBlocking {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Novokuznetsk"))
         clock.value = Instant.parse("2026-12-22T12:15:00Z")

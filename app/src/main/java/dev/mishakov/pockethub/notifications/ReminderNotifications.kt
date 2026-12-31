@@ -13,11 +13,13 @@ import android.os.Bundle
 import dev.mishakov.pockethub.MainActivity
 import dev.mishakov.pockethub.data.*
 import dev.mishakov.pockethub.model.ReminderDates
+import dev.mishakov.pockethub.model.OccurrenceState
 import java.time.LocalDateTime
 import java.util.Locale
 
 object ReminderNotifications {
     internal const val CHANNEL_ID = "pockethub_reminders_v1"
+    private const val CONTENT_ROUTE_VERSION = 3
     private const val EXTRA_CONTENT_ROUTE = "dev.mishakov.pockethub.CONTENT_ROUTE"
     private const val EXTRA_OCCURRENCE = "dev.mishakov.pockethub.OCCURRENCE"
     const val EXTRA_EPOCH = "dev.mishakov.pockethub.SCHEDULE_EPOCH"
@@ -79,6 +81,9 @@ object ReminderNotifications {
         // Keep the legacy series tag. Each simultaneous effective minute owns a separate
         // notification; rebuilding a reduced coincidence group updates its original ID.
         val visible = manager.activeNotifications.filter { it.tag == tag }
+        // Do not resurrect a notification dismissed while reconciliation was
+        // reading Room. Reuse its ID and timestamp only while still present.
+        val refreshed = refreshId?.let { requested -> visible.firstOrNull { it.id == requested } ?: return }
         val notificationId = refreshId ?: visible.firstOrNull {
             it.notification.extras.getString(EXTRA_EFFECTIVE_SLOT) == slot
         }?.id ?: if (visible.none { it.id == 0 }) 0 else
@@ -103,34 +108,32 @@ object ReminderNotifications {
         actions += Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel,
             "Пропустить",
-            if (delivery.skipHasChoice) {
+            if (originalSlots.size > 1 || delivery.skipHasChoice) {
                 occurrenceIntent(context, item.id, originalSlots, slot, ACTION_SKIP, item.scheduleEpoch)
             } else {
                 skipIntent(context, item.id, originalSlots, slot, item.scheduleEpoch)
             }
         ).build()
-        val text = if (originalSlots.size > 1) {
-            "Совпадение срабатываний: " + ReminderDates.formatDisplay(slot)
-        } else {
-            "По расписанию: " + ReminderDates.formatDisplay(slot)
-        }
+        val text = contentText(delivery)
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(item.title)
             .setContentText(text)
             .setContentIntent(pending)
-            .setAutoCancel(true)
+            // Opening a coincidence must not consume the shared signal:
+            // the selected action will reconcile its remaining exact slots.
+            .setAutoCancel(originalSlots.size == 1)
             .setOnlyAlertOnce(refreshId != null)
             .setCategory(Notification.CATEGORY_REMINDER)
             .addExtras(Bundle().apply {
-                putInt(EXTRA_CONTENT_ROUTE, 2)
+                putInt(EXTRA_CONTENT_ROUTE, CONTENT_ROUTE_VERSION)
                 putString(EXTRA_OCCURRENCE, slot)
                 putString(EXTRA_EFFECTIVE_SLOT, slot)
                 putString(EXTRA_SERIES_ID, item.id)
                 putString(EXTRA_EPOCH, item.scheduleEpoch)
                 putStringArrayList(EXTRA_OCCURRENCE_SLOTS, ArrayList(originalSlots))
             })
-            .setWhen(System.currentTimeMillis())
+            .setWhen(refreshed?.notification?.`when` ?: System.currentTimeMillis())
             .setShowWhen(true)
         actions.forEach { builder.addAction(it) }
         val notification = builder.build()
@@ -157,6 +160,23 @@ object ReminderNotifications {
         )
     }
 
+    private fun contentText(delivery: ReminderDelivery): String {
+        fun format(slot: LocalDateTime) = ReminderDates.formatDisplay(ReminderDates.formatStorage(slot))
+        if (delivery.originalSlots.size > 1)
+            return "Совпадение срабатываний (${delivery.originalSlots.size}): " + format(delivery.effectiveLocal)
+        val original = delivery.originalSlots.singleOrNull()
+        val label = when (original?.let(delivery.slotOrigins::get)) {
+            OccurrenceState.MOVED -> "Перенесено с"
+            OccurrenceState.SNOOZED -> "Отложено с"
+            else -> null
+        }
+        return when {
+            label != null && original != null -> "$label ${format(original)} · ${format(delivery.effectiveLocal)}"
+            original != null && original != delivery.effectiveLocal -> format(delivery.effectiveLocal)
+            else -> "По расписанию: " + format(delivery.effectiveLocal)
+        }
+    }
+
     /** Called under the scheduler lock after local writes and incoming merges. */
     internal suspend fun reconcileVisible(
         context: Context, dao: ReminderDao, actions: ReminderOccurrenceDao, now: java.time.ZonedDateTime
@@ -180,10 +200,21 @@ object ReminderNotifications {
                 else row.stateValue()?.isDeliverable == true && row.effectiveDateTime() == effective
             }
             if (remaining.isEmpty()) manager.cancel(visible.tag, visible.id)
-            else if (remaining != slots || extras.getInt(EXTRA_CONTENT_ROUTE) != 2) {
+            else {
                 val choice = item.remainingFrom(now, rows, effective).any { it.originalSlot !in remaining }
                 val intervals = item.allowedSnoozeMinutes(now, rows, remaining.toSet(), SnoozeIntervalStore.get(context).intervals())
-                show(context, item, ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals), refreshId = visible.id)
+                val origins = rows.mapNotNull { row ->
+                    val original = row.originalDateTime()
+                    val state = row.stateValue()
+                    if (original != null && original in remaining && state?.isDeliverable == true)
+                        original to state else null
+                }.toMap()
+                val delivery = ReminderDelivery(effective, remaining, null, emptyList(), choice, intervals, slotOrigins = origins)
+                if (remaining != slots || extras.getInt(EXTRA_CONTENT_ROUTE) != CONTENT_ROUTE_VERSION ||
+                    extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() != item.title ||
+                    extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() != contentText(delivery)) {
+                    show(context, item, delivery, refreshId = visible.id)
+                }
             }
         }
     }

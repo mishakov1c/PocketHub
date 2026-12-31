@@ -242,6 +242,7 @@ class ReminderOccurrenceRepository private constructor(
         expected: OccurrencePlan? = null,
         preview: LocalDateTime? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        if (slots.size != 1) return@withLock OccurrenceActionResult.stale()
         if (!SnoozeIntervals.isAcceptable(minutes)) {
             return@withLock OccurrenceActionResult.rejected("Недопустимый интервал откладывания.")
         }
@@ -296,6 +297,7 @@ class ReminderOccurrenceRepository private constructor(
         expected: OccurrencePlan? = null,
         confirmed: Boolean = false
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        if (slots.size != 1) return@withLock OccurrenceActionResult.stale()
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
         if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
             return@withLock OccurrenceActionResult.rejected("Завершите обновление устройств и синхронизацию.")
@@ -345,6 +347,7 @@ class ReminderOccurrenceRepository private constructor(
         expectedEffective: String,
         expected: OccurrencePlan? = null, expectedEpoch: String? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        if (slots.size != 1) return@withLock OccurrenceActionResult.stale()
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
         if (series.scheduleEpoch != (expected?.series?.scheduleEpoch ?: expectedEpoch)) return@withLock OccurrenceActionResult.stale()
         if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))
@@ -373,6 +376,7 @@ class ReminderOccurrenceRepository private constructor(
         expectedEffective: String?,
         expected: OccurrencePlan? = null, expectedEpoch: String? = null
     ): OccurrenceActionResult = ReminderRepository.mutationLock.withLock {
+        if (slots.size != 1) return@withLock OccurrenceActionResult.stale()
         val series = reminders.getById(seriesId) ?: return@withLock OccurrenceActionResult.stale()
         if (series.scheduleEpoch != (expected?.series?.scheduleEpoch ?: expectedEpoch)) return@withLock OccurrenceActionResult.stale()
         if (database != null && !dev.mishakov.pockethub.sync.reminderMutationAllowed(database))

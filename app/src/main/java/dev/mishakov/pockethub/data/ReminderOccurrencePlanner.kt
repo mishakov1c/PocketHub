@@ -64,6 +64,15 @@ data class OccurrencePlan internal constructor(
 ) {
     internal val remaining = series.remainingFrom(now, exceptions, selected)
     val canSkipRemaining = remaining.any { it.originalSlot !in slots }
+
+    /** Narrow the verified coincidence snapshot without re-reading or silently
+     * substituting a newer occurrence. The write still checks its original
+     * series/exception snapshot, epoch, and effective time under the lock. */
+    internal fun selectOriginal(slot: LocalDateTime): OccurrencePlan {
+        require(slot in slots)
+        return copy(target = target.copy(slots = listOf(ReminderDates.formatStorage(slot))),
+            slots = setOf(slot))
+    }
     fun choices(intervals: Iterable<Int>) = SnoozeIntervals.normalize(intervals).mapNotNull { minutes ->
         series.snoozeTarget(now, exceptions, slots, minutes)?.let { minutes to it }
     }.toMap()
