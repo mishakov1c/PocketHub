@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
 import java.io.File
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -908,6 +909,11 @@ class ReminderOccurrenceUiTest {
         compose.onNodeWithTag("minute-wheel-item-0").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithText("Отмена").performClick()
         tap("week-add-${due.toLocalDate()}")
+        // Wait for the actual visible editor after the navigation animation;
+        // the following assertions still require its title and selected day.
+        compose.waitUntil(5_000) {
+            compose.onNodeWithText("Новое напоминание").isDisplayed()
+        }
         compose.onNodeWithText("Новое напоминание").assertIsDisplayed()
         capture("week-day-create$suffix")
         tap("setting-Время")

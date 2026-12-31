@@ -215,8 +215,10 @@ class ReminderNotificationTapTest {
                 for (root in roots()) {
                     visit(root) { node ->
                         if (node.packageName?.toString() == "com.android.systemui" && node.isVisibleToUser) {
-                            if (node.text?.toString()?.contains(title) == true ||
-                                node.contentDescription?.toString()?.contains(title) == true) matching = node
+                            // Prefer the title TextView itself over a group/header whose
+                            // aggregated accessibility description also contains this title.
+                            if (node.text?.toString() == title ||
+                                (matching == null && node.contentDescription?.toString() == title)) matching = node
                             if (node.isScrollable) list = node
                         }
                     }
@@ -575,13 +577,9 @@ class ReminderNotificationTapTest {
             assertEquals(unrelated.id,awaitNotice(other.id) { true }.id)
             assertEquals("Другой сигнал",awaitNotice(other.id) { true }.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         }
-        tapShadeBody("Сверить обновлённый план","notification-renamed-shade")
-        assertMenu()
-        compose.onNodeWithTag("occurrence-menu-title").assertTextContains("Сверить обновлённый план",substring=true)
-        capture("notification-renamed-exact-menu")
-        closeMenu()
-        awaitNotificationRequestConsumed()
         // The test explicitly dismisses the other already delivered signal.
+        // Verify independence while both are visible first (above), then tap
+        // the exact remaining row without Android auto-grouping ambiguity.
         manager.cancel(unrelated.tag,unrelated.id)
         compose.waitUntil(10000) { manager.activeNotifications.none { it.tag == unrelated.tag } }
         runBlocking {
@@ -589,6 +587,22 @@ class ReminderNotificationTapTest {
             ReminderScheduler(context,db.reminderDao(),db.occurrenceDao()).reconcile("rename-dismissed")
         }
         assertFalse(manager.activeNotifications.any { it.tag == unrelated.tag })
+        val stillVisible = awaitNotice(row.id) {
+            it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()=="Сверить обновлённый план"
+        }
+        assertEquals(before.id,stillVisible.id)
+        closeAnyActivity()
+        tapShadeBody("Сверить обновлённый план","notification-renamed-shade")
+        try {
+            assertMenu()
+            compose.onNodeWithTag("occurrence-menu-title").assertTextContains("Сверить обновлённый план",substring=true)
+        } catch (t: Throwable) {
+            capture("notification-renamed-route-failure",waitForCompose=false)
+            throw t
+        }
+        capture("notification-renamed-exact-menu")
+        closeMenu()
+        awaitNotificationRequestConsumed()
     }
 
     @Test fun incompleteOldQuickIntentsNeverResolveCurrentMovedSlot() {
