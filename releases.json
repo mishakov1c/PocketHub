@@ -3,6 +3,20 @@
   "repository": "mishakov1c/PocketHub",
   "releases": [
     {
+      "tag_name": "v1.7.0-beta.2",
+      "draft": false,
+      "prerelease": true,
+      "body": "## Синхронизация напоминаний\n- Старые завершённые и пропущенные срабатывания автоматически снимаются из очереди только после проверки более позднего принятого удаления той же серии тем же устройством.\n- Удалённая серия не восстанавливается; неоднозначные или неподтверждённые действия остаются в очереди, независимые правки продолжают обмениваться.\n- Существующие напоминания, Inbox, действия с отдельными срабатываниями, расписания и формат обмена сохранены.\n- Бета для совместной проверки с AppShelf 2.45.0-beta.2.\n",
+      "assets": [
+        {
+          "name": "PocketHub-1.7.0-beta.2.apk",
+          "browser_download_url": "https://github.com/mishakov1c/PocketHub/releases/download/v1.7.0-beta.2/PocketHub-1.7.0-beta.2.apk",
+          "size": 15820955,
+          "digest": "sha256:adaa81b0bfdb919f21ece058aeb67cadfe746d05967c858a7ae02a7aec5d47b1"
+        }
+      ]
+    },
+    {
       "tag_name": "v1.7.0-beta.1",
       "draft": false,
       "prerelease": true,
