@@ -265,7 +265,7 @@ internal class ReminderSyncEngine(
         if (snapshots == null && pendingCandidates.any { it.schemaVersion == 2 || dao.inboxHeld(it) }) throw InboxTransitionRequired()
         val eligible = if (snapshots == null) pendingCandidates else pendingCandidates.filter { snapshots.mayPublish(it) }
         val deferred = if (snapshots != null && authorized == null)
-            eligible.filter { snapshots.deferUnprovenLegacyTerminal(it) } else emptyList()
+            eligible.filter { snapshots.deferUnprovenLegacyTerminal(it) || snapshots.deferUnprovenDeletedAction(it) } else emptyList()
         val pending = eligible - deferred.toSet()
         if (snapshots != null) {
             progress?.stage = DeliveryStage.UPLOAD
