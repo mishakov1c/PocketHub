@@ -1,0 +1,170 @@
+name: Publish verified PocketHub 1.7.0 stable feed and test public updater
+on:
+  push:
+    branches: [feature/sync-integration]
+    paths: [.github/workflows/publish-pocket-170-stable-feed.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  update-verified-feed:
+    if: github.repository == 'mishakov1c/PocketHub' && github.ref_name == 'feature/sync-integration' && startsWith(github.event.head_commit.message, '[publish-pocket-170-stable-feed] ')
+    runs-on: ubuntu-latest
+    environment: pockethub-release
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v1.7.0
+      TARGET_SHA: 5f5179fd7639020ea5c3546cf34320ca7d914f05
+      APK: PocketHub-1.7.0.apk
+      APK_SHA256: '59aa4134ec2d534af5c3201da3986da3646383a8ed4b96d9dd848658011e5f7b'
+      APK_BYTES: '15820955'
+      EXPECTED_CERT: 90ee2c4320c87d5bcd2c7f0bb13bd6e6f7fd4c7f474abb5997815d5cbc55c17b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 5f5179fd7639020ea5c3546cf34320ca7d914f05
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager 'build-tools;36.0.0'
+      - name: Verify public release before exposing update
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = '4f03a93f4352502babe5bf3334610d1f9369a823'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/compare/4f03a93f4352502babe5bf3334610d1f9369a823...$GITHUB_SHA" --jq '[.files[].filename] | sort | join(" ")')" = '.github/workflows/publish-pocket-170-stable-feed.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/53239651924" --jq '.head_sha + " " + .conclusion')" = '4f03a93f4352502babe5bf3334610d1f9369a823 success'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/53239651924/jobs" --jq '[.jobs[] | select(.name == "publish-verified-draft" and .conclusion == "success")] | length')" = 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq 'select(.draft == false and .prerelease == false) | .assets[] | select(.id == 987311549 and .name == "PocketHub-1.7.0.apk" and .size == 15820955) | .digest')" = "sha256:$APK_SHA256"
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq 'select(.isDraft == false) | .isPrerelease')" = false
+          gh release download "$TAG" --pattern "$APK"
+          test "$(stat -c %s "$APK")" = "$APK_BYTES"
+          echo "$APK_SHA256  $APK" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs "$APK" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+      - name: Update only public static stable feed; verify hashes
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.7.0
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=main" --jq .sha)" = cfbe7ef3d720937075adaa9000294f6ce065e898
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha > catalog-base.txt
+          gh api "repos/$GITHUB_REPOSITORY/contents/releases.json?ref=$(cat catalog-base.txt)" --jq .content | base64 --decode > prior-feed.json
+          python3 tools/generate_release_feed.py releases.json "$TAG" "$APK"
+          python3 - <<'PYFEED'
+          import json
+          feed=json.load(open('releases.json',encoding='utf-8'))
+          prior=json.load(open('prior-feed.json',encoding='utf-8'))
+          before={r['tag_name']:r for r in prior['releases']}
+          after={r['tag_name']:r for r in feed['releases']}
+          assert 'v1.7.0' not in before
+          assert set(after)==set(before)|{'v1.7.0'}
+          assert all(after[tag]==entry for tag,entry in before.items())
+          target=next(r for r in feed['releases'] if r['tag_name']=='v1.7.0')
+          assert not target['prerelease'] and not target['draft']
+          assert target['assets']==[{'name':'PocketHub-1.7.0.apk',
+              'browser_download_url':'https://github.com/mishakov1c/PocketHub/releases/download/v1.7.0/PocketHub-1.7.0.apk',
+              'size':15820955,'digest':'sha256:59aa4134ec2d534af5c3201da3986da3646383a8ed4b96d9dd848658011e5f7b'}]
+          previous=next(r for r in feed['releases'] if r['tag_name']=='v1.7.0-beta.2')
+          assert previous['prerelease'] and not previous['draft']
+          assert previous['assets'][0]['digest']=='sha256:adaa81b0bfdb919f21ece058aeb67cadfe746d05967c858a7ae02a7aec5d47b1'
+          assert previous['assets'][0]['size']==15820955
+          older_inbox=next(r for r in feed['releases'] if r['tag_name']=='v1.4.0-beta.1')
+          assert older_inbox['prerelease'] and not older_inbox['draft']
+          assert older_inbox['assets'][0]['digest']=='sha256:7816cc25a19a37b484a5c816b53213bc283fd769d6c387c3f72801ea3625d9aa'
+          older=next(r for r in feed['releases'] if r['tag_name']=='v1.3.0-beta.2')
+          assert older['prerelease'] and not older['draft']
+          assert older['assets'][0]['digest']=='sha256:f36933420fc5659b01774370cf83adb9bb9da60a0e52f9566354e34a6c207c0f'
+          stable=next(r for r in feed['releases'] if r['tag_name']=='v1.6.0')
+          assert not stable['draft'] and not stable['prerelease']
+          assert stable['assets'][0]['digest']=='sha256:b746928c6d5f48631debec6dcdcfd5af37cdf105edb638c77598476e22b35129'
+          PYFEED
+          python3 tools/ci_publish_release_feed.py releases.json "$(cat catalog-base.txt)" | tee catalog-publication.txt
+          if grep -q '^Catalog commit on main: ' catalog-publication.txt; then
+            catalog_commit=$(sed -n 's/^Catalog commit on main: //p' catalog-publication.txt)
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$catalog_commit" --jq '[.files[].filename] | join(" ")')" = releases.json
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.7.0
+      - name: Download and verify previous published signed stable for actual updater
+        run: |
+          set -euo pipefail
+          gh release download v1.6.0 --pattern PocketHub-1.6.0.apk
+          echo 'b746928c6d5f48631debec6dcdcfd5af37cdf105edb638c77598476e22b35129  PocketHub-1.6.0.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.6.0.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.6.0.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='76' versionName='1.6.0'"
+      - name: Enable KVM for real built-in updater test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify previous stable updater finds stable 1.7.0 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: pocket-170-stable-public-stable-channel
+          force-avd-creation: true
+          script: >-
+            adb shell wm size 480x1000 && adb shell wm density 160 && sleep 3 &&
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.6.0.apk 1.6.0 76 1.7.0 stable
+      - name: Verify previous stable with beta enabled finds stable 1.7.0 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: pocket-170-stable-public-beta-channel
+          force-avd-creation: true
+          script: >-
+            adb shell wm size 480x1000 && adb shell wm density 160 && sleep 3 &&
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.6.0.apk 1.6.0 76 1.7.0 beta
+      - name: Download and verify previously published signed 1.7.0-beta.2 for actual beta-channel updater
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.7.0-beta.2" --jq .object.sha)" = 038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0
+          gh release download v1.7.0-beta.2 --pattern PocketHub-1.7.0-beta.2.apk
+          test "$(stat -c %s PocketHub-1.7.0-beta.2.apk)" = 15820955
+          echo 'adaa81b0bfdb919f21ece058aeb67cadfe746d05967c858a7ae02a7aec5d47b1  PocketHub-1.7.0-beta.2.apk' | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          test "$("$tools/apksigner" verify --print-certs PocketHub-1.7.0-beta.2.apk | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / { print $NF }')" = "$EXPECTED_CERT"
+          "$tools/aapt" dump badging PocketHub-1.7.0-beta.2.apk | grep -F "package: name='dev.mishakov.pockethub.release' versionCode='78' versionName='1.7.0-beta.2'"
+      - name: Verify previous beta updater finds stable 1.7.0 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: pocket-170-stable-public-from-beta4
+          force-avd-creation: true
+          script: >-
+            adb shell wm size 480x1000 && adb shell wm density 160 && sleep 3 &&
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.7.0-beta.2.apk 1.7.0-beta.2 78 1.7.0 beta
+      - name: Verify previous beta with stable channel enabled finds stable 1.7.0 on Android 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: pocket-170-stable-public-from-beta2-stable
+          force-avd-creation: true
+          script: >-
+            adb shell wm size 480x1000 && adb shell wm density 160 && sleep 3 &&
+            python3 tools/ci_verify_public_update.py
+            PocketHub-1.7.0-beta.2.apk 1.7.0-beta.2 78 1.7.0 stable
+      - name: Confirm all 68 release rows and unchanged latest after stock tests
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$TARGET_SHA"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/mishakov1c/PocketHub/main/releases.json -o public-after.json
+          cmp releases.json public-after.json
+          python3 - <<'PY'
+          import json
+          assert len(json.load(open('public-after.json',encoding='utf-8'))['releases'])==68
+          PY
